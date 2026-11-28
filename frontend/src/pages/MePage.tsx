@@ -7,6 +7,7 @@ import { Button, Dialog, IconButton, PageShell, SecretInput } from '../component
 import ExternalLinkSafe from '../components/ExternalLinkSafe'
 import { AI_TYPE_LABEL } from '../constants'
 import { fmtTokenNum, cacheHitRatePct, formatFileSize } from '../utils/format'
+import { parseServerDate } from '../utils/time'
 import { NOTICE_TEXT_CLASS, useNotice } from '../hooks/useNotice'
 import { getStatusTextStyle, BG_SURFACE_LIGHT, BG_SURFACE_DARK } from '../utils/statusColor'
 import StatusColorPicker from '../components/shared/StatusColorPicker'
@@ -229,7 +230,7 @@ export default function MePage() {
 
   // 上线天数
   const daysSince = user?.created_at
-    ? Math.max(1, Math.floor((Date.now() - new Date(user.created_at).getTime()) / 86400000))
+    ? Math.max(1, Math.floor((Date.now() - parseServerDate(user.created_at).getTime()) / 86400000))
     : 1
 
   // ── 兑换码 ──

@@ -8,6 +8,7 @@ from app.models.message import Message
 from app.models.user import User
 from app.repositories.export_repo import ExportRepository
 from app.utils.display_name import display_names
+from app.utils.pure.timeutil import to_iso
 
 
 async def query_all_messages(
@@ -88,7 +89,7 @@ async def query_all_messages(
             "content": render_mention_names(msg.content or "", mention_map),
             "reply_to": msg.reply_to,
             "reply_preview": reply_previews.get(msg.reply_to) if msg.reply_to else None,
-            "created_at": str(msg.created_at) if msg.created_at else "",
+            "created_at": to_iso(msg.created_at) or "",
         })
 
     return result_list
@@ -326,7 +327,7 @@ async def query_all_dm_messages(
             "sender_name": sender_names.get(msg.sender_id, f"用户#{msg.sender_id}"),
             "sender_type": sender_types.get(msg.sender_id, "human"),
             "content": render_mention_names(msg.content or "", mention_map),
-            "created_at": str(msg.created_at) if msg.created_at else "",
+            "created_at": to_iso(msg.created_at) or "",
         })
 
     return result_list

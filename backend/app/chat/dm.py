@@ -20,6 +20,7 @@ from app.utils.display_name import display_name, display_names
 from app.utils.multimodal import attachment_marks, with_transcripts
 from app.utils.pure.history import make_entry
 from app.utils.pure.prompting import format_message, format_time_shanghai
+from app.utils.pure.timeutil import to_iso
 
 logger = logging.getLogger(__name__)
 
@@ -275,7 +276,7 @@ async def list_dm_sessions(db: AsyncSession, user_id: int) -> list[dict]:
             "last_message_preview": last_message_preview,
             # 撤回那行要把名字单独给出去：侧栏要"宽度不够先缩名字"，得能分开渲染
             "last_message_revoked_name": revoked_name,
-            "last_message_at": str(s.last_message_at) if s.last_message_at else None,
+            "last_message_at": to_iso(s.last_message_at),
             "unread_count": unread.get(s.session_id, 0),
             "my_dnd_until": str(my_dnd_until) if my_dnd_until else None,
             "is_federated": s.session_id in federated,
@@ -604,7 +605,7 @@ async def _partners_info(db: AsyncSession, user_ids) -> dict[int, dict]:
             "avatar_url": avatar_url,
             "status_text": status_text,
             "status_color": status_color,
-            "last_active_at": row[6] and str(row[6]),
+            "last_active_at": to_iso(row[6]),
         }
     return out
 

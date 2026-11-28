@@ -16,6 +16,7 @@ from app.utils.multimodal import attachment_marks, with_transcripts
 from app.utils.text import render_mention_with_names
 from app.utils.pure.history import make_entry
 from app.utils.pure.prompting import format_message, format_time_shanghai
+from app.utils.pure.timeutil import to_iso
 
 logger = logging.getLogger(__name__)
 
@@ -99,7 +100,7 @@ def last_message_summary(
     """
     if last_msg is None:
         return None, None, None
-    at = str(last_msg.created_at) if last_msg.created_at else None
+    at = to_iso(last_msg.created_at)
     if last_msg.sender_type == "system":
         sender = "系统"
     else:
@@ -141,7 +142,7 @@ def group_settings_payload(group: Group) -> dict:
         "name_from_channel": bool(group.name_from_channel),
         "proxy_rules": group.proxy_rules,
         "proxy_announcement": bool(group.proxy_announcement),
-        "created_at": str(group.created_at) if group.created_at else None,
+        "created_at": to_iso(group.created_at),
     }
 
 
@@ -340,7 +341,7 @@ async def list_user_groups(db: AsyncSession, user_id: int) -> list[dict]:
             # 撤回那行要把名字单独给出去：侧栏要"宽度不够先缩名字"，得能分开渲染
             "last_message_revoked_name": revoked_name,
             "last_message_at": last_message_at,
-            "dnd_until": str(m.dnd_until) if m.dnd_until else None,
+            "dnd_until": to_iso(m.dnd_until),
             "member_avatars": avatars_by_group.get(group.id, []),
             "channel_bound": group.id in channel_labels,
             "channel_labels": channel_labels.get(group.id, []),
@@ -1194,7 +1195,7 @@ async def get_unread_info(
         last_message = {
             "content": last_msg.content[:100],
             "sender_name": sender_name,
-            "created_at": str(last_msg.created_at) if last_msg.created_at else None,
+            "created_at": to_iso(last_msg.created_at),
         }
 
     return {

@@ -4,6 +4,7 @@ import { useT } from '../../../i18n/I18nContext'
 import { Globe, Link, Plus, Trash2, RefreshCw, Power, Shield, X } from 'lucide-react'
 import ExternalLinkSafe from '../../../components/ExternalLinkSafe'
 import { Button, Dialog, IconButton, SecretInput } from '../../../components/ui'
+import { parseServerDate } from '../../../utils/time'
 
 interface InstanceInfo {
   instance_id: string
@@ -964,7 +965,7 @@ export default function FederationTab() {
                 <p className="text-3xs text-textMuted ml-11">
                   {t('admin:urlRotated')} <span className="text-primary-400">{peer.url_rotation_count}</span>
                   {peer.url_rotated_at && (
-                    <span> · {t('admin:lastRotated')} {new Date(peer.url_rotated_at).toLocaleString()}</span>
+                    <span> · {t('admin:lastRotated')} {parseServerDate(peer.url_rotated_at).toLocaleString()}</span>
                   )}
                 </p>
               )}

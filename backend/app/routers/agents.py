@@ -441,7 +441,7 @@ async def config_history(
             "top_p": h.top_p,
             "presence_penalty": h.presence_penalty,
             "frequency_penalty": h.frequency_penalty,
-            "created_at": str(h.created_at) if h.created_at else None,
+            "created_at": to_iso(h.created_at),
         }
         for h in history
     ]
@@ -1055,7 +1055,7 @@ async def get_agent_memories(
             "content": detail.content if detail else None,
             "scope": rm.scope,
             "group_id": rm.group_id,
-            "created_at": str(rm.created_at) if rm.created_at else None,
+            "created_at": to_iso(rm.created_at),
         })
 
     return {
@@ -1408,6 +1408,7 @@ async def update_workspace(
 
 from datetime import datetime as _dt  # noqa: E402 —— 本段是后加的子资源，就近取用
 from pydantic import BaseModel as _BaseModel  # noqa: E402
+from app.utils.pure.timeutil import to_iso
 
 
 class VoiceConfigRequest(_BaseModel):

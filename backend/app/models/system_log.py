@@ -4,6 +4,7 @@
 from sqlalchemy import Column, Integer, String, Boolean, Text, DateTime, func
 from app.db_providers import json_column
 from app.database import Base
+from app.utils.pure.timeutil import to_iso
 
 
 class SystemLog(Base):
@@ -49,5 +50,5 @@ class SystemLog(Base):
             "details": self.details,
             "prev_hash": self.prev_hash,
             "hash": self.hash,
-            "created_at": self.created_at.isoformat() if self.created_at else None,
+            "created_at": to_iso(self.created_at),
         }

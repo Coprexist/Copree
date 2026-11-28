@@ -11,6 +11,7 @@ from app.models.friendship import Friendship, FriendshipRequest
 from app.models.user import User
 from app.models.agent import Agent
 from app.models.dm import DMSession
+from app.utils.pure.timeutil import to_iso
 
 
 class FriendRepository(Protocol):
@@ -191,7 +192,7 @@ class SQLAlchemyFriendRepository:
         dm_map = {}
         for row in result.all():
             if row.last_message_at:
-                dm_map[row.session_id] = str(row.last_message_at)
+                dm_map[row.session_id] = to_iso(row.last_message_at)
         return dm_map
 
     async def get_user_by_id(self, user_id: int) -> Optional[User]:

@@ -17,6 +17,7 @@ import FilePreviewModal from '../components/FilePreviewModal'
 import ForwardFileModal from '../components/ForwardFileModal'
 import { PageShell, Card, Button, Badge, UnderlineTabs, type UnderlineTabItem } from '../components/ui'
 import { formatClock, formatFileSize } from '../utils/format'
+import { parseServerDate } from '../utils/time'
 
 type Scope = 'mine' | 'produced' | 'viewed'
 
@@ -58,12 +59,12 @@ const fileName = (path: string) => path.split('/').pop() || path
 const newestFirst = (a: FileItem, b: FileItem) => b.id - a.id
 
 /**
- * 还有几小时被回收。
- * 后端给的是无时区 UTC（"2026-11-27 23:23:14.9"）——直接 new Date 会当成本地时间，
- * 差出一整个时区，所以补 Z 再解析。向上取整、最小 1：显示「0 小时后」比不显示更吓人。
+ * 还有几小时被回收。时间串一律交给 parseServerDate——全站唯一的时间解析入口。
+ * 这里以前自己拼 Z，后端格式一变（带偏移的标准 ISO）就拼出非法串。
+ * 向上取整、最小 1：显示「0 小时后」比不显示更吓人。
  */
 function hoursLeft(utc: string): number {
-  const at = Date.parse(utc.endsWith('Z') ? utc : `${utc.replace(' ', 'T')}Z`)
+  const at = parseServerDate(utc).getTime()
   if (Number.isNaN(at)) return 0
   return Math.max(1, Math.ceil((at - Date.now()) / 3_600_000))
 }

@@ -6,6 +6,7 @@ from app.tools.world.base import WorldToolPlugin, WorldToolContext
 from app.tools.world.shared import resolve_group_ids
 from app.chat.gm import get_gm_messages
 from sqlalchemy import select
+from app.utils.pure.timeutil import to_iso
 
 
 class GetGroupMessagesTool(WorldToolPlugin):
@@ -45,7 +46,7 @@ class GetGroupMessagesTool(WorldToolPlugin):
                 "id": m.id,
                 "sender": name_map.get(m.sender_id, f"#{m.sender_id}"),
                 "content": m.content,
-                "created_at": str(m.created_at) if m.created_at else None,
+                "created_at": to_iso(m.created_at),
             } for m in msgs]
             return {"success": True, "messages": out}
         except Exception as e:

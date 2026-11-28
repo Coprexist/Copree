@@ -165,6 +165,7 @@ async def check_rate_limit(
 import os
 import shutil
 from pathlib import Path
+from app.utils.pure.timeutil import to_iso
 
 def _resolve_agent_path(agent_id: int, file_path: str) -> Path:
     """
@@ -516,7 +517,7 @@ async def list_agent_whitelist(content_repo: ContentRepository) -> list[dict]:
             "enabled": enabled,
             "rate_limit_override": override,
             "actual_rate_limit": actual_rate,
-            "created_at": str(wl.created_at) if wl and wl.created_at else None,
+            "created_at": to_iso(wl.created_at) if wl and wl.created_at else None,
         })
     return items
 
@@ -564,7 +565,7 @@ async def list_command_whitelist(content_repo: ContentRepository) -> list[dict]:
             "description": e.description,
             "enabled": e.enabled,
             "default_enabled": e.default_enabled if hasattr(e, 'default_enabled') else False,
-            "created_at": str(e.created_at) if e.created_at else None,
+            "created_at": to_iso(e.created_at),
         }
         for e in entries
     ]
@@ -602,7 +603,7 @@ async def add_command_whitelist(
         "is_regex": entry.is_regex,
         "description": entry.description,
         "enabled": entry.enabled,
-        "created_at": str(entry.created_at) if entry.created_at else None,
+        "created_at": to_iso(entry.created_at),
     }
 
 
@@ -672,7 +673,7 @@ async def get_usage_logs(
                 "stdout_truncated": log.stdout_truncated,
                 "stderr_truncated": log.stderr_truncated,
                 "duration_ms": log.duration_ms,
-                "executed_at": str(log.executed_at) if log.executed_at else None,
+                "executed_at": to_iso(log.executed_at),
             }
             for log in logs
         ],

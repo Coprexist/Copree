@@ -11,6 +11,7 @@ from app.models.friendship import Friendship, FriendshipRequest
 from app.models.user import User
 from app.chat.dm import generate_dm_session_id
 from app.utils.display_name import display_name, display_names
+from app.utils.pure.timeutil import to_iso
 
 logger = logging.getLogger(__name__)
 
@@ -268,7 +269,7 @@ async def list_friends(
             "status_text": status_text,
             "status_color": status_color,
             "is_priority": bool(f.is_priority),
-            "created_at": str(f.created_at) if f.created_at else None,
+            "created_at": to_iso(f.created_at),
             "last_dm_at": last_dm_at,
         })
 
@@ -357,8 +358,8 @@ async def list_friend_requests(
             "status": req.status,
             "message": req.message,
             "direction": "received" if req.target_id == user_id else "sent",
-            "created_at": str(req.created_at) if req.created_at else None,
-            "resolved_at": str(req.resolved_at) if req.resolved_at else None,
+            "created_at": to_iso(req.created_at),
+            "resolved_at": to_iso(req.resolved_at),
         }
         if target_auto_respond is not None:
             result_item["auto_respond_friend_request"] = target_auto_respond

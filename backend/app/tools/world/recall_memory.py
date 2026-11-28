@@ -8,6 +8,7 @@ from app.db_providers import get_provider
 from app.services.memory.vector_fallback import score_by_cosine
 from app.tools.world.base import WorldToolPlugin, WorldToolContext
 from sqlalchemy import select
+from app.utils.pure.timeutil import to_iso
 
 
 logger = logging.getLogger(__name__)
@@ -65,7 +66,7 @@ class RecallMemoryTool(WorldToolPlugin):
                     )
                     rows = [m for _sim, m in scored]
                 memories = [
-                    {"title": m.title, "content": m.content, "created_at": str(m.created_at) if m.created_at else None}
+                    {"title": m.title, "content": m.content, "created_at": to_iso(m.created_at)}
                     for m in rows
                 ]
             except Exception as e:
@@ -83,7 +84,7 @@ class RecallMemoryTool(WorldToolPlugin):
                 import re as _re
                 keywords = [k.lower() for k in _re.split(r"[\s,，、;；:：]+", query) if k.strip()]
                 memories = [
-                    {"title": m.title, "content": m.content, "created_at": str(m.created_at) if m.created_at else None}
+                    {"title": m.title, "content": m.content, "created_at": to_iso(m.created_at)}
                     for m in rows
                     if any(k in (m.title or "").lower() or k in (m.content or "").lower() for k in keywords)
                 ][:top_k]

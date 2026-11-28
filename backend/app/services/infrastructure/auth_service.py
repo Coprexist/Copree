@@ -10,6 +10,7 @@ from app.repositories.user_repo import UserRepository
 from app.repositories.system_settings_repo import SystemSettingsRepository
 from app.repositories.verification_repo import VerificationRepository
 from app.repositories.api_key_pool_repo import ApiKeyPoolRepository
+from app.utils.pure.timeutil import to_iso
 
 logger = logging.getLogger(__name__)
 
@@ -255,7 +256,7 @@ async def get_user_info(
         "language": user.language or "zh",
         "ui_prefs": user.ui_prefs or {},
         "setup_completed": getattr(user, "setup_completed", True),
-        "created_at": str(user.created_at) if user.created_at else None,
+        "created_at": to_iso(user.created_at),
         # 开关已删除（池固定排在用户默认之前）；字段保留一个版本给老前端
         "prefer_own_key": False,
         "assigned_pool_key_name": assigned_pool_key_name,

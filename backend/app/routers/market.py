@@ -21,6 +21,7 @@ from app.services.world.market_github import (
     snapshot_map, load_snapshot, compute_sync_state, sync_item_to_github,
     refresh_from_github, import_from_github, verify_github_token,
 )
+from app.utils.pure.timeutil import to_iso
 
 logger = logging.getLogger(__name__)
 
@@ -70,7 +71,7 @@ def _item_dict(item, gh_entry: dict | None = None) -> dict:
         "package_size": item.package_size,
         "downloads": item.downloads,                    # 本地下载数（本实例导入次数）
         "github_downloads": gh.get("downloads"),       # 云端下载数（同步时快照）
-        "updated_at": item.updated_at.isoformat() if item.updated_at else None,
+        "updated_at": to_iso(item.updated_at),
         "github_updated_at": gh.get("updated_at"),     # 云端更新时间（对比用）
         "sync_state": compute_sync_state(item, gh),     # unsynced / synced / stale
         "slug": gh.get("slug"),

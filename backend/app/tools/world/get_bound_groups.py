@@ -7,6 +7,7 @@ from app.tools.world.shared import bound_group_ids
 from app.chat.gm import get_group as _get_group
 from sqlalchemy import func as _func
 from sqlalchemy import select
+from app.utils.pure.timeutil import to_iso
 
 
 class GetBoundGroupsTool(WorldToolPlugin):
@@ -37,7 +38,7 @@ class GetBoundGroupsTool(WorldToolPlugin):
                     "name": g.name,
                     "is_paused": g.is_paused,
                     "member_count": cnt,
-                    "created_at": str(g.created_at) if g.created_at else None,
+                    "created_at": to_iso(g.created_at),
                 })
             return {"success": True, "groups": out}
         except Exception as e:

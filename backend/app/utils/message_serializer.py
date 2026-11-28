@@ -11,6 +11,7 @@ from app.models.sender import Sender
 
 
 import re
+from app.utils.pure.timeutil import to_iso
 
 
 def normalize_attachments(attachments: list | str | None) -> list | None:
@@ -189,7 +190,7 @@ def serialize_message(message, *,
         "via": getattr(message, 'via', None),
         "sender_state": sender_state,
         "attachments": attachments,
-        "created_at": str(message.created_at) if message.created_at else None,
+        "created_at": to_iso(message.created_at),
     }
 
     # message_type(DMMessage 有,Message 没有,默认 'normal')
@@ -234,7 +235,7 @@ def serialize_message_with_sender(message, sender: Sender, *,
         "via": getattr(message, 'via', None),
         "sender_state": sender_state,
         "attachments": attachments,
-        "created_at": str(message.created_at) if message.created_at else None,
+        "created_at": to_iso(message.created_at),
     }
 
     mt = getattr(message, 'message_type', None)

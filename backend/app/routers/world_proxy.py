@@ -25,6 +25,7 @@ from app.repositories.world_repo import WorldRepository
 from app.utils.auth import get_current_user
 from app.services.world.world_usage_service import world_usage_totals
 from app.routers.deps import get_world_repo
+from app.utils.pure.timeutil import to_iso
 
 logger = logging.getLogger(__name__)
 
@@ -238,8 +239,8 @@ async def world_api_info(
         "description": world.description,
         "status": world.status,
         "time_flow_rate": world.time_flow_rate,
-        "world_time": world.world_time.isoformat() if world.world_time else None,
-        "last_active_at": world.last_active_at.isoformat() if world.last_active_at else None,
+        "world_time": to_iso(world.world_time),
+        "last_active_at": to_iso(world.last_active_at),
         "bindings": [{"entity_type": b.entity_type, "entity_id": b.entity_id} for b in bindings],
         "creator_name": (world.creator_config or {}).get("name") or "群视界机器人",
         "quota": {k: cfg[k] for k in ("sandbox_timeout_seconds", "cpu_quota", "runtime_memory_mb", "sleep_memory_mb") if k in cfg},

@@ -29,6 +29,7 @@ from app.config import settings
 from app.models.federation import InstanceConfig, FederationPeer, FederatedEntity, PendingProfileUpdate
 from app.repositories.federation_repo import FederationRepository, SQLAlchemyFederationRepository
 import httpx
+from app.utils.pure.timeutil import to_iso
 
 logger = logging.getLogger(__name__)
 
@@ -1273,8 +1274,8 @@ def _instance_config_to_dict(config) -> dict:
         "display_name": config.display_name or "",
         "public_url": config.public_url or "",
         "github_token_configured": bool(config.github_token_encrypted),
-        "created_at": str(config.created_at) if config.created_at else None,
-        "updated_at": str(config.updated_at) if config.updated_at else None,
+        "created_at": to_iso(config.created_at),
+        "updated_at": to_iso(config.updated_at),
     }
 
 
@@ -1286,12 +1287,12 @@ def _peer_to_dict(peer) -> dict:
         "remote_url": peer.remote_url,
         "is_enabled": peer.is_enabled,
         "connection_state": peer.connection_state,
-        "last_connected_at": str(peer.last_connected_at) if peer.last_connected_at else None,
-        "url_rotated_at": str(peer.url_rotated_at) if peer.url_rotated_at else None,
+        "last_connected_at": to_iso(peer.last_connected_at),
+        "url_rotated_at": to_iso(peer.url_rotated_at),
         "url_rotation_count": peer.url_rotation_count or 0,
         "remote_url_backup": peer.remote_url_backup or None,
-        "created_at": str(peer.created_at) if peer.created_at else None,
-        "updated_at": str(peer.updated_at) if peer.updated_at else None,
+        "created_at": to_iso(peer.created_at),
+        "updated_at": to_iso(peer.updated_at),
     }
 
 
@@ -1306,6 +1307,6 @@ def _entity_to_dict(entity, peer_display_name: str = "") -> dict:
         "display_name": entity.display_name or "",
         "is_enabled": entity.is_enabled,
         "direction": entity.direction,
-        "created_at": str(entity.created_at) if entity.created_at else None,
-        "updated_at": str(entity.updated_at) if entity.updated_at else None,
+        "created_at": to_iso(entity.created_at),
+        "updated_at": to_iso(entity.updated_at),
     }

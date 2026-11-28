@@ -40,6 +40,7 @@ from app.services.federation.federation_service import (
 )
 
 from app.repositories.federation_repo import FederationRepository, SQLAlchemyFederationRepository
+from app.utils.pure.timeutil import to_iso
 logger = logging.getLogger(__name__)
 
 def _ensure_repo(db_or_repo):
@@ -785,7 +786,7 @@ class FederationManager:
                     "content": msg.get("content", ""),
                     "reply_to": msg.get("reply_to"),
                     "source_public_id": source_public_id,
-                    "created_at": str(dm_msg.created_at) if hasattr(dm_msg, 'created_at') else None,
+                    "created_at": to_iso(dm_msg.created_at) if hasattr(dm_msg, 'created_at') else None,
                     "read_at": None,
                 }
                 await manager.broadcast_to_dm(

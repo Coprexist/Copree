@@ -70,6 +70,18 @@ def as_utc(dt: datetime | None) -> datetime | None:
     return dt.astimezone(timezone.utc)
 
 
+def to_iso(dt: datetime | None) -> str | None:
+    """对外 JSON 的时间格式：标准 ISO 8601（UTC，带 +00:00）——序列化的唯一出口。
+
+    为什么不用 str(datetime)：它给的是「空格 + 偏移」（2026-11-28 16:37:39.9+00:00），
+    那不是 ISO——Safari 解析成 Invalid Date，线上表现就是「最近在线」后面一片空白。
+    为什么统一 UTC：库里无时区列存的就是 UTC（见模块说明），显式带偏移，
+    比让每个客户端猜一遍时区可靠；前端 parseServerDate 也因此只有一条分支要认。
+    """
+    moment = as_utc(dt)
+    return moment.isoformat() if moment else None
+
+
 def to_db(dt: datetime | None = None) -> datetime:
     """落库用的值：无时区 UTC。不传则取当下。"""
     return utc_now() if dt is None else as_utc(dt).replace(tzinfo=None)

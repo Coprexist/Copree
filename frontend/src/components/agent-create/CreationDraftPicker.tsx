@@ -11,6 +11,7 @@ import { useEffect, useState } from 'react'
 import { CheckCircle2, Clock, Download, FileJson, Plus, Sparkles, Trash2 } from 'lucide-react'
 import { useT } from '../../i18n/I18nContext'
 import { createDraft, deleteDraft, listDrafts, type CreationDraft } from './creationApi'
+import { parseServerDate } from '../../utils/time'
 
 export default function CreationDraftPicker({ onPick, onPlain, onImport, onImportSoul }: {
   onPick: (draft: CreationDraft) => void
@@ -45,7 +46,7 @@ export default function CreationDraftPicker({ onPick, onPlain, onImport, onImpor
     setDrafts((prev) => (prev || []).filter((d) => d.id !== id))
   }
 
-  const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : '')
+  const when = (iso: string | null) => (iso ? parseServerDate(iso).toLocaleString() : '')
 
   return (
     <div className="flex h-full flex-col bg-canvas">

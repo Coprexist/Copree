@@ -7,6 +7,7 @@
 import logging
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.repositories.memory_repo import MemoryRepository, SQLAlchemyMemoryRepository
+from app.utils.pure.timeutil import to_iso
 
 logger = logging.getLogger(__name__)
 
@@ -53,7 +54,7 @@ class VectorMemoryService:
         from app.models.memory import DetailMemory
         result = await db.execute(DetailMemory.__table__.select().where(DetailMemory.rough_id == rough_memory_id))
         return [
-            {"id": m.id, "content": m.content, "created_at": str(m.created_at)}
+            {"id": m.id, "content": m.content, "created_at": to_iso(m.created_at)}
             for m in result.all()
         ]
 

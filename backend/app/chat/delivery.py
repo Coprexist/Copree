@@ -18,7 +18,7 @@ from sqlalchemy import select, and_, or_, update, desc, func as sqlfunc
 from app.models.group import Group, GroupMember, MemberSilence
 from app.models.message import PendingMessage, Message
 from app.models.agent import Agent
-from app.utils.pure.timeutil import utc_now
+from app.utils.pure.timeutil import to_iso, utc_now
 
 logger = logging.getLogger(__name__)
 
@@ -269,7 +269,7 @@ async def get_pending_messages(
             "content": msg.content,
             "sender_type": msg.sender_type,
             "sender_id": msg.sender_id,
-            "created_at": str(msg.created_at) if msg.created_at else None,
+            "created_at": to_iso(msg.created_at),
         }
         for pm, msg in rows
     ]
@@ -364,7 +364,7 @@ async def check_unread(db: AsyncSession, agent_id: int) -> list[dict]:
             "group_name": names.get(row.group_id, f"群聊#{row.group_id}"),
             "unread_count": row.unread_count,
             "last_message_preview": preview,
-            "last_message_at": str(row.last_message_at) if row.last_message_at else None,
+            "last_message_at": to_iso(row.last_message_at),
         })
 
     return summaries

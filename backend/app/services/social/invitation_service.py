@@ -19,6 +19,7 @@ from app.services.infrastructure.notification_service import (
 from app.repositories.invitation_repo import InvitationRepository
 from app.models.group import GroupInvitation, GroupMember
 from app.utils.display_name import display_name
+from app.utils.pure.timeutil import to_iso
 
 logger = logging.getLogger(__name__)
 
@@ -107,8 +108,8 @@ def format_invitation_for_api(
         "invitee_name": invitee_name,
         "status": invitation.status,
         "message": invitation.message,
-        "created_at": str(invitation.created_at) if invitation.created_at else None,
-        "resolved_at": str(invitation.resolved_at) if invitation.resolved_at else None,
+        "created_at": to_iso(invitation.created_at),
+        "resolved_at": to_iso(invitation.resolved_at),
     }
 
 

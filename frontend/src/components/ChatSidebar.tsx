@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { Plus, BellOff, Menu, UserPlus, Users, Bot, Globe, ShieldAlert, MessageCircle, Inbox, Pin, ChevronDown, ChevronRight, ChevronLeft } from 'lucide-react'
 import { EmptyState, MenuPanel, MenuItem } from './ui'
 import { getStateDotColor, CHAT_REFRESH_EVENT } from '../constants'
-import { formatRelativeTime } from '../utils/time'
+import { formatRelativeTime, parseServerDate } from '../utils/time'
 import { GroupAvatarGroup, thumbUrl } from './GroupAvatar'
 import RemarkName from './RemarkName'
 import { avatarInitial, displayName } from '../utils/remark'
@@ -57,8 +57,8 @@ function PreviewText({ text, placeholder, revokedName }: {
 // 放模块级而不是组件里——useMemo 的依赖里写不进一个每次渲染都重建的函数，
 // 提出来才没有"它要不要进依赖数组"的疑问
 function sortByTime(a: any, b: any) {
-  const ta = a.last_message_at ? new Date(a.last_message_at).getTime() : 0
-  const tb = b.last_message_at ? new Date(b.last_message_at).getTime() : 0
+  const ta = a.last_message_at ? parseServerDate(a.last_message_at).getTime() : 0
+  const tb = b.last_message_at ? parseServerDate(b.last_message_at).getTime() : 0
   return tb - ta
 }
 

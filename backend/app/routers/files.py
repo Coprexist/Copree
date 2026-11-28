@@ -23,6 +23,7 @@ from app.services.content.file_service import (
     list_viewed_files,
     user_space_dir, user_chat_dir, StorageQuotaExceeded, keep_to_my_files,
 )
+from app.utils.pure.timeutil import to_iso
 
 logger = logging.getLogger(__name__)
 
@@ -99,7 +100,7 @@ async def upload_file_endpoint(
         "size": metadata.size,
         "mime_type": metadata.mime_type,
         "collaboration_mode": metadata.collaboration_mode,
-        "created_at": str(metadata.created_at) if metadata.created_at else None,
+        "created_at": to_iso(metadata.created_at),
     }
 
 

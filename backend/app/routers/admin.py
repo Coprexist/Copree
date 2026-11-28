@@ -43,7 +43,6 @@ from app.services.content.opencli_service import (
 from app.utils.auth import hash_password, require_admin, get_current_user
 from app.services.infrastructure.auth_service import register_user
 from app.repositories.content_repo import SQLAlchemyContentRepository
-from app.utils.pure.timeutil import utc_now
 
 logger = logging.getLogger(__name__)
 
@@ -325,7 +324,7 @@ async def list_users(
                 "api_credit": u.api_credit,
                 "agent_bundle_credit": u.agent_bundle_credit,
                 "file_quota_mb": u.file_quota_mb,
-                "created_at": str(u.created_at) if u.created_at else None,
+                "created_at": to_iso(u.created_at),
             }
             for u in users
         ],
@@ -603,7 +602,7 @@ async def list_all_agents(
                 "owner_id": a.owner_id,
                 "state": a.state,
                 "is_ai_editable": a.is_ai_editable,
-                "created_at": str(a.created_at) if a.created_at else None,
+                "created_at": to_iso(a.created_at),
             }
             for a in agents
         ],
@@ -665,7 +664,7 @@ async def list_all_groups(
                 "owner_type": g.owner_type,
                 "owner_id": g.owner_id,
                 "is_vector_accelerated": g.is_vector_accelerated,
-                "created_at": str(g.created_at) if g.created_at else None,
+                "created_at": to_iso(g.created_at),
             }
             for g in groups
         ],
@@ -800,8 +799,8 @@ async def list_pool_keys(
             "concurrent_limit": k.concurrent_limit,
             "models": k.models or [],
             "default_model": k.default_model,
-            "created_at": str(k.created_at) if k.created_at else None,
-            "updated_at": str(k.updated_at) if k.updated_at else None,
+            "created_at": to_iso(k.created_at),
+            "updated_at": to_iso(k.updated_at),
         }
         for k in keys
     ]
@@ -3975,6 +3974,7 @@ async def save_api_doc_sections(
 # ═══════════════════════════════════════════════════════════════
 
 from pydantic import BaseModel as _BaseModel  # noqa: E402
+from app.utils.pure.timeutil import to_iso, utc_now
 
 
 class EmbeddingConfigBody(_BaseModel):

@@ -3,6 +3,7 @@ import { api } from '../../../api/client'
 import { useT, useLang } from '../../../i18n/I18nContext';
 import { getLangMeta } from '../../../i18n/languages'
 import { Eraser, Clock, File, FileX2 } from 'lucide-react'
+import { parseServerDate } from '../../../utils/time'
 
 export default function CleanupTab() {
   const t = useT()
@@ -116,7 +117,7 @@ export default function CleanupTab() {
               </div>
               <p className="text-sm font-medium text-textPrimary">
                 {stats.run_at
-                  ? new Date(stats.run_at).toLocaleString(locale)
+                  ? parseServerDate(stats.run_at).toLocaleString(locale)
                   : t('admin:cleanupNever')}
               </p>
             </div>

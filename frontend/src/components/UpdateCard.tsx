@@ -19,7 +19,7 @@ import { getLangMeta } from '../i18n/languages'
 import { useRuntimeInfo } from '../hooks/useAppVersion'
 import { useUpdateStatus } from '../hooks/useUpdateStatus'
 import { copyText } from '../utils/clipboard'
-import { formatRelativeTime } from '../utils/time'
+import { formatRelativeTime, parseServerDate } from '../utils/time'
 
 const DOCKER_CMD = 'docker compose pull && docker compose up -d'
 /** 上游没给出链接时的兜底（离线检查失败时仍能手动去发布页看一眼） */
@@ -127,7 +127,7 @@ export default function UpdateCard({ className = '' }: { className?: string }) {
 
       <div className="space-y-1 text-xs text-textMuted">
         {status?.published_at && (
-          <div>{t('update:publishedAt', { date: new Date(status.published_at).toLocaleDateString(getLangMeta(lang).locale) })}</div>
+          <div>{t('update:publishedAt', { date: parseServerDate(status.published_at).toLocaleDateString(getLangMeta(lang).locale) })}</div>
         )}
         {status?.checked_at && (
           <div>{t('update:checkedAt', { time: formatRelativeTime(status.checked_at, lang) })}</div>

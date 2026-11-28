@@ -4,6 +4,7 @@
 """
 
 from app.tools.world.base import WorldToolPlugin, WorldToolContext
+from app.utils.pure.timeutil import to_iso
 
 
 def _records_summary(result: dict) -> str:
@@ -111,7 +112,7 @@ class ManageRecordsTool(WorldToolPlugin):
                     conds.append(WorldStructuredRecord.field == field)
                 rows = (await ctx.world_repo.execute(sa_select(WorldStructuredRecord).where(*conds))).scalars().all()
                 return {"success": True, "records": [
-                    {"sub_key": r.sub_key, "field": r.field, "value": r.value, "updated_at": str(r.updated_at) if r.updated_at else None}
+                    {"sub_key": r.sub_key, "field": r.field, "value": r.value, "updated_at": to_iso(r.updated_at)}
                     for r in rows
                 ]}
 

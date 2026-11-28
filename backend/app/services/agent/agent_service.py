@@ -25,7 +25,7 @@ from app.utils.pure.presets import (
 from app.utils.pure.willingness import (
     WillingnessResult, calc_alarm_willingness, calc_reply_willingness, calc_proactive_willingness,
 )
-from app.utils.pure.timeutil import utc_now
+from app.utils.pure.timeutil import to_iso, utc_now
 
 logger = logging.getLogger(__name__)
 
@@ -1702,7 +1702,7 @@ def agent_to_dict(agent: Agent) -> dict:
         "chat_model": agent.chat_model,
         "work_model": agent.work_model,
         "state": agent.state,
-        "offline_until": str(agent.offline_until) if agent.offline_until else None,
+        "offline_until": to_iso(agent.offline_until),
         "is_paused": agent.is_paused,
         "auto_dnd_threshold": agent.auto_dnd_threshold,
         "auto_dnd_duration": agent.auto_dnd_duration,
@@ -1743,7 +1743,7 @@ def agent_to_dict(agent: Agent) -> dict:
         "prefer_own_config": getattr(agent, "prefer_own_config", None),
         "avatar_url": agent.avatar_url,
         "api_token": agent.api_token,
-        "created_at": str(agent.created_at) if agent.created_at else None,
+        "created_at": to_iso(agent.created_at),
         # v0.1.6: 文件系统记忆配置
         "memory_load_mode": agent.memory_load_mode or "index_only",
         "memory_recent_count": agent.memory_recent_count if agent.memory_recent_count is not None else 0,
@@ -1849,7 +1849,7 @@ def collaborator_to_dict(c: AgentCollaborator) -> dict:
         "can_edit": c.can_edit,
         "can_delete": c.can_delete,
         "can_manage_collaborators": c.can_manage_collaborators,
-        "created_at": str(c.created_at) if c.created_at else None,
+        "created_at": to_iso(c.created_at),
     }
 
 async def apply_pending_config(db, agent):

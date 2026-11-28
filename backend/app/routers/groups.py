@@ -43,6 +43,7 @@ from app.repositories.export_repo import ExportRepository
 from app.routers.deps import get_invitation_repo
 from app.routers.deps import get_export_repo
 from app.routers.deps import require_group_member
+from app.utils.pure.timeutil import to_iso
 
 router = APIRouter(tags=["群聊"])
 
@@ -95,7 +96,7 @@ async def create_new_group(
             "owner_id": group.owner_id,
             "is_vector_accelerated": group.is_vector_accelerated,
             "is_paused": group.is_paused,
-            "created_at": str(group.created_at) if group.created_at else None,
+            "created_at": to_iso(group.created_at),
             "invitations_sent": invitations_sent,
         }
     except ValueError as e:
@@ -342,7 +343,7 @@ async def list_members(
             "name": name or f"{m.member_type}:{m.member_id}",
             "state": state,
             "role": m.role,
-            "dnd_until": str(m.dnd_until) if m.dnd_until else None,
+            "dnd_until": to_iso(m.dnd_until),
         })
     return result
 
@@ -372,7 +373,7 @@ async def set_dnd(
         return {
             "message": "免打扰已设置",
             "group_id": actual_group_id,
-            "dnd_until": str(member.dnd_until) if member.dnd_until else "永久",
+            "dnd_until": to_iso(member.dnd_until) or "永久",
         }
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))

@@ -6,6 +6,7 @@ import { invoke } from '../utils/tauri'
 import { Cpu, RefreshCw, Play, Square, Star, Loader2, Circle } from 'lucide-react'
 import { Button, PageHeader } from '../components/ui'
 import { formatFileSize } from '../utils/format'
+import { parseServerDate } from '../utils/time'
 
 interface OllamaModel {
   name: string
@@ -13,10 +14,10 @@ interface OllamaModel {
   size: number
 }
 
-/** 格式化日期 */
+/** 格式化日期：统一走 parseServerDate（ollama 给的是 RFC3339，这里保持一致入口） */
 function formatDate(dateStr: string): string {
   try {
-    return new Date(dateStr).toLocaleDateString()
+    return parseServerDate(dateStr).toLocaleDateString()
   } catch {
     return dateStr
   }

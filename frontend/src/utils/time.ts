@@ -10,11 +10,14 @@ const NAIVE_DATETIME = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}/
  * 只落到日期（"2026-10-20"）的别补 Z，补了直接 Invalid Date。
  */
 export function parseServerDate(dateStr: string): Date {
-  const hasTimezone = /[+\-Zz]\d{2}:\d{2}$/.test(dateStr) || /Z$/i.test(dateStr)
-  if (!hasTimezone && NAIVE_DATETIME.test(dateStr)) {
-    return new Date(dateStr.replace(' ', 'T') + 'Z')
+  // 后端个别字段仍是 str(datetime)：「2026-08-11 08:50:55.25+00:00」。
+  // 空格 + 偏移不是标准 ISO，Safari 会解析成 Invalid Date，先统一成 T 分隔。
+  const normalized = dateStr.replace(/^(\d{4}-\d{2}-\d{2}) /, '$1T')
+  const hasTimezone = /[+\-Zz]\d{2}:\d{2}$/.test(normalized) || /Z$/i.test(normalized)
+  if (!hasTimezone && NAIVE_DATETIME.test(normalized)) {
+    return new Date(normalized.replace(' ', 'T') + 'Z')
   }
-  return new Date(dateStr)
+  return new Date(normalized)
 }
 
 /** 从原始字符串提取 HH:MM（不受时区影响），返回 [小时, 分钟] */

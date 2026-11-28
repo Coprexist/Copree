@@ -22,6 +22,7 @@ from app.utils.pure.paths import unique_sibling
 from app.services.content.file_budget import (
     announce_cleanup_failed, announce_quota_exceeded, charge_file_op, charge_file_write,
 )
+from app.utils.pure.timeutil import to_iso
 
 logger = logging.getLogger(__name__)
 
@@ -782,8 +783,8 @@ async def list_files(
                 "transcript": f.transcript,
                 "duration_ms": f.duration_ms,
                 "collaboration_mode": f.collaboration_mode,
-                "created_at": str(f.created_at) if f.created_at else None,
-                "updated_at": str(f.updated_at) if f.updated_at else None,
+                "created_at": to_iso(f.created_at),
+                "updated_at": to_iso(f.updated_at),
                 # 非空＝这一条到点会被回收（§3.5）；界面按它显示「X 小时后清除」
                 "reclaim_after": str(f.reclaim_after) if f.reclaim_after else None,
             })

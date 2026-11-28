@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from app.repositories.skill_repo import SkillRepository, SQLAlchemySkillRepository
+from app.utils.pure.timeutil import to_iso
 
 logger = logging.getLogger(__name__)
 
@@ -169,6 +170,6 @@ def _skill_to_dict(skill) -> dict:
         "is_enabled": skill.is_enabled,
         "config": skill.config or {},
         "priority": skill.priority,
-        "created_at": str(skill.created_at) if skill.created_at else None,
-        "updated_at": str(skill.updated_at) if skill.updated_at else None,
+        "created_at": to_iso(skill.created_at),
+        "updated_at": to_iso(skill.updated_at),
     }

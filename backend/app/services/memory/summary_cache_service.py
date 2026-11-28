@@ -9,6 +9,7 @@ from sqlalchemy import select, and_
 from app.models.summary_cache import UnreadSummaryCache
 from app.config import settings
 from app.repositories.memory_repo import MemoryRepository, SQLAlchemyMemoryRepository
+from app.utils.pure.timeutil import to_iso
 
 logger = logging.getLogger(__name__)
 
@@ -52,8 +53,8 @@ async def get_cached_summary(
         "id": cache.id,
         "summary_text": cache.summary_text,
         "message_count": cache.message_count,
-        "last_message_at": str(cache.last_message_at) if cache.last_message_at else None,
-        "cached_at": str(cache.cached_at) if cache.cached_at else None,
+        "last_message_at": to_iso(cache.last_message_at),
+        "cached_at": to_iso(cache.cached_at),
     }
 
 

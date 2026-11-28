@@ -17,6 +17,7 @@ from app.utils.pure.conversation_log import (
     LogRetention, cap_per_state, plan_log_trim,
 )
 from app.utils.pure.state_stack import frame_of_state_key, state_frame_of, state_key_of
+from app.utils.pure.timeutil import to_iso
 
 logger = logging.getLogger(__name__)
 
@@ -1086,7 +1087,7 @@ def _log_to_summary(log: ConversationLog) -> dict:
         "model": log.model,
         "thinking_enabled": log.thinking_enabled,
         "preview": preview,
-        "created_at": str(log.created_at) if log.created_at else None,
+        "created_at": to_iso(log.created_at),
     }
 
 
@@ -1108,7 +1109,7 @@ def _log_to_detail(log: ConversationLog) -> dict:
         "model": log.model,
         "thinking_enabled": log.thinking_enabled,
         "api_meta": log.api_meta,
-        "created_at": str(log.created_at) if log.created_at else None,
+        "created_at": to_iso(log.created_at),
     }
 
 

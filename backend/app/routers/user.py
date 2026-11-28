@@ -14,6 +14,7 @@ from app.schemas.auth import UserInfoResponse
 from app.models.user import User
 from app.utils.text import validate_status_text
 from sqlalchemy import select
+from app.utils.pure.timeutil import to_iso
 
 router = APIRouter(prefix="/user", tags=["用户设置"])
 
@@ -421,8 +422,8 @@ async def get_profile(
             "bio": getattr(user, "bio", None),
             "status_text": getattr(user, "status_text", None),
             "status_color": getattr(user, "status_color", None),
-            "created_at": str(user.created_at) if user.created_at else None,
-            "last_active_at": getattr(user, "last_active_at", None) and str(user.last_active_at),
+            "created_at": to_iso(user.created_at),
+            "last_active_at": to_iso(getattr(user, "last_active_at", None)),
             "owner_name": None,
         })
 
@@ -459,7 +460,7 @@ async def get_profile(
             "status_text": getattr(agent, "status_text", None),
             "status_color": getattr(agent, "status_color", None),
             "state": agent.state,
-            "created_at": str(agent.created_at) if agent.created_at else None,
+            "created_at": to_iso(agent.created_at),
             "owner_name": owner_name,
         })
 

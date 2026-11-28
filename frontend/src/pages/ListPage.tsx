@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo, useCallback, type ReactNode } from 'react
 import { useNavigate, useOutletContext, useSearchParams } from 'react-router-dom'
 import { api } from '../api/client'
 import { useT, useLang } from '../i18n/I18nContext'
-import { uiLocale } from '../utils/time'
+import { parseServerDate, uiLocale } from '../utils/time'
 import { Users, MessageSquare, UserPlus, Check, X, Search, ArrowLeft, Bot, User, Menu, Star } from 'lucide-react'
 import {
   notifyRequestsChanged, fetchPendingRequests, REQUESTS_CHANGED, REQUESTS_POLL_MS,
@@ -188,16 +188,16 @@ function sortFriends(
     case 'recent_chat':
       // 最近聊天时间越近越顶（无时间的排末尾）
       list.sort((a, b) => {
-        const ta = a.last_dm_at ? new Date(a.last_dm_at).getTime() : 0
-        const tb = b.last_dm_at ? new Date(b.last_dm_at).getTime() : 0
+        const ta = a.last_dm_at ? parseServerDate(a.last_dm_at).getTime() : 0
+        const tb = b.last_dm_at ? parseServerDate(b.last_dm_at).getTime() : 0
         return tb - ta
       })
       break
     case 'added_time':
       // 加好友时间越新越顶
       list.sort((a, b) => {
-        const ta = a.created_at ? new Date(a.created_at).getTime() : 0
-        const tb = b.created_at ? new Date(b.created_at).getTime() : 0
+        const ta = a.created_at ? parseServerDate(a.created_at).getTime() : 0
+        const tb = b.created_at ? parseServerDate(b.created_at).getTime() : 0
         return tb - ta
       })
       break

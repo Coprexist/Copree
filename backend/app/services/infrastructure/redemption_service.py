@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.redemption import RedemptionCode, RedemptionRecord
 from app.models.user import User
+from app.utils.pure.timeutil import to_iso
 
 CODE_TYPES = ("ai_quota", "api_credit", "agent_bundle", "file_quota")
 # v0.1.5 之前的类型名，写库/回填时统一成新名字
@@ -142,7 +143,7 @@ async def list_codes(db: AsyncSession) -> list[dict]:
             "code": c.code,
             "quota_amount": c.quota_amount,
             "code_type": canonical_type(c.code_type),
-            "expires_at": str(c.expires_at) if c.expires_at else None,
+            "expires_at": to_iso(c.expires_at),
             "note": c.note,
             "max_usage": c.max_usage,
             "is_api_pool": bool(c.is_api_pool),
@@ -150,7 +151,7 @@ async def list_codes(db: AsyncSession) -> list[dict]:
             "redeemed_count": total,
             "last_redeemed_at": str(last_at) if last_at else None,
             "state": code_state(c, total, now=now),
-            "created_at": str(c.created_at) if c.created_at else None,
+            "created_at": to_iso(c.created_at),
         })
     return result
 
@@ -176,7 +177,7 @@ async def list_redemptions(db: AsyncSession, code: str, *, limit: int = 200) -> 
             "username": r.username,
             "quota_amount": r.quota_amount,
             "code_type": canonical_type(r.code_type),
-            "redeemed_at": str(r.redeemed_at) if r.redeemed_at else None,
+            "redeemed_at": to_iso(r.redeemed_at),
         }
         for r in rows
     ]

@@ -12,6 +12,7 @@ from app.utils.pure.provider_config import (
     normalize_legacy_config, find_default_provider,
     find_provider_by_name, find_provider_by_base_url, find_provider_for_pool_key,
 )
+from app.utils.pure.timeutil import to_iso
 
 logger = logging.getLogger(__name__)
 
@@ -98,7 +99,7 @@ async def get_settings(db: AsyncSession) -> dict:
         "default_file_quota_mb": row.default_file_quota_mb,
         "default_concurrent_ai_limit": row.default_concurrent_ai_limit or DEFAULT_CONCURRENT_AI_LIMIT,
         "updated_by": row.updated_by,
-        "updated_at": str(row.updated_at) if row.updated_at else None,
+        "updated_at": to_iso(row.updated_at),
         # v0.2.0 邮箱认证（公开字段）
         "login_providers": getattr(row, "login_providers", ["direct"]) or ["direct"],
         "require_email_verification": getattr(row, "require_email_verification", False) or False,
