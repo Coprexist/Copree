@@ -1,4 +1,4 @@
-"""会话里「最近一条带附件的消息」—— file_fetch 的取数层
+"""file_fetch 的取数层：按消息取，或「最近一条带附件的消息」
 
 为什么单独一层：**哪条消息算数、attachments 怎么解析**（群聊是 JSONB、私信是 Text 存的
 JSON 字符串）是领域事实；工具只该决定「收哪几个、怎么回执」。两件事混在工具类里时，
@@ -10,46 +10,78 @@ file_fetch(indexes=[2]) 必须是同一个东西，所以两侧都只认这一�
 from __future__ import annotations
 
 import json
-from typing import Iterable, NamedTuple
+from typing import Any, Iterable, NamedTuple
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.utils.multimodal import attachment_sequence
 
+# 「最近一条带附件的消息」最多往回看几条，见 message_attachments 的说明
+RECENT_SCAN = 200
 
-async def latest_message_attachments(
-    db: AsyncSession, *, group_id: int | None = None, session_id: str | None = None,
+
+async def message_attachments(
+    db: AsyncSession, *,
+    group_id: int | None = None,
+    session_id: str | None = None,
+    message_id: int | None = None,
 ) -> list[dict]:
-    """当前会话最近一条带附件消息里的附件（原始快照列表；没有则空列表）
+    """两种取数入口：按消息（给了 message_id），或最近一条带附件的消息。
 
-    私信按 session_id、群聊按 group_id：两者只会给一个（工具按上下文决定）。
+    message_id 是为「用户引用着某条消息说：把那张图再发一遍」——那时"最近一条带附件的
+    消息"未必是它（同期 AI 自己可能刚发过语音），只有用户能说清是哪条，取数层就认这个
+    标识。它必须属于当前会话：跨会话的 id 一律当不存在，不顺着 id 读到别人的对话里。
+
+    group_id / session_id 只会给一个（工具按上下文决定），与调用方的既有约定一致。
     """
     if session_id:
-        sql, params = (
-            "SELECT attachments FROM dm_messages WHERE session_id = :sid "
-            "AND attachments IS NOT NULL ORDER BY id DESC LIMIT 1",
-            {"sid": session_id},
-        )
+        table, column, key, params = "dm_messages", "session_id", "sid", {"sid": session_id}
     elif group_id:
-        sql, params = (
-            "SELECT attachments FROM messages WHERE group_id = :gid "
-            "AND attachments IS NOT NULL ORDER BY id DESC LIMIT 1",
-            {"gid": group_id},
-        )
+        table, column, key, params = "messages", "group_id", "gid", {"gid": group_id}
     else:
         return []
 
-    row = (await db.execute(text(sql), params)).first()
-    if not row or not row[0]:
-        return []
-    payload = row[0]
+    if message_id:
+        sql = (
+            f"SELECT attachments FROM {table} "
+            f"WHERE {column} = :{key} AND id = :mid AND attachments IS NOT NULL"
+        )
+        row = (await db.execute(text(sql), {**params, "mid": int(message_id)})).first()
+        return _attachment_list(row[0]) if row else []
+
+    # 为什么不把「有没有附件」交给 SQL 判断：群聊（JSONB）与私信（TEXT）两种存储里，
+    # "没有附件"至少有过四种写法（SQL NULL / JSON null / 空数组 / 字符串 "null"）。
+    # SQL 里各写一份判据就是同一件事两份口径，换一种方言漏一处；这里只做一次 IS NOT NULL
+    # 的粗筛，真正的判定落在 _attachment_list 里，与存储形态无关。
+    sql = (
+        f"SELECT attachments FROM {table} "
+        f"WHERE {column} = :{key} AND attachments IS NOT NULL "
+        "ORDER BY id DESC LIMIT :scan"
+    )
+    rows = (await db.execute(text(sql), {**params, "scan": RECENT_SCAN})).all()
+    for (payload,) in rows:
+        attachments = _attachment_list(payload)
+        if attachments:
+            return attachments
+    return []
+
+
+def _attachment_list(payload: Any) -> list[dict]:
+    """库里的 attachments → 附件列表；"没有附件"的任何形态都归一成空列表。
+
+    归一成"空列表就是没有"之后，上层只需要判一种情况。私信的 TEXT 列要先解一次 JSON，
+    群聊的 JSONB 直接给 list；解析失败、类型不对、混进非 dict 的项，一律当没有/丢掉——
+    取数层不该抛异常，它只是回答"这条消息有什么可收的"。
+    """
     if isinstance(payload, str):
         try:
             payload = json.loads(payload)
         except ValueError:
             return []
-    return list(payload) if isinstance(payload, list) else []
+    if not isinstance(payload, list):
+        return []
+    return [att for att in payload if isinstance(att, dict)]
 
 
 class FetchSelection(NamedTuple):

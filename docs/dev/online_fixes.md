@@ -1086,3 +1086,23 @@ effective 快照。后者留下一笔长期代价：新能力要等这个会话 
   `background_tasks` 表（迁移 0139）记录终态，每个 AI 最多 3 个系统接管的 auto 任务、第 4 个挤掉最早的，
   `keep_task` 可升格保名额；`send_voice` 自带 session 并先等 60s，TTS 超时提到 300s，
   出站超时/网络异常统一归到 `VoiceSynthError`。完成后结果注入下一轮（`wake` 主动唤醒仍属设计）。
+
+## 本轮线上问题修复（2026-11-29 第二批：群里 AI 收不到附件）
+
+- **用户引用表情问「把这张再发一遍」，AI 回「收不进来，发不出去」**：QQ 群里 D老师 两次
+  `file_fetch` 都失败，回执是「没有第 1 个附件；最近这条消息可收的编号是：无」。根因两层：
+  ① `messages.attachments` 是 JSONB，没有附件的消息存的是 JSON `null`（不是 SQL NULL），
+  而取数用 `attachments IS NOT NULL`——JSON null 也算"有值"，于是「最近一条带附件的消息」
+  永远命中最新那条文字消息。全库 4968 条消息都是这个形态，**群聊里 AI 收附件一直是坏的**
+  （私信走 TEXT 列、存真 SQL NULL，只有群聊中招）；
+  ② 就算取数对，「最近一条带附件的消息」也不是用户引用的那条（同期 AI 自己刚发过语音），
+  而 `file_fetch` 没有按消息取的能力。
+  **修法**：`json_column(none_as_null=True)` 让 `Message.attachments` 的 None 落 SQL NULL；
+  迁移 0140 把历史 JSON null 清成 NULL 并加 CHECK（NULL 或非空数组）；取数层改名
+  `message_attachments` 并新增 `message_id`（上下文里每条消息都带 `[msg_id=...]`）；
+  「没有附件」的几种历史形态在 Python 侧统一归一，不再让 SQL 判空；工具失败日志补原因
+  （原来只记「工具失败: file_fetch」，定位得去翻 `ai_conversation_logs`）。
+  **验证**：`tests/test_attachment_source.py` 补真库用例（JSON null / 空数组 / SQL NULL 都要跳过、
+  `message_id` 按条取、跨群 id 读不到、私信 TEXT 的 `'null'`/`'[]'` 同样跳过）；
+  `test_attachment_fetch.py` 补「按 message_id 收引用那条」。迁移 SQL 已在线上库事务内演练
+  （UPDATE 4968 行、约束可加、ROLLBACK 干净）。

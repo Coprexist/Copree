@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, type ReactNode } from 'react'
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom'
 import { api } from '../api/client'
 import { useAuth } from '../context/AuthContext'
@@ -9,11 +9,12 @@ import { fmtDate, fmtDateTime } from '../utils/time'
 import { formatFileSize } from '../utils/format'
 import { getStatusTextStyle, BG_CANVAS_LIGHT, BG_CANVAS_DARK } from '../utils/statusColor.tsx'
 import { useIsDark } from '../hooks/useIsDark'
-import StatusColorPicker from '../components/shared/StatusColorPicker'
+import { useElementWidth } from '../hooks/useElementWidth'
 import {
   ArrowLeft, Trash2, Download, Upload, Key, Edit3,
   Image, HardDrive, Brain, Copy, Check, X, RefreshCw, Bot, Settings, User,
   ScrollText, Loader2, ChevronRight, ChevronDown, Bookmark, Tag, Database,
+  MessageSquare, Users, UserRound,
 } from 'lucide-react'
 import AgentSettingsModal from '../components/AgentSettingsModal'
 import AgentProfileDialog from '../components/AgentProfileDialog'
@@ -47,6 +48,30 @@ function getMimeType(file: { name: string; mime_type?: string }): string {
   if (file.mime_type) return file.mime_type
   const ext = file.name.split('.').pop()?.toLowerCase() || ''
   return EXT_MIME_MAP[ext] || ''
+}
+
+/** 左身份区宽度：提示词区的渐变要与它对齐，所以两边都读这一个常量。 */
+const CARD_LEFT_MIN = 172
+/** 角色卡切竖排的宽度：卡片实测宽 < 648 就竖排（手机上必须竖排，宽屏才左右两栏）。 */
+const CARD_TWO_COLUMN_MIN = 648
+
+/** 角色卡里的三个小指标格：浅色底 + 图标标签在上、数值在下，三格等宽 */
+const STAT_TONES = {
+  // 日间用深一档（-400 在浅底上偏淡、小字号更明显），夜间仍用亮色
+  primary: 'bg-primary-500/[0.06] text-primary-500 dark:text-primary-400',
+  mint: 'bg-mint-500/[0.06] text-mint-600 dark:text-mint-400',
+  accent: 'bg-accent-500/[0.06] text-accent-600 dark:text-accent-400',
+} as const
+
+function CardStat({ icon, value, label, tone }: {
+  icon: ReactNode; value: ReactNode; label: string; tone: keyof typeof STAT_TONES
+}) {
+  return (
+    <div className={`rounded-xl px-3 py-2.5 ${STAT_TONES[tone]}`}>
+      <div className="flex items-center gap-1.5 text-3xs">{icon}{label}</div>
+      <div className="mt-1 text-base font-semibold tabular-nums text-textPrimary">{value}</div>
+    </div>
+  )
 }
 
 /** 操作区按钮统一形态：尺寸/描边/悬停强调只在这里定一份，六颗按钮不再各写一套 */
@@ -284,6 +309,20 @@ export default function AgentDetailPage() {
 
   const [agent, setAgent] = useState<Agent | null>(null)
   const [loading, setLoading] = useState(true)
+  // 角色卡那一行小指标（消息/群/好友）：详情接口不带计数，单独取一次轻量数据
+  const [overview, setOverview] = useState<{ message_count: number; group_count: number; friend_count: number } | null>(null)
+  // 布局只看卡片自己的实测宽度：宽屏放得下就是左右两栏（头像在左），窄屏/手机竖排。
+  // 不用 window.innerWidth（容器被侧栏挤窄时会把可用空间算大），
+  // 触屏只在"还没量到宽度"时兜底（手机浏览器可能报 ~980px 的视口，宽度会骗人）。
+  const isTouch = typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)').matches
+  const [cardRef, cardWidth] = useElementWidth()
+  // 角色卡渐变"实"的一端：日间用淡紫、夜间用深紫（同一变量名在两套主题下各有一套值）
+  const cardTint = isDark ? '--tw-primary-800' : '--tw-primary-50'
+  // 日间再往白里压一档：色阶已经是最浅的 50，只剩降低叠加浓度
+  const cardTintAlpha = isDark ? 0.5 : 0.8
+  // 竖排时指标简介与提示词两段共用一条渐变：右块降到 mid、提示词区从 mid 接回透明
+  const cardTintMid = cardTintAlpha * 0.35
+  const stacked = cardWidth > 0 ? cardWidth < CARD_TWO_COLUMN_MIN : isTouch
   // 页签写在 URL 上（?tab=channels）：刷新、收藏、后退都回到原来那一步，
   // 也才看得出这个链接指向的是通道还是对话日志
   const [searchParams, setSearchParams] = useSearchParams()
@@ -341,9 +380,6 @@ export default function AgentDetailPage() {
   const [token, setToken] = useState<string | null>(null)
   const [tokenMasked, setTokenMasked] = useState<string | null>(null)
   const [generatingToken, setGeneratingToken] = useState(false)
-
-  // Profile 颜色选择器 — 用本地状态避免频繁 API 调用
-  const [profileStatusColor, setProfileStatusColor] = useState('')
 
   // Export / Import
   const [copied, setCopied] = useState(false)
@@ -479,6 +515,13 @@ export default function AgentDetailPage() {
     } catch { /* ignore */ }
   }, [agentId])
 
+  const loadOverview = useCallback(async () => {
+    try {
+      const data = await api.get(`/agents/${agentId}/overview`)
+      setOverview(data)
+    } catch { /* 角色卡少一行数字不影响主信息 */ }
+  }, [agentId])
+
   const loadStorage = useCallback(async () => {
     try {
       const data = await api.get(`/agents/${agentId}/storage`)
@@ -504,14 +547,10 @@ export default function AgentDetailPage() {
     } catch { /* ignore */ }
   }, [agentId])
 
-  // 同步本地颜色状态
-  useEffect(() => {
-    setProfileStatusColor(agent?.status_color || '')
-  }, [agent?.status_color])
-
   useEffect(() => {
     loadAgent()
     loadToken()
+    loadOverview()
     // 加载模型选项（供完整设置弹窗使用）
     api.get<{ models: { value: string; label: string }[]; defaults: { chat_model: string; work_model: string }; thinking_supported: boolean }>('/agents/models')
       .then(data => {
@@ -521,7 +560,7 @@ export default function AgentDetailPage() {
         setThinkingSupported(data.thinking_supported !== false)
       })
       .catch(() => {})
-  }, [loadAgent, loadToken])
+  }, [loadAgent, loadToken, loadOverview])
 
   useEffect(() => {
     if (activeTab === 'storage') loadStorage()
@@ -698,56 +737,14 @@ export default function AgentDetailPage() {
     <div className="h-full overflow-y-auto p-4 pb-nav md:p-6 bg-canvas">
       {/* 表单页 content 够用；日志是长文加两列，给 wider 档（组件内部的 xl 断点也才够得着） */}
       <ContentColumn width={activeTab === 'logs' ? 'wider' : 'content'}>
-        {/* Header */}
-        <div className="flex items-center gap-3 mb-6">
-          <button onClick={() => navigate('/agents')} className="text-textMuted hover:text-textPrimary transition-colors">
-            <ArrowLeft size={20} />
-          </button>
-          <div className="flex items-center gap-3 flex-1">
-            {/* 点头像打开「编辑资料」（与「我的 → 编辑资料」同构），换头像在里面那一步 */}
-            <button
-              type="button"
-              onClick={() => setProfileOpen(true)}
-              title={t('agentDetail:editProfileTitle')}
-              aria-label={t('agentDetail:editProfileTitle')}
-              className="w-12 h-12 rounded-card bg-primary-500/10 grid place-items-center overflow-hidden shrink-0 transition-opacity hover:opacity-80"
-            >
-              {agent.avatar_url ? (
-                <img src={agent.avatar_url} alt={agent.name} className="w-full h-full object-cover" />
-              ) : (
-                <Bot size={24} className="text-primary-400" />
-              )}
-            </button>
-            <div>
-              <h1 className="text-xl font-bold text-textPrimary">{agent.name}</h1>
-              <div className="flex items-center gap-2 mt-0.5">
-                <span className={`text-xs px-2 py-0.5 rounded-full border ${STATE_BADGE_COLORS[agent.state] || ''}`}>
-                  {agent.state}
-                </span>
-                {agent.status_text && (
-                  // 没自选颜色时给品牌色：状态文字是「这个 AI 此刻在干嘛」，
-                  // 继承正文色会淡到看不出它是一条状态（背景色参数也要跟主题走，不能写死深色）
-                  <span
-                    className={'text-xs font-medium' + (agent.status_color ? '' : ' text-primary-400')}
-                    style={agent.status_color
-                      ? getStatusTextStyle(agent.status_color, isDark ? BG_CANVAS_DARK : BG_CANVAS_LIGHT)
-                      : undefined}
-                  >
-                    · {agent.status_text}
-                  </span>
-                )}
-                {agent.ai_type && agent.ai_type !== 'resonance' && (
-                  <span className="text-xs px-2 py-0.5 rounded-full border border-accent-400/40 bg-accent-400/10 text-accent-400">
-                    {agent.ai_type === 'general' ? t('agentDetail:aiTypeGeneral') : t('agentDetail:aiTypeSemiGeneral')}
-                  </span>
-                )}
-                <span className="text-xs text-textMuted">
-                  {t('agentDetail:createdOn')} {fmtDate(agent.created_at, lang)}
-                </span>
-              </div>
-            </div>
-          </div>
-        </div>
+        {/* 返回：身份信息全在角色卡里（头像/名字/状态/简介），这里只留一个安静的后退键 */}
+        <button
+          onClick={() => navigate('/agents')}
+          className="flex items-center gap-1.5 mb-4 text-sm text-textMuted hover:text-textPrimary transition-colors"
+        >
+          <ArrowLeft size={18} />
+          {t('agentDetail:backToList')}
+        </button>
 
         {/* Tabs */}
         <UnderlineTabs
@@ -763,6 +760,146 @@ export default function AgentDetailPage() {
         {/* Tab Content */}
         {activeTab === 'info' && (
           <div className="space-y-4">
+            {/* 角色卡：左身份区（浅底 + 右边界）+ 右信息区（三格指标 + 简介），
+                底部系统提示词。两栏只在"宽且非触屏"时出现，其余竖排 */}
+            <div ref={cardRef} className="card relative overflow-hidden">
+              <div className="h-1 w-full bg-gradient-to-r from-primary-500/50 via-accent-400/30 to-primary-500/10" />
+              {/* 同一渐变铺在卡片上，但**从线下面开始**：线本身不再被叠第二层，
+                  于是线和块都是"一层渐变叠卡片白底"，同一 x 颜色完全一致 */}
+              <div
+                aria-hidden
+                className="pointer-events-none absolute inset-x-0 top-1 h-full bg-gradient-to-r from-primary-500/50 via-accent-400/30 to-primary-500/10"
+              />
+
+              <div className={stacked ? 'flex flex-col' : 'flex items-stretch'}>
+                {/* 身份区：点头像打开「编辑资料」（与「我的 → 编辑资料」同构） */}
+                <div className={`relative flex shrink-0 flex-col items-center justify-center overflow-hidden ${
+                  stacked
+                    ? 'w-full border-b border-primary-500/20 px-5 pt-6 pb-5 dark:border-primary-400/25'
+                    : 'w-[172px] border-r border-primary-500/20 px-4 py-6 dark:border-primary-400/25'
+                }`}
+                  style={{ backgroundImage: `linear-gradient(to bottom, transparent, rgb(var(${cardTint}) / ${cardTintAlpha}))` }}
+                >
+
+                  <button
+                    type="button"
+                    onClick={() => setProfileOpen(true)}
+                    title={t('agentDetail:editProfileTitle')}
+                    aria-label={t('agentDetail:editProfileTitle')}
+                    className="relative shrink-0 rounded-3xl bg-primary-500/10 grid place-items-center overflow-hidden ring-2 ring-primary-500/20 transition-transform hover:scale-[1.02]"
+                    style={{ width: 'clamp(96px, 12vw, 128px)', height: 'clamp(96px, 12vw, 128px)' }}
+                  >
+                    {agent.avatar_url ? (
+                      <img src={agent.avatar_url} alt={agent.name} className="w-full h-full object-cover" />
+                    ) : (
+                      <Bot className="text-primary-400" style={{ width: '42%', height: '42%' }} />
+                    )}
+                  </button>
+
+                  {/* 名称与状态同一行；名字长了自己换行，不把徽章挤没 */}
+                  <div className="relative mt-3 flex flex-wrap items-center justify-center gap-x-1.5 gap-y-1">
+                    <span className="text-lg font-semibold text-textPrimary">{agent.name}</span>
+                    <span className={`text-xs px-2 py-0.5 rounded-full border ${STATE_BADGE_COLORS[agent.state] || ''}`}>
+                      {agent.state}
+                    </span>
+                    {agent.ai_type && agent.ai_type !== 'resonance' && (
+                      <span className="text-xs px-2 py-0.5 rounded-full border border-accent-400/40 bg-accent-400/10 text-accent-400">
+                        {agent.ai_type === 'general' ? t('agentDetail:aiTypeGeneral') : t('agentDetail:aiTypeSemiGeneral')}
+                      </span>
+                    )}
+                  </div>
+
+                  {agent.status_text && (
+                    // 没自选颜色时给品牌色：状态文字是「这个 AI 此刻在干嘛」，
+                    // 继承正文色会淡到看不出它是一条状态（背景色参数也要跟主题走，不能写死深色）
+                    <span
+                      className={'relative mt-1.5 text-xs font-medium' + (agent.status_color ? '' : ' text-primary-400')}
+                      style={agent.status_color
+                        ? getStatusTextStyle(agent.status_color, isDark ? BG_CANVAS_DARK : BG_CANVAS_LIGHT)
+                        : undefined}
+                    >
+                      {agent.status_text}
+                    </span>
+                  )}
+                </div>
+
+                {/* 信息区：三个指标格 + 简介 */}
+                <div className={`relative min-w-0 flex-1 ${stacked ? 'px-5 pb-5 pt-4' : 'p-5'}`}>
+                  {/* 右区底色从最右端向左淡出：最右边不铺 surface，露出底下渐变的收尾 */}
+                  {/* 右区："实"的一侧同样用品牌淡紫（和头像块、提示词区同一个 cardTint） */}
+                  <div
+                    aria-hidden
+                    className="pointer-events-none absolute inset-0"
+                    style={{ backgroundImage: stacked
+                      ? `linear-gradient(to bottom, rgb(var(${cardTint}) / ${cardTintAlpha}), rgb(var(${cardTint}) / ${cardTintMid}))`
+                      : `linear-gradient(to left, transparent, rgb(var(${cardTint}) / ${cardTintAlpha}))` }}
+                  />
+                  <div className="relative">
+                  <div className="grid grid-cols-3 gap-2">
+                    <CardStat
+                      tone="primary"
+                      icon={<MessageSquare size={12} />}
+                      value={overview?.message_count ?? '—'}
+                      label={t('agentDetail:statMessages')}
+                    />
+                    <CardStat
+                      tone="mint"
+                      icon={<Users size={12} />}
+                      value={overview?.group_count ?? '—'}
+                      label={t('agentDetail:statGroups')}
+                    />
+                    <CardStat
+                      tone="accent"
+                      icon={<UserRound size={12} />}
+                      value={overview?.friend_count ?? '—'}
+                      label={t('agentDetail:statFriends')}
+                    />
+                  </div>
+
+                  <div className="mt-4">
+                    <div className="text-3xs font-medium uppercase tracking-wider text-textMuted">
+                      {t('agentDetail:bioLabel')}
+                    </div>
+                    {agent.bio ? (
+                      <p className="mt-1.5 text-sm text-textSecondary leading-relaxed line-clamp-4">{agent.bio}</p>
+                    ) : (
+                      <p className="mt-1.5 text-sm text-textMuted">{t('agentDetail:bioPlaceholder')}</p>
+                    )}
+                  </div>
+
+                  <div className="mt-3 text-3xs text-textMuted">
+                    {t('agentDetail:createdOn')} {fmtDate(agent.created_at, lang)}
+                  </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* 系统提示词：收成内嵌的浅底块，标题与「简介」用同一套小标签，
+                  与上方靠底色差分开，不再用一条硬线横切整卡 */}
+              <div
+                className="relative px-5 py-4 text-left"
+                style={{
+                  // 左侧与头像块同宽保持 50%，过了这一段再向右淡到全透——
+                  // 与头像块"顶透明、底 50%"的竖直渐变在交界处接上
+                  backgroundImage: stacked
+                    ? `linear-gradient(to bottom, rgb(var(${cardTint}) / ${cardTintMid}), transparent)`
+                    : `linear-gradient(to right, rgb(var(${cardTint}) / ${cardTintAlpha}) 0, rgb(var(${cardTint}) / ${cardTintAlpha}) ${CARD_LEFT_MIN}px, transparent 100%)`,
+                }}
+              >
+                <div className="mb-1.5 text-3xs font-medium uppercase tracking-wider text-textMuted">
+                  {t('agentDetail:systemPrompt')}
+                </div>
+                <EditableText
+                  multiline
+                  rows={8}
+                  clampLines={3}
+                  value={agent.current_system_prompt || ''}
+                  emptyText={t('agentDetail:notSet')}
+                  onSave={savePrompt}
+                />
+              </div>
+            </div>
+
             {/* 完整设置入口 */}
             <Button
               variant="tinted"
@@ -774,75 +911,6 @@ export default function AgentDetailPage() {
               {t('agentDetail:fullSettings')}
               <span className="text-textMuted text-xs font-normal">— {t('agentDetail:fullSettingsDesc')}</span>
             </Button>
-
-            {/* 系统提示词：收起态显示全文，铅笔点开才出输入框与保存 */}
-            <div className="card p-4">
-              <div className="flex items-center gap-2 mb-3">
-                <Edit3 size={16} className="text-primary-400" />
-                <h3 className="font-medium text-textPrimary text-sm">{t('agentDetail:systemPrompt')}</h3>
-              </div>
-              <EditableText
-                multiline
-                rows={8}
-                value={agent.current_system_prompt || ''}
-                emptyText={t('agentDetail:notSet')}
-                onSave={savePrompt}
-              />
-            </div>
-
-            {/* 个人资料 */}
- <div className="card p-4">
-              <div className="flex items-center gap-2 mb-3">
-                <User size={16} className="text-primary-400" />
-                <h3 className="font-medium text-textPrimary text-sm">{t('agentDetail:profileSection')}</h3>
-              </div>
-              <div className="space-y-3">
-                <div>
-                  <label className="text-xs text-textMuted">{t('agentDetail:bioLabel')}</label>
-                  <div className="mt-1">
-                    <EditableText
-                      multiline
-                      rows={3}
-                      maxLength={500}
-                      value={agent?.bio || ''}
-                      emptyText={t('agentDetail:bioPlaceholder')}
-                      placeholder={t('agentDetail:bioPlaceholder')}
-                      clampLines={4}
-                      onSave={(next) => handleUpdateAgentField('bio', next || null)}
-                    />
-                  </div>
-                </div>
-                <div>
-                  <label className="text-xs text-textMuted">{t('agentDetail:statusTextLabel')}</label>
-                  <div className="mt-1">
-                    <EditableText
-                      value={agent?.status_text || ''}
-                      emptyText={t('agentDetail:statusTextPlaceholder')}
-                      placeholder={t('agentDetail:statusTextPlaceholder')}
-                      onSave={(next) => handleUpdateAgentField('status_text', next || null)}
-                    />
-                  </div>
-                  <p className="text-3xs text-textMuted mt-1">{t('agentDetail:statusTextHint')}</p>
-                </div>
-                <div>
-                  <label className="text-xs text-textMuted">{t('me:statusColorLabel')}</label>
-                  <StatusColorPicker
-                    className="flex items-center gap-2 flex-wrap mt-1"
-                    value={profileStatusColor || ''}
-                    onChange={color => {
-                      setProfileStatusColor(color)
-                      handleUpdateAgentField('status_color', color || null)
-                    }}
-                    // 自定义取色器是拖动式的：停手（blur）再落库，别每拖一格发一次请求
-                    onCommit={color => {
-                      if (color !== (agent?.status_color || '')) {
-                        handleUpdateAgentField('status_color', color || null)
-                      }
-                    }}
-                  />
-                </div>
-              </div>
-            </div>
 
             {/* Config Info */}
  <div className="card p-4">

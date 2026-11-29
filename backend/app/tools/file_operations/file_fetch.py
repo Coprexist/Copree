@@ -20,6 +20,8 @@ class FileFetch(ToolPlugin):
         "把别人发给你的文件（消息附件）收进你自己的文件空间。群聊与私信都能收，任何文件类型都能收"
         "（图片、文档、音频……）。不传参数 = 收最近一条带附件的消息里的全部附件；"
         "一条消息带多个附件时，按上下文里的编号挑（[图片 2] 就是 indexes=[2]），可一次给多个。"
+        "要收的是**某条具体消息**（典型：用户引用着一条旧消息说「把那张图再发一遍」）时给 "
+        "message_id——上下文里每条消息都带 [msg_id=...]，用那个数。"
         "收进来之后就能用 file_read / file_share / send_file 正常使用它（包括把图再发出去）。"
         "只是看一眼不用收——当轮消息的图片和文本内容平台已经放进上下文了（历史里只剩 [图片] 标记）；"
         "收是为了留下、转发或二次加工。"
@@ -28,8 +30,12 @@ class FileFetch(ToolPlugin):
     parameters = {
         "file_ids": {"type": "array", "items": {"type": "integer"},
                      "description": "要收的附件 id，可一次给多个（如 [51, 52]）。"},
+        "message_id": {"type": "integer",
+                       "description": "按消息收：这条消息里的附件。消息 id 就是上下文里的 "
+                                      "[msg_id=...]；不给则取最近一条带附件的消息。"},
         "indexes": {"type": "array", "items": {"type": "integer"},
-                    "description": "按编号收：当前会话最近一条带附件的消息里第几个附件（1 起，如 [1, 3]）。与 file_ids 二选一。"},
+                    "description": "按编号收：当前这条（或 message_id 指定的）消息里第几个附件"
+                                   "（1 起，如 [1, 3]）。与 file_ids 二选一。"},
     }
     required = []
     states = ["active", "dnd"]
@@ -39,7 +45,7 @@ class FileFetch(ToolPlugin):
     async def execute(self, db: AsyncSession, agent_id: int, group_id: int | None,
                       arguments: dict, context: dict) -> dict:
         from app.services.content.attachment_source import (
-            latest_message_attachments, select_for_fetch,
+            message_attachments, select_for_fetch,
         )
         from app.services.content.file_service import ai_fetch_attachment
 
@@ -48,8 +54,10 @@ class FileFetch(ToolPlugin):
             return {"error": True,
                     "message": "file_ids 与 indexes 二选一：前者按 id，后者按消息里的编号。"}
 
-        attachments = await latest_message_attachments(
+        message_id = arguments.get("message_id")
+        attachments = await message_attachments(
             db, group_id=group_id, session_id=context.get("session_id"),
+            message_id=message_id,
         )
         selection = select_for_fetch(
             attachments,
@@ -59,15 +67,19 @@ class FileFetch(ToolPlugin):
         if selection.missing_indexes:
             have = "、".join(str(n) for n in selection.available_indexes) or "无"
             missing = "、".join(str(n) for n in selection.missing_indexes)
+            where = f"消息 {int(message_id)} " if message_id else "最近这条带附件的消息 "
             return {"error": True, "message": (
-                f"没有第 {missing} 个附件；最近这条消息可收的编号是：{have}"
+                f"{where}没有第 {missing} 个附件；可收的编号是：{have}"
             )}
         if selection.is_empty:
-            # 两种空不是一回事：没有带附件的消息 vs 那条消息里的附件都收不了
-            return {"error": True, "message": (
-                "最近这条带附件的消息里没有可收的附件" if attachments
-                else "当前会话里还没有带附件的消息可以收"
-            )}
+            # 三种空不是一回事：指定了消息却没附件 / 最近那条里的附件都收不了 / 压根没有带附件的消息
+            if message_id:
+                why = f"消息 {int(message_id)} 里没有可收的附件"
+            elif attachments:
+                why = "最近这条带附件的消息里没有可收的附件"
+            else:
+                why = "当前会话里还没有带附件的消息可以收"
+            return {"error": True, "message": why}
 
         fetched: list[dict] = []
         failed: list[dict] = []

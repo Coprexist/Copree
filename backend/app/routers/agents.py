@@ -341,6 +341,53 @@ async def get_agent_detail(
     return agent_to_dict(agent)
 
 
+@router.get("/{agent_id}/overview")
+async def get_agent_overview(
+    agent_id: int,
+    current_user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """详情页角色卡上那一行小指标：消息、所在群、好友。
+
+    口径与各自的列表页同源，不另起一套：消息 = 群消息 + 私信（消息表的 sender_id 一律
+    是 users.id，AI 也一样）；群 = group_members 里 type=ai 的行；好友 = 以该 AI 账号
+    建立的 friendships。只读计数，不碰附件与存储（那是「存储」页签的事）。
+    """
+    from sqlalchemy import select
+
+    from app.models.dm import DMMessage
+    from app.models.friendship import Friendship
+    from app.models.group import GroupMember
+    from app.models.message import Message
+
+    agent = await _require_agent_access(agent_id, current_user, db)
+    uid = int(agent.user_id or 0)
+
+    async def _count(stmt) -> int:
+        return int((await db.execute(stmt)).scalar() or 0)
+
+    group_n = await _count(
+        select(func.count()).select_from(GroupMember).where(
+            GroupMember.member_type == "ai", GroupMember.member_id == uid)
+    )
+    friend_n = await _count(
+        select(func.count()).select_from(Friendship).where(Friendship.user_id == uid)
+    )
+    message_n = await _count(
+        select(func.count()).select_from(Message).where(
+            Message.sender_type == "ai", Message.sender_id == uid)
+    )
+    message_n += await _count(
+        select(func.count()).select_from(DMMessage).where(DMMessage.sender_id == uid)
+    )
+
+    return {
+        "message_count": int(message_n),
+        "group_count": int(group_n),
+        "friend_count": int(friend_n),
+    }
+
+
 @router.get("/{agent_id}/api-chain")
 async def get_agent_api_chain(
     agent_id: int,

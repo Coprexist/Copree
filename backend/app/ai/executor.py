@@ -1151,6 +1151,13 @@ async def _tool_call_loop(
                         last_task = task_summary
                     _pending_images.extend(_take_tool_images(result, tool_name))
                     _pending_results.append({"tc_id": tc_id, "result": result})
+                    if isinstance(result, dict) and result.get("error"):
+                        # 失败原因必须落在日志里：只记「工具失败」等于把定位成本留给下一次排查
+                        # （2026-11-29 线上：file_fetch 连续失败，只能去翻 ai_conversation_logs 才知道为什么）
+                        logger.info(
+                            f"AI {agent.name}({agent.id}) 工具失败: {tool_name} → "
+                            f"{str(result.get('message') or '')[:200]}"
+                        )
                     _note_tool_failure(result, tool_name, _failed_tools, _outward_failures)
                     # 工具总账：工具名 + 失败原因或工具自报的摘要——轮末封存为一条 tool 条目
                     _tool_log.append({"name": tool_name, "note": tool_ledger_note(result)})

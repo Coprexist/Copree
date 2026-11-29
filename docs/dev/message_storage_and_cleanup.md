@@ -138,6 +138,20 @@ data/agents/{id}/           AI 自己的空间（沙箱：脚本、记忆、语�
 > 为什么不用「复制一份冻结副本」：磁盘翻倍，且绝大多数文件发出后不会再改。
 > 为什么不用「发送后锁死」：AI 的工作流会断（它习惯继续修改同一个路径）。
 
+### 3.4.1 `attachments` 的「没有值」只有一种写法：SQL NULL
+
+消息的 `attachments` 是 JSONB，而 SQLAlchemy 默认把 Python `None` 写成 JSON `null`——同一条
+「没有附件」于是在库里有了两种表示，而 `attachments IS NOT NULL` 只认得出 SQL NULL。
+
+2026-11-29 线上：4968 条无附件消息全是 JSON null，`file_fetch` 的「最近一条带附件的消息」永远
+命中最新那句文字消息（它以为那条"有附件"，取出来是空的），群里 AI 收附件一直是坏的；
+私信走 TEXT 列、存的是真 SQL NULL，所以只有群聊中招。
+
+口径：`Message.attachments` 用 `json_column(none_as_null=True)`（写 None 落 SQL NULL），
+迁移 0140 把历史 JSON null 清成 NULL 并加 CHECK（要么 NULL、要么非空数组）。
+**任何按 `attachments` 判「有没有」的查询都只依赖这一条**——不要在 SQL 里补
+`jsonb_typeof` 之类的判据，那等于承认库里还留着两种空。
+
 ### 3.5 未发送的附件要有出口
 
 `/upload-attachment` 上传后若用户取消发送，文件会落在 `users/{uid}/chat/` 里、永远没人引用，而用户看不见它（输入框一关就没了引用）。

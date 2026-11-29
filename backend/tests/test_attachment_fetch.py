@@ -203,6 +203,41 @@ async def test_fetch_without_arguments_takes_the_whole_message(migrated_db):
         settings.data_dir = original
 
 
+async def test_fetch_by_message_id_takes_the_quoted_message(migrated_db):
+    """用户引用着一条旧消息说「把这张再发一遍」：按 [msg_id=...] 收，而不是"最近一条"。
+
+    2026-11-29 线上的场景：引用的是 02:48 那张表情，而"最近一条带附件的消息"已经是
+    AI 自己刚发的那条语音——只有按 message_id 取，收的才是用户真正指的那张。
+    """
+    from app.config import settings
+    from app.database import async_session
+    from app.tools.file_operations.file_fetch import FileFetch
+
+    data_dir = tempfile.mkdtemp(prefix="fetch-msg-")
+    original = settings.data_dir
+    settings.data_dir = data_dir
+    try:
+        async with async_session() as db:
+            await _seed(db)
+            await _group_files(db, data_dir=data_dir, items=[
+                (65, "表情.png", "image/png", b"face"),
+            ])
+            # 更近的一条消息：只有文字，没有附件
+            await db.execute(text(
+                "INSERT INTO messages (id, group_id, sender_type, sender_id, content) "
+                "VALUES (999, :g, 'human', :owner, '那你能把这个图片表情再发出来吗')"
+            ), {"g": GROUP, "owner": HUMAN})
+            await db.commit()
+            result = await FileFetch().execute(
+                db, AI_AGENT, GROUP, {"message_id": 990}, {})
+            await db.commit()
+
+        assert result["count"] == 1, result
+        assert result["fetched"][0]["path"] == "inbox/表情.png", result
+    finally:
+        settings.data_dir = original
+
+
 async def test_missing_index_says_which_ones_exist(migrated_db):
     """缺号要报清楚，否则模型会反复猜编号。"""
     from app.config import settings

@@ -5,6 +5,7 @@ import { useT } from '../i18n/I18nContext'
 import { useScrollEdges, scrollFadeClass } from '../hooks/useScrollEdges'
 import { Dialog, DialogFooter, EditableText, IconButton, PageHeader, SaveButton } from './ui'
 import AvatarEditor from './AvatarEditor'
+import StatusColorPicker from './shared/StatusColorPicker'
 
 /** 资料弹窗只关心这几项，别把整份 agent 拖进来 */
 export interface AgentProfileData {
@@ -12,6 +13,8 @@ export interface AgentProfileData {
   name: string
   bio: string | null
   status_text: string | null
+  /** 个性状态的颜色：和简介、状态一样属于「人设可见信息」，编辑入口放在这里 */
+  status_color: string | null
   avatar_url: string | null
 }
 
@@ -38,6 +41,7 @@ export default function AgentProfileDialog({ agent, onClose, onSaved, onAvatarCh
   const [name, setName] = useState(agent.name)
   const [bio, setBio] = useState(agent.bio || '')
   const [statusText, setStatusText] = useState(agent.status_text || '')
+  const [statusColor, setStatusColor] = useState(agent.status_color || '')
   const [avatarUrl, setAvatarUrl] = useState(agent.avatar_url || '')
   // 点头像先看大的（手机全屏、桌面居中卡片），「更新头像」再进选图器
   const [editorOpen, setEditorOpen] = useState(false)
@@ -49,7 +53,8 @@ export default function AgentProfileDialog({ agent, onClose, onSaved, onAvatarCh
   const dirty =
     name.trim() !== agent.name ||
     bio !== (agent.bio || '') ||
-    statusText !== (agent.status_text || '')
+    statusText !== (agent.status_text || '') ||
+    statusColor !== (agent.status_color || '')
 
   const handleUpload = async (blob: Blob) => {
     const ext = blob.type === 'image/gif' ? 'gif' : blob.type === 'image/png' ? 'png' : 'jpg'
@@ -67,6 +72,7 @@ export default function AgentProfileDialog({ agent, onClose, onSaved, onAvatarCh
         name: name.trim(),
         bio: bio || null,
         status_text: statusText || null,
+        status_color: statusColor || null,
       })
       onSaved(data)
     } catch (err: any) {
@@ -129,6 +135,11 @@ export default function AgentProfileDialog({ agent, onClose, onSaved, onAvatarCh
               emptyText={t('agentDetail:statusTextPlaceholder')}
               placeholder={t('agentDetail:statusTextPlaceholder')}
             />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-textSecondary mb-1">{t('me:statusColorLabel')}</label>
+            <StatusColorPicker value={statusColor} onChange={setStatusColor} />
           </div>
         </div>
 

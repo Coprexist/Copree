@@ -26,7 +26,9 @@ class Message(Base):
     source_public_id = Column(String(50), nullable=True)  # 远程消息来源实例公网 ID（NULL=本地）
     via = Column(String(16), nullable=True)  # 消息入口通道：NULL=站内；qq=QQ 通道（联邦来源另见 source_public_id）
     sender_avatar_url = Column(Text, nullable=True, default='')  # 联邦消息的发送者头像 URL（本地消息为 NULL）
-    attachments = Column(json_column(), nullable=True)  # [{file_id, path, name, size, mime_type}, ...]
+    # 没有附件必须落 SQL NULL，不能是 JSON null——`IS NOT NULL` 是"这条消息有没有附件"
+    # 的唯一判据（理由见 db_providers.json_column 的 none_as_null）
+    attachments = Column(json_column(none_as_null=True), nullable=True)  # [{file_id, path, name, size, mime_type}, ...]
     # 撤回：站内 2 分钟内可撤；原文留在库里但任何渲染都不显示（撤回通知见 utils/pure/history.revoked_notice）
     revoked_at = Column(DateTime, nullable=True)
     revoked_by = Column(Integer, nullable=True)  # 谁撤的（users.id），审计用
