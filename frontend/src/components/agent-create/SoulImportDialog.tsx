@@ -70,7 +70,7 @@ export default function SoulImportDialog({ onClose, onImported }: {
 
   return (
     <Dialog onClose={onClose} className="flex items-center justify-center">
-      <div className="bg-elevated border border-border rounded-dialog p-6 w-full max-w-md mx-4 shadow-2xl pb-[var(--safe-bottom)] md:pb-6" onClick={(e) => e.stopPropagation()}>
+      <div className="bg-elevated border border-border rounded-dialog p-6 w-full max-w-md mx-4 shadow-2xl pb-[calc(env(safe-area-inset-bottom)+1rem)] md:pb-6" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between mb-4">
           <h2 className="text-lg font-semibold text-textPrimary">{t('agents:importSoulTitle')}</h2>
           <button onClick={onClose} className="icon-btn-sm text-textMuted">

@@ -30,10 +30,11 @@ src/components/ui/     React 壳：PageShell PageHeader Button IconButton
 
 | 类别 | 令牌 | 值 | 用在哪 |
 |------|------|----|--------|
-| 圆角 | `rounded-control` | 8px | 输入框（大号/多行）、小卡片、列表项。**按钮不用它**——按钮一律胶囊 |
-| | `rounded-card` | 12px | 卡片 / 面板 |
+| 圆角 | `rounded-control` | 8px | 低层级小块：列表项、图标钮、卡片里再嵌的块 |
+| | `rounded-card` | 16px | 卡片 / 面板（与胶囊同属"圆润"一族；12px 在大面板上偏方） |
 | | `rounded-dialog` | 16px | 弹窗 / 抽屉 |
-| | `rounded-full` | 胶囊 | 徽标、头像、圆点 |
+| | `rounded-pill` | 胶囊（= 高度的一半） | 按钮、单行输入、徽标、高度 ≤32 的小可点块 |
+| | `rounded-full` | 圆形 | **只给正方形元素**：头像、状态点、发送圆钮 |
 | 字号 | `text-3xs` | 10px | 徽标、脚注 |
 | | `text-2xs` | 11px | 次级说明 |
 | | `text-xs` | 12px | 辅助文字（Tailwind 默认） |
@@ -147,8 +148,27 @@ import { Slider, SliderField } from '../components/ui'
 <span class="chip chip-mint shrink-0">在线</span>
 ```
 
-卡片底色是 `surface`（白）：容器底色 / 描边 / 圆角只有 `.card` 一处定义，别再自己拼
+卡片底色是 `surface`（白）：容器底色 / 描边 / 圆角 / **前景色**只有 `.card` 一处定义，别再自己拼
 `bg-elevated border border-border rounded-card`——那是比页面底色更深的一层灰。
+
+前景色也归 `.card`：卡片是一块独立的内容面，字色不该由外部环境决定。裸文字（没写
+`text-textPrimary` / `text-textSecondary`）会继承到这里，日/夜主题各自取对应的 `--tw-text-*`。
+
+### 折叠
+
+全站只有一种折叠形态：`components/ui/Disclosure`（箭头在左、展开时 `ChevronDown` 转 180°、
+整行标题可点、右侧操作独立于点击区）。
+
+```tsx
+<Disclosure title="基本信息" desc="AI 的名称和性格描述" defaultOpen>…</Disclosure>
+<Disclosure open={open} onToggle={() => setOpen(!open)} title={…} meta="3 个配置档" actions={<IconButton … />}>…</Disclosure>
+```
+
+受控与非受控都支持：传 `open` 就是受控（配 `onToggle`），不传就自己记开合（`defaultOpen`）。
+容器默认 `.card`；嵌在卡片里的裸折叠传 `className=""`。
+
+**不要再手写** `<details>/<summary>`（原生三角是浏览器按自己的语言画的，和站内 lucide 图标不是一套），
+也不要写 `▶` 字符或 `ChevronUp/ChevronDown` 两套切换。
 
 要让下面的内容透出来的浮层不走 `.card`，用 `.glass-float`（圆角 22 + 半透明 + 模糊 + 软投影）：
 手机底部导航与聊天输入框共用这一份，别再各自抄 `rounded-[22px] border-black/[0.06] backdrop-blur-lg shadow-[…]`。
@@ -170,7 +190,7 @@ import { Slider, SliderField } from '../components/ui'
 ## 4. 组件（写页面时优先用）
 
 ```tsx
-import { PageShell, Button, IconButton, Input, Select, Card, Badge, Slider, SliderField, Modal, Dialog, EmptyState, ListPanel, ExpandPanel, confirmAsync } from '../components/ui'
+import { PageShell, PageHeader, Button, IconButton, Input, Select, Card, Badge, Slider, SliderField, Modal, Dialog, Disclosure, EmptyState, ListPanel, ExpandPanel, confirmAsync } from '../components/ui'
 
 // 页面骨架：根容器 + 标题栏 + 滚动 + 居中等宽，一次搞定
 <PageShell
@@ -306,6 +326,13 @@ if (await confirmAsync({ title: '删除？', message: '不可恢复', danger: tr
     那一条时，再用 `--header-strip` 追加一条的高度。滚动条不读变量，改成量 `[data-float="top"]` 的
     下沿（量一次 rect，不在滚动回调里读）
 - 浮层自己挂 `z-10` 以上就是"在内容之上"；页面里别再给滚动区加 `pb-40` 之类的魔法留白去凑高度。
+
+**弹窗例外**：弹窗在 `z-toast`，盖在底部导航之上，所以它的底部内距**不要**用
+`pb-[var(--safe-bottom)]`（那是给导航让位的 76px）。统一写
+`pb-[calc(env(safe-area-inset-bottom)+1rem)]`：只留刘海屏安全区 + 16px，和左右内距同一档。
+
+**弹窗全屏（手机）的头部**直接复用 `PageHeader`，不要手写一条"长得像顶部条"的 div——
+用负边距抵消弹窗内距会让白条压住滚动区第一行。
 
 ### 真实页面长什么样（控制台 → 对话日志）
 

@@ -51,3 +51,10 @@ en 少一个键、ja 少一个 `{count}` 都不会崩、不会报错，只在某
 ```bash
 docker exec -w /app ai_group_backend python scripts/selfcheck_local_llm.py
 ```
+
+## 📝 文档约定
+
+- **流程图一律用 Mermaid**（标注为 `mermaid` 的代码块），不要用 ASCII 箭头图或树形图：
+  ASCII 图在不同字体、窄屏和移动端会错位，而 Mermaid 由前端 `MermaidBlock` 渲染成 SVG
+  （依赖已装，手册页与聊天页都支持）。决策分支、时序、状态机同理。
+- 命令块**整段可复制**，需要占位的地方用 `<密码>` 这类尖括号，不要写成 `你的密码`。

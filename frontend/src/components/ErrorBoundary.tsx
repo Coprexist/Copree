@@ -1,5 +1,6 @@
 import { Component, type ReactNode } from 'react'
 import { AlertTriangle } from 'lucide-react'
+import { Disclosure } from './ui'
 
 interface Props { children: ReactNode }
 interface State { hasError: boolean; error: Error | null }
@@ -36,13 +37,12 @@ export default class ErrorBoundary extends Component<Props, State> {
               </button>
             </div>
             {this.state.error && (
-              <details className="mt-6 text-left">
-                <summary className="text-xs text-textMuted cursor-pointer hover:text-textSecondary">错误详情</summary>
+              <Disclosure title="错误详情" titleClassName="text-xs text-textMuted" className="mt-6 text-left">
                 <pre className="mt-2 text-2xs text-textMuted bg-elevated rounded-control p-3 overflow-auto max-h-40 whitespace-pre-wrap">
                   {this.state.error.message}
                   {this.state.error.stack}
                 </pre>
-              </details>
+              </Disclosure>
             )}
           </div>
         </div>

@@ -3,7 +3,7 @@ import { api } from '../../../api/client'
 import { useT } from '../../../i18n/I18nContext'
 import { Globe, Link, Plus, Trash2, RefreshCw, Power, Shield, X } from 'lucide-react'
 import ExternalLinkSafe from '../../../components/ExternalLinkSafe'
-import { Button, Dialog, IconButton, SecretInput } from '../../../components/ui'
+import { Button, Dialog, Disclosure, IconButton, SecretInput } from '../../../components/ui'
 import { parseServerDate } from '../../../utils/time'
 
 interface InstanceInfo {
@@ -382,10 +382,7 @@ export default function FederationTab() {
             {/* Token 输入区：未配置时突出显示，已配置时可折叠更换 */}
             <div className={`mb-4 p-3 rounded-control ${!instance?.github_token_configured ? 'bg-accent-500/5 border border-accent-500/20' : 'bg-canvas border border-border'}`}>
               {instance?.github_token_configured ? (
-                <details className="text-xs">
-                  <summary className="text-textMuted cursor-pointer hover:text-textPrimary transition-colors">
-                    {t('admin:tokenConfiguredClickChange')}
-                  </summary>
+                <Disclosure title={t('admin:tokenConfiguredClickChange')} titleClassName="text-xs text-textMuted" className="">
                   <div className="mt-2">
                     <SecretInput
                       value={dialogToken}
@@ -397,7 +394,7 @@ export default function FederationTab() {
                       {t('admin:tokenHintOrGet')} <ExternalLinkSafe href="https://github.com/settings/tokens/new" className="text-primary-400 hover:text-primary-500 dark:hover:text-primary-300">github.com/settings/tokens</ExternalLinkSafe>
                     </p>
                   </div>
-                </details>
+                </Disclosure>
               ) : (
                 <>
                   <label className="text-xs text-textMuted">

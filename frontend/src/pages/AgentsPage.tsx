@@ -450,7 +450,7 @@ function EditAgentModal({ agent, onClose, onUpdated }: {
 
   return (
     <Dialog onClose={onClose} className="flex items-center justify-center">
-      <div className="bg-elevated border border-border rounded-dialog p-6 w-full max-w-2xl mx-4 max-h-[90vh] overflow-y-auto shadow-2xl shadow-black/30 pb-[var(--safe-bottom)] md:pb-6" onClick={(e) => e.stopPropagation()}>
+      <div className="bg-elevated border border-border rounded-dialog p-6 w-full max-w-2xl mx-4 max-h-[90vh] overflow-y-auto shadow-2xl shadow-black/30 pb-[calc(env(safe-area-inset-bottom)+1rem)] md:pb-6" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between mb-4">
           <h2 className="text-lg font-semibold text-textPrimary">{t('agents:editTitle')} {agent.name}</h2>
           <button onClick={onClose} className="icon-btn-sm text-textMuted">
@@ -847,7 +847,7 @@ function HistoryModal({ agent, onClose, onRollback }: {
 
   return (
     <Dialog onClose={onClose} className="flex items-center justify-center">
-      <div className="bg-elevated border border-border rounded-dialog p-6 w-full max-w-xl mx-4 max-h-[80vh] overflow-y-auto shadow-2xl shadow-black/30 pb-[var(--safe-bottom)] md:pb-6" onClick={(e) => e.stopPropagation()}>
+      <div className="bg-elevated border border-border rounded-dialog p-6 w-full max-w-xl mx-4 max-h-[80vh] overflow-y-auto shadow-2xl shadow-black/30 pb-[calc(env(safe-area-inset-bottom)+1rem)] md:pb-6" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between mb-4">
           <h2 className="text-lg font-semibold text-textPrimary">{agent.name} · {t('agents:configHistory')}</h2>
           <button onClick={onClose} className="icon-btn-sm text-textMuted">
@@ -948,7 +948,7 @@ function StateModal({ agent, onClose, onUpdated }: {
 
   return (
     <Dialog onClose={onClose} className="flex items-center justify-center">
-      <div className="bg-elevated border border-border rounded-dialog p-6 w-full max-w-sm mx-4 shadow-2xl shadow-black/30 pb-[var(--safe-bottom)] md:pb-6" onClick={(e) => e.stopPropagation()}>
+      <div className="bg-elevated border border-border rounded-dialog p-6 w-full max-w-sm mx-4 shadow-2xl shadow-black/30 pb-[calc(env(safe-area-inset-bottom)+1rem)] md:pb-6" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between mb-4">
           <h2 className="text-lg font-semibold text-textPrimary">{agent.name} · {t('agents:state')}</h2>
           <button onClick={onClose} className="icon-btn-sm text-textMuted">

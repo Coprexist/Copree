@@ -46,7 +46,7 @@ export default function SubOptionModal({
         </div>
 
         {/* 可滚动内容 */}
-        <div className="flex-1 overflow-y-auto md:overflow-visible pb-[var(--safe-bottom)] md:pb-0">
+        <div className="flex-1 overflow-y-auto md:overflow-visible pb-4 md:pb-0">
         <p className="text-xs text-textMuted mb-4">{t(preset.descKey)}</p>
         <p className="text-xs text-textMuted mb-4 italic text-center bg-canvas/50 rounded-control py-2">
           {t('modal:createAgentPresetHint')}

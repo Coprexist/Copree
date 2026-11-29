@@ -5,7 +5,7 @@ import { ArrowLeft, X, Loader2, ChevronRight } from 'lucide-react'
 import StatusColorPicker from './shared/StatusColorPicker'
 import SkillBackpack from './SkillBackpack'
 import Toggle from './Toggle'
-import { SliderField } from './ui'
+import { Disclosure, PageHeader, SliderField } from './ui'
 // 档位预设与创建弹窗共用一份，避免两处各维护一套数字
 import { PRESETS } from './agent-create/presets'
 // 模型下拉也共用一份渲染：清单按通道给（后端 /agents/models），"当前通道不支持"的提示也在那里
@@ -271,24 +271,17 @@ export default function AgentSettingsModal({
     <>
     <div className="fixed inset-0 md:bg-black/70 flex items-start justify-center z-toast md:pt-8 overflow-y-auto bg-surface" onClick={onClose}>
       <div
-        className="bg-elevated border border-border rounded-none md:rounded-dialog p-6 w-full max-w-full md:max-w-4xl lg:max-w-5xl mx-0 md:mx-4 shadow-2xl shadow-black/30 my-0 md:my-4 h-full md:h-auto flex flex-col pb-0 md:pb-6"
+        className="bg-elevated border border-border rounded-none md:rounded-dialog p-0 md:p-6 w-full max-w-full md:max-w-4xl lg:max-w-5xl mx-0 md:mx-4 shadow-2xl shadow-black/30 my-0 md:my-4 h-full md:h-auto flex flex-col pb-0 md:pb-6"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* 移动端头部 */}
-        <div className="flex items-center justify-between mb-5 md:hidden shrink-0">
-          {view === 'detailed' ? (
-            <button onClick={() => setView('main')} className="icon-btn icon-btn-sm -ml-1" aria-label={t('modal:backToMainSettings')} title={t('modal:backToMainSettings')}>
-              <ArrowLeft size={20} />
-            </button>
-          ) : (
-            <button onClick={onClose} className="icon-btn-sm -ml-1 text-textSecondary">
-              <ArrowLeft size={20} />
-            </button>
-          )}
-          <h2 className="text-base font-semibold text-textPrimary">
-            {view === 'main' ? t('modal:mainSettingsTitle') : t('modal:detailSettingsTitle')}
-          </h2>
-          <div className="w-6" />
+        {/* 移动端头部：直接复用 PageHeader（全站顶端唯一规范），不再手写一条"长得像顶部条"的 div。
+            上一次手写用负边距抵消弹窗内距，结果把滚动区第一行压在了白条下面。 */}
+        <div className="md:hidden shrink-0">
+          <PageHeader
+            title={view === 'main' ? t('modal:mainSettingsTitle') : t('modal:detailSettingsTitle')}
+            onBack={view === 'detailed' ? () => setView('main') : onClose}
+            backLabel={view === 'detailed' ? t('modal:backToMainSettings') : t('common:close')}
+          />
         </div>
 
         {/* 桌面端头部 */}
@@ -308,7 +301,11 @@ export default function AgentSettingsModal({
           </button>
         </div>
 
-        <div className="space-y-5 flex-1 overflow-y-auto md:max-h-[78vh] pr-1 pb-[var(--safe-bottom)] md:pb-0">
+        {/* 底部留 16px：桌面上原本 md:pb-0 让最后一张卡片贴死在滚动区底沿，
+            卡片自己的 1px 下边框看着就像底部操作栏的上边线（2026-11-29 修） */}
+        {/* 上下都留呼吸：顶部 pt-4（移动端紧接 PageHeader，不能贴死；桌面端头部自带 mb-5），
+            底部 pb-4 与 .scroll-fade-y 的 14px 渐隐错开，滚到底时最后一项不会被吃掉 */}
+        <div className="scroll-fade-y space-y-5 flex-1 overflow-y-auto md:max-h-[78vh] px-4 pt-4 md:px-0 md:pt-0 md:pr-1 pb-4">
 
           {/* ═══════════════════════════════════════════ 主设置 ═══════════════════════════════════════════ */}
           {view === 'main' && (
@@ -640,7 +637,9 @@ export default function AgentSettingsModal({
         </div>
 
         {/* 保存 / 取消 + 视图切换 */}
-        <div className="sticky bottom-0 bg-elevated pt-3 pb-[var(--safe-bottom)] md:static md:pt-5 md:pb-0">
+        {/* 弹窗盖在底部导航之上，不需要给导航留位——只留刘海屏的安全区。
+            原先 pb-[var(--safe-bottom)] = 76px（导航高度），手机上看就是按钮下方一大片空 */}
+        <div className="sticky bottom-0 modal-footer px-4 md:px-0 pt-3 pb-[calc(env(safe-area-inset-bottom)+1rem)] md:static md:pt-5 md:pb-0">
         {saveMsg && (
           <p className={`text-xs text-center ${saveOk === false ? 'text-rose-400' : 'text-mint-400'}`}>{saveMsg}</p>
         )}
@@ -680,21 +679,18 @@ export default function AgentSettingsModal({
 // ── 分区容器 ──
 function Section({ title, desc, children, defaultCollapsed }: { title: string; desc: string; children: React.ReactNode; defaultCollapsed?: boolean }) {
   const [open, setOpen] = useState(!defaultCollapsed)
+  // 用平台统一的折叠块（形态取自 API 配置页的厂商卡），不再自己拼 ▶ 字符
   return (
-    <div className="bg-canvas/50 rounded-card border border-border/50 overflow-hidden">
-      {/* ui-standard-ignore: 折叠标题行（整行可点），不是按钮形态 */}
-      <button
-        onClick={() => setOpen(!open)}
-        className="w-full flex items-center gap-2 px-4 py-3 text-left hover:bg-black/[0.02] dark:hover:bg-white/[0.02] transition-colors"
-      >
-        <span className={`shrink-0 text-textMuted transition-transform ${open ? 'rotate-90' : ''}`}>▶</span>
-        <div className="flex-1 min-w-0">
-          <h3 className="text-xs font-semibold text-textPrimary">{title}</h3>
-          <p className="text-3xs text-textMuted leading-relaxed">{desc}</p>
-        </div>
-      </button>
-      {open && <div className="px-4 pb-4 space-y-2.5 border-t border-border/30 pt-3">{children}</div>}
-    </div>
+    <Disclosure
+      open={open}
+      onToggle={() => setOpen(!open)}
+      title={title}
+      desc={desc}
+      titleClassName="text-xs font-semibold text-textPrimary"
+      divided
+    >
+      <div className="space-y-2.5">{children}</div>
+    </Disclosure>
   )
 }
 

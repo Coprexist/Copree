@@ -21,6 +21,7 @@ import {
 } from 'lucide-react'
 import { api } from '../../../api/client'
 import { useT } from '../../../i18n/I18nContext'
+import { useRuntimeInfo } from '../../../hooks/useAppVersion'
 import MaintenanceMsgEditor from '../../../components/MaintenanceMsgEditor'
 import { CONSOLE_WORKSPACES, findConsoleItem } from '../workspaces'
 import { recentTabs } from '../recentTabs'
@@ -56,6 +57,16 @@ function SectionTitle({ icon: Icon, hue, title, hint }: {
 export default function OverviewTab() {
   const t = useT()
   const navigate = useNavigate()
+  // 当前部署实例的指纹（版本 / 构建 / 迁移 / 发行方式），来自 /health，全站共用一次请求。
+  // 首页是"我现在连的是哪个实例"的第一现场，版本不该只藏在侧栏底部。
+  const rt = useRuntimeInfo()
+  // 一行放版本号，完整指纹压在悬停里：状态行是"扫一眼"的，细节留给想看的人
+  const runtimeFingerprint = [
+    rt.version && `${t('admin:runtimeVersion')} ${rt.version}`,
+    rt.build && `${t('admin:runtimeBuild')} ${rt.build}`,
+    rt.migration && `${t('admin:runtimeMigration')} ${rt.migration}`,
+    rt.distribution && `${t('admin:runtimeDistribution')} ${rt.distribution}`,
+  ].filter(Boolean).join(' · ')
   const [ready, setReady] = useState(false)
   const [ov, setOv] = useState<any>(null)
   const [ops, setOps] = useState<any>(null)
@@ -148,18 +159,46 @@ export default function OverviewTab() {
   })
   const hasTasks = tasks.length > 0
 
-  // ── 平台现状：同一套形状，色相只用来分组——存量=紫，近 24 小时=金（活跃）/玫瑰（风险）/薄荷（增长）
-  const numbers: Array<{ key: string; label: string; value: any; to: string; hue: Hue; icon: React.ElementType; fresh?: boolean }> = [
-    { key: 'users', label: t('admin:totalUsers'), value: ov?.total_users, to: 'tab=users', hue: 'primary', icon: Users },
-    { key: 'agents', label: t('admin:totalAgents'), value: ov?.total_agents, to: 'tab=agents', hue: 'primary', icon: Bot },
-    { key: 'groups', label: t('admin:totalGroups'), value: ov?.total_groups, to: 'tab=groups', hue: 'primary', icon: MessageCircle },
-    { key: 'turns', label: t('admin:opsTurns'), value: ops?.conversation?.turns, to: 'tab=convlog', hue: 'accent', icon: MessagesSquare, fresh: true },
-    { key: 'loginFail', label: t('admin:opsLoginFail'), value: ops?.login?.failed, to: 'tab=logs&log_type=login_failed', hue: 'rose', icon: ShieldAlert, fresh: true },
-    { key: 'newUsers', label: t('admin:opsNewUsers'), value: ops?.people?.new_local, to: 'tab=logs&log_type=register', hue: 'mint', icon: UserPlus, fresh: true },
-    { key: 'fileAlerts', label: t('admin:opsFileAlerts'), value: ops?.files?.alerts, to: 'tab=alerts', hue: 'rose', icon: HardDrive, fresh: true },
+  // ── 平台现状：一排数字，不用卡片。数字本身是主角，七个容器只会把一排指标切成七座孤岛。
+  // 分组交给一条竖线和留白（左=存量，右=近 24 小时），颜色只在真出事时出现（失败/告警 > 0 才变红）。
+  type Stat = {
+    key: string; label: string; value: any; to: string
+    group: 'stock' | 'recent'; icon: React.ElementType; alert?: boolean
+  }
+  const numbers: Stat[] = [
+    { key: 'users', label: t('admin:totalUsers'), value: ov?.total_users, to: 'tab=users', group: 'stock', icon: Users },
+    { key: 'agents', label: t('admin:totalAgents'), value: ov?.total_agents, to: 'tab=agents', group: 'stock', icon: Bot },
+    { key: 'groups', label: t('admin:totalGroups'), value: ov?.total_groups, to: 'tab=groups', group: 'stock', icon: MessageCircle },
+    { key: 'turns', label: t('admin:opsTurns'), value: ops?.conversation?.turns, to: 'tab=convlog', group: 'recent', icon: MessagesSquare },
+    { key: 'loginFail', label: t('admin:opsLoginFail'), value: ops?.login?.failed, to: 'tab=logs&log_type=login_failed', group: 'recent', icon: ShieldAlert, alert: true },
+    { key: 'newUsers', label: t('admin:opsNewUsers'), value: ops?.people?.new_local, to: 'tab=logs&log_type=register', group: 'recent', icon: UserPlus },
+    { key: 'fileAlerts', label: t('admin:opsFileAlerts'), value: ops?.files?.alerts, to: 'tab=alerts', group: 'recent', icon: HardDrive, alert: true },
   ]
 
   const recent = recentTabs().filter(k => k !== 'overview').slice(0, 5).map(findConsoleItem)
+
+  /** 一个指标：小标签在上、大数字在下。没有底、没有框——一排数字的秩序来自对齐与字号差，
+      不来自容器。可点跳转，悬停时数字才上品牌色；只有"失败/告警 > 0"这类真问题才常驻红色 */
+  const renderStat = ({ icon: Icon, ...n }: Stat) => {
+    const isAlert = !!n.alert && Number(n.value) > 0
+    return (
+      // ui-standard-ignore: 数字本身可点跳转，不是按钮形态（无底无边）
+      <button
+        key={n.key}
+        onClick={() => goto(n.to)}
+        title={n.group === 'recent' ? t('admin:homeLast24h') : undefined}
+        className="group text-left"
+      >
+        <span className="flex items-center gap-1 text-2xs text-textMuted">
+          <Icon size={11} className="shrink-0" />
+          <span className="truncate">{n.label}</span>
+        </span>
+        <span className={`mt-1 block text-2xl font-semibold tabular-nums transition-colors ${
+          isAlert ? 'text-rose-400' : 'text-textPrimary group-hover:text-primary-400'
+        }`}>{n.value ?? '—'}</span>
+      </button>
+    )
+  }
 
   const statusBadge = mt.auto
     ? { tone: 'chip-accent', label: t('admin:maintenanceStarting') }
@@ -226,30 +265,17 @@ export default function OverviewTab() {
         </div>
       </section>
 
-      {/* ── 平台现状 ── */}
+      {/* ── 平台现状：一条数据带，不是七张卡。存量与近 24 小时之间只隔一条竖线 ── */}
       <section>
         <SectionTitle icon={Gauge} hue="primary" title={t('admin:homeNumbers')} hint={t('admin:homeNumbersHint')} />
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
-          {numbers.map(({ icon: Icon, ...n }) => (
-            // ui-standard-ignore: 整块可点指标卡，底色/描边由 HUE 色系动态给
-            <button
-              key={n.key}
-              onClick={() => goto(n.to)}
-              title={n.fresh ? t('admin:homeLast24h') : undefined}
-              className={`group relative rounded-card border border-border px-3 py-2.5 text-left transition-colors ${HUE[n.hue].wash} ${HUE[n.hue].hoverBorder}`}
-            >
-              <span className="flex items-center gap-1.5">
-                <span className={`w-5 h-5 rounded-control flex items-center justify-center shrink-0 ${HUE[n.hue].chip}`}>
-                  <Icon size={11} />
-                </span>
-                <span className="text-2xs text-textSecondary truncate">{n.label}</span>
-              </span>
-              <span className="block mt-1 text-xl font-semibold text-textPrimary tabular-nums">{n.value ?? '—'}</span>
-              {n.fresh && (
-                <span className="absolute top-1.5 right-2 text-3xs text-textMuted">{t('admin:homeLast24h')}</span>
-              )}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-stretch gap-x-8 gap-y-5">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-8 gap-y-5">
+            {numbers.filter(n => n.group === 'stock').map(renderStat)}
+          </div>
+          <div className="hidden sm:block w-px bg-border/70" aria-hidden />
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-8 gap-y-5">
+            {numbers.filter(n => n.group === 'recent').map(renderStat)}
+          </div>
         </div>
       </section>
 
@@ -288,6 +314,12 @@ export default function OverviewTab() {
                 <div className="flex items-center gap-1.5 text-2xs text-textMuted mt-0.5">
                   <span className={`w-1.5 h-1.5 rounded-full ${statusDot}`} />
                   {statusDesc}
+                  {rt.version && (
+                    // 一行只放版本号，完整指纹（构建/迁移/发行）放悬停——状态行是用来扫的，不是用来读的
+                    <span className="ml-1 cursor-default" title={runtimeFingerprint}>
+                      {t('admin:runtimeShort', { v: rt.version })}
+                    </span>
+                  )}
                 </div>
               </div>
             </div>
@@ -323,12 +355,16 @@ export default function OverviewTab() {
                 {workspace.items.map(({ icon: Icon, ...item }) => {
                   const active = item.key === 'overview'
                   return (
+                    // 着色也是 tile 规范的一部分：选中=正文色、未选中=次要色、悬停提亮回正文色。
+                    // 一律用语义 token（--tw-text-*），日/夜主题各自取对应值，不写死色值。
                     // ui-standard-ignore: 整块可点入口卡（tile 规范：.card .card-interactive + is-active）
                     <button
                       key={item.key}
                       title={t(item.descKey)}
                       onClick={() => goto(`tab=${item.key}`)}
-                      className={`card card-interactive p-2.5 group flex items-center gap-2 text-xs ${active ? 'is-active' : ''}`}
+                      className={`card card-interactive p-2.5 group flex items-center gap-2 text-xs ${
+                        active ? 'is-active text-textPrimary' : 'text-textSecondary hover:text-textPrimary'
+                      }`}
                     >
                       <Icon size={14} className={`shrink-0 ${active ? HUE.primary.icon : 'text-textMuted group-hover:text-primary-400'}`} />
                       <span className="truncate">{t(item.labelKey)}</span>

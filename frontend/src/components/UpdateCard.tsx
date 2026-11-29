@@ -12,6 +12,7 @@
 import { useState } from 'react'
 import { Check, Copy, Download, ExternalLink, RefreshCw } from 'lucide-react'
 import Card from './ui/Card'
+import { Disclosure } from './ui'
 import Button from './ui/Button'
 import Badge from './ui/Badge'
 import { useT, useLang } from '../i18n/I18nContext'
@@ -190,14 +191,11 @@ export default function UpdateCard({ className = '' }: { className?: string }) {
       )}
 
       {status?.notes && (
-        <details className="text-xs">
-          <summary className="cursor-pointer select-none text-textMuted transition-colors hover:text-textPrimary">
-            {t('update:releaseNotes')}
-          </summary>
+        <Disclosure title={t('update:releaseNotes')} titleClassName="text-xs text-textMuted" className="">
           <pre className="mt-2 max-h-52 overflow-auto whitespace-pre-wrap break-words rounded-control bg-elevated p-3 font-sans text-xs text-textSecondary">
             {status.notes}
           </pre>
-        </details>
+        </Disclosure>
       )}
     </Card>
   )

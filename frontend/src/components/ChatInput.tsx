@@ -336,7 +336,7 @@ const ChatInputFunc = ({ conversationType, conversationId, t, onSend, onSendFile
             <button
               onClick={doSend}
               disabled={(!value.trim() && !hasAttachments) || !connected || busy}
-              className="btn btn-sm btn-primary btn-pill gap-1.5"
+              className="btn btn-sm btn-primary gap-1.5"
               title={t('chat:send')}
             >
               {t('chat:send')}

@@ -18,15 +18,23 @@
 :root {
   --mobile-nav-reserved: calc(4rem + 0.75rem + env(safe-area-inset-bottom, 0px));
   /* 圆角语汇（全站唯一出处，规则里不要再写死数值）
-     control 8：小控件、列表项、图标钮 · card 12：卡片/面板 · dialog 16：弹窗/抽屉
-     pill：胶囊——按钮、单行输入、徽标；写 var(--r-pill) 而不是到处抄 9999px */
+     三档 + 胶囊，按"这块东西多大、在层级里多高"取：
+       control 8  —— 低层级小块：列表项、图标钮、卡片里再嵌的块
+       sub    12  —— 次级容器：卡片内部的分区、引述块、代码块
+       card   16  —— 卡片/面板/弹窗：与胶囊同属"圆润"一族，视觉上不打架
+       pill       —— 控件：按钮、单行输入、徽标，以及高度 ≤32 的小可点块
+     卡片统一取 16 是刻意的：12 在大面板上偏方，与胶囊并排时像两个语汇。 */
   --r-sm: 0.5rem;    /*  8 */
   --r-md: 0.75rem;   /* 12 */
   --r-lg: 1rem;      /* 16 */
-  --r-pill: 9999px;  /* 胶囊：按高度取一半 */
+  /* 滚动区底部渐隐的高度：与 .scroll-fade-y 配套，改这里就够 */
+  --scroll-fade: 14px;
+  --r-pill: 9999px;  /* 兜底：滚动条、正方形（圆形效果）、以及没有高度令牌可算的元素。
+                        按钮/单行输入/徽标不再用它——它们写 calc(高度 / 2)，
+                        两侧各一个半圆、半径和恰好等于高度，不触发浏览器的重叠圆角缩放。 */
   /* 角色别名（语义类按角色取，别直接写数值） */
   --r-control: var(--r-sm);
-  --r-card: var(--r-md);
+  --r-card: var(--r-lg);
   --r-dialog: var(--r-lg);
   /* 控件高度档位（同样只在这里定义）：xs 24 · sm 32 · md 40 · lg 48
      按钮、单行输入、图标钮共用一套刻度——同一行里的控件天然等高 */
@@ -788,10 +796,19 @@
    bg-elevated 按钮/标签与背景分不开。此处统一补一层
    极淡描边 + 极轻阴影建立边界（仅浅色主题，深色不受影响）。
    ──────────────────────────────────────────────── */
-/* 表单控件排除在外：它们本来就带 border，再补一圈内描边就成了两层灰线（2026-11-14 修） */
-:root:not(.dark) .bg-elevated:not(input):not(textarea):not(select) {
+/* 这条规则的职责只有一个：给**浅色下分不清的小块**补一圈极淡内描边。
+   所以凡是"自己已经能说清边界"的元素都排除在外：
+   · 表单控件 —— 自带 border，再补就是两层灰线（2026-11-14）；
+   · 任何写了 border-* 的元素 —— 同理；
+   · 整块面（弹窗/页脚）—— 它们靠 border 或 shadow 表达边界，不要这层。
+   页脚这类同底色的大面用 .modal-footer（自带背景、不含 bg-elevated），规则自然不命中。 */
+:root:not(.dark) .bg-elevated:not(input):not(textarea):not(select):not([class*="border"]) {
   box-shadow: inset 0 0 0 1px rgb(var(--tw-border) / 0.45);
 }
+
+/* 弹窗页脚：与弹窗同一底色，但它是"一整条面"而不是"浮在背景上的小块"，
+   所以刻意不挂 bg-elevated —— 那条内描边规则不该套在它身上。 */
+.modal-footer { background: rgb(var(--tw-elevated)); }
 
 /* ────────────────────────────────────────────────
    透明底棋盘格（图片预览用）
@@ -819,8 +836,13 @@
   align-items: center;
   justify-content: center;
   font-weight: 500;
-  /* 按钮一律胶囊：动作是「一行可以点」，圆角这层语汇留给容器与输入框（2026-11-15 定） */
-  border-radius: var(--r-pill);
+  /* 按钮一律胶囊。半径写成「高度的一半」而不是 9999px：
+     两侧各是一个半圆（不是 1/4 圆），左右半径之和恰好等于高度、小于宽度，
+     因此永远不触发浏览器对"重叠圆角按比例缩减"的那条规则（CSS B&B §5.1）。
+     一个页面上几百个胶囊时，省掉的是每次 layout 的缩放判定，也避免 9999 这种魔法数。
+     尺寸类只改 --ctl-h，圆角自动跟着高度走。 */
+  --ctl-h: var(--ctl-md);
+  border-radius: calc(var(--ctl-h) / 2);
   transition: background-color .15s ease, color .15s ease, border-color .15s ease;
   white-space: nowrap;
   cursor: pointer;
@@ -848,9 +870,9 @@
 /* 尺寸档位（固定高度，leading-none 由内联 flex 居中兜底）
    四档都沿用 .btn 的胶囊圆角：形状不再随尺寸变，只有高度与内距在变。
    md / lg 以前是 8px 圆角，和同排的 sm 胶囊挨在一起会显得「一个方一个圆」，已统一。 */
-.btn-sm { height: var(--ctl-sm); padding: 0 0.875rem; font-size: 0.75rem; gap: 0.25rem; }
-.btn-md { height: var(--ctl-md); padding: 0 1rem; font-size: 0.875rem; gap: 0.5rem; }
-.btn-lg { height: var(--ctl-lg); padding: 0 1.25rem; font-size: 1rem; gap: 0.5rem; }
+.btn-sm { --ctl-h: var(--ctl-sm); height: var(--ctl-sm); padding: 0 0.875rem; font-size: 0.75rem; gap: 0.25rem; }
+.btn-md { --ctl-h: var(--ctl-md); height: var(--ctl-md); padding: 0 1rem; font-size: 0.875rem; gap: 0.5rem; }
+.btn-lg { --ctl-h: var(--ctl-lg); height: var(--ctl-lg); padding: 0 1.25rem; font-size: 1rem; gap: 0.5rem; }
 
 /* 变体 — hover 一律加深（浅色深一档后对比自然） */
 .btn-primary { background: rgb(var(--tw-primary-500)); color: #fff; }
@@ -895,7 +917,7 @@
 .btn-tinted-danger:hover { background: rgb(var(--tw-rose-500) / .18); color: rgb(var(--tw-rose-400)); }
 
 /* 补档 xs=24px —— 工具条/列表行里的小按钮（此前的 px-2 py-0.5 一族） */
-.btn-xs { height: var(--ctl-xs); padding: 0 0.625rem; font-size: 0.6875rem; gap: 0.25rem; border-radius: var(--r-pill); }
+.btn-xs { --ctl-h: var(--ctl-xs); height: var(--ctl-xs); padding: 0 0.625rem; font-size: 0.6875rem; gap: 0.25rem; }
 
 /* ── 卡片/面板内的按钮统一 32px（2026-11-22）──────────────────────────────
    尺寸由「容器等级」决定，不由页面写 size：
@@ -909,11 +931,6 @@
 
 /* 表单 / 设置卡的操作区：统一右下角。页面只写容器名，对齐与间距不再各写一套 */
 .form-actions { display: flex; align-items: center; justify-content: flex-end; gap: 0.5rem; margin-top: 0.75rem; }
-
-/* 全圆角（胶囊）变体：仅作兼容保留 —— .btn 自己已经是胶囊了。
-   写它不会再改变任何东西；新代码不需要它。
-   （当初写成变体类而不是在元素上补 rounded-full，是因为工具类在本层规则之前、同权重会被盖掉。） */
-.btn-pill { border-radius: var(--r-pill); }
 
 /* 实心成功按钮（确认 / 恢复 / 提交这类「正向」动作）。
    以前这类动作各处手写 bg-mint-400 text-white，绿色深浅与 hover 各写一遍。 */
@@ -994,6 +1011,18 @@
 .icon-btn-quiet:hover { color: rgb(var(--tw-text-primary)); }
 
 /* ────────────────────────────────────────────────
+   滚动区底部渐隐
+   弹窗/面板的头部、滚动区、底部栏是并排的 flex 兄弟，内容不会"钻到"它们下面，
+   所以投影没有载体。过渡只能让内容自己淡出。
+   只做底部：顶部一旦淡出，滚动区第一行（比如弹窗顶部那句说明）停在顶时会被吃掉；
+   而底部是"还有内容"的提示位，淡一点不损失可读性。
+   ──────────────────────────────────────────────── */
+.scroll-fade-y {
+  -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - var(--scroll-fade)), transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - var(--scroll-fade)), transparent 100%);
+}
+
+/* ────────────────────────────────────────────────
    顶部条（全站单一来源）
    以前每个页面各写一句 border-b border-border bg-surface：边界淡到看不见，
    滚动时也没有"上面这条浮着"的层次。现在统一成 surface 底 + 一层普通的软阴影，
@@ -1002,7 +1031,8 @@
 .top-bar {
   background: rgb(var(--tw-surface));
   /* 一层普通的软阴影：不另加 1px 发丝线（那等于算两道），也不用负扩散
-     （负扩散会让左右两端收进去，两条边就得靠贴边描边才看得见）*/
+     （负扩散会让左右两端收进去，两条边就得靠贴边描边才看得见）。
+     这个值是 2026-11-14 调过的最终值，比它重的会让顶部条压成一条灰带。 */
   box-shadow: 0 2px 12px rgb(0 0 0 / .08);
   /* 必须抬层级：box-shadow 是跟着元素按顺序绘制的，顶部条在前、内容在后，
      不抬的话下面那块不透明的卡片会把阴影整段盖掉（2026-11-14 实测：阴影只在不透明内容之外看得见）*/
@@ -1044,7 +1074,8 @@ body[data-modal-open] .content-width-handles { display: none; }
   height: var(--ctl-sm);
   padding: 0 0.75rem;
   border: 1px solid rgb(var(--tw-border));
-  border-radius: var(--r-pill);
+  /* 与 .btn 同一套：胶囊 = 高度的一半（32 → 16） */
+  border-radius: calc(var(--ctl-sm) / 2);
   background: rgb(var(--tw-canvas));
   color: rgb(var(--tw-text-primary));
   font-size: 0.875rem;
@@ -1052,7 +1083,7 @@ body[data-modal-open] .content-width-handles { display: none; }
 }
 /* 大号单行输入：40px 胶囊，与 .btn-md 同档（表单主输入才用，别当默认）。
    形状归"一行"这个语汇，不归高度——否则同一张表单里会出现「一个圆一个方」 */
-.field-lg { height: var(--ctl-md); }
+.field-lg { height: var(--ctl-md); border-radius: calc(var(--ctl-md) / 2); }
 .field::placeholder { color: rgb(var(--tw-text-muted)); }
 .field:focus {
   outline: none;
@@ -1061,7 +1092,7 @@ body[data-modal-open] .content-width-handles { display: none; }
 }
 .field:disabled { opacity: .6; cursor: not-allowed; }
 /* 小号输入：.field 默认已是 32px 胶囊，这一档退化为「字号更小」的别名（存量代码仍在用） */
-.field-sm { height: var(--ctl-sm); padding: 0 0.75rem; font-size: 0.75rem; border-radius: var(--r-pill); }
+.field-sm { height: var(--ctl-sm); padding: 0 0.75rem; font-size: 0.75rem; border-radius: calc(var(--ctl-sm) / 2); }
 /* 行内控件：跟着内容宽度走（筛选条里的下拉、小输入）。
    .field 默认 width:100%，在 flex 行里会把同行的标签挤到换行，这里按内容撑开。 */
 .field-inline { width: auto; }
@@ -1269,6 +1300,11 @@ textarea.field.field-noresize { resize: none; }
   background: rgb(var(--tw-surface));
   border: 1px solid rgb(var(--tw-border));
   border-radius: var(--r-card);
+  /* 前景色同样归 .card 规范：卡片是一块独立的内容面，字色不该由外部环境决定。
+     2026-11-29 控制台首页入口卡的「白字白底」就是这么来的——重构时把形状搬进了 .card，
+     着色留在了被删掉的旧类名里，裸文字于是继承到了外层环境色。
+     用语义 token 而不是色值：--tw-text-primary 在日/夜主题里各有一套。 */
+  color: rgb(var(--tw-text-primary));
   /* 浮起档：和 .glass-float 同一套投影语言（大扩散、负扩散收边），只是没有模糊底——
      卡片因此看着是"放在页面上的一层"，而不是贴纸。要收回去就把扩散值调小即可。 */
   box-shadow: 0 10px 30px -16px rgb(0 0 0 / .3);
@@ -1291,8 +1327,10 @@ textarea.field.field-noresize { resize: none; }
   display: inline-flex;
   align-items: center;
   gap: 0.25rem;
-  padding: 0.125rem 0.5rem;
-  border-radius: var(--r-pill);
+  /* 高度显式取令牌，圆角才能写"一半"；此前靠 padding+line-height 撑高，算不出半径 */
+  height: var(--ctl-xs);
+  padding: 0 0.5rem;
+  border-radius: calc(var(--ctl-xs) / 2);
   font-size: 0.6875rem;
   line-height: 1.25rem;
   font-weight: 500;

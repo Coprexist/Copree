@@ -8,6 +8,7 @@ import {  Bell, Pause, BellOff, LogOut, UserX, Shield, ShieldOff, UserPlus, Volu
 import Toggle from './Toggle'
 import { Button, Slider, UnderlineTabs } from './ui'
 import AvatarPickerModal from './AvatarPickerModal'
+import MemberBadges from './MemberBadges'
 import RemarkField from './RemarkField'
 
 // ── 联邦共享状态（v0.2.0: 群主/AI制作者按群控制联邦共享） ──
@@ -143,6 +144,8 @@ interface GroupMember {
   name: string
   state?: string
   role: string
+  /** 后端唯一派生（services/member_badges.py）：站内角色 + 通道管理身份 */
+  badges?: { kind: string }[]
   dnd_until?: string | null
 }
 
@@ -1151,16 +1154,13 @@ export default function GroupSettingsPanel({ group, onClose, onUpdate, onLeave }
                       <div className="min-w-0">
                         <div className="text-sm text-textPrimary truncate flex items-center gap-1.5">
                           {m.name}
-                          {m.role === 'owner' && (
-                            <span className="text-3xs text-accent-400 font-medium flex items-center gap-0.5"><Crown size={10} />{t('groupSettings:roleOwner')}</span>
-                          )}
                           {m.type === 'ai' && (
                             <span className="text-3xs text-primary-400 font-medium">{t('chatlist:ai')}</span>
                           )}
                         </div>
-                        <div className="text-3xs text-textMuted">
-                          {m.role === 'owner' ? t('groupSettings:roleOwner') : m.role === 'admin' ? t('groupSettings:roleAdmin') : t('groupSettings:roleMember')}
-                          {m.dnd_until && ' · ' + t('dm:shortDnd')}
+                        <div className="text-3xs text-textMuted flex items-center gap-1.5">
+                          <MemberBadges badges={m.badges} />
+                          {m.dnd_until && <span>· {t('dm:shortDnd')}</span>}
                         </div>
                       </div>
                     </div>

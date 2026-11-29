@@ -1,6 +1,7 @@
 // 兑换码：生成与列表（一次性 / 不限人次的活动码）
 
 import { Fragment, useState, useEffect } from 'react'
+import { ChevronDown } from 'lucide-react'
 import { api } from '../../../api/client'
 import { useT, useLang } from '../../../i18n/I18nContext'
 import { fmtDate } from '../../../utils/time'
@@ -216,7 +217,10 @@ export default function CodesTab() {
                           className="inline-flex items-center gap-1 hover:text-textPrimary transition-colors"
                           title={t('admin:codesRecordsTitle')}>
                           {c.redeemed_count} / {limitLabel(c.usage_limit)}
-                          <span className="text-3xs text-textMuted ml-1">{expanded === c.code ? '▾' : '▸'}</span>
+                          <ChevronDown
+                            size={12}
+                            className={'shrink-0 text-textMuted ml-1 transition-transform ' + (expanded === c.code ? 'rotate-180' : '')}
+                          />
                         </button>
                       ) : (
                         <span className="text-textMuted">{c.redeemed_count} / {limitLabel(c.usage_limit)}</span>

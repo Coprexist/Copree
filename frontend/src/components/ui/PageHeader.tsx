@@ -20,8 +20,10 @@ interface PageHeaderProps {
 }
 
 export default function PageHeader({ title, subtitle, onBack, backLabel = '返回', leading, children }: PageHeaderProps) {
+  // 左右内距必须与 PageShell 的内容列一致（px-4 / md:px-6），
+  // 否则桌面端标题会比下面的内容窄 8px——能对齐的必须对齐。
   return (
-    <header className="top-bar px-4 h-14 flex items-center gap-2 shrink-0">
+    <header className="top-bar px-4 md:px-6 h-14 flex items-center gap-2 shrink-0">
       {leading}
       {onBack && (
         <IconButton

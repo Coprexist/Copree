@@ -1486,7 +1486,7 @@ export default function AgentDetailPage() {
       {/* Delete Confirm Modal */}
       {showDelete && (
         <div className="fixed inset-0 z-modal flex items-center justify-center bg-black/50">
-          <div className="bg-surface rounded-dialog border border-border p-6 w-full max-w-sm mx-4 pb-[var(--safe-bottom)] md:pb-6">
+          <div className="bg-surface rounded-dialog border border-border p-6 w-full max-w-sm mx-4 pb-[calc(env(safe-area-inset-bottom)+1rem)] md:pb-6">
             <h3 className="text-lg font-bold text-textPrimary mb-2">{t('agentDetail:deleteConfirmTitle')}</h3>
             <p className="text-sm text-textSecondary mb-4">
               {t('agentDetail:deleteConfirmText')}<span className="text-mint-400 font-medium">{agent.api_credit_cost}</span> {t('agentDetail:deleteConfirmText2')}

@@ -111,7 +111,7 @@ export default function DetailSettingsModal({
   return (
     <div className="fixed inset-0 md:bg-black/70 flex items-start justify-center z-toast md:pt-8 overflow-y-auto bg-surface" onClick={onClose}>
       <div
-        className="bg-elevated border border-border rounded-none md:rounded-dialog p-6 w-full max-w-full md:max-w-2xl mx-0 md:mx-4 shadow-2xl shadow-black/30 my-0 md:my-4 h-full md:h-auto flex flex-col pb-[var(--safe-bottom)] md:pb-6"
+        className="bg-elevated border border-border rounded-none md:rounded-dialog p-6 w-full max-w-full md:max-w-2xl mx-0 md:mx-4 shadow-2xl shadow-black/30 my-0 md:my-4 h-full md:h-auto flex flex-col pb-[calc(env(safe-area-inset-bottom)+1rem)] md:pb-6"
         onClick={(e) => e.stopPropagation()}
       >
         {/* 移动端头部 */}
@@ -131,7 +131,7 @@ export default function DetailSettingsModal({
           </button>
         </div>
 
-        <div className="space-y-5 flex-1 overflow-y-auto md:max-h-[65vh] pr-1 pb-[var(--safe-bottom)] md:pb-0">
+        <div className="space-y-5 flex-1 overflow-y-auto md:max-h-[65vh] pr-1 pb-4 md:pb-0">
 
           {/* ── 基础信息 ── */}
           <Section title={t('modal:detailSettingsBasicInfo')} desc={t('modal:detailSettingsBasicInfoDesc')}>
