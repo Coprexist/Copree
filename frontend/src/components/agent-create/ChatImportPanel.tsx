@@ -1,19 +1,23 @@
 /**
  * 从聊天记录导入 —— 创建 AI 的第三个入口。
  *
- * 三步：选来源（链接 / 上传文件 / 粘贴全文）→ 预览（多少条、什么平台、几个附件没有原文件）
- * → 带着这份对话去创建。解析在服务端（`/chat-import/resolve`），这一页只负责把
- * 「要导入什么」拿全，并让用户在真的落库之前看清楚。
+ * 两步：选来源（链接 / 上传文件 / 粘贴全文）→ 预览（多少条、什么平台、几个附件没有原文件）
+ * → 确认后直接带着这份对话进创建助手。解析在服务端（`/chat-import/resolve`），
+ * 这一页只负责把「要导入什么」拿全，并让用户在真的落库之前看清楚。
+ *
+ * 2026-11-29 起「智能整理」不再是必经步骤：导入资料以 import_id 挂在草稿上，
+ * 摘要由后端放进创建助手的上下文，正文由 search_import 工具按需检索——
+ * 提炼人设这件事交给创建助手在对话里做，这一页只管「导入什么」。
  *
  * 链接这一格需要抓取插件：没装插件时后端回 409，这里直接把话说在前面，
  * 而不是等用户点了才报错。粘贴与上传永远可用——那是保底路径。
  */
 import { useRef, useState } from 'react'
-import { Link2, Upload, ClipboardPaste, AlertTriangle, ArrowLeft, FileText, Sparkles } from 'lucide-react'
+import { Link2, Upload, ClipboardPaste, AlertTriangle, ArrowLeft, FileText } from 'lucide-react'
 import { api } from '../../api/client'
 import { useT } from '../../i18n/I18nContext'
 import { Button } from '../ui'
-import ConfigFallbackDialog, { type NeedsConfig } from '../ConfigFallbackDialog'
+import ZipSessionPicker, { type ZipImportPayload } from './ZipSessionPicker'
 
 export interface TranscriptStats {
   messages: number
@@ -25,27 +29,20 @@ export interface TranscriptStats {
   last_at: string | null
 }
 
-export interface Organized {
-  prompt: string
-  memories: Array<{ content: string; importance: number }>
-  knowledge: Array<{ title: string; summary: string; content: string }>
-}
-
 export interface ResolvedImport {
   transcript: Record<string, unknown>
   stats: TranscriptStats
   warnings: string[]
   origin: string
-  /** 「初步摘要」的正文：导入时写进 AI 的上下文账本，压缩后会被新摘要顶掉 */
-  summary?: string | null
-  /** 智能整理的结果：提示词预填创建表单，记忆/知识库随 apply 一起落库 */
-  organized?: Organized | null
+  /** 服务端落库的导入资料 id：挂到草稿上，创建助手才能检索到正文、建成后落历史 */
+  import_id: number | null
 }
 
 type SourceType = 'url' | 'text' | 'file'
 
 export default function ChatImportPanel({ onReady, onBack }: {
-  onReady: (resolved: ResolvedImport) => void
+  /** 确认导入：父组件会建草稿、挂 import_id，然后直接进创建助手 */
+  onReady: (resolved: ResolvedImport) => void | Promise<void>
   onBack: () => void
 }) {
   const t = useT()
@@ -53,30 +50,46 @@ export default function ChatImportPanel({ onReady, onBack }: {
   const [url, setUrl] = useState('')
   const [text, setText] = useState('')
   const [fileName, setFileName] = useState<string | null>(null)
+  // 选中 zip 后把它交给 ZipSessionPicker：几百 MB 的包不进 text，也不整体读进内存
+  const [zipFile, setZipFile] = useState<File | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [resolved, setResolved] = useState<ResolvedImport | null>(null)
-  // 初步摘要：服务端给一句草稿，用户可改。空着就不注入（不写一条没内容的占位）
-  const [summary, setSummary] = useState('')
-  // ── 智能整理 ──
-  const [organizing, setOrganizing] = useState(false)
-  const [organized, setOrganized] = useState<Organized | null>(null)
-  const [organizeError, setOrganizeError] = useState('')
-  const [needsConfig, setNeedsConfig] = useState<NeedsConfig | null>(null)
-  // 勾选状态按下标走：整理解出来的条目不多，用数组够了
-  const [pickMemories, setPickMemories] = useState<Record<number, boolean>>({})
-  const [pickKnowledge, setPickKnowledge] = useState<Record<number, boolean>>({})
+  // 确认后父组件要建草稿 + 挂 import_id，两次请求；这段时间按钮该转起来
+  const [preparing, setPreparing] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
 
   const pickFile = async (file: File | null) => {
     if (!file) return
     setError('')
+    setZipFile(null)
+    // .zip 是容器：按文本读只会得到乱码，几百 MB 还会把标签页卡死。
+    // 交给 ZipSessionPicker 在浏览器里按需解包，只把选中的那一篇正文传上去
+    if (/\.zip$/i.test(file.name)) {
+      setZipFile(file)
+      setFileName(file.name)
+      setText('')
+      return
+    }
     try {
       setText(await file.text())
       setFileName(file.name)
     } catch {
       setError(t('modal:importReadFailed'))
     }
+  }
+
+  /** zip 里选中一篇并上传成功后，走与 /chat-import/resolve 完全相同的预览状态 */
+  const applyZipResolved = (payload: ZipImportPayload) => {
+    setZipFile(null)
+    const origin = String((payload.transcript as any)?.origin?.platform || '')
+    setResolved({
+      transcript: payload.transcript,
+      stats: payload.stats,
+      warnings: payload.warnings,
+      origin,
+      import_id: payload.import_id ?? null,
+    })
   }
 
   const resolve = async () => {
@@ -88,52 +101,24 @@ export default function ChatImportPanel({ onReady, onBack }: {
       const source = type === 'url'
         ? { type: 'url', value: url.trim() }
         : { type: 'text', value: text, filename: fileName || undefined }
-      const res = await api.post<{ transcript: Record<string, unknown>; stats: TranscriptStats; warnings: string[]; suggested_summary?: string }>(
-        '/chat-import/resolve', { source },
-      )
+      const res = await api.post<{
+        transcript: Record<string, unknown>
+        stats: TranscriptStats
+        warnings: string[]
+        import_id?: number | null
+      }>('/chat-import/resolve', { source })
       const origin = String((res.transcript as any)?.origin?.platform || '')
-      setSummary(res.suggested_summary || '')
-      setResolved({ ...res, origin })
+      setResolved({
+        transcript: res.transcript,
+        stats: res.stats,
+        warnings: res.warnings,
+        origin,
+        import_id: res.import_id ?? null,
+      })
     } catch (err: any) {
       setError(err?.message || t('modal:importFailed'))
     } finally {
       setBusy(false)
-    }
-  }
-
-  /** 智能整理：把这段对话提炼成人设 + 记忆 + 知识库 + 初摘要。
-   *  缺配置时不报错——后端回 needs_config，这里弹统一对话框（带「去设置默认配置」）。 */
-  const runOrganize = async () => {
-    if (!resolved) return
-    setOrganizing(true)
-    setOrganizeError('')
-    try {
-      const res = await api.post<{
-        ok: boolean
-        needs_config?: NeedsConfig
-        prompt?: string
-        memories?: Organized['memories']
-        knowledge?: Organized['knowledge']
-        summary?: string
-      }>('/chat-import/organize', { transcript: resolved.transcript })
-
-      if (!res.ok) {
-        setNeedsConfig(res.needs_config || { reason: 'not_configured' })
-        return
-      }
-      const next: Organized = {
-        prompt: res.prompt || '',
-        memories: res.memories || [],
-        knowledge: res.knowledge || [],
-      }
-      setOrganized(next)
-      setPickMemories(Object.fromEntries(next.memories.map((_, i) => [i, true])))
-      setPickKnowledge(Object.fromEntries(next.knowledge.map((_, i) => [i, true])))
-      if (res.summary) setSummary(res.summary)   // 整理出来的初摘要回填，用户还能改
-    } catch (err: any) {
-      setOrganizeError(err?.message || t('modal:organizeFailed'))
-    } finally {
-      setOrganizing(false)
     }
   }
 
@@ -184,25 +169,34 @@ export default function ChatImportPanel({ onReady, onBack }: {
                   </div>
                 )}
                 {type === 'file' && (
-                  <div>
-                    {/* ui-standard-ignore: 整块可拖可点的文件选择区（虚线框 + 图标 + 说明），不是按钮形态 */}
-                    <button
-                      type="button"
-                      onClick={() => fileRef.current?.click()}
-                      className="flex w-full flex-col items-center gap-2 rounded-card border border-dashed border-border px-4 py-8 text-textMuted transition-colors hover:border-primary-400/60 hover:text-textSecondary"
-                    >
-                      <FileText size={22} />
-                      <span className="text-xs">{fileName || t('modal:importFilePick')}</span>
-                      <span className="text-3xs">{t('modal:importFileFormats')}</span>
-                    </button>
-                    <input
-                      ref={fileRef}
-                      type="file"
-                      accept=".json,.txt,.md,application/json,text/plain,text/markdown"
-                      className="hidden"
-                      onChange={(e) => pickFile(e.target.files?.[0] || null)}
+                  zipFile ? (
+                    // 选中 zip 后这一格直接换成会话选择器：解包、选一篇、分片上传都在里面
+                    <ZipSessionPicker
+                      file={zipFile}
+                      onResolved={applyZipResolved}
+                      onCancel={() => { setZipFile(null); setFileName(null) }}
                     />
-                  </div>
+                  ) : (
+                    <div>
+                      {/* ui-standard-ignore: 整块可拖可点的文件选择区（虚线框 + 图标 + 说明），不是按钮形态 */}
+                      <button
+                        type="button"
+                        onClick={() => fileRef.current?.click()}
+                        className="flex w-full flex-col items-center gap-2 rounded-card border border-dashed border-border px-4 py-8 text-textMuted transition-colors hover:border-primary-400/60 hover:text-textSecondary"
+                      >
+                        <FileText size={22} />
+                        <span className="text-xs">{fileName || t('modal:importFilePick')}</span>
+                        <span className="text-3xs">{t('modal:importFileFormats')}</span>
+                      </button>
+                      <input
+                        ref={fileRef}
+                        type="file"
+                        accept=".zip,.json,.txt,.md,application/zip,application/json,text/plain,text/markdown"
+                        className="hidden"
+                        onChange={(e) => pickFile(e.target.files?.[0] || null)}
+                      />
+                    </div>
+                  )
                 )}
                 {type === 'text' && (
                   <textarea
@@ -221,16 +215,21 @@ export default function ChatImportPanel({ onReady, onBack }: {
                 </p>
               )}
 
-              <div className="mt-4 flex items-center gap-2">
-                <Button size="sm" onClick={resolve} disabled={!canResolve || busy}>
-                  {busy ? t('modal:importResolving') : t('modal:importResolve')}
-                </Button>
-                <span className="text-3xs text-textMuted">{t('modal:importResolveHint')}</span>
-              </div>
+              {/* zip 那条路径用自己的「确认导入」与上传进度（见 ZipSessionPicker）；
+                  这一行只给链接与粘贴两种来源，选着包的时候留着它只会是个灰按钮 */}
+              {!zipFile && (
+                <div className="mt-4 flex items-center gap-2">
+                  <Button size="sm" onClick={resolve} disabled={!canResolve || busy}>
+                    {busy ? t('modal:importResolving') : t('modal:importResolve')}
+                  </Button>
+                  <span className="text-3xs text-textMuted">{t('modal:importResolveHint')}</span>
+                </div>
+              )}
             </>
           )}
 
-          {/* 解析后：预览 */}
+          {/* 解析后：预览。看完就确认——接着直接进创建助手（左对话、右表单），
+              不再先走一遍「智能整理」 */}
           {resolved && (
             <div className="mt-4">
               <div className="rounded-card border border-border bg-surface p-4">
@@ -264,124 +263,15 @@ export default function ChatImportPanel({ onReady, onBack }: {
                 )}
               </div>
 
-              {/* ── 智能整理 ──
-                  把这段对话提炼成「建这个人设要用的材料」：提示词（它是谁、怎么说话、
-                  有哪些重大的事）、记忆、知识库。判据与创建助手同源，见后端 organize.py。 */}
-              <div className="mt-3 rounded-card border border-border bg-surface p-3">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="text-xs font-medium text-textPrimary">{t('modal:organizeTitle')}</p>
-                    <p className="mt-0.5 text-3xs text-textMuted">{t('modal:organizeHint')}</p>
-                  </div>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    loading={organizing}
-                    icon={<Sparkles size={13} />}
-                    onClick={runOrganize}
-                  >
-                    {organizing ? t('modal:organizing') : t('modal:organize')}
-                  </Button>
-                </div>
-
-                {organizeError && (
-                  <p className="mt-2 flex items-start gap-1.5 text-3xs text-rose-400">
-                    <AlertTriangle size={11} className="mt-0.5 shrink-0" /> {organizeError}
-                  </p>
-                )}
-
-                {organized && (
-                  <div className="mt-3 space-y-3">
-                    <div>
-                      <p className="text-3xs font-medium text-textSecondary">{t('modal:organizePromptLabel')}</p>
-                      <textarea
-                        value={organized.prompt}
-                        onChange={(e) => setOrganized({ ...organized, prompt: e.target.value })}
-                        rows={9}
-                        className="field mt-1 min-h-[180px] w-full resize-y text-xs leading-relaxed"
-                      />
-                      <p className="mt-1 text-3xs text-textMuted">{t('modal:organizePromptHint')}</p>
-                    </div>
-
-                    {organized.memories.length > 0 && (
-                      <div>
-                        <p className="text-3xs font-medium text-textSecondary">
-                          {t('modal:organizeMemoriesLabel').replace('{n}', String(organized.memories.length))}
-                        </p>
-                        <div className="mt-1 space-y-1">
-                          {organized.memories.map((m, i) => (
-                            <label key={i} className="flex items-start gap-2 text-3xs text-textSecondary">
-                              <input
-                                type="checkbox"
-                                checked={!!pickMemories[i]}
-                                onChange={(e) => setPickMemories({ ...pickMemories, [i]: e.target.checked })}
-                                className="mt-0.5 rounded"
-                              />
-                              <span>{m.content}</span>
-                            </label>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-
-                    {organized.knowledge.length > 0 && (
-                      <div>
-                        <p className="text-3xs font-medium text-textSecondary">
-                          {t('modal:organizeKnowledgeLabel').replace('{n}', String(organized.knowledge.length))}
-                        </p>
-                        <div className="mt-1 space-y-1">
-                          {organized.knowledge.map((d, i) => (
-                            <label key={i} className="flex items-start gap-2 text-3xs text-textSecondary">
-                              <input
-                                type="checkbox"
-                                checked={!!pickKnowledge[i]}
-                                onChange={(e) => setPickKnowledge({ ...pickKnowledge, [i]: e.target.checked })}
-                                className="mt-0.5 rounded"
-                              />
-                              <span>
-                                <span className="text-textPrimary">{d.title}</span>
-                                {d.summary && <span className="text-textMuted"> · {d.summary}</span>}
-                              </span>
-                            </label>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-
-              {/* 初步摘要：AI 一开口就知道「我们之前在别处聊过」。
-                  将来真压缩时这条会被新摘要顶掉（账本的解锁点），所以只是一份起始说明。 */}
-              <div className="mt-3">
-                <label className="block text-xs font-medium text-textSecondary" htmlFor="chat-import-summary">
-                  {t('modal:importSummaryLabel')}
-                </label>
-                <textarea
-                  id="chat-import-summary"
-                  value={summary}
-                  onChange={(e) => setSummary(e.target.value)}
-                  rows={3}
-                  className="field mt-1 min-h-[76px] w-full resize-y text-xs leading-relaxed"
-                />
-                <p className="mt-1 text-3xs text-textMuted">{t('modal:importSummaryHint')}</p>
-              </div>
-
               <p className="mt-3 text-3xs text-textMuted">{t('modal:importApplyHint')}</p>
               <div className="mt-3 flex items-center gap-2">
                 <Button
                   size="sm"
-                  onClick={() => onReady({
-                    ...resolved,
-                    summary: summary.trim() || null,
-                    transcript: { ...resolved.transcript, summary: summary.trim() || null },
-                    // 只带用户勾掉之后剩下的那些：勾选是这次导入的最终取舍
-                    organized: organized ? {
-                      prompt: organized.prompt.trim(),
-                      memories: organized.memories.filter((_, i) => pickMemories[i]),
-                      knowledge: organized.knowledge.filter((_, i) => pickKnowledge[i]),
-                    } : null,
-                  })}
+                  loading={preparing}
+                  onClick={async () => {
+                    setPreparing(true)
+                    try { await onReady(resolved) } finally { setPreparing(false) }
+                  }}
                 >
                   {t('modal:importContinue')}
                 </Button>
@@ -393,12 +283,6 @@ export default function ChatImportPanel({ onReady, onBack }: {
           )}
         </div>
       </div>
-
-      <ConfigFallbackDialog
-        needs={needsConfig}
-        what={t('modal:organizeTitle')}
-        onClose={() => setNeedsConfig(null)}
-      />
     </div>
   )
 }

@@ -73,4 +73,6 @@ def parse(payload: str, *, filename: str | None = None, parser: str | None = Non
 
 
 # 内置解析器在包末尾导入，它们通过上面的 register() 挂进来（顺序无关，按置信度选）
-from app.services.chat_import.parsers import pasted, deepseek  # noqa: E402,F401
+# deepseek_raw 是官方导出包（chat_sessions/*.json），与 deepseek 的分享页格式靠主键区分，
+# 两者判据互斥，见各自模块的说明。
+from app.services.chat_import.parsers import pasted, deepseek, deepseek_raw  # noqa: E402,F401

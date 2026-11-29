@@ -25,6 +25,10 @@ PLUGIN_PACKAGES_DIR = DATA_DIR / "plugin_packages"
 # 插件私有数据根：plugins/<id>/ 是代码（覆盖安装会被替换），插件自己的状态放这里。
 # 目录名 = 插件 id，由 plugins/<id>/plugin.py 自己决定写什么（B 站订阅就是这样存的）。
 PLUGIN_DATA_DIR = DATA_DIR / "plugin_data"
+# 分片上传的临时落盘区（见 routers/uploads.py）：{upload_id}/ 放 meta.json 与分片，
+# 聚合后生成 {upload_id}.bin。不写系统临时目录——容器重建后还要能续传，
+# 清理也只需要扫这一个目录。导入只是第一个使用者，通道本身不认识业务。
+UPLOAD_CHUNKS_DIR = DATA_DIR / "uploads" / "chunks"
 # 世界商城：商品包
 MARKET_DIR = DATA_DIR / "market"
 # 备份、全局共享记忆、主题投票

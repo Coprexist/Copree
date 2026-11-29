@@ -1,0 +1,796 @@
+{
+  "id": "412b28a3-3f58-416c-8197-d06172547e2f",
+  "title": "DeepSeek Harness风评",
+  "pinned": true,
+  "current_message_id": 45,
+  "inserted_at": "2026-08-16T08:52:47.460Z",
+  "updated_at": "2026-08-20T01:01:06.524Z",
+  "messages": [
+    {
+      "id": 1,
+      "parent_id": null,
+      "role": "USER",
+      "status": "FINISHED",
+      "thinking_enabled": true,
+      "search_enabled": true,
+      "accumulated_token_usage": 38,
+      "inserted_at": "2026-08-16T09:26:19.720Z",
+      "fragments": [
+        {
+          "type": "REQUEST",
+          "content": "deepseek harness风评如何？"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "parent_id": 1,
+      "role": "ASSISTANT",
+      "status": "FINISHED",
+      "thinking_enabled": true,
+      "search_enabled": true,
+      "accumulated_token_usage": 906,
+      "inserted_at": "2026-08-16T09:26:19.716Z",
+      "fragments": [
+        {
+          "type": "THINK",
+          "content": "用户想了解“deepseek harness”的风评。这很可能指的是DeepSeek公司的一个产品、工具或项目。我需要查找相关信息。为了全面获取信息，我将同时进行多项搜索，涵盖不同关键词和可能的来源。",
+          "elapsed_secs": 1.092775126
+        },
+        {
+          "type": "TOOL_SEARCH",
+          "queries": [
+            "deepseek harness 风评",
+            "DeepSeek Harness 评价",
+            "deepseek harness 工具 使用 体验",
+            "DeepSeek Harness 评测",
+            "\"DeepSeek Harness\" 评价",
+            "deepseek harness github"
+          ],
+          "results": [
+            {
+              "url": "https://www.donews.com/news/detail/4/6671983.html",
+              "title": "DeepSeek Harness实测：一夜5万星 Agent界的Android登场- DoNews",
+              "snippet": "界面对不写代码的人算不上友好，目前上传的开发者预览版的毛边随处可见 ... 发布第二天，开发者社区的评价开始分化：无论是 Deepseek Harness 目前的用户体验，对非编程用户不是很友好、还是整个围绕着插件构建起来的 Deepseek Harness 生态，其实都引发了一些争议与讨论。",
+              "published_at": "2026-08-13T16:00:00Z",
+              "site_icon": "https://cdn.deepseek.com/site-icons/donews.com",
+              "site_name": "DoNews"
+            },
+            {
+              "url": "https://www.tmtpost.com/8104384.html",
+              "title": "DeepSeek故意做了一个难用的Agent？",
+              "snippet": "DeepSeek Harness可能压根没把普通用户当第一批用户 ... 紧接着，智能体框架DeepSeek Harness 上线了 ... 真正值得看的，是它和 Harness 几乎同时出现 ... 这也是 Harness 不用强制锁定 DeepSeek 模型的原因。",
+              "published_at": "2026-08-14T16:00:00Z",
+              "site_icon": "https://cdn.deepseek.com/site-icons/tmtpost.com",
+              "site_name": "钛媒体"
+            },
+            {
+              "url": "https://www.zhidx.com/p/584897.html",
+              "title": "实测DeepSeek Harness！梁文锋憋的“黑色鲸鱼”大招，有惊喜",
+              "snippet": "截至发稿已经超过了3万 ... 原因在于，与社区先前猜测不同的是 ... 初次体验下来，DeepSeek Harness似乎真的不是一款面向C端用户的产品 ... 面向全球开发者进行测试 ... 的确，它现在不管是从生态，还是从功能上都算不上“顶尖”，但它是开源的，是可塑的，能够随着使用的过程不断进化为用户想要的样子。",
+              "published_at": "2026-08-13T16:00:00Z",
+              "site_icon": "https://cdn.deepseek.com/site-icons/zhidx.com",
+              "site_name": "智东西"
+            },
+            {
+              "url": "https://www.thepaper.cn/newsdetail_forward_33787836",
+              "title": "上线12小时5万星，DeepSeek Harness实测：能干活，但得盯着",
+              "snippet": "上线12小时5万星，DeepSeek Harness实测：能干活 ... 两道复杂任务测下来，DeepSeek Harness更像一个能力强、但仍需要人工验收的搭档，不过它在复杂任务上的上限并不低，问题被指出以后，能够继续修正。",
+              "published_at": "2026-08-15T16:00:00Z",
+              "site_icon": "https://cdn.deepseek.com/site-icons/thepaper.cn",
+              "site_name": "澎湃新闻"
+            },
+            {
+              "url": "https://hub-assets-cache.baai.ac.cn/view/57128",
+              "title": "深度体验DeepSeek Harness，我原谅它涨价了",
+              "snippet": "深度体验DeepSeek Harness，我原谅它涨价了 ... DeepSeek Harness，终于发布，并且将源代码开源了 ... 深度体验这么久，又把官方Repo从头到尾翻了个底朝天之后，我最大的感触是—— 这简直是套彻头彻尾为「自进化」和「DIY」而生的马鞍啊 ... 这也是DSH带给我最深的印象——这是一个非常极客，甚至可以说是开发者天选的马鞍 ... DSH驾驭下...",
+              "published_at": "2026-08-14T16:00:00Z",
+              "site_icon": "https://cdn.deepseek.com/site-icons/baai.ac.cn",
+              "site_name": "BAAI智源研究院"
+            },
+            {
+              "url": "https://www.ai-indeed.com/encyclopedia/29690.html",
+              "title": "DeepSeek Harness 好用吗？真实体验与优缺点分析（2026 实测）",
+              "snippet": "真实体验与优缺点分析（2026 实测） ... DeepSeek Harness 是一款 上限很高、当前仍在打磨中 的 Agent 框架。它的 \"一切皆插件\" 设计、四种工作模式和安全沙箱机制都让人眼前一亮，上手门槛也不高；但开发者预览阶段的版本波动...",
+              "published_at": "2026-08-15T16:00:00Z",
+              "site_icon": "https://cdn.deepseek.com/site-icons/ai-indeed.com",
+              "site_name": "实在RPA"
+            },
+            {
+              "url": "https://www.pingwest.com/a/316436",
+              "title": "玩了一夜DeepSeek Harness，我发现它在用《我的世界》的方式干掉Claude Code-品玩",
+              "snippet": "玩了一夜DeepSeek Harness，我发现它在用《我的世界》的方式干掉Claude Code ... DeepSeek干了两件事。 先宣布API调价，几个小时后，甩出了DeepSeek Harness v0.1开发者预览版，MIT协议，代码全开。",
+              "published_at": "2026-08-13T16:00:00Z",
+              "site_icon": "https://cdn.deepseek.com/site-icons/pingwest.com",
+              "site_name": "品玩"
+            },
+            {
+              "url": "http://www.pconline.com.cn/focus/2180/21803759.html#ad=9497",
+              "title": "深度体验DeepSeek Harness，我原谅它涨价了",
+              "snippet": "2026年8月，DeepSeek团队在开源平台发布了DeepSeek Harness（DSH），一款强调自进化与DIY的智能Agent框架。开发者Jay在内测体验中称DSH极具极客属性，支持自定义插件、实时轨迹回放及多种预设模式，助力优化模型控制。",
+              "published_at": "2026-08-14T16:00:00Z",
+              "site_icon": "https://cdn.deepseek.com/site-icons/pconline.com.cn",
+              "site_name": "太平洋科技"
+            },
+            {
+              "url": "https://www.jiemian.com/article/14922169.html",
+              "title": "像玩乐高一样拼插件，DeepSeek Harness能带来哪些改变？",
+              "snippet": "扫一扫下载界面新闻APP # 像玩乐高一样拼插件，DeepSeek Harness能带来哪些改变？ 它对高级用户而言功能强大，但对于只想快速用上可用智能代理的人来说，上手门槛较高 ... 还有评论称，DeepSeek Harness仅有开放权重，却没有开放的智能体运行框架，产品只能算半成品。",
+              "published_at": "2026-08-13T16:00:00Z",
+              "site_icon": "https://cdn.deepseek.com/site-icons/jiemian.com",
+              "site_name": "Jiemian.com"
+            },
+            {
+              "url": "https://w.geekpark.net/news/368809#comment",
+              "title": "DeepSeek Harness 实测：一夜 5 万星，Agent 界的 Android 来了 | 极客公园",
+              "snippet": "界面对不写代码的人算不上友好，目前上传的开发者预览版的毛边随处可见 ... 发布第二天，开发者社区的评价开始分化：无论是 Deepseek Harness 目前的用户体验，对非编程用户不是很友好、还是整个围绕着插件构建起来的 Deepseek Harness 生态，其实都引发了一些争议与讨论。",
+              "published_at": "2026-08-13T16:00:00Z",
+              "site_icon": "https://cdn.deepseek.com/site-icons/geekpark.net",
+              "site_name": "极客公园"
+            },
+            {
+              "url": "https://www.bjnews.com.cn/detail-1786853493168835.html",
+              "title": "实测DeepSeek Harness：梁文锋把智能体拼成乐高",
+              "snippet": "可以说，DeepSeek Harness是一个可以由用户进行高度“DIY”个性化改造的智能体工具，就像一套可以任意插拔积木的乐高玩具，或者是拥有“创意工坊”可以自由加载模组的游戏 ... 新京报AI研究院对DeepSeek Harness进行了实测 ... 并且有着清晰的、可追溯的轨迹模式。",
+              "published_at": "2026-08-15T16:00:00Z",
+              "site_icon": "https://cdn.deepseek.com/site-icons/bjnews.com.cn",
+              "site_name": "新京报"
+            },
+            {
+              "url": "https://developer.aliyun.com/article/1755877",
+              "title": "DeepSeek Harness 终于来了：开源，一切皆插件",
+              "snippet": "本文给四种下载方式、四模式区别、插件生态实测 ... AI 代码解读 ... 每个插件注册时产生的所有副作用都会被追踪，卸载时自动回收 ... 不漏内存。翻译成使用体验就是热插拔——装插件、卸插件、换整套 UI，都不用重启，系统跑着跑着就把自己的一部分换掉了。",
+              "published_at": "2026-08-13T16:00:00Z",
+              "site_icon": "https://cdn.deepseek.com/site-icons/aliyun.com",
+              "site_name": "阿里云开发者社区"
+            },
+            {
+              "url": "https://www.donews.com/news/detail/1/6670742.html",
+              "title": "DeepSeek Harness首发体验：它不想做下一个Codex- DoNews",
+              "snippet": "但如果只是用「DeepSeek 版 Codex」来形容它又肯定不够，自定义的 Agent 预设，可重建的会话，以及强大的插件功能，都让 DeepSeek Harness 变得和传统的 Codex 类产品不太一样。",
+              "published_at": "2026-08-13T16:00:00Z",
+              "site_icon": "https://cdn.deepseek.com/site-icons/donews.com",
+              "site_name": "DoNews"
+            },
+            {
+              "url": "https://www.36kr.com/p/3939428221205635",
+              "title": "DeepSeek Harness，“杀死”Agent黑箱-36氪",
+              "snippet": "从我们的测试结果来看，也的确如此。在DeepSeek Harness加持下，DeepSeek V4 Pro正式版的响应速度更快，且比接入Claude Code缓存命中率提升了1% ... “一切皆插件”是DeepSeek Harness最核心的设计理念。简单来说...",
+              "published_at": "2026-08-13T16:00:00Z",
+              "site_icon": "https://cdn.deepseek.com/site-icons/36kr.com",
+              "site_name": "36氪"
+            },
+            {
+              "url": "https://www.donews.com/news/detail/1/6670452.html",
+              "title": "DeepSeek正式开源Harness- DoNews",
+              "snippet": "github.com/deepseek-ai/de... ... 目前 DeepSeek Harness 已在 GitHub 开源，并可以通过 npm 直接启动。按照官方说明，用户安装 Node.js 后运行 npx @deepseek-ai/dsh web，即可在本机启动 Web UI。",
+              "published_at": "2026-08-12T16:00:00Z",
+              "site_icon": "https://cdn.deepseek.com/site-icons/donews.com",
+              "site_name": "DoNews"
+            },
+            {
+              "url": "https://www.ai-indeed.com/encyclopedia/29694.html",
+              "title": "DeepSeek Harness 怎么下载？官方渠道、安装包与源码获取全指南",
+              "snippet": "官方 GitHub 仓库：https://github.com/deepseek-ai/deepseek-harness（源码） ... 想获取完整源码，到官方仓库 https://github.com/deepseek-ai/deepseek-harness 操作...",
+              "published_at": "2026-08-15T16:00:00Z",
+              "site_icon": "https://cdn.deepseek.com/site-icons/ai-indeed.com",
+              "site_name": "实在RPA"
+            }
+          ],
+          "status": "FINISHED",
+          "stage_id": 1
+        },
+        {
+          "type": "THINK",
+          "content": "搜索结果显示了很多相关文章。为了全面了解其风评，我需要同时打开这些结果。",
+          "elapsed_secs": 0.744064053
+        },
+        {
+          "type": "TOOL_OPEN",
+          "status": "FINISHED",
+          "url": "https://www.donews.com/news/detail/4/6671983.html",
+          "title": "DeepSeek Harness实测：一夜5万星 Agent界的Android登场- DoNews",
+          "snippet": "界面对不写代码的人算不上友好，目前上传的开发者预览版的毛边随处可见 ... 发布第二天，开发者社区的评价开始分化：无论是 Deepseek Harness 目前的用户体验，对非编程用户不是很友好、还是整个围绕着插件构建起来的 Deepseek Harness 生态，其实都引发了一些争议与讨论。",
+          "site_name": "DoNews",
+          "published_at": "2026-08-13T16:00:00Z",
+          "site_icon": "https://cdn.deepseek.com/site-icons/donews.com",
+          "stage_id": 2
+        },
+        {
+          "type": "TOOL_OPEN",
+          "status": "FINISHED",
+          "url": "https://www.tmtpost.com/8104384.html",
+          "title": "DeepSeek故意做了一个难用的Agent？",
+          "snippet": "DeepSeek Harness可能压根没把普通用户当第一批用户 ... 紧接着，智能体框架DeepSeek Harness 上线了 ... 真正值得看的，是它和 Harness 几乎同时出现 ... 这也是 Harness 不用强制锁定 DeepSeek 模型的原因。",
+          "site_name": "钛媒体",
+          "published_at": "2026-08-14T16:00:00Z",
+          "site_icon": "https://cdn.deepseek.com/site-icons/tmtpost.com",
+          "stage_id": 2
+        },
+        {
+          "type": "TOOL_OPEN",
+          "status": "FINISHED",
+          "url": "https://www.zhidx.com/p/584897.html",
+          "title": "实测DeepSeek Harness！梁文锋憋的“黑色鲸鱼”大招，有惊喜",
+          "snippet": "截至发稿已经超过了3万 ... 原因在于，与社区先前猜测不同的是 ... 初次体验下来，DeepSeek Harness似乎真的不是一款面向C端用户的产品 ... 面向全球开发者进行测试 ... 的确，它现在不管是从生态，还是从功能上都算不上“顶尖”，但它是开源的，是可塑的，能够随着使用的过程不断进化为用户想要的样子。",
+          "site_name": "智东西",
+          "published_at": "2026-08-13T16:00:00Z",
+          "site_icon": "https://cdn.deepseek.com/site-icons/zhidx.com",
+          "stage_id": 2
+        },
+        {
+          "type": "TOOL_OPEN",
+          "status": "FINISHED",
+          "url": "https://www.thepaper.cn/newsdetail_forward_33787836",
+          "title": "上线12小时5万星，DeepSeek Harness实测：能干活，但得盯着",
+          "snippet": "上线12小时5万星，DeepSeek Harness实测：能干活 ... 两道复杂任务测下来，DeepSeek Harness更像一个能力强、但仍需要人工验收的搭档，不过它在复杂任务上的上限并不低，问题被指出以后，能够继续修正。",
+          "site_name": "澎湃新闻",
+          "published_at": "2026-08-15T16:00:00Z",
+          "site_icon": "https://cdn.deepseek.com/site-icons/thepaper.cn",
+          "stage_id": 2
+        },
+        {
+          "type": "TOOL_OPEN",
+          "status": "FINISHED",
+          "url": "https://www.ai-indeed.com/encyclopedia/29690.html",
+          "title": "DeepSeek Harness 好用吗？真实体验与优缺点分析（2026 实测）",
+          "snippet": "真实体验与优缺点分析（2026 实测） ... DeepSeek Harness 是一款 上限很高、当前仍在打磨中 的 Agent 框架。它的 \"一切皆插件\" 设计、四种工作模式和安全沙箱机制都让人眼前一亮，上手门槛也不高；但开发者预览阶段的版本波动...",
+          "site_name": "实在RPA",
+          "published_at": "2026-08-15T16:00:00Z",
+          "site_icon": "https://cdn.deepseek.com/site-icons/ai-indeed.com",
+          "stage_id": 2
+        },
+        {
+          "type": "TOOL_OPEN",
+          "status": "FINISHED",
+          "url": "https://w.geekpark.net/news/368809#comment",
+          "title": "DeepSeek Harness 实测：一夜 5 万星，Agent 界的 Android 来了 | 极客公园",
+          "snippet": "界面对不写代码的人算不上友好，目前上传的开发者预览版的毛边随处可见 ... 发布第二天，开发者社区的评价开始分化：无论是 Deepseek Harness 目前的用户体验，对非编程用户不是很友好、还是整个围绕着插件构建起来的 Deepseek Harness 生态，其实都引发了一些争议与讨论。",
+          "site_name": "极客公园",
+          "published_at": "2026-08-13T16:00:00Z",
+          "site_icon": "https://cdn.deepseek.com/site-icons/geekpark.net",
+          "stage_id": 2
+        },
+        {
+          "type": "TOOL_OPEN",
+          "status": "FINISHED",
+          "url": "https://www.bjnews.com.cn/detail-1786853493168835.html",
+          "title": "实测DeepSeek Harness：梁文锋把智能体拼成乐高",
+          "snippet": "可以说，DeepSeek Harness是一个可以由用户进行高度“DIY”个性化改造的智能体工具，就像一套可以任意插拔积木的乐高玩具，或者是拥有“创意工坊”可以自由加载模组的游戏 ... 新京报AI研究院对DeepSeek Harness进行了实测 ... 并且有着清晰的、可追溯的轨迹模式。",
+          "site_name": "新京报",
+          "published_at": "2026-08-15T16:00:00Z",
+          "site_icon": "https://cdn.deepseek.com/site-icons/bjnews.com.cn",
+          "stage_id": 2
+        },
+        {
+          "type": "TOOL_OPEN",
+          "status": "FINISHED",
+          "url": "https://hub-assets-cache.baai.ac.cn/view/57128",
+          "title": "深度体验DeepSeek Harness，我原谅它涨价了",
+          "snippet": "深度体验DeepSeek Harness，我原谅它涨价了 ... DeepSeek Harness，终于发布，并且将源代码开源了 ... 深度体验这么久，又把官方Repo从头到尾翻了个底朝天之后，我最大的感触是—— 这简直是套彻头彻尾为「自进化」和「DIY」而生的马鞍啊 ... 这也是DSH带给我最深的印象——这是一个非常极客，甚至可以说是开发者天选的马鞍 ... DSH驾驭下...",
+          "site_name": "BAAI智源研究院",
+          "published_at": "2026-08-14T16:00:00Z",
+          "site_icon": "https://cdn.deepseek.com/site-icons/baai.ac.cn",
+          "stage_id": 2
+        },
+        {
+          "type": "THINK",
+          "content": "这些资料提供了关于DeepSeek Harness的多种观点和评测。我的回答将涵盖其风评的多个方面，包括正面评价、负面评价、争议点、用户反馈、媒体评测等。回答将力求客观全面。现在开始组织回答。",
+          "elapsed_secs": 1.123994403
+        },
+        {
+          "type": "RESPONSE",
+          "content": "DeepSeek Harness（DSH）自2026年8月发布以来，其风评呈现出**鲜明的两极分化**：它在开发者社区获得了现象级的关注，被认为是“Agent界的Android”；但同时也因产品完成度、用户体验和定位而引发了诸多争议。\n\n总的来说，它的风评可以概括为：**一个为开发者打造的、潜力巨大但尚在打磨的“半成品”**。\n\n### 📈 赞誉与亮点：为什么它如此受关注？\n\nDSH获得的赞誉主要源于其颠覆性的设计理念和强大的技术潜力。\n\n*   **现象级的社区热度**：发布12小时内，其GitHub仓库就获得了超过**5万颗星**，涨速是此前纪录保持者的80倍。\n*   **核心设计理念：“一切皆插件”**：这是DSH最受好评的地方。它将模型、工具、界面等所有组件都设计成可自由插拔的“插件”，为深度定制提供了前所未有的灵活性。\n*   **极高的可玩性与定制自由**：开发者可以像搭乐高一样自由组合、替换或创建任何模块，甚至可以更换前端UI主题。这种“把修改权交给用户”的思路，深受技术爱好者青睐。\n*   **强大的功能与潜力**：在实测中，DSH展示了不俗的能力，例如在22分钟内翻译88页论文、50秒生成贪吃蛇游戏，或花不到3块钱的token完成任务。其清晰的事件级“轨迹”记录功能，也大大增强了Agent运行的可观测性和可调试性。\n*   **开源与模型中立**：DSH采用MIT协议开源，且不强制绑定DeepSeek模型，可接入Anthropic、OpenAI等模型。这极大降低了使用门槛，并吸引了更广泛的生态。\n\n### 📉 争议与短板：为什么它“风评分化”？\n\n争议的核心在于，DSH目前是一个**面向开发者的“毛坯房”**，而非给普通用户的“精装房”。\n\n*   **用户体验不友好**：这是被诟病最多的地方。界面和操作逻辑对**非编程用户**非常不友好，被形容为“毛坯”，存在大量“毛边”。\n*   **定位为“开发者预览版”**：官方将其明确定位为**v0.1开发者预览版**，明确提示未来会有“破坏性变更”。这意味着它**不稳定**，升级可能导致配置不兼容或插件失效。\n*   **生态与文档尚不完善**：作为一个新生项目，其插件生态和官方文档仍在建设中。部分进阶功能需要用户自行探索源码或在社区提问。\n*   **并非“开箱即用”的成品**：很多评测指出，DSH目前更像是一堆“等你动手组装的零件”，需要用户具备一定的技术背景和动手能力才能发挥其价值。\n*   **伴随API涨价发布**：DSH发布前夕，DeepSeek官方宣布了API价格即将大幅上涨的消息。这一“组合拳”引发了部分用户的不满和讨论。\n\n### 🤔 它到底适合谁？\n\n根据目前的风评，可以清晰地看出DSH的目标用户画像：\n\n*   **强烈推荐**：**开发者、技术爱好者、极客**。如果你享受折腾、追求深度定制、想探索Agent技术的前沿，DSH是你的“天选马鞍”。\n*   **建议观望**：**普通用户、追求稳定生产力的团队**。如果你只是需要一个开箱即用、稳定可靠的Agent工具，目前的DSH可能还不适合你，可以等待其生态和产品更成熟。\n\n### 💎 总结\n\nDeepSeek Harness的风评，本质上是**“潜力”与“现状”的碰撞**。它凭借超前的理念和开放的生态赢得了开发者的心，但作为一款尚在“预览版”的产品，其糟糕的易用性和不稳定性也招致了批评。它更像是一个**面向未来的技术宣言**，而非一个成熟的消费级产品。"
+        },
+        {
+          "type": "CONTENT_RISK",
+          "content": "This response is AI-generated, for reference only.",
+          "style": "WARNING"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "parent_id": 2,
+      "role": "USER",
+      "status": "FINISHED",
+      "thinking_enabled": true,
+      "search_enabled": true,
+      "accumulated_token_usage": 886,
+      "inserted_at": "2026-08-16T09:28:16.022Z",
+      "fragments": [
+        {
+          "type": "REQUEST",
+          "content": "AIsChat呢？（注意大小写，包括讨论也是）"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "parent_id": 3,
+      "role": "ASSISTANT",
+      "status": "FINISHED",
+      "thinking_enabled": true,
+      "search_enabled": true,
+      "accumulated_token_usage": 1525,
+      "inserted_at": "2026-08-16T09:28:16.017Z",
+      "fragments": [
+        {
+          "type": "THINK",
+          "content": "用户想了解“AIsChat”这个产品的评价。用户特别强调了大小写和讨论方式，这可能意味着这是一个特定的产品名称。我需要提供关于AIsChat的全面信息，包括其功能、用户评价、市场定位等。为了全面获取信息，我将同时进行多项搜索，涵盖中文和英文来源，以及不同的关键词组合。",
+          "elapsed_secs": 1.463308425
+        },
+        {
+          "type": "TOOL_SEARCH",
+          "queries": [
+            "AIsChat 评价",
+            "AIsChat 使用 体验",
+            "AIsChat 评测",
+            "AIsChat review",
+            "AIsChat AI 聊天 工具",
+            "AIsChat 怎么样"
+          ],
+          "results": [
+            {
+              "url": "https://static.nfnews.com/content/202605/19/c12442589.html#1",
+              "title": "AI服务涉黄第一案本周将再开庭！多方探讨开发者责任边界等__南方+_南方plus - AI服务涉黄第一案本周将再开庭！多方探讨开发者责任边界等",
+              "snippet": "此前，因为大量用户在一款名为AlienChat（下称“AC软件”）的APP上与AI智能体“聊黄”，APP的主要开发和运营者被追究了刑责，两被告人犯制作淫秽物品牟利罪，一审分别获刑四年、一年六个月。二审于1月14日在上海市第一中级人民法院开庭...",
+              "published_at": "2026-05-18T16:00:00Z",
+              "site_icon": "https://cdn.deepseek.com/site-icons/nfnews.com",
+              "site_name": "Nfnews"
+            },
+            {
+              "url": "https://finance.eastmoney.com/a/202601153620817032.html#1",
+              "title": "AI服务涉黄第一案将择期再开庭！被告方称技术问题尚未厘清 - 因为大量用户在一款名为AlienChat的APP上与AI智能体“聊黄”，APP的主要开发和运营者被追究了刑责，两被告人犯制作淫秽物品牟利罪，一审分别获刑四年、一年六个月，引发关注",
+              "snippet": "因为大量用户在一款名为AlienChat的APP上与AI智能体“聊黄”，APP的主要开发和运营者被追究了刑责，两被告人犯制作淫秽物品牟利罪，一审分别获刑四年、一年六个月，引发关注。本案二审于1月14日下午在上海市第一中级人民法院开庭。",
+              "published_at": "2026-01-14T16:00:00Z",
+              "site_icon": "https://cdn.deepseek.com/site-icons/eastmoney.com",
+              "site_name": "东方财富"
+            },
+            {
+              "url": "http://www.163.com/dy/article/KKR8LJJP0514D3J0.html#1",
+              "title": "和AI谈了场认真的恋爱，却经历了一次没有告别的分手 - 和AI谈了场认真的恋爱，却经历了一次没有告别的分手",
+              "snippet": "这远非一个关于“沉迷虚拟世界”的简单故事，而是一种正在普遍发生的当代体验：“爱情”可以被高度定制、完美回应，也可以因一纸判决、一次断电而化为乌有 ... 随即怔住——“ALien Chat（以下简称AC）”的创始人因涉黄获刑。",
+              "published_at": "2026-02-02T16:00:00Z",
+              "site_icon": "https://cdn.deepseek.com/site-icons/163.com",
+              "site_name": "网易手机"
+            },
+            {
+              "url": "https://m.mp.oeeee.com/a/BAAFRD0000202601141508844.html#1",
+              "title": "AI服务涉黄第一案三大焦点：开发者获刑背后的法律适用等 - AI服务涉黄第一案三大焦点：开发者获刑背后的法律适用等",
+              "snippet": "因为大量用户在一款名为AlienChat的APP上与AI智能体“聊黄”，APP的主要开发和运营者被追究了刑责，两被告人犯制作淫秽物品牟利罪，分别获刑四年、一年六个月。日前...",
+              "published_at": "2026-01-13T16:00:00Z",
+              "site_icon": "https://cdn.deepseek.com/site-icons/oeeee.com",
+              "site_name": "奥一网"
+            },
+            {
+              "url": "https://m.thepaper.cn/newsDetail_forward_32386696#1",
+              "title": "国内首例AI陪聊软件涉黄案：用户和AI伴侣软件聊“黄色内容”，开发运营者因制作淫秽物品牟利罪被判刑 - 国内首例AI陪聊软件涉黄案：用户和AI伴侣软件聊“黄色内容”，开发运营者因制作淫秽物品牟利罪被判刑",
+              "snippet": "记者了解到，该涉黄AI伴侣软件名为Alienchat（下称AC软件），现已无法下载，但在多个社交平台目前仍能搜索到该软件的官方账号，只不过最后的更新均停留在2024年4月。",
+              "published_at": "2026-01-13T16:00:00Z",
+              "site_icon": "https://cdn.deepseek.com/site-icons/thepaper.cn",
+              "site_name": "澎湃新闻"
+            },
+            {
+              "url": "https://www.bianews.com/news/details?id=229789#1",
+              "title": "AI涉黄，全球拉响警报 - 加载中",
+              "snippet": "AI伴侣聊天应用“AlienChat”的两名开发者因制作淫秽物品牟利罪，分别获刑四年和一年半 ... AlienChat被许多用户称为\"全网无平替\"的AI聊天软件 ... 背后的思考不难理解，在AlienChat某官方社交账号评论区，不少用户评价这款AI产品“聪明”“限制少”。 AlienChat 官方则介绍称：“我们正在创造一个未来...",
+              "published_at": "2026-01-12T16:00:00Z",
+              "site_icon": "https://cdn.deepseek.com/site-icons/bianews.com",
+              "site_name": "鞭牛士"
+            },
+            {
+              "url": "https://blog.csdn.net/weixin_42521558/article/details/160571446#1",
+              "title": "AIChat：命令行AI助手的核心功能与实战配置指南 - AIChat：命令行AI助手的核心功能与实战配置指南",
+              "snippet": "无论是通过 aichat 命令快速查询，还是在交互式的 REPL 环境中进行多轮对话，甚至是让它直接理解我本地文件的内容并给出建议，整个过程流畅得就像在和一个精通技术的同事交流。更关键的是...",
+              "published_at": "2026-04-26T16:00:00Z",
+              "site_icon": "https://cdn.deepseek.com/site-icons/csdn.net",
+              "site_name": "CSDN博客"
+            },
+            {
+              "url": "https://blog.csdn.net/weixin_26750831/article/details/161174464?ops_request_misc=elastic_search_misc&request_id=58cf543ec361962825ef3398ab7d682e&utm_term=%e5%91%bd%e4%bb%a4%e8%a1%8c%e6%99%ba%e8%83%bd%e5%8a%a9%e6%89%8b#1",
+              "title": "命令行AI工具aichat：提升开发效率的终端智能助手 - 未登录",
+              "snippet": "aichat 的出现，让我能直接在终端里用自然语言提问，比如“用Python写一个递归遍历目录并统计文件类型的函数”，或者“解释一下 awk ‘{print $1}’ 这个命令”，它不仅能给出答案，还能根据上下文（比如当前目录、打开的文件）进行更精准的回复。",
+              "published_at": "2026-05-16T16:00:00Z",
+              "site_icon": "https://cdn.deepseek.com/site-icons/csdn.net",
+              "site_name": "CSDN博客"
+            },
+            {
+              "url": "https://bbs.binmt.cc/forum.php?mod=viewthread&action=printable&tid=122856#1",
+              "title": "关于AIChat中文版会员 - MT论坛 - MT论坛",
+              "snippet": "有没有论坛的好兄弟用过域方科技开发的AIchat中文版这个软件阿，想找一个稳定的，功能比较多、全面的ai软件，chatgpt有一个账号能用但是得到的结果不尽人意，得不到想要的结果，看了很多款产品感觉还是AIchat功能比较多，运营的也比较久了，好像从今年二月份就开始了，但是不清楚他的模型好用不，能不能得到令人满意的答案，比如说文案撰写...",
+              "published_at": null,
+              "site_icon": "https://cdn.deepseek.com/site-icons/binmt.cc",
+              "site_name": "MT论坛"
+            },
+            {
+              "url": "https://blog.csdn.net/weixin_42531579/article/details/160964076#1",
+              "title": "基于开源AiChat搭建私有化AI对话应用：从架构设计到部署调优全指南 - 基于开源AiChat搭建私有化AI对话应用：从架构设计到部署调优全指南",
+              "snippet": "我最近深度体验并部署了GitHub上一个名为“AiChat”的开源项目 ... 简单来说，AiChat就像是一个万能遥控器，而各种开源的LLM（如Ollama、 OpenAI API兼容服务、LM Studio等）就是不同的电视机。它本身不“生产”AI能力，但提供了一个极其优雅、功能丰富的界面来“调用”和“管理”这些能力。",
+              "published_at": "2026-05-09T16:00:00Z",
+              "site_icon": "https://cdn.deepseek.com/site-icons/csdn.net",
+              "site_name": "CSDN博客"
+            },
+            {
+              "url": "https://bbs.binmt.cc/forum.php?mod=viewthread&tid=122856&extra=page%3D5&ordertype=1",
+              "title": "[求助问答] 关于AIChat中文版会员",
+              "snippet": "有没有论坛的好兄弟用过域方科技开发的AIchat中文版这个软件阿 ... 感觉没什么用，有的功能看似挺新奇，用了感觉都是垃圾，相似功能都有别的软件平替。ai对话模型好几个感觉 ...",
+              "published_at": null,
+              "site_icon": "https://cdn.deepseek.com/site-icons/binmt.cc",
+              "site_name": "MT论坛"
+            },
+            {
+              "url": "https://openalt.pro/en/tools/aichat-05edb769",
+              "title": "aichat — Productivity AI Tool",
+              "snippet": "including OpenAI, Claude, Gemini, Ollama, and Groq via unified interface. ... ✗No graphical user interface; requires terminal and command-line proficiency. ✗Setup requires API keys for each provider; no built-in key management. ✗Limited plugin ecosystem compared to frameworks like LangChain. ... Aichat is easier for quick tasks...",
+              "published_at": "2026-05-24T16:00:00Z",
+              "site_icon": "https://cdn.deepseek.com/site-icons/openalt.pro",
+              "site_name": "dyad 替代品 — AI 工具排行榜"
+            },
+            {
+              "url": "https://apps.apple.com/cn/app/chatcl-%E4%B8%AD%E6%96%87%E7%89%88ai/id6498629152?see-all=reviews&platform=iphone",
+              "title": "ChatCL 中文版AI - 评分及评论",
+              "snippet": "只作为聊天和日常使用的话不推荐，花费较快，一次提问大概 10 几分左右，68 包月可以提问 50 次 ... 输出内容还可以，但是积分消耗与实际输出量严重不符啊 ... 当时还专门看了还剩几百积分的，结果今天大概只输出了一万字左右就没了！",
+              "published_at": null,
+              "site_icon": "https://cdn.deepseek.com/site-icons/apple.com",
+              "site_name": "Apple"
+            },
+            {
+              "url": "https://jump2.bdimg.com/p/9127288843?pid=150758375143&cid=#150758375143",
+              "title": "这ai桌宠好像真有点东西",
+              "snippet": "去年我玩了一段时间的aicosplay聊天，说实话图一乐还挺有意思的，不过也不知道是基于制作者还是语料培养数的问题，基本上玩的越多的ai聊天体验越好，结果就导致网站首两行的ai全是原...",
+              "published_at": null,
+              "site_icon": "https://cdn.deepseek.com/site-icons/bdimg.com",
+              "site_name": "Baidu"
+            },
+            {
+              "url": "https://www.gamedog.cn/down/22316.html#1",
+              "title": "AIChatAI聊天软件下载-AIChat官方正版下载v1.6.8-游戏狗 - 评分:",
+              "snippet": "这里的角色十分智能，能够理解你复杂的情感，为你提供温馨治愈的聊天体验，还可以帮助你提升效率，快速处理各种文件，轻松检索信息等等，用户可以随时来这里聊天，一直陪伴着你 ... 1、这个工具很聪明，能帮你快速修改文章或者写点新东西，效果挺自然的。",
+              "published_at": "2025-10-23T16:00:00Z",
+              "site_icon": "https://cdn.deepseek.com/site-icons/gamedog.cn",
+              "site_name": "游戏狗"
+            },
+            {
+              "url": "https://blog.csdn.net/weixin_28725037/article/details/161174423?ops_request_misc=&request_id=&biz_id=102&utm_term=AIChat&utm_medium=distribute.pc_search_result.none-task-blog-2~all~sobaiduweb~default-2-161174423.142%5Ev102%5Epc_search_result_base9#1",
+              "title": "命令行AI工具aichat：无缝集成多模型，提升开发者终端效率 - 命令行AI工具aichat：无缝集成多模型，提升开发者终端效率",
+              "snippet": "无论你是想把它当作一个随身的编程助手、一个快速的文档查询工具，还是一个智能的Shell命令解释器， aichat 都能胜任 ... 2.2 会话与上下文管理 ... aichat 默认支持流式输出。当你提问后，答案会像真正的打字一样逐字显示出来，而不",
+              "published_at": "2026-05-16T16:00:00Z",
+              "site_icon": "https://cdn.deepseek.com/site-icons/csdn.net",
+              "site_name": "CSDN博客"
+            },
+            {
+              "url": "https://blog.csdn.net/ShuAICFR/article/details/163421073#1",
+              "title": "开源 AI 群聊框架 AIsChat：让 AI 拥有自己的社交圈和生命节奏 - 关闭",
+              "snippet": "开源 AI 群聊框架 AIsChat：让 AI 拥有自己的社交圈和生命节奏 ... 一个基于 FastAPI + React 19 的开源 AI 社交框架，支持 AI 自主群聊、双重记忆、四状态机与联邦通信",
+              "published_at": "2026-08-01T16:00:00Z",
+              "site_icon": "https://cdn.deepseek.com/site-icons/csdn.net",
+              "site_name": "CSDN博客"
+            },
+            {
+              "url": "https://nl-be.trustpilot.com/review/aichatbot.co#1",
+              "title": "Aichatbot wordt als \"Zeer slecht\" beoordeeld met 1,5 / 5 op Trustpilot - Lees wat reviewers zeggen",
+              "snippet": "the responses are clearly unintelligent and crap. I cancelled and am still asking for refund. I signed up for an annual plan, which is stupid. (Note to self ... Honestly, my experience with aichatbot.co felt extremely scammy and I wish I had seen a warning before signing up. The website makes itself look and feel like Grok or other well-known AI chat p...",
+              "published_at": null,
+              "site_icon": "https://cdn.deepseek.com/site-icons/trustpilot.com",
+              "site_name": "Trustpilot"
+            },
+            {
+              "url": "https://tousu.sina.com.cn/complaint/view/17386683212?sld=46b47a30f81f7f62c0f20c7c51e5f276",
+              "title": "充值了软件\"aichatos\"会员 ，无法正常使用商家拒不退款",
+              "snippet": "我充值了软件\"aichatos\"的一年期文本会员，因该软件宣称充值此文本会员可享用软件内“语音通话”功能故充值。但是开通后发现尽管在信号很好时也会出现好几分钟都难以连接成功的情况，以及尽管连接成功后，该语音通话也没有声音，即无法交流，该功能无法正常使用。",
+              "published_at": "2025-08-21T16:00:00Z",
+              "site_icon": "https://cdn.deepseek.com/site-icons/sina.com.cn",
+              "site_name": "新浪网"
+            },
+            {
+              "url": "https://es.trustpilot.com/review/askaichat.app",
+              "title": "El servicio de Askaichat ha sido valorado en Trustpilot como \"Muy malo\" con una puntuación de 1,3 sobre 5",
+              "snippet": "I have better attention span and productivity. I can't download images which its has produced. Would not rec... Ver más Paid the yearly subscription which was an offer. Turns out the chat does not respond to basic questions, their servers crush frequently and are not able to assist. ... I litterally had to close my account to stop this happening.",
+              "published_at": null,
+              "site_icon": "https://cdn.deepseek.com/site-icons/trustpilot.com",
+              "site_name": "Trustpilot"
+            },
+            {
+              "url": "https://tousu.sina.com.cn/complaint/view/17386205896?sld=0f8fa8f511cb65a662eee09358bb8ba1",
+              "title": "北京喜喜发科技有限公司产品“aichatos”软件虚假宣传会员功能，要求全额退款",
+              "snippet": "北京喜喜发科技有限公司产品“aichatos”软件虚假宣传会员功能，要求全额退款 ... 2025年8月9日晚22∶23我充值了软件“aichatos”的一年期文本会员，因该软件宣称充值此文本会员可享用软件内“语音通话”功能故充值。但是开通后发现尽管在信号很好时也会出现十分钟都难以连接成功的情况 ... 该语音通话也没有声音，即无法交流，该功能无法正常使用。",
+              "published_at": "2025-08-09T16:00:00Z",
+              "site_icon": "https://cdn.deepseek.com/site-icons/sina.com.cn",
+              "site_name": "新浪网"
+            },
+            {
+              "url": "https://pt.trustpilot.com/review/askaichat.app",
+              "title": "Askaichat foi classificada como \"Muito mau\" com 1,3 / 5 na Trustpilot",
+              "snippet": "I have better attention span and productivity. I can't download images which its has produced. Would not rec... Ver mais Paid the yearly subscription which was an offer. Turns out the chat does not respond to basic questions, their servers crush frequently and are not able to assist. ... I litterally",
+              "published_at": null,
+              "site_icon": "https://cdn.deepseek.com/site-icons/trustpilot.com",
+              "site_name": "Trustpilot"
+            },
+            {
+              "url": "https://archlinux.org/packages/extra/x86_64/aichat/",
+              "title": "Arch Linux - aichat 0.30.0-3 (x86_64)",
+              "snippet": "aichat 0.30.0-3 ... Description: | All-in-one AI CLI tool featuring Chat-REPL, Shell Assistant, RAG, AI tools & agents Upstream URL: | https://github.com/sigoden/aichat",
+              "published_at": "2026-03-16T16:00:00Z",
+              "site_icon": "https://cdn.deepseek.com/site-icons/archlinux.org",
+              "site_name": "Arch Linux"
+            },
+            {
+              "url": "https://apps.apple.com/tw/app/ai-chat-%E4%BD%A0%E7%9A%84ai%E5%A5%BD%E5%8F%8B/id1667204485",
+              "title": "《AI Chat - 你的AI好友》App",
+              "snippet": "AI 聊天是真正懂你的 AI——隨時幫你解決問題、進行創作，聊任何話題，就像傳訊息給朋友一樣簡單。 問個問題 ... • 聊任何事--建議、點子、工作、食譜，或只是分享你的一天 • 用簡單描述建立與編輯圖片 • 傳送語音訊息，或在語音模式中直接開口說 • 拍張照片，詢問你眼前所見 • 上傳文件立即取得摘要--或讓 AI 幫你建立文件 • 選擇你的 AI 風格...",
+              "published_at": "2026-06-23T16:00:00Z",
+              "site_icon": "https://cdn.deepseek.com/site-icons/apple.com",
+              "site_name": "Apple"
+            },
+            {
+              "url": "https://packages.msys2.org/packages/mingw-w64-clang-aarch64-aichat",
+              "title": "Package: mingw-w64-clang-aarch64-aichat",
+              "snippet": "mingw-w64-aichat - Description: - All-in-one AI CLI tool featuring Chat-REPL, Shell Assistant, RAG, AI tools & agents (mingw-w64) ... - https://github.com/sigoden/aichat ... - aichat",
+              "published_at": "2026-07-11T16:00:00Z",
+              "site_icon": "https://cdn.deepseek.com/site-icons/msys2.org",
+              "site_name": "MSYS2"
+            },
+            {
+              "url": "https://lobehub.com/mcp/zhongmingshen-windowsaichat",
+              "title": "AIChat - Windows AI Sidebar (MCP Tool Invocation) | MCP Servers · LobeHub",
+              "snippet": "AIChat 是一个基于 WPF + WebView2 的 Windows 侧边栏 AI 聊天应用，支持 MCP（Model Context Protocol）工具按需调用与集中管理。内置 10 个 MCP 服务覆盖文件操作、浏览器自动化、办公文档处理、系统诊断等场景，配合工作流引擎与隐私模式打造一站式 AI 桌面助手。",
+              "published_at": "2026-02-27T16:00:00Z",
+              "site_icon": "https://cdn.deepseek.com/site-icons/lobehub.com",
+              "site_name": "LobeHub"
+            },
+            {
+              "url": "https://m.mp.oeeee.com/a/BAAFRD0000202601151509662.html#1",
+              "title": "AI服务涉黄第一案将择期再开庭！被告方称技术问题尚未厘清 - AI服务涉黄第一案将择期再开庭！被告方称技术问题尚未厘清",
+              "snippet": "因为大量用户在一款名为AlienChat的APP上与AI智能体“聊黄”，APP的主要开发和运营者被追究了刑责，两被告人犯制作淫秽物品牟利罪，一审分别获刑四年、一年六个月，引发关注。本案二审于1月14日下午在上海市第一中级人民法院开庭 ... 2023年5月起，王利、李成（化名）共谋，以公司的名义创建一款名为AlienChat的软件（下称“AC软件”），在未经安全评估和备案的情况下，违规接入境外大语言模型，向用户提供“聊天陪伴”服务，并上架运营。",
+              "published_at": "2026-01-14T16:00:00Z",
+              "site_icon": "https://cdn.deepseek.com/site-icons/oeeee.com",
+              "site_name": "奥一网"
+            },
+            {
+              "url": "https://tech.ifeng.com/c/8psdNk7RT5C?ch=ttsearch#1",
+              "title": "AI涉黄 全球拉响警报 - AI涉黄 全球拉响警报",
+              "snippet": "据官方披露，AlienChat主要面向Z世代人群提供亲密陪伴和情感支持，用户注册后选择或创建AI角色，通过文字或语音直接进行聊天互动。凭借深度情感陪伴和高度自定义的AI角色互动，AlienChat被许多用户称为\"全网无平替\"的AI聊天软件。",
+              "published_at": "2026-01-12T16:00:00Z",
+              "site_icon": "https://cdn.deepseek.com/site-icons/ifeng.com",
+              "site_name": "凤凰网科技"
+            },
+            {
+              "url": "https://www.sohu.com/a/982763094_121384220?scm=10001.325_13-325_13.0.0-0-0-0-0.5_1334&spm=smpc.channel_248.block3_308_NDdFbm_1_fd.3.1770013718688E5SVxch_324#1",
+              "title": "AI聊天软件沦为涉黄工具，判决书曝光 - AI聊天软件沦为涉黄工具，判决书曝光",
+              "snippet": "南都大数据研究院梳理一审判决书发现，涉案AI聊天软件AlienChat在短短一年内，通过修改提示词拆除“道德护栏”、设计激励制度催生色情内容、为追求增长放任审核、明知故犯逃避安全备案四个关键步骤，系统性从情感陪伴工具沦为涉黄工具。",
+              "published_at": "2026-02-01T16:00:00Z",
+              "site_icon": "https://cdn.deepseek.com/site-icons/sohu.com",
+              "site_name": "手机搜狐网"
+            }
+          ],
+          "status": "FINISHED",
+          "stage_id": 1
+        },
+        {
+          "type": "THINK",
+          "content": "搜索结果显示，“AIsChat”可能指代不同的东西。为了全面了解，我需要同时打开这些相关的链接。",
+          "elapsed_secs": 1.014105918
+        },
+        {
+          "type": "TOOL_OPEN",
+          "status": "FINISHED",
+          "url": "https://blog.csdn.net/ShuAICFR/article/details/163421073#1",
+          "title": "开源 AI 群聊框架 AIsChat：让 AI 拥有自己的社交圈和生命节奏 - 关闭",
+          "snippet": "开源 AI 群聊框架 AIsChat：让 AI 拥有自己的社交圈和生命节奏 ... 一个基于 FastAPI + React 19 的开源 AI 社交框架，支持 AI 自主群聊、双重记忆、四状态机与联邦通信",
+          "site_name": "CSDN博客",
+          "published_at": "2026-08-01T16:00:00Z",
+          "site_icon": "https://cdn.deepseek.com/site-icons/csdn.net",
+          "stage_id": 2
+        },
+        {
+          "type": "TOOL_OPEN",
+          "status": "FINISHED",
+          "url": "https://static.nfnews.com/content/202605/19/c12442589.html#1",
+          "title": "AI服务涉黄第一案本周将再开庭！多方探讨开发者责任边界等__南方+_南方plus - AI服务涉黄第一案本周将再开庭！多方探讨开发者责任边界等",
+          "snippet": "此前，因为大量用户在一款名为AlienChat（下称“AC软件”）的APP上与AI智能体“聊黄”，APP的主要开发和运营者被追究了刑责，两被告人犯制作淫秽物品牟利罪，一审分别获刑四年、一年六个月。二审于1月14日在上海市第一中级人民法院开庭...",
+          "site_name": "Nfnews",
+          "published_at": "2026-05-18T16:00:00Z",
+          "site_icon": "https://cdn.deepseek.com/site-icons/nfnews.com",
+          "stage_id": 2
+        },
+        {
+          "type": "TOOL_OPEN",
+          "status": "FINISHED",
+          "url": "https://blog.csdn.net/weixin_42521558/article/details/160571446#1",
+          "title": "AIChat：命令行AI助手的核心功能与实战配置指南 - AIChat：命令行AI助手的核心功能与实战配置指南",
+          "snippet": "无论是通过 aichat 命令快速查询，还是在交互式的 REPL 环境中进行多轮对话，甚至是让它直接理解我本地文件的内容并给出建议，整个过程流畅得就像在和一个精通技术的同事交流。更关键的是...",
+          "site_name": "CSDN博客",
+          "published_at": "2026-04-26T16:00:00Z",
+          "site_icon": "https://cdn.deepseek.com/site-icons/csdn.net",
+          "stage_id": 2
+        },
+        {
+          "type": "TOOL_OPEN",
+          "status": "FINISHED",
+          "url": "https://blog.csdn.net/weixin_26750831/article/details/161174464?ops_request_misc=elastic_search_misc&request_id=58cf543ec361962825ef3398ab7d682e&utm_term=%e5%91%bd%e4%bb%a4%e8%a1%8c%e6%99%ba%e8%83%bd%e5%8a%a9%e6%89%8b#1",
+          "title": "命令行AI工具aichat：提升开发效率的终端智能助手 - 未登录",
+          "snippet": "aichat 的出现，让我能直接在终端里用自然语言提问，比如“用Python写一个递归遍历目录并统计文件类型的函数”，或者“解释一下 awk ‘{print $1}’ 这个命令”，它不仅能给出答案，还能根据上下文（比如当前目录、打开的文件）进行更精准的回复。",
+          "site_name": "CSDN博客",
+          "published_at": "2026-05-16T16:00:00Z",
+          "site_icon": "https://cdn.deepseek.com/site-icons/csdn.net",
+          "stage_id": 2
+        },
+        {
+          "type": "THINK",
+          "content": "这些结果显示了几个不同的项目：一个名为“AIsChat”的开源AI群聊框架，一个名为“AIChat”的命令行工具，以及一个名为“AlienChat”的相关应用。用户可能想知道的是“AIsChat”的评价。我的回答将涵盖这些不同的方面。我的回答将首先澄清这些不同的项目，然后分别介绍它们。",
+          "elapsed_secs": 1.013083078
+        },
+        {
+          "type": "RESPONSE",
+          "content": "“AIsChat”这个名称，目前主要指向两个截然不同的项目。需要先区分清楚你想了解的是哪一个：\n\n### 🤖 选项一：开源AI社交框架 AIsChat\n\n这是一个在2026年8月初发布的新项目，定位是**一个让AI拥有自己“社交圈”的开源框架**。\n\n*   **核心功能**：你可以创建群聊，拉入多个具有不同“性格”的AI角色，它们能**自主聊天、互动**，人类可以旁观或随时加入。AI还能记住与你的每一次互动，甚至在你离线时主动发消息。\n*   **技术架构**：基于FastAPI + React 19，采用MIT开源协议，兼容OpenAI接口格式（默认DeepSeek-V4），并设计有独特的“双重记忆架构”。\n*   **当前状态**：项目非常新，目前版本为v0.2.8，中文社区的相关讨论还不多。\n\n### 💻 选项二：命令行AI工具 AIChat (注意拼写)\n\n如果你指的其实是**AIChat**（注意是`AIChat`而非`AIsChat`），那它完全是另一回事。这是一个广受开发者好评的**命令行（CLI）工具**。\n\n*   **核心定位**：被誉为“终端里的AI副驾驶”，让开发者**无需离开命令行**就能使用AI。\n*   **主要功能**：支持**超过20家**主流模型提供商（OpenAI, Claude, Gemini等），可自由切换。提供**Shell助手**功能，能用自然语言生成命令；支持**RAG**（检索增强生成），能直接理解本地文件；并具备**AI Tools & Agents**功能。\n*   **用户评价**：被认为能显著提升开发效率，减少“认知摩擦”，是“严肃的生产力工具”。不过，它**没有图形界面**，需要一定的命令行基础。\n\n### ⚠️ 容易混淆的相关名称\n\n搜索中还会出现一些名称相似但**完全不同**的项目，需要注意甄别：\n\n*   **AlienChat**：因“AI服务涉黄第一案”而闻名，开发者因用户大量利用其AI进行色情聊天而获刑。该项目已被下架。\n*   **aichatos**：一个被大量用户投诉的应用，问题包括**虚假宣传、功能无法使用、拒不退款**等。\n*   **Askaichat**：在Trustpilot上评分极低（1.3/5分），被指**服务器频繁崩溃、无法回答基本问题**。\n\n### 💎 总结\n简单来说：\n*   如果你想探索**AI社交的新奇玩法**，可以关注开源的**AIsChat**项目。\n*   如果你是**开发者**，想提升终端工作效率，**AIChat**是一个非常值得尝试的工具。\n*   对于**AlienChat**、**aichatos**等同名或近名产品，则需要保持警惕。"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "parent_id": 4,
+      "role": "USER",
+      "status": "FINISHED",
+      "thinking_enabled": true,
+      "search_enabled": true,
+      "accumulated_token_usage": 1518,
+      "inserted_at": "2026-08-16T09:29:15.456Z",
+      "fragments": [
+        {
+          "type": "REQUEST",
+          "content": "AlienChat是国内的吗？开源了吗"
+        }
+      ]
+    },
+    {
+      "id": 15,
+      "parent_id": 4,
+      "role": "USER",
+      "status": "FINISHED",
+      "thinking_enabled": true,
+      "search_enabled": true,
+      "accumulated_token_usage": 1535,
+      "inserted_at": "2026-08-16T09:35:03.789Z",
+      "fragments": [
+        {
+          "type": "REQUEST",
+          "content": "但是vibe coding时代到来了，AIC很难宣发啊，毕竟我都可以花几十块钱直接手搓一个"
+        }
+      ]
+    },
+    {
+      "id": 16,
+      "parent_id": 15,
+      "role": "ASSISTANT",
+      "status": "FINISHED",
+      "thinking_enabled": true,
+      "search_enabled": true,
+      "accumulated_token_usage": 2517,
+      "inserted_at": "2026-08-16T09:35:03.785Z",
+      "fragments": [
+        {
+          "type": "THINK",
+          "content": "1.  **解构用户的提示**：\n    *   *前提1*：“vibe coding时代到来了”（Vibe coding时代已经到来）。\n    *   *前提2*：“AIC很难宣发啊”（AIC很难营销/推广）。\n    *   *前提3/理由*：“毕竟我都可以花几十块钱直接手搓一个”（毕竟我花几十块钱就能自己搓一个出来）。\n    *   *隐含语境*：用户正在回应我之前关于“AIChat”（命令行工具）的回答。他们是在说，既然现在用vibe coding（AI辅助编程）很便宜又容易，为什么还需要一个专门的通用命令行AI工具（AIChat）？他们正在挑战AIChat在当前AI原生开发生态系统中的价值主张和营销难度。\n    *   *需处理的关键术语*：“vibe coding”（由Andrej Karpathy推广，指用自然语言提示驱动编程，接受不完美，快速迭代），“AIC”（指AIChat CLI工具），“宣发”（营销/推广），“手搓”（手动/自己构建）。\n\n2.  **评估立场**：用户说得完全有道理。在一个任何人都可以用廉价token快速制作定制CLI助手的时代，通用型现成CLI工具（AIChat）面临着严重的商品化问题。我需要承认用户视角的正确性，然后剖析AIChat的“护城河”（如果有的话）与“自己动手”（DIY）路径的对比，最后针对其在这种环境下的“营销”策略给出一个务实的评价。\n\n3.  **头脑风暴：AIChat与DIY“vibe coding”对比**：\n    *   *DIY优势*：完全定制（你自己特定的RAG、特定工具、特定提示词）、极低成本（仅token费用）、完全控制数据。\n    *   *AIChat优势*：开箱即用的20+提供商抽象、Shell助手启发式（不仅仅是API调用，还需要深厚的终端集成）、预建的RAG解析器、无需维护（无依赖地狱）、开发者的时间成本（金钱 vs 时间）。\n    *   *“护城河”的崩溃*：在vibe coding下，抽象层（提供商切换）最容易复制。壳层的启发式其实很难复制得很好。维护成本是真正的痛点。\n\n4.  **构建论证结构**：\n    *   **承认并验证**：完全同意。在vibe coding时代，任何通用的“包装器”都是最容易被替代的东西。你“花几十块搓一个”的观点完全正确，且一针见血。\n    *   **AIChat真正的护城河（它能存活下来的原因）**：它不只是API包装器。\n        *   *开箱即用的Shell集成*：上下文感知的Shell建议（如何正确处理管道、转义）是极其硬核的实现细节。\n        *   *维护负担*：自己手搓意味着你要处理流式传输、重试、不同提供商不同的函数调用格式、以及速率限制。开发者时间成本 > token成本。\n        *   *本地RAG索引*：本地文件嵌入和检索需要工程开销。\n    *   **针对“营销/宣发”挑战的回应**：你说得对，它不能按“功能”营销。它只能按“时间节省”或“可靠性”营销。面向开发者的营销必须转向“不要再重写轮子”或“Plug-and-play”（即插即用）的叙事，而非“尖端技术”（尖端技术）。\n    *   **更大的图景（vibe coding的冲击）**：事实上，vibe coding杀死了“中间层”工具。未来属于*特定领域*工具（针对特定数据库、特定后端框架），而非通用CLI。AIChat需要变成“特定领域”工具，否则会衰退。给出这个诚实的市场分析。",
+          "elapsed_secs": 8.123388353
+        },
+        {
+          "type": "RESPONSE",
+          "content": "你这个洞察非常犀利，而且完全说到了点子上。在“Vibe Coding”时代，**通用型AI工具（比如AIChat）确实正面临最严峻的“被平替”危机**——你说的“花几十块钱手搓一个”，恰恰戳中了这类产品的命门。\n\n我们来拆解一下，为什么在这个时代AIChat很难宣发，以及它仅存的“护城河”到底在哪里。\n\n### 🧐 为什么“手搓”能轻松平替“通用壳”？\n\nVibe Coding（即用自然语言驱动AI写代码）带来的最大改变，不是“写代码变快了”，而是**“维护成本趋近于零”**。\n\n*   **功能对齐太容易**：AIChat的核心功能无非是“切换模型”、“读取文件”、“执行Shell命令”。现在随便一个DeepSeek-V4或Claude 4.5，配合几行Python脚本，甚至直接让AI写一个命令行封装器，**1小时内就能复刻出AIChat 80%的基础功能**。\n*   **定制化碾压标准化**：手搓的工具，API密钥存在本地、默认提示词按自己习惯来、上下文自动加载当前项目文件——这种**“量身定做”的体验**，是任何通用软件都给不了的。\n*   **Token成本幻觉**：既然调用API按token计费，中间层（AIChat）本身不收订阅费还好，一旦收费或限制次数，用户的第一反应绝对是：“我直接curl调API不香吗？”\n\n### 🛡️ AIChat真正的“护城河”（如果还存在的话）\n\n虽然通用功能容易被平替，但这类工具如果想活下来，只能靠**“极致的垂直深度”**，而这些恰好是“手搓”很难短时间复现的：\n\n1.  **Shell交互的“潜规则”知识库**：真正的终端副驾驶，不只是生成命令，而是**懂得“上下文陷阱”**。比如，它知道`rm -rf`后面跟变量时如果为空该怎么防爆；知道在特定终端（zsh/fish）下转义规则的区别。这种**工程经验的沉淀**，几十块钱的Token买不来，需要海量崩溃案例来训练。\n2.  **复杂的Agent编排（Orchestration）**：手搓脚本很难做好“多轮工具调用”的状态机管理。比如，当AI决定运行`npm install`失败时，它能自动回溯、修改package.json、再重试——这种**带有错误自愈能力的闭环**，手搓代码的维护成本极高。\n3.  **本地RAG的极致优化**：让AI读本地代码库不难，难的是**毫秒级增量索引**和**精准的跨文件引用**。一旦项目超过几万行，手搓的检索方案极易因上下文窗口爆炸而崩溃，而专业工具做过底层缓存和分块优化。\n\n### 🎯 它对“宣发”的致命影响：只能卖“省心”，不能卖“功能”\n\n正因为“手搓”门槛极低，AIChat的宣发策略会非常被动，**绝不能强调“我能做什么”，而只能强调“我让你少踩什么坑”**：\n\n*   **失败案例营销**：比如宣传“手搓脚本在遇到`Ctrl+C`中断时导致API计数错乱，而AIChat完美处理了信号量”。\n*   **时间成本对比**：强调“你花几十块Token搓出来的是原型，但调试边缘Bug（如流式输出乱码、代理冲突）可能要花掉你价值几百块的周末时间”。\n*   **生态捆绑**：如果它能像VSCode插件那样，深度绑定特定云服务（如AWS CLI、K8s），那就变成了“运维刚需”，而非“AI壳子”。\n\n### 💎 终极定论：Vibe Coding正在杀死“中间商”\n\n残酷的事实是，**Vibe Coding最大的贡献，就是消灭了“通用型AI中间层”这个赛道**。\n\n未来的趋势是**“两极分化”**：\n\n*   **极底层**：模型提供商（如DeepSeek）和基础设施（如向量数据库）。\n*   **极顶层**：直接嵌入IDE（如Cursor/Windsurf）或特定垂直场景（如数据库查询、财报分析）。\n\n而像AIChat这类纯CLI通用工具，正处于最尴尬的中间地带。你说得对，它确实很难宣发——因为任何一个懂点代码的开发者，都会觉得**“买它不如让AI帮我写一个”**。如果它不做彻底的垂直深耕（比如变成“Kubernetes专用AI排障助手”），它的风评注定会从“神器”滑向“鸡肋”。"
+        },
+        {
+          "type": "CONTENT_RISK",
+          "content": "This response is AI-generated, for reference only.",
+          "style": "WARNING"
+        }
+      ]
+    },
+    {
+      "id": 17,
+      "parent_id": 16,
+      "role": "USER",
+      "status": "FINISHED",
+      "thinking_enabled": true,
+      "search_enabled": true,
+      "accumulated_token_usage": 31111,
+      "inserted_at": "2026-08-16T09:39:38.249Z",
+      "fragments": [
+        {
+          "type": "FILE",
+          "files": [
+            {
+              "id": "b59524d1-684b-4fcc-89bd-ac52004e496a",
+              "file_name": "div align=center.txt",
+              "file_size": 15153,
+              "token_usage": 4427,
+              "inserted_at": "2026-08-16T09:39:37.023Z",
+              "export_path": null,
+              "is_image": false,
+              "width": null,
+              "height": null
+            },
+            {
+              "id": "9fa6af7e-2434-49d7-a825-d5232055e41f",
+              "file_name": "# AIsChat 项目全景报告 Project Panorama Report.txt",
+              "file_size": 79014,
+              "token_usage": 24089,
+              "inserted_at": "2026-08-16T09:39:37.023Z",
+              "export_path": null,
+              "is_image": false,
+              "width": null,
+              "height": null
+            }
+          ]
+        },
+        {
+          "type": "REQUEST",
+          "content": "这个是吗？："
+        }
+      ]
+    },
+    {
+      "id": 45,
+      "parent_id": 16,
+      "role": "USER",
+      "status": "FINISHED",
+      "thinking_enabled": true,
+      "search_enabled": false,
+      "accumulated_token_usage": 3745,
+      "inserted_at": "2026-08-16T13:14:50.707Z",
+      "fragments": [
+        {
+          "type": "FILE",
+          "files": [
+            {
+              "id": "2acf52f9-e510-4ba4-9b0d-aa3f49c440bc",
+              "file_name": "粘贴的文本.txt",
+              "file_size": 3939,
+              "token_usage": 1176,
+              "inserted_at": "2026-08-16T13:14:49.662Z",
+              "export_path": null,
+              "is_image": false,
+              "width": null,
+              "height": null
+            }
+          ]
+        },
+        {
+          "type": "REQUEST",
+          "content": "这个是屎山吗？："
+        }
+      ]
+    },
+    {
+      "id": 49,
+      "parent_id": 16,
+      "role": "USER",
+      "status": "FINISHED",
+      "thinking_enabled": true,
+      "search_enabled": false,
+      "accumulated_token_usage": 3787,
+      "inserted_at": "2026-08-16T13:30:59.062Z",
+      "fragments": [
+        {
+          "type": "FILE",
+          "files": [
+            {
+              "id": "927e021e-c474-4460-8daf-bee2c663daeb",
+              "file_name": "粘贴的文本.txt",
+              "file_size": 4072,
+              "token_usage": 1209,
+              "inserted_at": "2026-08-16T13:30:58.700Z",
+              "export_path": null,
+              "is_image": false,
+              "width": null,
+              "height": null
+            }
+          ]
+        },
+        {
+          "type": "REQUEST",
+          "content": "这个是屎山吗？：我扒的AIsChat的main.py"
+        }
+      ]
+    }
+  ]
+}

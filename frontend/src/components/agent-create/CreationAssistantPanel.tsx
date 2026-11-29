@@ -4,20 +4,44 @@
  *
  * 表单不在这个组件里：它只把 form 帧交给 CreateAgentPanel，
  * 那一份 AgentForm 仍是全站唯一的表单状态。
+ *
+ * 渲染顺序严格跟着事件走（2026-11-29 修）：
+ * 以前文本帧走 appendToAssistant()，只往后找**最后一条 assistant item** 追加，
+ * 工具帧却是独立 push 的。于是「文本A → 工具 → 文本B」被画成「文本A+B → 工具」，
+ * 一轮里所有工具调用全堆到轮尾。现在一轮助手输出是一个 turn，里面按到达顺序排
+ * part（思考 / 工具 / 文本）——排序规则在 creationEvents.ts，组件只负责铺 UI。
  */
 import { useEffect, useRef, useState } from 'react'
-import { ClipboardList, Globe, Sparkles } from 'lucide-react'
+import { Brain, ChevronDown, ClipboardList, Globe, Sparkles, Wrench } from 'lucide-react'
 import MarkdownContent from '../shared/MarkdownContent'
 import { ToolBubble } from '../shared/ChatPanelAtoms'
 import ChatInput from '../ChatInput'
 import { useT } from '../../i18n/I18nContext'
 import { getDraft, runCreatorTurn, MAX_TURN_CHARS, type CreationDraft, type TurnFrame } from './creationApi'
+import { appendDelta, finalizeTurn, itemsFromTranscript, pushTool, settleTool, type Item } from './creationEvents'
 import type { AgentForm } from './types'
 
-type Item =
-  | { kind: 'user'; text: string }
-  | { kind: 'assistant'; text: string; reasoning?: string }
-  | { kind: 'tool'; name: string; label: string; detail?: string; running: boolean; error?: boolean }
+/** 思考块：默认折三行、点开看全文。reasoning 留在它所属的那一步里，
+ *  所以工具之后的新思考是新的块，而不是被并到轮首 */
+function ReasoningBlock({ text }: { text: string }) {
+  const t = useT()
+  const [open, setOpen] = useState(false)
+  return (
+    <button
+      type="button"
+      onClick={() => setOpen((v) => !v)}
+      aria-expanded={open}
+      title={t(open ? 'modal:creatorThinkingCollapse' : 'modal:creatorThinkingExpand')}
+      className={`flex w-full items-start gap-1.5 text-left rounded-control transition-colors ${open ? 'bg-elevated/50' : 'hover:bg-elevated/30'}`}
+    >
+      <Brain size={11} className="shrink-0 mt-1 text-textMuted/80" />
+      <div className={`flex-1 min-w-0 text-2xs text-textMuted whitespace-pre-wrap break-words ${open ? 'max-h-64 overflow-y-auto' : 'line-clamp-3'}`}>
+        {text}
+      </div>
+      <ChevronDown size={11} className={`shrink-0 mt-1 text-textMuted/80 transition-transform ${open ? 'rotate-180' : ''}`} />
+    </button>
+  )
+}
 
 export default function CreationAssistantPanel({ draft, onForm, className = '' }: {
   draft: CreationDraft
@@ -34,7 +58,7 @@ export default function CreationAssistantPanel({ draft, onForm, className = '' }
   useEffect(() => {
     let alive = true
     getDraft(draft.id)
-      .then((d) => { if (alive) setItems((d.messages || []).map((m) => ({ kind: m.role, text: m.content }) as Item)) })
+      .then((d) => { if (alive) setItems(itemsFromTranscript(d.messages || [])) })
       .catch(() => {})
     return () => { alive = false }
   }, [draft.id])
@@ -46,48 +70,27 @@ export default function CreationAssistantPanel({ draft, onForm, className = '' }
     if (list) list.scrollTop = list.scrollHeight
   }, [items])
 
-  /** 往「最后一条助手消息」追加——工具气泡会插在中间，不能假设它在末尾 */
-  const appendToAssistant = (fn: (last: { kind: 'assistant'; text: string; reasoning?: string }) => Item) =>
-    setItems((prev) => {
-      const next = [...prev]
-      for (let i = next.length - 1; i >= 0; i -= 1) {
-        const item = next[i]
-        if (item.kind === 'assistant') { next[i] = fn(item); break }
-      }
-      return next
-    })
-
   const send = async (raw: string) => {
     const text = raw.trim()
     if (!text || busy) return
     setError('')
     setBusy(true)
-    setItems((prev) => [...prev, { kind: 'user', text }, { kind: 'assistant', text: '' }])
+    setItems((prev) => [...prev, { kind: 'user', text }, { kind: 'turn', parts: [] }])
     const controller = new AbortController()
     abortRef.current = controller
     const onFrame = (frame: TurnFrame) => {
       if (frame.type === 'text') {
-        appendToAssistant((last) => ({ ...last, text: last.text + (frame.delta || '') }))
+        setItems((prev) => appendDelta(prev, 'text', frame.delta || ''))
       } else if (frame.type === 'reasoning') {
-        appendToAssistant((last) => ({ ...last, reasoning: (last.reasoning || '') + (frame.delta || '') }))
+        setItems((prev) => appendDelta(prev, 'reasoning', frame.delta || ''))
       } else if (frame.type === 'tool') {
-        setItems((prev) => [...prev, { kind: 'tool', name: frame.name || '', label: frame.label || '', running: true }])
+        setItems((prev) => pushTool(prev, frame))
       } else if (frame.type === 'tool_result') {
-        setItems((prev) => {
-          const next = [...prev]
-          for (let i = next.length - 1; i >= 0; i -= 1) {
-            const item = next[i]
-            if (item.kind === 'tool' && item.running) {
-              next[i] = { ...item, running: false, detail: frame.summary, error: !frame.ok }
-              break
-            }
-          }
-          return next
-        })
+        setItems((prev) => settleTool(prev, frame))
       } else if (frame.type === 'form') {
         onForm(frame.patch || {}, frame.preset ?? null, frame.sub ?? null)
       } else if (frame.type === 'notice') {
-        setItems((prev) => [...prev, { kind: 'assistant', text: frame.message || '' }])
+        setItems((prev) => [...prev, { kind: 'notice', text: frame.message || '' }])
       } else if (frame.type === 'error') {
         setError(String(frame.message || t('modal:creatorFailed')))
       }
@@ -99,27 +102,9 @@ export default function CreationAssistantPanel({ draft, onForm, className = '' }
     } finally {
       setBusy(false)
       abortRef.current = null
-      if (!controller.signal.aborted) {
-        // 空着的助手气泡不能一直挂「思考中…」，但也不能一律当成「断线」：
-        //   · 只有思考没有正文 —— 模型其实答了，只是没给正文，别谎报断线
-        //   · 后面已经插了工具/提示帧 —— 那帧才是解释，空壳直接删掉
-        //   · 真的一帧都没有 —— 这时才说「再发一次试试」
-        setItems((prev) => {
-          const next = [...prev]
-          let i = next.length - 1
-          while (i >= 0 && next[i].kind !== 'assistant') i -= 1
-          if (i < 0) return prev
-          const item = next[i]
-          if (item.kind !== 'assistant') return prev
-          if (item.text.trim() || (item.reasoning || '').trim()) return prev
-          if (i < next.length - 1) {
-            next.splice(i, 1)
-            return next
-          }
-          next[i] = { ...item, text: t('modal:creatorNoReply') }
-          return next
-        })
-      }
+      // 空壳 turn 的收尾也在状态机里：有内容保留；空且后面有提示帧删掉；
+      // 空且是最后一条才说「再发一次试试」（用户中止时传 null，不谎报断线）
+      setItems((prev) => finalizeTurn(prev, controller.signal.aborted ? null : t('modal:creatorNoReply')))
     }
   }
 
@@ -138,19 +123,6 @@ export default function CreationAssistantPanel({ draft, onForm, className = '' }
           <p className="text-xs text-textMuted leading-relaxed">{t('modal:creatorEmpty')}</p>
         )}
         {items.map((item, index) => {
-          if (item.kind === 'tool') {
-            return (
-              <ToolBubble
-                key={index}
-                name={item.name}
-                label={item.label || (item.name === 'web_search' ? t('modal:creatorSearching') : t('modal:creatorFilling'))}
-                detail={item.detail}
-                error={item.error}
-                running={item.running}
-                icon={item.name === 'web_search' ? <Globe size={10} /> : <ClipboardList size={10} />}
-              />
-            )
-          }
           if (item.kind === 'user') {
             return (
               <div key={index} className="flex justify-end">
@@ -160,9 +132,42 @@ export default function CreationAssistantPanel({ draft, onForm, className = '' }
               </div>
             )
           }
+          if (item.kind === 'notice') {
+            return (
+              <p key={index} className="text-xs text-textMuted leading-relaxed">{item.text}</p>
+            )
+          }
+          // turn：严格按 part 的到达顺序铺开——思考 → 工具 → 该步结论，可以交替出现多轮
+          const hasContent = item.parts.some((p) => p.kind === 'tool' || !!p.text.trim())
+          const isLastItem = index === items.length - 1
           return (
-            <div key={index} className="text-sm text-textPrimary min-w-0">
-              {item.text ? <MarkdownContent content={item.text} /> : <span className="text-textMuted text-xs">{t('modal:creatorThinking')}</span>}
+            <div key={index} className="space-y-1.5 min-w-0">
+              {item.parts.map((part, pi) => {
+                if (part.kind === 'reasoning') {
+                  return <ReasoningBlock key={pi} text={part.text} />
+                }
+                if (part.kind === 'tool') {
+                  return (
+                    <ToolBubble
+                      key={pi}
+                      name={part.name}
+                      label={part.label || (part.name === 'web_search' ? t('modal:creatorSearching') : t('modal:creatorFilling'))}
+                      detail={part.detail}
+                      error={part.error}
+                      running={part.running}
+                      icon={part.name === 'web_search' ? <Globe size={10} /> : part.name ? <ClipboardList size={10} /> : <Wrench size={10} />}
+                    />
+                  )
+                }
+                return (
+                  <div key={pi} className="text-sm text-textPrimary min-w-0">
+                    <MarkdownContent content={part.text} />
+                  </div>
+                )
+              })}
+              {!hasContent && busy && isLastItem && (
+                <span className="text-textMuted text-xs">{t('modal:creatorThinking')}</span>
+              )}
             </div>
           )
         })}

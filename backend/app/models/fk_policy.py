@@ -84,6 +84,7 @@ FK_POLICY: Final[dict[tuple[str, str], str]] = {
     # ── 用户的从属数据 ──────────────────────────────────────────────
     ("chat_imports", "agent_id"): CASCADE,      # 导入记账：AI 没了，这批记账也就没有主体
     ("chat_imports", "creator_user_id"): CASCADE,
+    ("import_sessions", "user_id"): CASCADE,    # 预览落下的统一结构：归属人没了就没必要留着
     ("dm_messages", "sender_id"): CASCADE,  # 与 dm_sessions 的级联同向
     ("dm_sessions", "user1_id"): CASCADE,
     ("dm_sessions", "user2_id"): CASCADE,

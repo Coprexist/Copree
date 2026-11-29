@@ -29,8 +29,21 @@ def _ts(value) -> datetime | None:
 
 
 def _is_share(doc) -> bool:
-    return isinstance(doc, dict) and isinstance(doc.get("messages"), list) and any(
-        isinstance(m, dict) and ("fragments" in m or "parent_id" in m) for m in doc["messages"][:5]
+    """分享页 JSON：一个消息数组，消息带 fragments 或 parent_id。
+
+    官方导出包的 chat_sessions/*.json 长得几乎一样，区别是顶层多一个 current_message_id、
+    消息主键用整数 id——那由 deepseek_raw 解析。两个解析器都报 0.98 分时先注册的会赢，
+    所以这里必须把 raw 明确排除掉；但排除只能针对 raw 的特征，不能反过来要求
+    「必须带 message_id」——分享 JSON 的字段集合随平台版本变过，收紧判据会把
+    老格式整份打到粘贴解析器，那才是真的丢能力。
+    """
+    if not isinstance(doc, dict) or not isinstance(doc.get("messages"), list):
+        return False
+    if doc.get("current_message_id") is not None:   # raw 导出包，见 deepseek_raw._is_raw
+        return False
+    return any(
+        isinstance(m, dict) and ("fragments" in m or "parent_id" in m)
+        for m in doc["messages"][:5]
     )
 
 

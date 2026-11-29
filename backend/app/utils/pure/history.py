@@ -83,8 +83,10 @@ FOLD_LIMIT = 3840
 FOLD_HEAD_RATIO = 0.75
 
 
-def fold_text(content: str, *, limit: int = FOLD_LIMIT, expand_id: int | None = None) -> str:
-    """长消息折成「前 75% + 省略标记 + 后 25%」。
+def fold_text(content: str, *, limit: int = FOLD_LIMIT, expand_id: int | None = None,
+              head_chars: int | None = None, tail_chars: int | None = None,
+              omitted_hint: str | None = None) -> str:
+    """长消息折成「前 75% + 省略标记 + 后 25%」；给 head_chars/tail_chars 时按固定字数折。
 
     为什么两头都留：AI 常把结论/追问放在最后一段。2026-09-25 线上实测——它自己的回复被截在
     256 字，"你 60 多分"落在 400 字之后，它**真的没看见**，于是反过来否认自己说过这话。
@@ -92,7 +94,27 @@ def fold_text(content: str, *, limit: int = FOLD_LIMIT, expand_id: int | None = 
 
     limit<=0 = 不折叠（群设置里 0 就是这个意思）；expand_id 给了才写 [展开 id=N]
     （那个标记由 expand_message 工具负责展开）。
+
+    固定字数这一档是给**导入段的上下文投影**用的（见 services/chat_import/projection.py）：
+    那里要的是「前 30 字 + 后 20 字」这种可预测的口径，而不是按群设置的比例。默认路径
+    （不传 head_chars）一字未改，群聊/私信的折叠行为不受影响。
+    omitted_hint 可以用 {omitted} 占位：导入场景要指向 read_conversation 而不是 expand_message，
+    写错工具名等于教 AI 去撞一个不存在的工具（2026-11-25 的坑）。
     """
+    if head_chars is not None:
+        if not content:
+            return content
+        head_n = max(0, int(head_chars))
+        tail_n = max(0, int(tail_chars or 0))
+        if len(content) <= head_n + tail_n:
+            return content
+        omitted = len(content) - head_n - tail_n
+        marker = (omitted_hint or "…（中间省略 {omitted} 字）").replace("{omitted}", str(omitted))
+        if expand_id is not None:
+            marker += f"[展开 id={expand_id}]"
+        tail = content[-tail_n:] if tail_n else ""
+        return content[:head_n] + marker + tail
+
     if limit <= 0 or not content or len(content) <= limit:
         return content
     head_n = int(limit * FOLD_HEAD_RATIO)

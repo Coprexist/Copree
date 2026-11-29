@@ -1,10 +1,8 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api } from '../api/client'
-import { Bot, Plus, Edit3, History, Power, Download, Upload, X, RotateCcw } from 'lucide-react'
-import { useAuth } from '../context/AuthContext'
+import { Bot, Plus, Edit3, History, Power, Download, X, RotateCcw } from 'lucide-react'
 import Toggle from '../components/Toggle'
-import SoulImportDialog from '../components/agent-create/SoulImportDialog'
 import { Button, Dialog, MobileMenuButton, PageHeader, Select, Slider, SecretInput } from '../components/ui'
 import { useT, useLang } from '../i18n/I18nContext'
 import { fmtDate, fmtDateTime } from '../utils/time'
@@ -76,11 +74,10 @@ const stateLabelKeys: Record<string, string> = {
 export default function AgentsPage() {
   const [agents, setAgents] = useState<Agent[]>([])
 
-  const [showImport, setShowImport] = useState(false)
   const [editAgent, setEditAgent] = useState<Agent | null>(null)
   const [historyAgent, setHistoryAgent] = useState<Agent | null>(null)
   const [stateAgent, setStateAgent] = useState<Agent | null>(null)
-  const { refreshUser } = useAuth()
+
   const t = useT()
   const lang = useLang()
 
@@ -116,9 +113,8 @@ export default function AgentsPage() {
         subtitle={t('agents:subtitle')}
         leading={<MobileMenuButton />}
       >
-        <Button size="sm" variant="outline" icon={<Upload size={13} />} onClick={() => setShowImport(true)}>
-          {t('agents:import')}
-        </Button>
+        {/* 只有一个入口：点进去是「创建新 AI」那一屏，继续/新建/聊天导入/文件导入都在那里。
+            导入没必要在这页再放一个平级按钮——它只是那一屏的四张卡之一 */}
         <Button size="sm" icon={<Plus size={13} />} onClick={() => navigate('/agents/create')}>
           {t('agents:create')}
         </Button>
@@ -134,7 +130,7 @@ export default function AgentsPage() {
           <div className="text-center py-16">
             <Bot size={48} className="mx-auto text-textMuted mb-4" />
             <p className="text-textSecondary">{t('agents:empty')}</p>
-            <p className="text-sm text-textMuted mt-1">{t('agents:emptyHint')}</p>
+            <p className="text-sm text-textMuted mt-1">{t('agents:emptyHint', { action: t('agents:create') })}</p>
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -280,17 +276,6 @@ export default function AgentsPage() {
           />
         )}
 
-        {/* 导入灵魂弹窗 */}
-        {showImport && (
-          <SoulImportDialog
-            onClose={() => setShowImport(false)}
-            onImported={() => {
-              setShowImport(false)
-              loadAgents()
-              refreshUser()
-            }}
-          />
-        )}
         </div>
       </div>
     </div>

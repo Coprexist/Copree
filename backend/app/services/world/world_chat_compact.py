@@ -21,13 +21,11 @@ import logging
 logger = logging.getLogger(__name__)
 
 
-# 一次压缩最多喂多少条给摘要模型：超长会话别把"生成摘要"这次调用本身顶爆（取窗口外最近的这些）
-COMPACT_INPUT_MAX = 300
-
-
-def window_plan(total: int, keep_last: int) -> dict:
-    """窗口账（纯函数）：真实对话多少条、保留几条、窗口外几条可压"""
-    return {"real_messages": total, "keep_last": keep_last, "compressible": max(0, total - keep_last)}
+# 窗口账、输入拼法、调模型取摘要三件事搬到了 services/chat_compact.py（与创建助手共用）。
+# 这里保留同名导出：调用点与测试仍按 wcc.window_plan / wcc.build_compact_input 用，实现只有一份。
+from app.services.chat_compact import (  # noqa: E402  （常量区之后的公共导入，便于与旧名对照）
+    COMPACT_INPUT_MAX, build_compact_input, summarize_rows, window_plan,
+)
 
 
 def forget_session_state(world, skey: str) -> None:
@@ -47,24 +45,6 @@ def forget_session_state(world, skey: str) -> None:
     world.config = cfg
 
 
-def build_compact_input(rows: list[dict], summary: str = "", *, keep_last: int,
-                        cap: int = COMPACT_INPUT_MAX) -> list[dict]:
-    """拼给 compress_messages 的输入：占位 system + 旧摘要 + 窗口外的对话（最近 cap 条）。
-
-    - **旧摘要必须带上**：它是更早内容的唯一载体，不带就等于这次压缩把历史抹掉
-    - 只喂窗口外的部分：窗口内最近 N 条聊天本来就会原样带上
-    - 角色映射 ai → assistant，与聊天上下文一致
-    """
-    payload = [{"role": "system", "content": "世界 AI 对话"}]
-    if summary:
-        payload.append({"role": "system", "content": f"【此前的上下文摘要】\n{summary}"})
-    outside = rows[:max(0, len(rows) - keep_last)][-cap:]
-    payload += [
-        {"role": "assistant" if r.get("role") == "ai" else "user",
-         "content": str(r.get("content") or "")}
-        for r in outside
-    ]
-    return payload
 
 
 async def collect_real_messages(world_repo, world) -> list[dict]:
@@ -101,7 +81,6 @@ async def compact_session(world_repo, world) -> dict:
     try:
         from sqlalchemy import select
         from app.models.world import WorldAI
-        from app.services.memory.context_compression_service import compress_messages
         from app.services.world.world_chat_service import (
             _resolve_world_credentials, resolve_world_chat_model, session_key,
         )
@@ -113,21 +92,15 @@ async def compact_session(world_repo, world) -> dict:
 
         summaries = dict((world.config or {}).get("chat_summaries") or {})
         previous = summaries.get(session_key(world)) or ""
-        payload = build_compact_input(rows, previous, keep_last=WORLD_CHAT_KEEP_LAST)
-        new_messages, stats = await compress_messages(
-            messages=payload, api_base_url=api_base, api_key=api_key, model=model,
-            keep_system=True,
-            keep_last_n=0,        # 窗口内的消息不在这份输入里，这里的全部内容都该被摘要
-        )
-        if not stats.get("compressed"):
-            return {"success": False, "error": stats.get("reason", "压缩未执行"), **plan}
-        summary = next(
-            (m["content"] for m in new_messages
-             if m.get("role") == "system" and "上下文摘要" in str(m.get("content", ""))),
-            "",
-        )
-        if not summary:
-            return {"success": False, "error": "摘要提取失败", **plan}
+        try:
+            summary, stats = await summarize_rows(
+                rows, previous_summary=previous, keep_last=WORLD_CHAT_KEEP_LAST,
+                api_base_url=api_base, api_key=api_key, model=model,
+                header="世界 AI 对话",
+            )
+        except RuntimeError as e:
+            # 摘不出来就别写边界：宁可这次没压，也不能「看起来压过、实际丢了」
+            return {"success": False, "error": str(e), **plan}
 
         cfg = dict(world.config or {})
         skey = session_key(world)

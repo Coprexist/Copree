@@ -18,18 +18,10 @@ OWNER, AGENT_USER, AGENT_ID = 990001, 990002, 990003
 
 
 async def _seed(db):
-    from db_reset import clear
+    from _seed import reset_and_seed_users, seed_agent
 
-    await clear(db, "agents", "users")
-    await db.execute(text(
-        "INSERT INTO users (id, username, password_hash, type) VALUES "
-        "(:owner, '主人', 'x', 'human'), (:au, '导入AI', 'x', 'ai')"),
-        {"owner": OWNER, "au": AGENT_USER})
-    await db.execute(text(
-        "INSERT INTO agents (id, owner_id, name, user_id, state) "
-        "VALUES (:a, :o, '导入AI', :u, 'active')"),
-        {"a": AGENT_ID, "o": OWNER, "u": AGENT_USER})
-    await db.commit()
+    await reset_and_seed_users(db, [(OWNER, "主人", "human"), (AGENT_USER, "导入AI", "ai")])
+    await seed_agent(db, agent_id=AGENT_ID, owner_id=OWNER, name="导入AI", user_id=AGENT_USER)
 
 
 SHARE = {
@@ -362,3 +354,72 @@ async def test_import_twice_appends(migrated_db):
 
         assert len((await db.execute(select(DMMessage))).scalars().all()) == 6
         assert len((await db.execute(select(ChatImport))).scalars().all()) == 2
+
+
+async def test_resolve_persists_import_session(migrated_db):
+    """预览即落库：解析成功就有一条 import_sessions，响应带回 import_id（正文不再随请求搬）。"""
+    from app.database import async_session
+    from app.models.chat_import import ImportSession
+    from app.routers.chat_import import _resolution
+
+    async with async_session() as db:
+        await _seed(db)
+        out = await _resolution(db, OWNER, json.dumps(SHARE), filename=None)
+
+        assert out["import_id"]
+        row = await db.get(ImportSession, out["import_id"])
+        assert row is not None and row.user_id == OWNER
+        assert row.title == "装修方案" and row.platform == "deepseek"
+        assert out["stats"]["messages"] == 3
+        assert out["transcript"]["messages"], "旧前端仍要拿到 transcript，保留兼容"
+
+
+async def test_apply_reads_from_import_id_and_promotes(migrated_db):
+    """新入口只传 import_id：apply 从库里取统一结构，写进 DM 历史后把预览转正。"""
+    from app.database import async_session
+    from app.models.agent import Agent
+    from app.models.chat_import import ImportSession
+    from app.models.dm import DMMessage
+    from app.routers.chat_import import ApplyRequest, apply as apply_endpoint
+    from app.services.chat_import import import_sessions, parsers
+
+    async with async_session() as db:
+        await _seed(db)
+        agent = (await db.execute(select(Agent).where(Agent.id == AGENT_ID))).scalars().one()
+        transcript = parsers.parse(json.dumps(SHARE))
+        row = await import_sessions.save(
+            db, user_id=OWNER, transcript=transcript, stats=transcript.stats())
+        await db.commit()
+
+        result = await apply_endpoint(
+            ApplyRequest(agent_id=agent.id, import_id=row.id),
+            {"user_id": OWNER}, db,
+        )
+
+        assert result["imported"] == 3
+        assert len((await db.execute(select(DMMessage))).scalars().all()) == 3
+        refreshed = await db.get(ImportSession, row.id)
+        assert refreshed.promoted_at is not None, "落进 AI 历史后不再参与 TTL 清理"
+
+
+async def test_apply_still_accepts_legacy_transcript(migrated_db):
+    """旧参数（直接传 transcript）继续可用：老前端/脚本不必同时升级。"""
+    from app.database import async_session
+    from app.models.agent import Agent
+    from app.models.dm import DMMessage
+    from app.routers.chat_import import ApplyRequest, apply as apply_endpoint
+    from app.services.chat_import import parsers
+
+    async with async_session() as db:
+        await _seed(db)
+        agent = (await db.execute(select(Agent).where(Agent.id == AGENT_ID))).scalars().one()
+        transcript = parsers.parse(json.dumps(SHARE))
+
+        result = await apply_endpoint(
+            ApplyRequest(agent_id=agent.id, transcript=transcript),
+            {"user_id": OWNER}, db,
+        )
+
+        assert result["imported"] == 3
+        assert len((await db.execute(select(DMMessage))).scalars().all()) == 3
+

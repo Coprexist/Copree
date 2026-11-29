@@ -8,10 +8,14 @@
 2. **时间用原始时间。** 拿不到才退回导入时间；整段缺时间的按 1ms 递增排，
    否则几百条挤在同一秒，翻记录时顺序会随机。
 3. **历史算已读。** read_at 直接置为导入时间，不把用户的未读数顶成 99+。
+4. **账本只放投影，且水位一次推到底。** 消息全量进 DM，但上下文账本只注入一份有选择的
+   投影（第一条完整、其余 user 折 30/20、AI 只留最后 6 条，规则见 projection.py）；
+   每条投影都带 ref=DM id，apply 之后 sync_dm_history 不会再把整段补一遍。
 """
 from __future__ import annotations
 
 import json
+import logging
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
@@ -21,7 +25,10 @@ from app.chat.dm import get_or_create_dm_session
 from app.models.chat_import import ChatImport
 from app.models.dm import DMMessage, DMSession
 from app.models.message import Message
+from app.services.chat_import.projection import project
 from app.services.chat_import.schema import Transcript
+
+logger = logging.getLogger(__name__)
 
 BATCH = 500
 # 一条消息落成站内消息时用的通道标记：与 via='qq' 同一套机制，渲染侧只认这个值
@@ -62,9 +69,8 @@ async def _inject_initial_summary(db: AsyncSession, agent, session_id: str, tran
     summary 条目正是它。压缩（rewrite_context）是唯一重写点，它只保留「摘要 + 最近 N 条」，
     这条旧摘要自然被新摘要顶掉——**释放**是既有机制的副作用，压缩逻辑一行没改。
 
-    顺序：此刻 AI 已经有一条开场私信（seq 更小），导入的消息还没同步进账本
-    （要等它下次说话时 sync_dm_history 才补）。所以这条摘要落在「开场之后、历史之前」，
-    正是「先说清楚我们在别处聊过，细节在下面的记录里」的读法。
+    顺序：这条摘要先写，紧接着 import_transcript 会写导入段投影（见
+    _project_import_segment）。所以账本读起来是「先说清我们在别处聊过，下面是投影」。
     """
     text = (transcript.summary or "").strip()
     if not text:
@@ -78,6 +84,34 @@ async def _inject_initial_summary(db: AsyncSession, agent, session_id: str, tran
         [make_entry("summary", text, ref="chat_import")],
     )
     return True
+
+
+async def _project_import_segment(db: AsyncSession, agent, session_id: str,
+                                 transcript: Transcript, rows: list[DMMessage],
+                                 creator_user_id: int) -> dict:
+    """把导入段投影进**这个 AI 的账本**（apply 时一次写好，规则见 projection.py）。
+
+    为什么必须在这里做、且让 ref 覆盖到最后一条：sync_dm_history 的水位从账本里
+    kind=message 的 ref 推（latest_message_ref）。不写投影，下次 AI 说话时这整段会原样
+    补进账本；写了但最后一条没带 ref，水位停在导入段之前，同样会重放。
+    """
+    from app.services.history.context_sync import append_events, context_ref
+
+    items = [
+        {"role": turn.role, "content": row.content or "", "id": int(row.id)}
+        for turn, row in zip(transcript.messages, rows)
+    ]
+    result = project(items, creator_user_id=int(creator_user_id))
+    if result["entries"]:
+        await append_events(db, agent, context_ref(session_id=session_id), result["entries"])
+    stats = result["stats"]
+    logger.info(
+        f"导入段投影：{stats['total']} 条 → 注入 {stats['injected']} 条"
+        f"（完整 {stats['full_kept']}、折叠 {stats['folded_user']}、"
+        f"省略 AI {stats['omitted_ai']}、预算再折 {stats['budget_shrunk']}、"
+        f"省去 {stats['dropped']}）"
+    )
+    return stats
 
 
 async def import_transcript(
@@ -148,8 +182,11 @@ async def import_transcript(
             session.last_message_at = latest.created_at
             session.last_message_id = latest.id
 
-    # 初步摘要：在消息之后写，位置正好在「开场私信」与「将来同步进来的历史」之间
+    # 初步摘要先写，投影紧随其后：读起来是「先说清我们在别处聊过，下面是投影」。
+    # 投影会顺带把同步水位推到导入段末尾，下一次 sync_dm_history 不会重放整段。
     summary_injected = await _inject_initial_summary(db, agent, session_id, transcript)
+    projected = await _project_import_segment(
+        db, agent, session_id, transcript, rows, creator_user_id)
 
     record = ChatImport(
         agent_id=int(agent.id),
@@ -176,4 +213,5 @@ async def import_transcript(
         "attachments": attachment_count,
         "missing_attachments": missing,
         "summary_injected": summary_injected,
+        "projected": projected,
     }
