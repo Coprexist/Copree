@@ -12,6 +12,7 @@ import { Fragment, useState, useEffect, useRef, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { HardDrive, FileText, Loader2, Forward, Upload, AudioLines } from 'lucide-react'
 import { api } from '../api/client'
+import { uploadFileAdaptive } from '../utils/upload'
 import { useT } from '../i18n/I18nContext'
 import FilePreviewModal from '../components/FilePreviewModal'
 import ForwardFileModal from '../components/ForwardFileModal'
@@ -202,10 +203,9 @@ export default function StoragePage() {
     const file = e.target.files?.[0]
     if (!file) return
     try {
-      const form = new FormData()
-      form.append('file', file)
       // 目录不由前端选：存储页上传进的是「我的文件」（users/{uid}/files）
-      await api.post('/fs/upload', form)
+      // 大文件自动走分片 + 认领，小文件仍是一次 multipart
+      await uploadFileAdaptive('/fs/upload', file)
       await load()
     } catch {}
     if (fileInputRef.current) fileInputRef.current.value = ''

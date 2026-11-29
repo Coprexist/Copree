@@ -1539,28 +1539,51 @@ async def update_system_settings(
 
 
 # ============================================================
-# 上传大小限制（运行时覆盖，重启后恢复 env 默认值）
+# 上传大小限制（落 runtime 配置组：热生效、重启不丢）
 # ============================================================
 
 from pydantic import BaseModel as PydanticBaseModel
 
 class UploadLimitsRequest(PydanticBaseModel):
     upload_max_size_mb: int | None = None
+    import_max_size_mb: int | None = None
     avatar_max_size_mb: int | None = None
+
+
+def _limits_snapshot() -> dict:
+    """管理台看到的当前限制。
+
+    GET 与 PUT 共用这一份：否则改完再读一次，两处字段会慢慢长出差异。
+    派生值（chunk_size / direct_max_bytes / channel_max_bytes / max_bytes_by_purpose）
+    只在 upload_policy 里定义一次，这里不做第二遍组装。
+    """
+    from app.config import (
+        get_effective_upload_max_size_mb, get_effective_import_max_size_mb,
+        get_effective_avatar_max_size_mb, settings,
+    )
+    from app.services.upload_policy import policy
+
+    return {
+        "upload_max_size_mb": get_effective_upload_max_size_mb(),
+        "import_max_size_mb": get_effective_import_max_size_mb(),
+        "avatar_max_size_mb": get_effective_avatar_max_size_mb(),
+        "upload_max_size_mb_default": settings.upload_max_size_mb,
+        "import_max_size_mb_default": settings.import_max_size_mb,
+        "avatar_max_size_mb_default": settings.avatar_max_size_mb,
+        **policy(),
+    }
 
 
 @router.get("/upload-limits")
 async def get_upload_limits(
     admin: dict = Depends(require_admin),
 ):
-    """获取当前文件/头像上传大小限制"""
-    from app.config import get_effective_upload_max_size_mb, get_effective_avatar_max_size_mb, settings
-    return {
-        "upload_max_size_mb": get_effective_upload_max_size_mb(),
-        "avatar_max_size_mb": get_effective_avatar_max_size_mb(),
-        "upload_max_size_mb_default": settings.upload_max_size_mb,
-        "avatar_max_size_mb_default": settings.avatar_max_size_mb,
-    }
+    """当前生效的上传限制，外加由它们派生出来的通道上限。
+
+    把派生值也回给管理台，是为了让「调大附件后通道自动跟上」这件事看得见——
+    否则管理员只知道改了一个数，不知道另一处已经跟着变了。
+    """
+    return _limits_snapshot()
 
 
 @router.put("/upload-limits")
@@ -1570,23 +1593,23 @@ async def update_upload_limits(
     db: AsyncSession = Depends(get_db),
 ):
     """更新文件/头像上传大小限制（落 runtime 配置组：热生效、重启不丢）"""
-    from app.config import get_effective_upload_max_size_mb, get_effective_avatar_max_size_mb
     from app.services.infrastructure.app_config_service import save_group_config
     values: dict = {}
     if req.upload_max_size_mb is not None:
         if req.upload_max_size_mb < 1 or req.upload_max_size_mb > 1024:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="上传大小限制需在 1-1024 MB 之间")
         values["upload_max_size_mb"] = req.upload_max_size_mb
+    if req.import_max_size_mb is not None:
+        if req.import_max_size_mb < 1 or req.import_max_size_mb > 1024:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="导入大小限制需在 1-1024 MB 之间")
+        values["import_max_size_mb"] = req.import_max_size_mb
     if req.avatar_max_size_mb is not None:
         if req.avatar_max_size_mb < 1 or req.avatar_max_size_mb > 100:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="头像大小限制需在 1-100 MB 之间")
         values["avatar_max_size_mb"] = req.avatar_max_size_mb
     if values:
         await save_group_config(db, "runtime", values)
-    return {
-        "upload_max_size_mb": get_effective_upload_max_size_mb(),
-        "avatar_max_size_mb": get_effective_avatar_max_size_mb(),
-    }
+    return _limits_snapshot()
 
 
 # ============================================================

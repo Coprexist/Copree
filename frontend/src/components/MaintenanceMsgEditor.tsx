@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { api, getApiBaseUrl } from '../api/client'
+import { uploadFileAdaptive } from '../utils/upload'
 import { Save, Upload, Pencil, Check, Trash2, X, Image as ImageIcon, AlertTriangle, Lock, Megaphone, Info } from 'lucide-react'
 import { useT } from '../i18n/I18nContext'
 import { Select } from './ui'
@@ -225,7 +226,7 @@ export default function MaintenanceMsgEditor() {
     if (uploading) return
     setUploading(true); setSaveError('')
     try {
-      const r: any = await api.upload('/fs/upload-attachment', file)
+      const r: any = await uploadFileAdaptive('/fs/upload-attachment', file)
       const url = publicFileUrl(r.file_id)
       updateMsg({ hard_image: url })
       try { await api.post(`/admin/maintenance/images?url=${encodeURIComponent(url)}`); setImages(prev => [url, ...prev.filter(x => x !== url)]) } catch {}

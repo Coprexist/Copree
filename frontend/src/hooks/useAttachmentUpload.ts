@@ -5,7 +5,7 @@
  * 图片如何进 LLM 多模态由后端 app/utils/multimodal.py 统一处理，前端不关心。
  */
 import { useCallback, useRef, useState } from 'react'
-import { api } from '../api/client'
+import { uploadFileAdaptive } from '../utils/upload'
 
 export interface PendingAttachment {
   id: string
@@ -72,11 +72,24 @@ function filesFromClipboard(dt: DataTransfer | null): File[] {
 
 const FALLBACK_MAX_MB = 32
 
-/** 复用主站缓存过的 /user/config/upload-limits（缓存缺失/损坏则用兜底值） */
+/** 缓存多久算过期：管理员在管理台调完上限，用户最迟 5 分钟后跟上 */
+const LIMITS_TTL_MS = 5 * 60 * 1000
+
+/**
+ * 复用主站缓存过的 /user/config/upload-limits（缓存缺失/损坏/过期都用兜底值）。
+ *
+ * 这里只是**选文件时的预检**，图的是同步、不打断交互；真正的上限由 uploadBlob
+ * 在发请求前按服务端下发的策略再判一次，服务端认领时还会判第三次。
+ */
 function cachedMaxMB(): number {
   try {
     const raw = sessionStorage.getItem('upload_limits')
-    if (raw) return JSON.parse(raw).upload_max_size_mb || FALLBACK_MAX_MB
+    if (raw) {
+      const parsed = JSON.parse(raw)
+      if (!parsed.ts || Date.now() - Number(parsed.ts) <= LIMITS_TTL_MS) {
+        return parsed.upload_max_size_mb || FALLBACK_MAX_MB
+      }
+    }
   } catch {
     // 缓存坏了 → 走兜底值（不值得打断用户）
   }
@@ -115,7 +128,8 @@ export function useAttachmentUpload({ maxFileMB, imagesOnly = false }: Attachmen
       }
       setItems((prev) => [...prev, { ...base, file, uploading: true }])
       try {
-        const r = await api.upload('/fs/upload-attachment', file)
+        // 大文件自动走分片 + 认领，小文件仍是一次 multipart
+        const r = await uploadFileAdaptive('/fs/upload-attachment', file)
         setItems((prev) => prev.map((a) => a.id === id
           ? { ...a, file: null, file_id: r.file_id, path: r.path, uploading: false }
           : a))

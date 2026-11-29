@@ -64,6 +64,8 @@ export const adminConfigZh: TranslationDict = {
   'summaryCacheTtlHint': '对话摘要缓存多久。600 = 10 分钟。调大省 token，调小更实时。',
   'uploadMaxSize': '单文件上传大小上限（MB）',
   'uploadMaxSizeHint': '用户上传单个文件的上限，不含头像。落 runtime 配置组，重启不丢。',
+  'importMaxSize': '聊天记录导入大小上限（MB）',
+  'importMaxSizeHint': '导入单个对话文件的上限。与附件上限分开是有意的：压小附件不该让导入也跟着挂。分片通道会自动不小于两者中较大的那个。',
   'avatarMaxSize': '头像上传大小上限（MB）',
   'avatarMaxSizeHint': '用户 / AI 上传头像的上限。同样落 runtime 配置组。',
 
@@ -144,6 +146,8 @@ export const adminConfigEn: TranslationDict = {
   'summaryCacheTtl': 'Summary Cache TTL (s)',
   'summaryCacheTtlHint': 'How long conversation summaries are cached. 600 = 10 min. Higher saves tokens, lower is more realtime.',
   'uploadMaxSize': 'Max upload size per file (MB)',
+  'importMaxSize': 'Max size for chat-history import (MB)',
+  'importMaxSizeHint': 'Limit for a single imported conversation file. Kept separate from the attachment limit on purpose: shrinking attachments must not break import. The chunk channel is derived to be at least the larger of the two.',
   'uploadMaxSizeHint': 'Per-file upload limit for users, avatars excluded. Stored in the runtime config group, survives restarts.',
   'avatarMaxSize': 'Max avatar upload size (MB)',
   'avatarMaxSizeHint': 'Avatar upload limit for users and AIs. Also stored in the runtime config group.',
@@ -225,6 +229,8 @@ export const adminConfigJa: TranslationDict = {
   'summaryCacheTtlHint': '会話要約のキャッシュ時間。600 = 10 分。大きく = トークン節約、小さく = よりリアルタイム。',
   'uploadMaxSize': 'ファイル 1 件の最大サイズ（MB）',
   'uploadMaxSizeHint': 'ユーザーが 1 ファイルをアップロードできる上限（アバターを除く）。runtime 設定グループに保存され、再起動しても残ります。',
+  'importMaxSize': 'チャット履歴インポートの最大サイズ（MB）',
+  'importMaxSizeHint': '1 つの会話ファイルを取り込む上限。添付の上限とは意図的に別口径で、添付を小さくしてもインポートは壊れません。分割チャネルの上限はこの 2 つの大きい方以上に自動で決まります。',
   'avatarMaxSize': 'アバターの最大サイズ（MB）',
   'avatarMaxSizeHint': 'ユーザー / AI のアバター上限。同じく runtime 設定グループに保存されます。',
 

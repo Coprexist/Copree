@@ -138,6 +138,12 @@ CONFIG_GROUPS: dict[str, dict] = {
                 "type": "number", "label_key": "uploadMaxSize",
                 "hint_key": "uploadMaxSizeHint",
             },
+            # 导入上限与附件上限是两个口径：前者是用户自己的历史，不该被「省磁盘」连坐。
+            # 分片通道上限由这二者派生，不在这里配（见 services/upload_policy.py）
+            "import_max_size_mb": {
+                "type": "number", "label_key": "importMaxSize",
+                "hint_key": "importMaxSizeHint",
+            },
             "avatar_max_size_mb": {
                 "type": "number", "label_key": "avatarMaxSize",
                 "hint_key": "avatarMaxSizeHint",

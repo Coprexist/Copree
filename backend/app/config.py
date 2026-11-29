@@ -136,7 +136,7 @@ class Settings(BaseSettings):
 
     @field_validator(
         "embedding_dimension", "avatar_max_size_mb", "upload_max_size_mb",
-        "agent_metrics_retention_days", "credit_per_10k_tokens",
+        "import_max_size_mb", "agent_metrics_retention_days", "credit_per_10k_tokens",
         mode="before",
     )
     @classmethod
@@ -197,6 +197,11 @@ class Settings(BaseSettings):
     # ── 文件上传 ──
     avatar_max_size_mb: int = 10
     upload_max_size_mb: int = 32
+    # 聊天记录导入的单文件上限（MB）。与附件上限（upload_max_size_mb）是**两个业务口径**：
+    # 导入的是用户自己的历史，管理员压小附件不该把导入一起掐死。官方导出包里单篇会话的
+    # 原始 JSON 常在几 MB，32MB 覆盖长会话；再大说明用户想整包搬运，那不是这个通道的事。
+    # 分片通道的上限由两者派生（services/upload_policy.py），不单独配置。
+    import_max_size_mb: int = 32
 
     # ── 文件日常额度（§6.2）：人与 AI 各一套，管理页 runtime 组可改，热生效 ──
     # 口径：每天写入字节只算"真的写了字节"（去重命中、硬链接收文件不算）；每天新增文件数
@@ -443,3 +448,8 @@ def get_effective_avatar_max_size_mb() -> int:
 
 def get_effective_upload_max_size_mb() -> int:
     return int(settings.upload_max_size_mb)
+
+
+def get_effective_import_max_size_mb() -> int:
+    """导入口径单独一个（与附件分开口径是故意的，见 services/upload_policy.py）。"""
+    return int(settings.import_max_size_mb)

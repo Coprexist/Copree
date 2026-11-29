@@ -19,6 +19,7 @@ export default function SystemSettingsTab() {
   const [platformCredit, setPlatformCredit] = useState(0)
   const [fileQuota, setFileQuota] = useState(100)
   const [uploadMaxSizeMb, setUploadMaxSizeMb] = useState(32)
+  const [importMaxSizeMb, setImportMaxSizeMb] = useState(32)
   const [avatarMaxSizeMb, setAvatarMaxSizeMb] = useState(10)
   const [defaultConcurrentAiLimit, setDefaultConcurrentAiLimit] = useState(3)
   const [registrationEnabled, setRegistrationEnabled] = useState(true)
@@ -50,6 +51,7 @@ export default function SystemSettingsTab() {
       setPlatformCredit(settings.default_platform_credit || 0)
       setFileQuota(settings.default_file_quota_mb ?? 100)
       setUploadMaxSizeMb(limits.upload_max_size_mb ?? 32)
+      setImportMaxSizeMb(limits.import_max_size_mb ?? 32)
       setAvatarMaxSizeMb(limits.avatar_max_size_mb ?? 10)
       setDefaultConcurrentAiLimit(settings.default_concurrent_ai_limit ?? 2)
       setRegistrationEnabled(settings.registration_enabled ?? true)
@@ -242,6 +244,37 @@ export default function SystemSettingsTab() {
               setSaving(true)
               try {
                 await api.put('/admin/upload-limits', { upload_max_size_mb: uploadMaxSizeMb })
+                noticeOk(t('admin:uploadLimitUpdated'))
+              } catch (e: any) { noticeFail(e?.detail || t('admin:updateFailed')) }
+              finally { setSaving(false) }
+            }}
+          >
+            {t('settings:save')}
+          </Button>
+        </div>
+      </Card>
+
+      {/* 导入上限：与附件上限是两个业务口径，压小附件不该把导入一起掐死 */}
+      <Card title={t('adminConfig:importMaxSize')} hint={t('adminConfig:importMaxSizeHint')}>
+        <div className="flex items-center gap-2">
+          <Input
+            type="number"
+            fieldSize="sm"
+            className="w-28"
+            value={importMaxSizeMb}
+            onChange={(e) => setImportMaxSizeMb(parseInt(e.target.value) || 1)}
+            min={1}
+            max={1024}
+          />
+          <span className="text-xs text-textMuted">MB</span>
+          <Button
+            size="sm"
+            variant="primary"
+            disabled={saveOff}
+            onClick={async () => {
+              setSaving(true)
+              try {
+                await api.put('/admin/upload-limits', { import_max_size_mb: importMaxSizeMb })
                 noticeOk(t('admin:uploadLimitUpdated'))
               } catch (e: any) { noticeFail(e?.detail || t('admin:updateFailed')) }
               finally { setSaving(false) }

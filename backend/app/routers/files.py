@@ -6,6 +6,7 @@ import os
 import uuid
 import logging
 from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, Query, Form
+from pydantic import BaseModel, Field
 from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_db
@@ -65,6 +66,89 @@ async def list_directory(
 # 文件上传
 # ============================================================
 
+async def _store_my_file(db, user_id: int, name: str, content: bytes,
+                          mime: str | None, collaboration_mode: str):
+    """写进「我的文件」并返回 metadata。multipart 直传与分片认领共用这一份规则。"""
+    try:
+        return await upload_file(
+            db, user_space_dir(user_id), name, content, mime, "human", user_id,
+            collaboration_mode=collaboration_mode,
+        )
+    except StorageQuotaExceeded as e:
+        # 413：这次写入装不下。带上已用/上限，界面直接显示，不用再查一次
+        raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail=str(e))
+
+
+async def _store_attachment(db, user_id: int, name: str, content: bytes, mime: str | None):
+    """写进消息附件目录（users/{uid}/chat）。两条上传路径共用这一份规则。"""
+    try:
+        return await upload_file(
+            db, user_chat_dir(user_id), name, content, mime, "human", user_id,
+            collaboration_mode="solo",
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+    except Exception as e:
+        logger.error(f"附件上传失败: {e}", exc_info=True)
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"上传失败: {e}")
+
+
+def _my_file_response(metadata) -> dict:
+    return {
+        "id": metadata.id,
+        "path": metadata.path,
+        "size": metadata.size,
+        "mime_type": metadata.mime_type,
+        "collaboration_mode": metadata.collaboration_mode,
+        "created_at": to_iso(metadata.created_at),
+    }
+
+
+def _attachment_response(metadata) -> dict:
+    return {
+        "file_id": metadata.id,
+        "name": os.path.basename(metadata.path),
+        "path": metadata.path,
+        "size": metadata.size,
+        "mime_type": metadata.mime_type,
+    }
+
+
+class UploadClaimRequest(BaseModel):
+    """认领一个已完成的分片上传：body 只有 upload_id，字节已经在服务端了。"""
+
+    upload_id: str = Field(..., max_length=64)
+    collaboration_mode: str = Field("solo", pattern="^(solo|shared|open)$")
+
+
+def _claim_payload(upload_id: str, user_id: int, max_mb: int, label: str) -> tuple[bytes, str]:
+    """把分片通道聚合好的字节取出来，并按**本业务**的上限再校验一次。
+
+    为什么还要校验：分片通道的上限是「平台允许传多大」，而这里是「这份东西允许占多大」，
+    两个口径由各自的配置决定（运维可能只调小后者）。不校验就等于给了绕过的口子。
+    """
+    from app.services import upload_chunks
+
+    try:
+        content, filename = upload_chunks.read_completed_bytes(upload_id, user_id)
+    except upload_chunks.UploadNotFound as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
+    except upload_chunks.UploadForbidden as e:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(e))
+    except upload_chunks.UploadConflict as e:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
+
+    max_bytes = int(max_mb) * 1024 * 1024
+    if len(content) > max_bytes:
+        # 临时文件也删掉：这份内容已经注定进不来，留着只会等到过期
+        upload_chunks.discard(upload_id)
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=f"{label}大小不能超过 {max_mb}MB",
+        )
+    return content, filename or f"unnamed_{uuid.uuid4().hex[:8]}"
+
+
 @router.post("/upload")
 async def upload_file_endpoint(
     collaboration_mode: str = Query("solo", pattern="^(solo|shared|open)$"),
@@ -76,6 +160,7 @@ async def upload_file_endpoint(
 
     这里**不接受目录参数**：存储页上传的东西进的是用户自己的空间，配额天天盯着它，
     路径必须由后端算死。输入框附件走 /upload-attachment，进的是 users/{uid}/chat。
+    超过直传阈值的大文件由前端先走分片通道，再调 /claim-upload 落盘。
     """
     content = await file.read()
     from app.config import get_effective_upload_max_size_mb
@@ -83,25 +168,32 @@ async def upload_file_endpoint(
     max_bytes = max_mb * 1024 * 1024
     if len(content) > max_bytes:
         raise HTTPException(400, f"文件大小不能超过 {max_mb}MB")
-    try:
-        metadata = await upload_file(
-            db, user_space_dir(current_user["user_id"]),
-            file.filename or f"unnamed_{uuid.uuid4().hex[:8]}",
-            content, file.content_type, "human", current_user["user_id"],
-            collaboration_mode=collaboration_mode,
-        )
-    except StorageQuotaExceeded as e:
-        # 413：这次写入装不下。带上已用/上限，界面直接显示，不用再查一次
-        raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail=str(e))
+    metadata = await _store_my_file(
+        db, current_user["user_id"],
+        file.filename or f"unnamed_{uuid.uuid4().hex[:8]}",
+        content, file.content_type, collaboration_mode,
+    )
+    return _my_file_response(metadata)
 
-    return {
-        "id": metadata.id,
-        "path": metadata.path,
-        "size": metadata.size,
-        "mime_type": metadata.mime_type,
-        "collaboration_mode": metadata.collaboration_mode,
-        "created_at": to_iso(metadata.created_at),
-    }
+
+@router.post("/claim-upload")
+async def claim_upload(
+    req: UploadClaimRequest,
+    current_user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """认领分片上传的结果，落进「我的文件」。响应与 /upload 完全一致。"""
+    from app.config import get_effective_upload_max_size_mb
+    from app.services import upload_chunks
+
+    max_mb = get_effective_upload_max_size_mb()
+    content, filename = _claim_payload(req.upload_id, current_user["user_id"], max_mb, "文件")
+    metadata = await _store_my_file(
+        db, current_user["user_id"], filename, content, None, req.collaboration_mode,
+    )
+    # 写进正式目录之后临时聚合文件就没用了；失败时留着也无意义（过期会清）
+    upload_chunks.discard(req.upload_id)
+    return _my_file_response(metadata)
 
 
 # ============================================================
@@ -148,7 +240,10 @@ async def upload_attachment(
     current_user: dict = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """上传消息附件（进 users/{uid}/chat，发出去之后字节也还在这里）"""
+    """上传消息附件（进 users/{uid}/chat，发出去之后字节也还在这里）
+
+    大文件（聊天页发的视频、压缩包）先走分片通道再调 /claim-attachment，两条路落同一个目录。
+    """
     content = await file.read()
 
     # 限制附件大小
@@ -159,26 +254,29 @@ async def upload_attachment(
         raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
                           detail=f"附件大小不能超过 {max_mb}MB")
 
-    try:
-        metadata = await upload_file(
-            db, user_chat_dir(current_user["user_id"]),
-            file.filename or f"att_{uuid.uuid4().hex[:8]}",
-            content, file.content_type, "human", current_user["user_id"],
-            collaboration_mode="solo",
-        )
-    except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
-    except Exception as e:
-        logger.error(f"附件上传失败: {e}", exc_info=True)
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"上传失败: {e}")
+    metadata = await _store_attachment(
+        db, current_user["user_id"],
+        file.filename or f"att_{uuid.uuid4().hex[:8]}",
+        content, file.content_type,
+    )
+    return _attachment_response(metadata)
 
-    return {
-        "file_id": metadata.id,
-        "name": os.path.basename(metadata.path),
-        "path": metadata.path,
-        "size": metadata.size,
-        "mime_type": metadata.mime_type,
-    }
+
+@router.post("/claim-attachment")
+async def claim_attachment(
+    req: UploadClaimRequest,
+    current_user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """认领分片上传的结果，落进消息附件目录。响应与 /upload-attachment 完全一致。"""
+    from app.config import get_effective_upload_max_size_mb
+    from app.services import upload_chunks
+
+    max_mb = get_effective_upload_max_size_mb()
+    content, filename = _claim_payload(req.upload_id, current_user["user_id"], max_mb, "附件")
+    metadata = await _store_attachment(db, current_user["user_id"], filename, content, None)
+    upload_chunks.discard(req.upload_id)
+    return _attachment_response(metadata)
 
 
 # ============================================================

@@ -381,11 +381,17 @@ async def search_users(
 
 @router.get("/config/upload-limits")
 async def get_upload_limits():
-    """获取当前文件/头像上传大小限制（供前端使用）"""
+    """当前生效的上传策略（供前端使用）。
+
+    除业务上限外还下发**片大小 / 直传阈值 / 各用途上限**：前端不再自己写死一份副本，
+    否则后端一调、前端还按旧值切，只能靠 413 降级来兜底——那是出错之后的补救。
+    """
     from app.config import get_effective_upload_max_size_mb, get_effective_avatar_max_size_mb
+    from app.services.upload_policy import policy
     return {
         "upload_max_size_mb": get_effective_upload_max_size_mb(),
         "avatar_max_size_mb": get_effective_avatar_max_size_mb(),
+        **policy(),
     }
 
 
