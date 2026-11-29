@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Bot, Camera, Download, X } from 'lucide-react'
 import { useT } from '../i18n/I18nContext'
-import { Button, Dialog, DialogFooter, IconButton, PageHeader } from './ui'
+import { Button, Dialog, IconButton, PageHeader } from './ui'
 import AvatarPickerModal from './AvatarPickerModal'
 
 interface AvatarEditorProps {
@@ -114,15 +114,18 @@ export default function AvatarEditor({ url, onUpload, onClose, title }: AvatarEd
           </div>
         </div>
 
-        {/* 底栏不铺底色：按钮直接浮在模糊相框上，图片与操作条之间不留一条色差线 */}
-        <DialogFooter className="[&>*]:flex-1 bg-transparent">
+        {/* 底栏不铺任何底色，按钮直接浮在光影上。
+            不能用 DialogFooter：.modal-footer 的底色是未分层的普通规则，
+            utilities 的 bg-transparent 压不过它（未分层 > 分层），
+            结果就是底部仍有一条浅色带，与上面的光影之间出现明显界限 */}
+        <div className="shrink-0 px-5 pt-3 pb-[calc(env(safe-area-inset-bottom)+1rem)] md:pb-3 flex gap-2 [&>*]:flex-1">
           <Button variant="secondary" icon={<Download size={14} />} disabled={!preview} onClick={() => void handleDownload()}>
             {t('common:downloadAvatar')}
           </Button>
           <Button icon={<Camera size={14} />} disabled={uploading} onClick={() => setPickerOpen(true)}>
             {t('common:updateAvatar')}
           </Button>
-        </DialogFooter>
+        </div>
       </div>
 
       {pickerOpen && (
