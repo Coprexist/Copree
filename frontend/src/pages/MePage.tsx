@@ -305,6 +305,11 @@ export default function MePage() {
     setEditAvatarUrl(user?.avatar_url || '')
     setShowEditProfile(true)
   }
+  /** 打开头像预览：资料卡上那颗传当前头像，编辑弹窗里那颗沿用已初始化的 editAvatarUrl */
+  const openAvatarEditor = (url?: string) => {
+    if (url !== undefined) setEditAvatarUrl(url)
+    setAvatarEditorOpen(true)
+  }
   const handleAvatarPickerUpload = async (blob: Blob) => {
     const ext = blob.type === 'image/gif' ? 'gif' : blob.type === 'image/png' ? 'png' : 'jpg'
     const res = await api.upload('/user/avatar', new File([blob], `avatar.${ext}`, { type: blob.type || 'image/jpeg' }))
@@ -345,7 +350,7 @@ export default function MePage() {
           <div className="shrink-0">
             <button
               type="button"
-              onClick={() => { setEditAvatarUrl(user.avatar_url || ''); setAvatarEditorOpen(true) }}
+              onClick={() => openAvatarEditor(user.avatar_url || '')}
               aria-label={t('me:changeAvatar')}
               className="block rounded-full transition-opacity hover:opacity-80"
             >
@@ -752,7 +757,7 @@ export default function MePage() {
               <div className="flex flex-col items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => setAvatarEditorOpen(true)}
+                  onClick={() => openAvatarEditor()}
                   aria-label={t('me:changeAvatar')}
                   className="w-20 h-20 rounded-full bg-primary-500/10 grid place-items-center overflow-hidden border-2 border-border transition-opacity hover:opacity-80"
                 >

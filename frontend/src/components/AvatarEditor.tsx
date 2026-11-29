@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Bot, Camera, Download, X } from 'lucide-react'
 import { useT } from '../i18n/I18nContext'
-import { Button, Dialog, IconButton, PageHeader } from './ui'
+import { Button, Dialog, DialogFooter, IconButton, PageHeader } from './ui'
 import AvatarPickerModal from './AvatarPickerModal'
 
 interface AvatarEditorProps {
@@ -114,18 +114,16 @@ export default function AvatarEditor({ url, onUpload, onClose, title }: AvatarEd
           </div>
         </div>
 
-        {/* 底栏不铺任何底色，按钮直接浮在光影上。
-            必须带 relative：模糊层是 absolute，绝对定位元素会绘制在未定位元素之上，
-            不给定位的话按钮会被那层光影整个蒙住（看着就像"按钮在光影下面"）。
-            DialogFooter 不能用——.modal-footer 的底色是未分层规则，bg-transparent 压不过它 */}
-        <div className="relative shrink-0 px-5 pt-3 pb-[calc(env(safe-area-inset-bottom)+1rem)] md:pb-3 flex gap-2 [&>*]:flex-1">
+        {/* 底栏不铺底色（bare），按钮直接浮在光影上；relative 是必须的——
+            模糊层是 absolute，绝对定位元素会画在未定位元素之上，不给定位按钮就被蒙住 */}
+        <DialogFooter bare className="relative [&>*]:flex-1">
           <Button variant="secondary" icon={<Download size={14} />} disabled={!preview} onClick={() => void handleDownload()}>
             {t('common:downloadAvatar')}
           </Button>
           <Button icon={<Camera size={14} />} disabled={uploading} onClick={() => setPickerOpen(true)}>
             {t('common:updateAvatar')}
           </Button>
-        </div>
+        </DialogFooter>
       </div>
 
       {pickerOpen && (

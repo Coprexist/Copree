@@ -793,6 +793,8 @@
 
 - 「我的」页个人资料卡的头像可点：直接打开头像预览 / 更换（与编辑资料弹窗里的入口共用 `AvatarEditor`），不必先点「编辑资料」
 
+- `DialogFooter` 增加 `bare`（不铺底色，内联 style 覆盖 `.modal-footer`）：头像预览改用复用它，不再手抄一份内边距与安全区；「我的」页两处头像入口收敛成 `openAvatarEditor`
+
 ### ♻️ 重构
 
 - LLM 与语音的「把 AI 绑到一条配置档」合并成 `agent_service._bind_profile(kind=...)`：存在性、厂商种类匹配、归属三件事只判一次；语音换档顺带作废旧的检测结论（`_invalidate_voice_probe`）。
