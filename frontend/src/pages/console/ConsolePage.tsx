@@ -191,7 +191,9 @@ export default function ConsolePage() {
           )}
         </div>
 
-        <div ref={desktopContentRef} className="flex-1 overflow-y-auto overflow-x-hidden p-4 xl:p-6 min-w-0">
+        {/* isolate：概览页那层"灯带余光"是 fixed + 负 z 的装饰层，要压在滚动容器背景之上、
+            卡片之下；不隔离的话它会掉到外层 bg-canvas 底下，直接看不见 */}
+        <div ref={desktopContentRef} className="isolate flex-1 overflow-y-auto overflow-x-hidden p-4 xl:p-6 min-w-0">
           <ContentColumn width={contentWidth}>
             <ActiveTab />
           </ContentColumn>
@@ -199,7 +201,7 @@ export default function ConsolePage() {
       </div>
 
       {/* 移动端：分组列表（全部工作区平铺，和以前一模一样） */}
-      <div className={'md:hidden flex-1 overflow-y-auto p-4 pb-nav bg-canvas space-y-4 ' + (mobileView === 'list' ? '' : 'hidden')}>
+      <div className={'md:hidden isolate flex-1 overflow-y-auto p-4 pb-nav bg-canvas space-y-4 ' + (mobileView === 'list' ? '' : 'hidden')}>
           {CONSOLE_WORKSPACES.map(w => (
             <div key={w.key}>
               <div className="text-xs font-semibold text-textMuted uppercase tracking-wider px-1 mb-1.5">{t(w.labelKey)}</div>

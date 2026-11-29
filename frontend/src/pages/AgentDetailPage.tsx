@@ -794,16 +794,22 @@ export default function AgentDetailPage() {
                     )}
                   </button>
 
-                  {/* 排版：头像 → 状态徽章 → 名称 → 个性状态，四行居中（名称不再和徽章挤一行） */}
-                  <div className="relative -mt-2 flex shrink-0 flex-wrap items-center justify-center gap-x-1.5 gap-y-1">
-                    <span className={`text-xs px-2.5 pt-1.5 pb-0.5 rounded-b-xl border ${STATE_BADGE_COLORS[agent.state] || ''}`}>
-                      {agent.state}
-                    </span>
-                    {agent.ai_type && agent.ai_type !== 'resonance' && (
-                      <span className="text-xs px-2 py-0.5 rounded-full border border-accent-400/40 bg-accent-400/10 text-accent-400">
-                        {agent.ai_type === 'general' ? t('agentDetail:aiTypeGeneral') : t('agentDetail:aiTypeSemiGeneral')}
+                  {/* 排版：头像 → 状态徽章 → 名称 → 个性状态，四行居中（名称不再和徽章挤一行）
+                      徽章上提 8px 压在头像底边上，只露下半个、上沿被切平（上直下圆的挂牌）。
+                      裁切交给这层 overflow-hidden：它的顶边就是头像底边，所以「设了头像」和
+                      「没设头像（底色只有 10% 主色、是透光的）」切在同一位置——先前靠头像 img
+                      不透明来遮，没头像时就整块透出来，是两副样子。 */}
+                  <div className="relative shrink-0 overflow-hidden">
+                    <div className="-mt-2 flex flex-wrap items-center justify-center gap-x-1.5 gap-y-1">
+                      <span className={`text-xs px-2.5 pt-1.5 pb-0.5 rounded-b-xl border ${STATE_BADGE_COLORS[agent.state] || ''}`}>
+                        {agent.state}
                       </span>
-                    )}
+                      {agent.ai_type && agent.ai_type !== 'resonance' && (
+                        <span className="text-xs px-2 py-0.5 rounded-full border border-accent-400/40 bg-accent-400/10 text-accent-400">
+                          {agent.ai_type === 'general' ? t('agentDetail:aiTypeGeneral') : t('agentDetail:aiTypeSemiGeneral')}
+                        </span>
+                      )}
+                    </div>
                   </div>
 
                   <div className="relative mt-1 flex w-full min-w-0 items-center justify-center px-1">

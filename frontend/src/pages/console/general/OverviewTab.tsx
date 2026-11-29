@@ -12,7 +12,7 @@
 //
 // 数字各自来自它自己的接口（登录/对话/新用户取 /admin/ops/overview 的口径），这里不另算一份。
 
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   AlertTriangle, ArrowRight, Bot, CheckCircle2, Database, Gauge, History, Inbox,
@@ -77,6 +77,29 @@ export default function OverviewTab() {
   const [mt, setMt] = useState<{ hard: boolean; soft: boolean; auto: boolean }>({ hard: false, soft: false, auto: false })
   const [mtBusy, setMtBusy] = useState<string | null>(null)
   const [mtError, setMtError] = useState('')
+
+  // 灯带下方那层余光要钉在视口上、不跟着内容滚。挂在滚动内容里的话，低内存机器上
+  // 520px 高的遮罩层每次滚动都要重新栅格化、缓存动不动被挤掉，滚起来是一顿一顿的；
+  // 固定层只栅格化一次就留在缓存里，滚动时零成本。
+  // 位置取灯带底边在"未滚动"状态下的视口坐标（灯带高度会随有事/没事变，所以跟一次尺寸）。
+  const bannerRef = useRef<HTMLElement | null>(null)
+  /** 灯带底边距内容区顶部的距离：余光从内容区顶部一路铺到这里都是满色（被灯带盖住），
+   *  再从这条线开始往下淡出 —— 于是滚动时顶上不会出现一条硬边，接缝颜色也和灯带一致 */
+  const [glowHead, setGlowHead] = useState(0)
+  useLayoutEffect(() => {
+    const el = bannerRef.current
+    if (!el) return
+    const sync = () => {
+      const sc = el.closest('.overflow-y-auto') as HTMLElement | null
+      const base = sc ? sc.getBoundingClientRect().top : 0
+      setGlowHead(Math.round(el.getBoundingClientRect().bottom - base + (sc?.scrollTop ?? 0)))
+    }
+    sync()
+    const ro = new ResizeObserver(sync)
+    ro.observe(el)
+    window.addEventListener('resize', sync)
+    return () => { ro.disconnect(); window.removeEventListener('resize', sync) }
+  }, [])
 
   useEffect(() => {
     let alive = true
@@ -220,11 +243,46 @@ export default function OverviewTab() {
 
   return (
     <div className="relative">
+      {/* 灯带向下"打"出来的光。横向色标与灯带逐字相同、自身完全不透明，全靠纵向 mask 淡出，
+          所以接缝两边是同一块颜色，不会出现深浅差。它现在钉在视口上（fixed）：滚动不参与、
+          不重排、不重栅格，只剩一次初始绘制 —— 低内存机器上这就是滚动卡不卡的关键差别。
+          -z-10 让它落在滚动容器背景之上、卡片之下，于是仍只从卡片的缝里露出来。 */}
+      <div
+        aria-hidden
+        className="pointer-events-none sticky -top-16 -z-10"
+        style={{
+          // sticky：顶边黏在内容区顶部、不跟着内容滚（低内存机器上它只栅格化一次），
+          // 横向被滚动容器裁住，不会像 fixed 那样糊到左边的页面列表上。
+          // 向上出血 64px（marginTop）盖住滚动容器自己的 p-4 / xl:p-6 内边距 ——
+          // 不盖的话灯带上方会留一条露底色的白边；多出来的部分被容器的 overflow 裁掉。
+          // 高度铺到灯带底边再往下 520px 淡出，负 margin 把占位抵掉，布局不受影响。
+          height: glowHead ? glowHead + 64 + 520 : 0,
+          marginTop: glowHead ? -64 : 0,
+          marginBottom: glowHead ? -(glowHead + 520) : 0,
+          // 它是内容列的子元素，而灯带是整栏通栏（w-screen 出血）—— 直接 100% 会只铺内容列，
+          // 两侧露出白边、和灯带对不上。用 50% - 50vw 把盒子向两边撑到视口边界，
+          // 超出部分由滚动容器的 overflow-x-hidden 裁掉，看到的宽度就与灯带一致。
+          width: '100vw',
+          marginLeft: 'calc(50% - 50vw)',
+          opacity: glowHead ? 1 : 0,
+          backgroundImage: hasTasks
+            ? 'linear-gradient(to right, rgb(var(--tw-accent-700)), rgb(var(--tw-accent-500)) 50%, rgb(var(--tw-primary-600)))'
+            : 'linear-gradient(to right, rgb(var(--tw-mint-700)), rgb(var(--tw-mint-500)) 50%, rgb(var(--tw-primary-600)))',
+          // 满色区一路铺到灯带底边（glowHead 含上面那 64px 出血），从这条线才开始淡出，
+          // 所以灯带接缝处两边是同一块颜色
+          maskImage: glowHead
+            ? `linear-gradient(to bottom, #000 0, #000 ${glowHead + 64}px, rgb(0 0 0 / .62) ${glowHead + 64 + 96}px, rgb(0 0 0 / .26) ${glowHead + 64 + 240}px, transparent ${glowHead + 64 + 520}px)`
+            : 'none',
+          WebkitMaskImage: glowHead
+            ? `linear-gradient(to bottom, #000 0, #000 ${glowHead + 64}px, rgb(0 0 0 / .62) ${glowHead + 64 + 96}px, rgb(0 0 0 / .26) ${glowHead + 64 + 240}px, transparent ${glowHead + 64 + 520}px)`
+            : 'none',
+        }}
+      />
       <div className="relative space-y-6">
       {/* ── 需要你处理：一条通栏灯带，一律白字。左半段是语义色（没事薄荷 / 有事琥珀），
           右端收进品牌紫——整页的品牌语气由它起头，也正好接上下面卡片顶线里的那一段紫。
           去掉了白卡（圆角/描边/投影）：它不再是"一个块"，而是把内容区横向切开的一条状态条 ── */}
-      <section className="relative left-1/2 w-screen -translate-x-1/2 -mt-4 xl:-mt-6">
+      <section ref={bannerRef} className="relative left-1/2 w-screen -translate-x-1/2 -mt-4 xl:-mt-6">
         <div className={'text-white ' + (hasTasks
           ? 'bg-gradient-to-r from-accent-700 via-accent-500 to-primary-600'
           : 'bg-gradient-to-r from-mint-700 via-mint-500 to-primary-600')}>
@@ -267,20 +325,6 @@ export default function OverviewTab() {
           </div>
         </div>
 
-        {/* 灯带向下"打"出来的光：从灯带下沿(top-full)开始，横向色标与灯带逐字相同、
-            自身完全不透明，全靠纵向 mask 淡出 —— 接缝两边是同一块颜色，不会出现深浅差。
-            卡片是后来居上的 relative 图层，所以它只从卡片缝里露出来。 */}
-        <div
-          aria-hidden
-          className="pointer-events-none absolute inset-x-0 top-full h-[520px]"
-          style={{
-            backgroundImage: hasTasks
-              ? 'linear-gradient(to right, rgb(var(--tw-accent-700)), rgb(var(--tw-accent-500)) 50%, rgb(var(--tw-primary-600)))'
-              : 'linear-gradient(to right, rgb(var(--tw-mint-700)), rgb(var(--tw-mint-500)) 50%, rgb(var(--tw-primary-600)))',
-            maskImage: 'linear-gradient(to bottom, #000 0, rgb(0 0 0 / .62) 96px, rgb(0 0 0 / .26) 240px, transparent 520px)',
-            WebkitMaskImage: 'linear-gradient(to bottom, #000 0, rgb(0 0 0 / .62) 96px, rgb(0 0 0 / .26) 240px, transparent 520px)',
-          }}
-        />
       </section>
 
       {/* 正文整体抬一层：余光在兄弟层级里是 z-auto，正文 z-10 才稳稳在它上面 */}
