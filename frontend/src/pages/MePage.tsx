@@ -341,18 +341,25 @@ export default function MePage() {
       {/* ====== 个人资料卡 ====== */}
       <div className="bg-surface rounded-dialog border border-border p-5">
         <div className="flex items-center gap-4">
-          {/* 头像 */}
+          {/* 头像：点它直接看大图 / 换头像，与编辑资料弹窗里那个入口是同一个 */}
           <div className="shrink-0">
-            {user.avatar_url ? (
-              <div className="relative w-16 h-16 rounded-full overflow-hidden shadow shadow-primary-500/25">
-                <div className="absolute inset-px rounded-full bg-gradient-to-br from-primary-500 to-primary-700/30" />
-                <img src={user.avatar_url} className="relative w-full h-full rounded-full object-cover" />
-              </div>
-            ) : (
-              <div className="w-16 h-16 rounded-full bg-gradient-to-br from-primary-500 to-primary-700 flex items-center justify-center shadow shadow-primary-500/25">
-                <User size={28} className="text-white" />
-              </div>
-            )}
+            <button
+              type="button"
+              onClick={() => { setEditAvatarUrl(user.avatar_url || ''); setAvatarEditorOpen(true) }}
+              aria-label={t('me:changeAvatar')}
+              className="block rounded-full transition-opacity hover:opacity-80"
+            >
+              {user.avatar_url ? (
+                <div className="relative w-16 h-16 rounded-full overflow-hidden shadow shadow-primary-500/25">
+                  <div className="absolute inset-px rounded-full bg-gradient-to-br from-primary-500 to-primary-700/30" />
+                  <img src={user.avatar_url} className="relative w-full h-full rounded-full object-cover" />
+                </div>
+              ) : (
+                <div className="w-16 h-16 rounded-full bg-gradient-to-br from-primary-500 to-primary-700 flex items-center justify-center shadow shadow-primary-500/25">
+                  <User size={28} className="text-white" />
+                </div>
+              )}
+            </button>
           </div>
 
           <div className="flex-1 min-w-0">
