@@ -93,3 +93,14 @@ export const OFFICIAL_AVATARS = [
   'qinghe.jpg',
   'luo.webp',
 ]
+
+// ============================================================
+// 对外联系方式（唯一出处）
+// 管理台「反馈问题」与三份 README 用的是同一组值：改群就改这里 + README。
+// ============================================================
+
+/** 官方 QQ 交流群：群号给终端用户直接搜，群名进群后看得见 */
+export const COMMUNITY_QQ_GROUP = { name: 'Copree技术探讨群（一）', number: '1131642515' } as const
+
+/** 反馈问题首选：GitHub Issues（能追踪、能被后来遇到同样问题的人搜到） */
+export const ISSUES_URL = 'https://github.com/Coprexist/Copree/issues/new/choose'

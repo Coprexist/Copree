@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { ArrowLeft, BookOpen, ChevronLeft, ChevronRight } from 'lucide-react'
+import { ArrowLeft, BookOpen, ChevronLeft, ChevronRight, LifeBuoy } from 'lucide-react'
 import { MANUAL_URL, ADMIN_MANUAL_URL } from '../../constants'
 import { useT } from '../../i18n/I18nContext'
 import { useResizableSidebar } from '../../hooks/useResizableSidebar'
 import { useRailCollapsed } from '../../hooks/useRailCollapsed'
 import { ContentColumn, UnderlineTabs } from '../../components/ui'
+import { FeedbackHost, openFeedback } from '../../components/FeedbackDialog'
 import { CONSOLE_WORKSPACES, findConsoleItem, workspaceOf } from './workspaces'
 import { rememberTab } from './recentTabs'
 
@@ -38,6 +39,7 @@ export default function ConsolePage() {
   // 以前是 state + URL 两个来源，返回按钮只改 state、URL 还带着 tab，物理返回键与刷新就各走一套。
   const mobileView: 'list' | 'detail' = searchParams.get('tab') ? 'detail' : 'list'
   const [collapsed, toggleRail] = useRailCollapsed(RAIL_KEY)
+
   // 每个工作区记住上次看的那一页：切回来还是原来那页，不用重新找
   const lastVisited = useRef<Record<string, string>>({ [workspace.key]: current.key })
   const navigate = useNavigate()
@@ -114,6 +116,16 @@ export default function ConsolePage() {
           <Link to={ADMIN_MANUAL_URL} className="hidden sm:inline-flex items-center gap-1 text-xs text-textMuted hover:text-textPrimary transition-colors">
             <BookOpen size={13} /> {t('nav:adminManual')}
           </Link>
+          <span className="hidden sm:block w-px h-3 bg-border" aria-hidden />
+          <button
+            type="button"
+            onClick={openFeedback}
+            className="inline-flex items-center gap-1 text-xs text-textMuted hover:text-textPrimary transition-colors"
+            title={t('admin:feedbackTitle')}
+          >
+            <LifeBuoy size={13} />
+            <span className="hidden sm:inline">{t('admin:feedbackTitle')}</span>
+          </button>
         </div>
       </div>
 
@@ -220,6 +232,8 @@ export default function ConsolePage() {
           <ActiveTab />
         </ContentColumn>
       </div>
+
+      <FeedbackHost />
     </div>
   )
 }

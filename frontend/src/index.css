@@ -1330,12 +1330,81 @@ textarea.field.field-noresize { resize: none; }
 .card-pad-lg { padding: 1.25rem; }
 /* 可选卡片（tile）：底色/描边/圆角仍走 .card，这里只补「可点」的反馈与选中态 */
 .card-interactive { transition: background-color .15s ease, border-color .15s ease, box-shadow .15s ease; }
-.card-interactive:hover { background: rgb(var(--tw-elevated)); }
-.card-interactive.is-active { background: rgb(var(--tw-primary-500) / .1); border-color: rgb(var(--tw-primary-400)); }
+/* 一律 background-color：简写 background 会连 .card-tinted 的渐变一起清掉 */
+.card-interactive:hover { background-color: rgb(var(--tw-elevated)); }
+.card-interactive.is-active { background-color: rgb(var(--tw-primary-500) / .1); border-color: rgb(var(--tw-primary-400)); }
 /* 结论卡片：命中（这条真的在打）/ 失败（三档都没命中）。语义同 .is-active，
    是 .card 的状态变体；页面里不要拼 border-mint-400/50 这类组合 */
 .card.is-live { border-color: rgb(var(--tw-mint-500) / .45); background: rgb(var(--tw-mint-500) / .06); }
 .card.is-fail { border-color: rgb(var(--tw-rose-500) / .45); background: rgb(var(--tw-rose-500) / .06); }
+
+/* ────────────────────────────────────────────────
+   高级卡（2026-11-29）：.card 之上只补两层——
+   顶边 4px 渐变线 + 线下方**同一条**半透明品牌渐变铺满卡面。
+   线和面是同一条渐变、同样浓度，所以整张卡像"透"出品牌色，而不是贴了一条彩边。
+
+   两个子元素，顺序和角色卡当年一模一样（改了实现就不能改观感）：
+     .card-tint-line 流内 4px（把内容压下 4px，位置不变）
+     .card-tint-wash 绝对定位、从 4px 起，**盖在内容之上** —— "透"的观感就是它压出来的；
+                     它从线的下沿开始，所以线本身不会被再叠一层而变深。
+   用法：<div class="card card-tinted">；换色相加 .tint-mint / .tint-accent / .tint-rose。
+
+   **浓度分两档，别只给一档**：宽卡（概览的指标卡、状态卡）用默认的淡档；
+   窄小焦点卡（AI 详情页角色卡）用 .tint-deep。同一个 50% 浓度铺在 900px 宽的卡上
+   会整片压过内容，窄卡上才刚好 —— 形状可以统一，浓度不能统一。
+   React 侧统一走 components/ui/TintedCard（deep 开关）。
+   ──────────────────────────────────────────────── */
+.card-tinted {
+  position: relative;
+  overflow: hidden;
+  /* 淡档：宽卡用。品牌紫 → 点缀金 → 淡出，节奏与角色卡一致，只是浓度低 */
+  --tint-line: rgb(var(--tw-primary-500) / .26), rgb(var(--tw-accent-400) / .15), rgb(var(--tw-primary-500) / .05);
+}
+/* 抬档（.card-elevated）：投影比 .card 再高一层，给"页面焦点"的卡用。
+   单独成类而不是塞进 .card-tinted —— 否则角色卡只因为"改用统一样式"就悄悄变高了 */
+.card-elevated {
+  box-shadow: 0 18px 44px -24px rgb(0 0 0 / .38), 0 2px 8px -6px rgb(0 0 0 / .16);
+  transition: box-shadow .18s ease, transform .18s ease;
+}
+.dark .card-elevated {
+  box-shadow: 0 18px 44px -24px rgb(0 0 0 / .85), 0 2px 8px -6px rgb(0 0 0 / .5);
+}
+/* 顶线：流内元素，把内容整体压下 4px（位置与角色卡改造前一致） */
+.card-tinted > .card-tint-line {
+  height: 4px;
+  background-image: linear-gradient(to right, var(--tint-line));
+}
+/* 线下面那一条：绝对定位盖在内容之上，从线的下沿开始 —— 整张卡因此"透"，线也不会被叠深 */
+.card-tinted > .card-tint-wash {
+  position: absolute;
+  inset: 4px 0 0 0;
+  pointer-events: none;
+  background-image: linear-gradient(to right, var(--tint-line));
+}
+/* 可点的抬档卡：指针上去再抬一档并轻微上浮 1px —— 一级比一级高，层级才读得出来 */
+.card-interactive.card-elevated:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 26px 60px -26px rgb(0 0 0 / .45), 0 4px 12px -8px rgb(0 0 0 / .2);
+}
+.dark .card-interactive.card-elevated:hover {
+  box-shadow: 0 26px 60px -26px rgb(0 0 0 / .9), 0 4px 12px -8px rgb(0 0 0 / .55);
+}
+/* 浓档：只给窄小的焦点卡（AI 详情页角色卡）。线与面仍是同一条渐变
+   —— 用户的硬要求是"线下面的颜色必须和线一模一样"，所以只能整条一起变浓变淡 */
+.card-tinted.tint-deep {
+  --tint-line: rgb(var(--tw-primary-500) / .5), rgb(var(--tw-accent-400) / .3), rgb(var(--tw-primary-500) / .1);
+}
+/* 薄荷：绿在同样浓度下比紫显眼得多，再压一档，并用 300/200 这类更浅的色阶 */
+.card-tinted.tint-mint {
+  --tint-line: rgb(var(--tw-mint-300) / .3), rgb(var(--tw-mint-200) / .16), rgb(var(--tw-mint-300) / .05);
+}
+.card-tinted.tint-accent {
+  --tint-line: rgb(var(--tw-accent-500) / .26), rgb(var(--tw-accent-400) / .15), rgb(var(--tw-accent-500) / .05);
+}
+.card-tinted.tint-rose {
+  --tint-line: rgb(var(--tw-rose-500) / .26), rgb(var(--tw-rose-400) / .15), rgb(var(--tw-rose-500) / .05);
+}
+
 
 .chip {
   display: inline-flex;

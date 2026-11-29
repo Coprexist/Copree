@@ -21,6 +21,7 @@ import AgentProfileDialog from '../components/AgentProfileDialog'
 import AvatarEditor from '../components/AvatarEditor'
 import AgentApiPanel from '../components/AgentApiPanel'
 import { Button, ContentColumn, Dialog, EditableText, EmptyState, IconButton, Select, UnderlineTabs } from '../components/ui'
+import TintedCard from '../components/ui/TintedCard'
 import FilePreviewModal from '../components/FilePreviewModal'
 import ChannelCard from '../components/channels/ChannelCard'
 import EmojiPacksPanel from '../components/EmojiPacksPanel'
@@ -762,15 +763,9 @@ export default function AgentDetailPage() {
           <div className="space-y-4">
             {/* 角色卡：左身份区（浅底 + 右边界）+ 右信息区（三格指标 + 简介），
                 底部系统提示词。两栏只在"宽且非触屏"时出现，其余竖排 */}
-            <div ref={cardRef} className="card relative overflow-hidden">
-              <div className="h-1 w-full bg-gradient-to-r from-primary-500/50 via-accent-400/30 to-primary-500/10" />
-              {/* 同一渐变铺在卡片上，但**从线下面开始**：线本身不再被叠第二层，
-                  于是线和块都是"一层渐变叠卡片白底"，同一 x 颜色完全一致 */}
-              <div
-                aria-hidden
-                className="pointer-events-none absolute inset-x-0 top-1 h-full bg-gradient-to-r from-primary-500/50 via-accent-400/30 to-primary-500/10"
-              />
-
+            {/* 顶线 + 卡面渐变走平台标准类 .card-tinted（浓档）：与原来手写的那两个 div
+                同一套合成顺序，改造前后逐像素一致（compare 验过） */}
+            <TintedCard tone="primary" deep rootRef={cardRef}>
               <div className={stacked ? 'flex flex-col' : 'flex items-stretch'}>
                 {/* 身份区：点头像打开「编辑资料」（与「我的 → 编辑资料」同构） */}
                 <div className={`relative flex shrink-0 flex-col items-center justify-center overflow-hidden ${
@@ -811,8 +806,10 @@ export default function AgentDetailPage() {
                     )}
                   </div>
 
-                  <div className="relative mt-1 flex items-center justify-center">
-                    <span className="text-lg font-semibold text-textPrimary">{agent.name}</span>
+                  <div className="relative mt-1 flex w-full min-w-0 items-center justify-center px-1">
+                    {/* 名字断行优先选空格：keep-all 让中文不再逐字乱断（"Deepseek 大/肥鱼"），
+                        anywhere 只兜底"单个词比这一栏还宽"的情况，不会把英文单词从中间劈开 */}
+                    <span className="break-keep text-center text-lg font-semibold text-textPrimary [overflow-wrap:anywhere]">{agent.name}</span>
                   </div>
 
                   {agent.status_text && (
@@ -904,7 +901,7 @@ export default function AgentDetailPage() {
                   onSave={savePrompt}
                 />
               </div>
-            </div>
+            </TintedCard>
 
             {/* 完整设置入口 */}
             <Button

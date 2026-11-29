@@ -2,7 +2,7 @@ import type { ElementType } from 'react'
 import type { Width } from '../../components/ui/PageShell'
 import {
   Activity, BarChart3, BellRing, Bot, Database, Eraser, FileText, Gauge, Globe, Key, Layers,
-  LayoutDashboard, LayoutGrid, MessageCircle, Plug, ScrollText, Settings, Shield, Store, Terminal, Ticket, Users,
+  LayoutDashboard, LayoutGrid, Megaphone, MessageCircle, Plug, ScrollText, Settings, Shield, Store, Terminal, Ticket, Users,
 } from 'lucide-react'
 import OverviewTab from './general/OverviewTab'
 import SystemSettingsTab from './general/SystemSettingsTab'
@@ -28,6 +28,7 @@ import RuntimeSettingsTab from './settings/RuntimeSettingsTab'
 import EmbeddingSettingsTab from './settings/EmbeddingSettingsTab'
 import BackupTab from './settings/BackupTab'
 import CleanupTab from './settings/CleanupTab'
+import MaintenanceAnnounceTab from './settings/MaintenanceAnnounceTab'
 
 /**
  * 控制台的单一事实来源：工作区 → 页签 → 文案/图标/组件，全在这里。
@@ -120,6 +121,8 @@ export const CONSOLE_WORKSPACES: ConsoleWorkspace[] = [
     items: [
       { key: 'settings', labelKey: 'admin:settingsOverview', descKey: 'admin:settingsOverviewDesc', icon: LayoutGrid, Component: SettingsOverviewTab, width: 'full' },
       { key: 'system', labelKey: 'admin:system', descKey: 'admin:systemDesc', icon: Settings, Component: SystemSettingsTab, width: 'full' },
+      // 维护公告紧跟平台设置：同属"这台实例对外的样子"
+      { key: 'announce', labelKey: 'admin:maintenanceAnnounce', descKey: 'admin:maintenanceAnnounceDesc', icon: Megaphone, Component: MaintenanceAnnounceTab, width: 'full' },
       { key: 'runtime', labelKey: 'admin:runtimeSettings', descKey: 'admin:runtimeSettingsDesc', icon: Gauge, Component: RuntimeSettingsTab, width: 'full' },
       { key: 'embedding', labelKey: 'admin:embeddingSettings', descKey: 'admin:embeddingSettingsDesc', icon: Bot, Component: EmbeddingSettingsTab, width: 'full' },
       { key: 'auth', labelKey: 'admin:auth', descKey: 'admin:authDesc', icon: Shield, Component: AuthSettingsTab, width: 'full' },

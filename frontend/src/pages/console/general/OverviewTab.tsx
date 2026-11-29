@@ -16,13 +16,14 @@ import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   AlertTriangle, ArrowRight, Bot, CheckCircle2, Database, Gauge, History, Inbox,
-  HardDrive, KeyRound, LayoutGrid, MessageCircle, MessagesSquare, ShieldAlert, UserPlus, Users,
+  HardDrive, KeyRound, LayoutGrid, LifeBuoy, MessageCircle, MessagesSquare, ShieldAlert, UserPlus, Users,
   Wrench,
 } from 'lucide-react'
 import { api } from '../../../api/client'
 import { useT } from '../../../i18n/I18nContext'
 import { useRuntimeInfo } from '../../../hooks/useAppVersion'
-import MaintenanceMsgEditor from '../../../components/MaintenanceMsgEditor'
+import TintedCard from '../../../components/ui/TintedCard'
+import { openFeedback } from '../../../components/FeedbackDialog'
 import { CONSOLE_WORKSPACES, findConsoleItem } from '../workspaces'
 import { recentTabs } from '../recentTabs'
 
@@ -193,7 +194,7 @@ export default function OverviewTab() {
           <Icon size={11} className="shrink-0" />
           <span className="truncate">{n.label}</span>
         </span>
-        <span className={`mt-1 block text-2xl font-semibold tabular-nums transition-colors ${
+        <span className={`mt-1.5 block text-3xl font-semibold leading-none tracking-tight tabular-nums transition-colors ${
           isAlert ? 'text-rose-400' : 'text-textPrimary group-hover:text-primary-400'
         }`}>{n.value ?? '—'}</span>
       </button>
@@ -218,13 +219,15 @@ export default function OverviewTab() {
   const statusHue: Hue = mt.hard ? 'rose' : mt.soft || mt.auto ? 'accent' : 'mint'
 
   return (
-    <div className="space-y-5">
-      {/* ── 需要你处理：一条通栏灯带。没事是深绿渐变（mint-700→500），有事是琥珀渐变（accent-700→500），
-          一律白字；去掉了白卡（圆角/描边/投影）——它不再是"一个块"，而是把内容区横向切开的一条状态条 ── */}
+    <div className="relative">
+      <div className="relative space-y-6">
+      {/* ── 需要你处理：一条通栏灯带，一律白字。左半段是语义色（没事薄荷 / 有事琥珀），
+          右端收进品牌紫——整页的品牌语气由它起头，也正好接上下面卡片顶线里的那一段紫。
+          去掉了白卡（圆角/描边/投影）：它不再是"一个块"，而是把内容区横向切开的一条状态条 ── */}
       <section className="relative left-1/2 w-screen -translate-x-1/2 -mt-4 xl:-mt-6">
         <div className={'text-white ' + (hasTasks
-          ? 'bg-gradient-to-r from-accent-700 via-accent-600 to-accent-500'
-          : 'bg-gradient-to-r from-mint-700 via-mint-600 to-mint-500')}>
+          ? 'bg-gradient-to-r from-accent-700 via-accent-500 to-primary-600'
+          : 'bg-gradient-to-r from-mint-700 via-mint-500 to-primary-600')}>
           {/* 内容对齐内容列：--page-content-w 由 ContentColumn 写在宿主上（=内容列实际宽度），
               整条渐变则按 100vw 铺到面板两边——所以字永远与下面的卡片左对齐，色带可以出血 */}
           <div className="mx-auto" style={{ width: 'var(--page-content-w, 100%)' }}>
@@ -263,20 +266,51 @@ export default function OverviewTab() {
           ))}
           </div>
         </div>
+
+        {/* 灯带向下"打"出来的光：从灯带下沿(top-full)开始，横向色标与灯带逐字相同、
+            自身完全不透明，全靠纵向 mask 淡出 —— 接缝两边是同一块颜色，不会出现深浅差。
+            卡片是后来居上的 relative 图层，所以它只从卡片缝里露出来。 */}
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-x-0 top-full h-[520px]"
+          style={{
+            backgroundImage: hasTasks
+              ? 'linear-gradient(to right, rgb(var(--tw-accent-700)), rgb(var(--tw-accent-500)) 50%, rgb(var(--tw-primary-600)))'
+              : 'linear-gradient(to right, rgb(var(--tw-mint-700)), rgb(var(--tw-mint-500)) 50%, rgb(var(--tw-primary-600)))',
+            maskImage: 'linear-gradient(to bottom, #000 0, rgb(0 0 0 / .62) 96px, rgb(0 0 0 / .26) 240px, transparent 520px)',
+            WebkitMaskImage: 'linear-gradient(to bottom, #000 0, rgb(0 0 0 / .62) 96px, rgb(0 0 0 / .26) 240px, transparent 520px)',
+          }}
+        />
       </section>
 
-      {/* ── 平台现状：一条数据带，不是七张卡。存量与近 24 小时之间只隔一条竖线 ── */}
+      {/* 正文整体抬一层：余光在兄弟层级里是 z-auto，正文 z-10 才稳稳在它上面 */}
+      <div className="relative z-10 space-y-6">
+      {/* ── 平台现状：一张高级卡（顶线 + 品牌淡紫底，见 ui/TintedCard）。
+          数字仍是主角——卡只负责提供底色与抬头，不用七个容器把指标切成七座孤岛；
+          存量与近 24 小时之间仍只隔一条竖线 ── */}
       <section>
-        <SectionTitle icon={Gauge} hue="primary" title={t('admin:homeNumbers')} hint={t('admin:homeNumbersHint')} />
-        <div className="flex flex-wrap items-stretch gap-x-8 gap-y-5">
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-8 gap-y-5">
-            {numbers.filter(n => n.group === 'stock').map(renderStat)}
+        <TintedCard tone="primary" elevated bodyClassName="p-4 sm:p-5">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className={`w-6 h-6 rounded-control flex items-center justify-center shrink-0 ${HUE.primary.chip}`}>
+              <Gauge size={13} />
+            </span>
+            <h3 className="text-sm font-semibold text-textPrimary">{t('admin:homeNumbers')}</h3>
+            <span className="ml-auto text-2xs text-textMuted">{t('admin:homeNumbersHint')}</span>
           </div>
-          <div className="hidden sm:block w-px bg-border/70" aria-hidden />
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-8 gap-y-5">
-            {numbers.filter(n => n.group === 'recent').map(renderStat)}
+          <div className="mt-4 divide-y divide-primary-500/15">
+            {(['stock', 'recent'] as const).map((group) => (
+              <div key={group} className="flex flex-col gap-2.5 py-4 first:pt-0 last:pb-0 sm:flex-row sm:items-baseline sm:gap-6">
+                {/* 行标把"这一行是什么口径"说清楚，右侧那句话就不用再重复一遍 */}
+                <span className="shrink-0 text-2xs font-medium tracking-wider text-textMuted sm:w-[76px]">
+                  {group === 'stock' ? t('admin:homeStock') : t('admin:homeLast24h')}
+                </span>
+                <div className="grid flex-1 grid-cols-2 gap-x-6 gap-y-5 sm:grid-cols-4">
+                  {numbers.filter(n => n.group === group).map(renderStat)}
+                </div>
+              </div>
+            ))}
           </div>
-        </div>
+        </TintedCard>
       </section>
 
       {/* ── 最近访问：虚线块，和下面实线的入口块区分开（同一栏，不同性质） ── */}
@@ -298,9 +332,10 @@ export default function OverviewTab() {
         </section>
       )}
 
-      {/* ── 系统状态 + 维护开关 ── */}
+      {/* ── 运行状态：一张高级卡，顶线颜色就是状态
+          （正常薄荷 / 待处理琥珀 / 停服玫瑰），不用再写一行字解释 ── */}
       <section>
- <div className="card p-4 space-y-3">
+        <TintedCard tone={statusHue} elevated bodyClassName="p-4 space-y-3">
           <div className="flex items-center justify-between flex-wrap gap-2">
             <div className="flex items-center gap-3">
               <span className={`w-9 h-9 rounded-card flex items-center justify-center shrink-0 ${HUE[statusHue].chip}`}>
@@ -332,10 +367,14 @@ export default function OverviewTab() {
                 className={'btn btn-sm ' + (mt.soft ? 'btn-outline' : 'btn-tinted')}>
                 {mtBusy === 'soft' ? '···' : mt.soft ? t('admin:maintenanceCancelTip') : t('admin:maintenanceShowTip')}
               </button>
+              {/* 文案本身不在这一页了（概览只放"要你处理的事"），留一条最短的路过去 */}
+              <button onClick={() => goto('tab=announce')} className="btn btn-sm btn-ghost">
+                {t('admin:maintenanceEditCopy')}
+              </button>
             </div>
           </div>
           {mtError && <p className="text-2xs text-rose-400">{mtError}</p>}
-        </div>
+        </TintedCard>
       </section>
 
       {/* ── 全部入口：工作区用小色块区分，入口本身保持同一形状（一致性），只在悬停时上品牌紫 ── */}
@@ -351,34 +390,47 @@ export default function OverviewTab() {
                 </span>
                 <span className="text-2xs font-medium text-textSecondary tracking-wide">{t(workspace.labelKey)}</span>
               </div>
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
-                {workspace.items.map(({ icon: Icon, ...item }) => {
-                  const active = item.key === 'overview'
-                  return (
-                    // 着色也是 tile 规范的一部分：选中=正文色、未选中=次要色、悬停提亮回正文色。
-                    // 一律用语义 token（--tw-text-*），日/夜主题各自取对应值，不写死色值。
-                    // ui-standard-ignore: 整块可点入口卡（tile 规范：.card .card-interactive + is-active）
-                    <button
-                      key={item.key}
-                      title={t(item.descKey)}
-                      onClick={() => goto(`tab=${item.key}`)}
-                      className={`card card-interactive p-2.5 group flex items-center gap-2 text-xs ${
-                        active ? 'is-active text-textPrimary' : 'text-textSecondary hover:text-textPrimary'
-                      }`}
-                    >
-                      <Icon size={14} className={`shrink-0 ${active ? HUE.primary.icon : 'text-textMuted group-hover:text-primary-400'}`} />
-                      <span className="truncate">{t(item.labelKey)}</span>
-                    </button>
-                  )
-                })}
+              {/* 一个工作区一条卡，格子之间只隔一条发丝线。以前是一排各自带边框带投影的小卡：
+                  11 个卡片并排时，眼睛先看到 11 条边框，入口本身反而退到后面。
+                  网格整体 -mr/-mb 一像素、外层 overflow-hidden 裁掉，免得最右一列多一条线 */}
+              <div className="card overflow-hidden">
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 -mr-px -mb-px">
+                  {workspace.items.map(({ icon: Icon, ...item }) => {
+                    const active = item.key === 'overview'
+                    return (
+                      // ui-standard-ignore: 分段格里的一格（分隔线由格子自己画，不是卡片）
+                      <button
+                        key={item.key}
+                        title={t(item.descKey)}
+                        onClick={() => goto(`tab=${item.key}`)}
+                        className={`group flex items-center gap-2 border-b border-r border-border/60 px-3 py-2.5 text-left text-xs transition-colors ${
+                          active
+                            ? 'bg-primary-500/10 font-medium text-primary-600 dark:text-primary-300'
+                            : 'text-textSecondary hover:bg-elevated hover:text-textPrimary'
+                        }`}
+                      >
+                        <Icon size={14} className={`shrink-0 ${active ? 'text-primary-500' : 'text-textMuted group-hover:text-primary-400'}`} />
+                        <span className="truncate">{t(item.labelKey)}</span>
+                      </button>
+                    )
+                  })}
+                </div>
               </div>
             </div>
           )
         })}
       </section>
 
-      {/* ── 维护文案 ── */}
-      <MaintenanceMsgEditor />
+      {/* ── 页脚：一条安静的行。概览的第一印象留给数据，反馈通道放最后刚好 ── */}
+      <footer className="flex flex-wrap items-center justify-center gap-x-1.5 gap-y-1 pt-1 pb-2 text-2xs text-textMuted">
+        <LifeBuoy size={12} className="shrink-0" />
+        <span>{t('admin:feedbackFooterHint')}</span>
+        <button type="button" onClick={openFeedback} className="font-medium text-primary-400 hover:text-primary-500 transition-colors">
+          {t('admin:feedbackTitle')}
+        </button>
+      </footer>
+      </div>
+      </div>
     </div>
   )
 }
