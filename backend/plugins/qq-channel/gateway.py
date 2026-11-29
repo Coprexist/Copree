@@ -497,6 +497,31 @@ class QqClient:
             raise RuntimeError(f"取群成员信息失败（HTTP {res.status_code}）：{data}")
         return data
 
+    async def batch_remove_members(self, group_openid: str, member_openids: list[str]) -> dict:
+        """批量移除群成员（官方 POST /v2/groups/{group_openid}/batch_remove_members）
+
+        官方约束：单次最多 20 个、30 QPM；机器人须是群主/管理员，否则 40103012 / 40103011。
+        返回值**只有整体结果**（remove_members_result=success），没有逐人结果、也没有部分成功
+        表达——所以调用方不能把 success 当成「人都走了」，移除结果由 GROUP_MEMBER_REMOVE 事件
+        对账（见 docs/dev/channel_capability.md §6.2）。
+        """
+        ids = [str(x).strip() for x in member_openids if str(x or "").strip()][:20]
+        if not ids:
+            return {"remove_members_result": "empty"}
+        http = await self._client()
+        res = await http.post(
+            f"/v2/groups/{group_openid}/batch_remove_members",
+            headers={"Authorization": f"QQBot {await self.token()}"},
+            json={"member_openids": ids},
+        )
+        try:
+            data = res.json() if res.content else {}
+        except Exception:
+            data = {}
+        if res.status_code >= 400 or data.get("code"):
+            raise RuntimeError(f"批量移除群成员失败（HTTP {res.status_code}）：{data}")
+        return data
+
     async def group_info(self, group_openid: str) -> dict:
         """群基本信息（官方：群名、群简介、群分类、群标签、群人数）。
 

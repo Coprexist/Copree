@@ -35,6 +35,7 @@ from .media import (
     MEDIA_VIDEO,
     MEDIA_VOICE,
     download,
+    attachment_view,
     filename_of,
     is_sendable_image,
     is_sendable_video,
@@ -210,7 +211,9 @@ class OutboundMixin:
             content, mime = got
             try:
                 meta = await upload_file(
-                    db, "attachments/qq/", filename_of(item, index, mime), content, mime,
+                    db, "attachments/qq/",
+                    # 官方事件给的是 filename，站内附件用 name：归一化一次再进下游
+                    filename_of(attachment_view(item, mime=mime), index, mime), content, mime,
                     "human", int(sender_id),
                 )
             except Exception as e:
@@ -1014,6 +1017,13 @@ class OutboundMixin:
                 attempts += 1
                 media_sent += 1
                 data = media_data
+                # 留痕：QQ 侧按哪种形态渲染，完全取决于这里发出去的 file_type。
+                # 没有这行日志时，「我们明明按文件发的，对面却收到图片」只能靠猜——
+                # 2026-11-29 真实排障就卡在这（日志里只有失败、没有成功记录）。
+                logger.info(
+                    f"QQ 通道[{self.instance}] 已发媒体 {file_name}"
+                    f"（mime={mime_of(att)}，file_type={file_type}）"
+                )
                 break
             else:
                 media_skipped += 1

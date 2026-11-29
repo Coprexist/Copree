@@ -759,12 +759,23 @@ async def remove_member(
     operator_id: int,
     target_type: str,
     target_id: int,
+    *,
+    operator_type: str = "human",
 ) -> None:
-    """将成员踢出群聊"""
-    operator = await _get_member(db, group_id, "human", operator_id)
+    """将成员踢出群聊。
+
+    operator_type：谁在操作。AI 也能当操作者——授权仍按它在 group_members 里的**站内**
+    角色判（人工授予的 owner/admin），通道探测只决定「QQ 侧做不做得到」，不改变站内权限
+    （docs/dev/channel_capability.md §6.3）。
+
+    顺序：**通道在先、站内删除在后**。目标是通道侧成员时应先在通道移除，成功后才删站内。
+    反过来一旦通道侧失败，站里已经把人删了，两边就永久不一致，而且成员列表是内邀白名单
+    （11253）补不回来——所以通道拒绝时整体失败，站内一动不动。
+    """
+    operator = await _get_member(db, group_id, operator_type, operator_id)
     if operator is None or operator.role not in ("owner", "admin"):
         raise ValueError("仅群主或管理员可踢人")
-    if target_type == operator.member_type and target_id == operator_id:
+    if target_type == operator_type and target_id == operator_id:
         raise ValueError("不能踢自己")
     target = await _get_member(db, group_id, target_type, target_id)
     if target is None:
@@ -773,6 +784,16 @@ async def remove_member(
         raise ValueError("不能踢群主")
     if operator.role == "admin" and target.role == "admin":
         raise ValueError("管理员不能踢其他管理员")
+
+    # 只有人类成员可能是通道侧成员：AI 成员是我们自己，没有「QQ 群成员」这一重身份。
+    if target_type == "human":
+        from app.services.plugin.channel import ChannelRefused, remove_member_from_channel
+
+        try:
+            await remove_member_from_channel(db, group_id, target_id)
+        except ChannelRefused as e:
+            raise ValueError(str(e)) from e
+
     await db.delete(target)
     await db.flush()
     if target_type == "human":

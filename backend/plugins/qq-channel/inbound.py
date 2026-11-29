@@ -530,13 +530,23 @@ class InboundMixin:
         都没见过就返回 None——那说明这个群还没收到过通道消息，等下一条来自然就有了。
         force=False 时仍按"今天问过就用手里的"：资料卡会被反复打开，不能每次都去问通道。
         """
-        origins = [o for o in self._group_map if self._landing_group(o) == int(group_id)]
-        if not origins:
-            origins = [o for o in self._seen_groups if self._landing_group(o) == int(group_id)]
-        for origin in origins:
-            facts = await self._group_facts_of(origin, force=force)
-            if facts:
-                return facts
+        origin = self._origin_of_group(group_id)
+        if origin is None:
+            return None
+        return await self._group_facts_of(origin, force=force)
+
+    def _origin_of_group(self, group_id: int) -> str | None:
+        """这个 Copree 群对应的通道侧群标识：先看映射表，再看见过消息的群。
+
+        三处（群信息、能力快照、移出成员）都要这套寻址，口径必须一致——各写一遍的结果
+        是某天只有一处忘了改。都没有就返回 None：说明这个群还没收到过通道消息。
+        """
+        for origin in self._group_map:
+            if self._landing_group(origin) == int(group_id):
+                return origin
+        for origin in self._seen_groups:
+            if self._landing_group(origin) == int(group_id):
+                return origin
         return None
 
     def facts_for_group(self, group_id: int) -> dict[str, Any] | None:
@@ -599,19 +609,50 @@ class InboundMixin:
         寻址与 refresh_group_facts 同一套：先看映射表，再看见过消息的群。都没有就说明
         这个群还没收到过通道消息，也就没有通道侧群标识——等下一句话来自然就有了。
         """
-        origins = [o for o in self._group_map if self._landing_group(o) == int(group_id)]
-        if not origins:
-            origins = [o for o in self._seen_groups if self._landing_group(o) == int(group_id)]
-        for origin in origins:
-            snap = await self._caps_of(origin, force=force)
-            if snap.source == "probe":
-                return snap
-        return None
+        origin = self._origin_of_group(group_id)
+        if origin is None:
+            return None
+        snap = await self._caps_of(origin, force=force)
+        return snap if snap.source == "probe" else None
 
     def caps_for_group(self, group_id: int) -> ChannelCaps | None:
         """平台派生用（badge / 工具可见性）：多群共用一个落点群时取最近探测的那份"""
         hits = [c for o, c in self._caps.items() if self._landing_group(o) == int(group_id)]
         return max(hits, key=lambda c: c.observed_at) if hits else None
+
+    async def remove_member(self, group_id: int, member_openid: str) -> bool:
+        """把一个通道侧成员移出它所在的 QQ 群（平台删人前先调这一个）
+
+        为什么由插件做而不是平台直接调腾讯：通道侧群标识（origin）只有插件知道，
+        能力快照也在这边；平台只负责「先通道、后站内」的顺序与失败处理。
+
+        能力不够时抛 PermissionError——平台据此给出「没有管理权限」而不是笼统的失败。
+        其它异常原样抛：平台不能吞，吞了就等于「站里删了、外面还在」。
+        返回 False 表示这个群根本不在通道上（平台按站内成员处理）。
+        """
+        origin = self._origin_of_group(group_id)
+        if origin is None:
+            return False
+        caps = await self._caps_of(origin)
+        if not caps.can_manage:
+            raise PermissionError("机器人不是这个群的群主/管理员，通道侧移不动人")
+        client = self._client
+        if client is None:
+            raise RuntimeError("QQ 通道还没连上")
+        await client.batch_remove_members(origin, [str(member_openid)])
+        return True
+
+    def capabilities_for_group(self, group_id: int) -> dict[str, bool] | None:
+        """平台派生用的能力读数（纯数据，跨进程/跨语言可用）
+
+        契约：只报**事实字段**，不报「平台该怎么办」。标签词表与降级策略都在平台侧
+        （app/services/plugin/channel.py 的 CAP_*），插件换成别的语言重写也不用动这里。
+        本次启动后还没探测到这个群就返回 None——调用方按「不知道」降级，不在这里替它猜。
+        """
+        caps = self.caps_for_group(group_id)
+        if caps is None:
+            return None
+        return {"manage": bool(caps.can_manage)}
 
     def _seen_before(self, msg_id: str) -> bool:
         """相同 msg_id 可能重复推送（官方明说），不去重就会重复回答"""

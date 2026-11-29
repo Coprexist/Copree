@@ -63,9 +63,13 @@ def __getattr__(name: str):
 # ============================================================
 
 def get_allowed_tools(state: str, thinking_enabled: bool | None = None,
-                      delay_reply_allowed: bool = True, tool_scope: str = "all") -> list[dict]:
-    """根据 AI 状态与工具集范围返回允许使用的工具定义列表"""
-    return ToolRegistry.get_allowed_tools(state, thinking_enabled, delay_reply_allowed, tool_scope)
+                      delay_reply_allowed: bool = True, tool_scope: str = "all",
+                      caps: frozenset[str] = frozenset()) -> list[dict]:
+    """根据 AI 状态、工具集范围与当前通道能力返回允许使用的工具定义列表
+
+    caps 缺省为空集 = 「不知道」：按没有通道能力处理（管理类工具不出现）。
+    """
+    return ToolRegistry.get_allowed_tools(state, thinking_enabled, delay_reply_allowed, tool_scope, caps)
 
 
 async def dispatch_tool_call(

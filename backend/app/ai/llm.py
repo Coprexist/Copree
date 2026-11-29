@@ -1039,6 +1039,9 @@ async def _build_tools_segment(db, agent, is_dm: bool = False, emoji_note: str =
     from app.utils.pure.agent_state import state_label
 
     delay_allowed = await _is_delay_reply_allowed(db, agent)
+    # 这里**刻意不传 caps**：技能目录锁在会话前缀里（每个群一份、compact 才换），而通道
+    # 能力是探测来的运行期观测。按能力出现的工具若进目录，就会在「刚授予/刚撤销」时与
+    # 每轮现算的 tools 数组打架（目录说有、工具没有）。它能不能用，由【能力变化】通知补位。
     current_tools = get_allowed_tools(
         agent.state, thinking_enabled=agent.thinking_enabled,
         delay_reply_allowed=delay_allowed,

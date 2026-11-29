@@ -307,9 +307,19 @@ async def list_members(
     current_user: dict = Depends(require_group_member),
     db: AsyncSession = Depends(get_db),
 ):
-    """获取群成员列表（含名称和在线状态，用于 @提及自动补全；仅群成员）"""
+    """获取群成员列表（含名称、在线状态与身份标签；仅群成员）
+
+    身份标签由 member_badges 唯一派生：站内角色全员可判，通道管理身份只标在
+    「服务这个群的通道所属 AI」身上——别人的 QQ 身份是内邀白名单拉不到的。
+    """
     from app.models.user import User
     from app.models.agent import Agent as AgentModel
+    from app.services.member_badges import member_badges
+    from app.services.plugin.channel import CAP_CHANNEL_MANAGE, channel_caps, managed_member_ids
+
+    caps = await channel_caps(db, group_id)
+    # 没有通道能力就不必查「哪些 AI 有管理身份」——省一次库，也避免「未知当有」。
+    managed = await managed_member_ids(db, group_id) if CAP_CHANNEL_MANAGE in caps else set()
     members = await get_group_members(db, group_id)
     result = []
     for m in members:
@@ -343,6 +353,11 @@ async def list_members(
             "name": name or f"{m.member_type}:{m.member_id}",
             "state": state,
             "role": m.role,
+            "badges": member_badges(
+                role=m.role,
+                member_type=m.member_type,
+                channel_manage=m.member_id in managed,
+            ),
             "dnd_until": to_iso(m.dnd_until),
         })
     return result

@@ -18,7 +18,11 @@ from pathlib import Path
 import pytest
 
 BACKEND_DIR = Path(__file__).parent.parent  # backend/
+TESTS_DIR = Path(__file__).parent
 sys.path.insert(0, str(BACKEND_DIR))
+sys.path.insert(0, str(TESTS_DIR))       # 测试自己的基建（_dburl / db_reset），与生产包无关
+
+from _dburl import ensure_database, is_test_database, worker_url  # noqa: E402
 
 
 def _require_test_database_url() -> str:
@@ -32,7 +36,10 @@ def _require_test_database_url() -> str:
     return url
 
 
-TEST_DATABASE_URL = _require_test_database_url()
+# 并行跑（pytest-xdist）时每个 worker 用自己的库：migrated_db 是 session 级
+# drop_all + create_all，共用一个库就是互相清表。单进程跑时 worker 为空、地址原样不变。
+TEST_DATABASE_URL = worker_url(
+    _require_test_database_url(), os.environ.get("PYTEST_XDIST_WORKER", ""))
 # sync 驱动由 async 连接串推导：少传一个环境变量，也少一处可写错的地方
 TEST_DATABASE_URL_SYNC = (
     os.environ.get("TEST_DATABASE_URL_SYNC") or TEST_DATABASE_URL.replace("+asyncpg", "")
@@ -95,7 +102,7 @@ def _tune_test_db() -> None:
     from sqlalchemy import create_engine, text
 
     db_name = TEST_DATABASE_URL_SYNC.rsplit("/", 1)[-1].split("?")[0]
-    if not db_name.endswith("_test"):
+    if not is_test_database(db_name):
         raise RuntimeError(f"测试库名必须以 _test 结尾，当前是 {db_name!r}；拒绝改 GUC")
     engine = create_engine(TEST_DATABASE_URL_SYNC, isolation_level="AUTOCOMMIT")
     try:
@@ -117,9 +124,11 @@ async def migrated_db():
     import app.models  # noqa: F401  确保全部模型注册到 Base.metadata
     from app.database import Base
 
-    # GUC 在这里设而不是模块级：import conftest 不该连库（IDE / --collect-only 也走这条路）。
-    # 也不能挪进 pytest_configure —— 自带 runner（tests/run_without_pytest.py）不走 pytest 钩子，
-    # 而上面那几行环境变量必须在那之前就位，否则测试会打到生产库。
+    # GUC 与建库都在这里做，而不是模块级：import conftest 不该连库（IDE / --collect-only
+    # 也走这条路）。也不能挪进 pytest_configure —— 自带 runner（tests/run_without_pytest.py）
+    # 不走 pytest 钩子，而上面那几行环境变量必须在那之前就位，否则测试会打到生产库。
+    # 并行 worker 的库没人手工建过，所以先确保它存在，再设 GUC。
+    ensure_database(TEST_DATABASE_URL_SYNC)
     _tune_test_db()
 
     engine = create_async_engine(TEST_DATABASE_URL)

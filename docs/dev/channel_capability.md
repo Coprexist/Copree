@@ -1,6 +1,6 @@
 # 通道能力快照
 
-> **状态**：P1（能力快照 + 额度派生 + 文案）与 P2（发文件）已落地（2026-11-29）；P3–P5 见 §12
+> **状态**：P1（能力快照 + 额度派生 + 文案）、P2（发文件）、P3（工具可见性 + 成员 badge + 前端）、P4 的移出成员链路已落地（2026-11-29）；P4 余项与 P5 见 §12
 > **涉及**：`backend/plugins/qq-channel/**`、`backend/app/services/plugin/channel.py`、`backend/app/services/plugin/environment.py`、`backend/app/tools/base.py`、`backend/app/chat/gm.py`、`frontend/src/components/GroupSettingsPanel.tsx`
 > **起因**：QQ 机器人 2026 年放开了三件事（发文件、群管理接口、被动回复窗口），我们的声明与代码还停在旧规矩上
 
@@ -127,7 +127,19 @@ requires: frozenset[str] = frozenset()   # 例如 {"channel_manage"}
 
 **为什么不是「给了工具、执行时拒绝」**：模型看见工具就会规划它。给一个注定失败的工具有两个代价——白烧 schema token、诱导模型对用户许下做不到的承诺。**在列表里就消失**是唯一诚实的做法。
 
-**能力未知（探测失败）时一律不给**。宁可少一个能力，不可多一个幻觉。
+**能力未知（探测失败）时一律不给**。宁可少一个能力，不可多一个幻觉。实现上就是一行
+`requires ⊆ caps`：`caps` 缺省空集，恰好等价于「只留不要求通道能力的工具」，所以「未知
+按没有处理」不需要单独分支（`tools/base.py`）。
+
+**技能目录刻意不传 `caps`**。目录锁在会话前缀里（每个群一份、compact 才换），而能力是
+探测来的运行期观测。若按能力渲染目录，「刚授予/刚撤销」时目录与每轮现算的 tools 数组会打架：
+授予时目录没有、工具已有（AI 不知道自己能管），撤销时目录还有、工具已没（照着目录去调不存在的工具）。
+所以目录里永远不出现按能力出现的工具，它究竟可不可用由下一条**通知**补位。
+
+**能力得失走【能力变化】账本条目**（`environment.py` 的 `_change_text`）。实现方式与
+【通道变化】完全同构：能力写进环境快照的 `channel_caps` 内部键，**只参与 `canonical` 比较、
+不参与渲染**，所以 prefix 一个字节都不动；变了就投一条通知，附上因此变得可用/不可用的工具名
+（`ToolRegistry.names_requiring` 按声明反查，P4 加工具不用回来改文案）。
 
 ### 5.2 出站额度
 
@@ -151,14 +163,21 @@ limit  = caps.reply_max    or GROUP_MAX_MIN        # 50 / 5
 
 第二维的天花板是内邀白名单：拿不到「其他人在 QQ 群里是不是管理员」。所以「Q 群管理员」当前只能标在 AI 成员身上；白名单通过后只扩展数据来源，渲染层不动。
 
-后端唯一派生函数：
+后端唯一派生（`services/member_badges.py`，纯函数、不碰库）：
 
 ```python
-def member_badges(member: dict, caps: ChannelCaps | None) -> list[dict]:
-    """返回有序 badge：[{kind, label_key, tone}]，前端只渲染不判断"""
+def member_badges(*, role, member_type, channel_manage=False) -> list[dict[str, str]]:
+    """kind 列表：group_owner / group_admin / channel_admin，站内角色在前"""
 ```
 
-前端 `<MemberBadges />` 只做映射：`kind → i18n key → 颜色`。**前端不写任何 `role === 'admin'` 判断**。
+「谁是通道管理员」由 `channel.managed_member_ids()` 定：把服务这个群的通道实例还原成
+AI（instance 是 `agent-<id>`），取它们的成员 id。所以**只有那几个 AI 带这枚标签**，
+人类成员即便在 QQ 群里是管理员也标不出来——那是白名单的问题，不是渲染层能绕的。
+`list_members` 一次算好能力集与 AI 名单，逐成员只做纯函数调用，不做 N+1 查询。
+
+前端 `<MemberBadges />` 只做映射：`kind → i18n key → 颜色`（`groupSettings:roleOwner /
+roleAdmin / roleChannelAdmin`）。**前端不写任何 `role === 'admin'` 判断**；标签为空时
+渲染「成员」，所以旧接口少字段也不会崩。
 
 ### 5.4 管理操作放行
 
@@ -175,12 +194,15 @@ def member_badges(member: dict, caps: ChannelCaps | None) -> list[dict]:
 
 ### 6.1 判定与顺序
 
-```
-目标成员
- ├─ 站内成员（无通道身份映射） → 走站内 remove_member
- └─ 通道侧成员
-      ├─ 无 can_manage → 本地拒绝 + 提示（不发请求）
-      └─ 有 can_manage → 先 QQ（batch_remove_members）→ 成功后再删站内 → 等事件对账
+```mermaid
+flowchart TD
+    A[目标成员] --> B{有通道身份映射？}
+    B -- 否：站内成员 --> C[remove_member<br/>只删站内]
+    B -- 是：通道侧成员 --> D{本群 can_manage？}
+    D -- 否 --> E[本地拒绝并提示<br/>不发请求]
+    D -- 是 --> F[POST batch_remove_members<br/>QQ 侧移除]
+    F -- 失败 --> G[整体失败<br/>站内一动不动]
+    F -- 成功 --> H[删除站内成员]
 ```
 
 **必须通道在前**：反过来一旦通道侧失败，站内已经删了，两边永久不一致，且没有补偿入口（成员列表接口是白名单，补不回来）。
@@ -201,12 +223,23 @@ def member_badges(member: dict, caps: ChannelCaps | None) -> list[dict]:
 
 **不做轮询拉取**：`/members` 是白名单拉不到；即便能拉，为一次删除做全量对账也不成比例。
 
+**本轮实现到哪一步**（2026-11-29）：`remove_member_from_channel`（通道先删）与「通道返回 success
+后再删站内」已落地；`pending_remove` 与 `GROUP_MEMBER_REMOVE` 对账**尚未实现**——现在的行为是
+「通道说 success 就删站内」，不等待事件。影响面有限：`batch_remove_members` 本身没有逐人结果，
+事件只用来区分「我们移出的」和「对方自己退的」，缺它时日志里只看到一个成员消失。
+补齐时在插件 `_on_event` 加一个分支即可（按 openid 反查 `external_identities` 删站内成员）。
+
 ### 6.3 AI 作为操作者
 
-现状 `chat/gm.py: remove_member` 硬编码 `_get_member(db, group_id, "human", operator_id)` —— **AI 根本当不了操作者**。改为按 `(member_type, member_id)` 取操作者：
+**已实现**（2026-11-29）：`chat/gm.remove_member` 增加关键字参数 `operator_type`（默认 `"human"`，
+既有调用点无需改动），操作者按 `(operator_type, operator_id)` 查：
 
 - 人类操作者：`("human", user_id)`
 - AI 操作者：`("ai", agent.user_id)`（`ai_sender_id` 同一套换算）
+
+工具 `remove_group_member`（`tools/chat_social/`）声明 `requires={CAP_CHANNEL_MANAGE}`，
+所以它只在「本群通道侧确实能管」时出现；AI 不是站内管理员时照样拒绝——通道探测只决定
+**QQ 侧做不做得到**，不改变站内权限。
 
 授权判定不变：操作者必须是该群 owner/admin 之一。AI 的站内 admin 身份仍来自 `group_members.role`（人工授予），**不来自通道探测**；通道探测只决定「能不能在 QQ 侧执行」。
 
@@ -321,8 +354,8 @@ size > 200MB           → 本地拒绝，明说上限
 |---|---|---|
 | P1 | 快照 + 额度派生 + 文案全量更新（先把「说错的事实」修掉） | ✅ 已落地：`caps.py` + `inbound._caps_of` + `gateway.bot_state` + `outbound` 按快照取额度 |
 | P2 | 发文件（直传卡口修正 + 分片上传 + `supports_files`） | ✅ 已落地：`media.DIRECT_UPLOAD_MAX / MEDIA_HARD_MAX` + `gateway._upload_chunked` + `outbound` 三类分流 |
-| P3 | 工具可见性 + badge 派生 + 前端渲染 | 待做 |
-| P4 | 删成员协调（AI 操作者 + 顺序 + 对账）、禁言、入群审批 | 待做 |
+| P3 | 工具可见性 + badge 派生 + 前端渲染 | ✅ 已落地：`ToolPlugin.requires` + `get_allowed_tools(caps)` + `channel_caps` + 【能力变化】通知；`member_badges` + `managed_member_ids` + `<MemberBadges />`（三语） |
+| P4 | 删成员协调（AI 操作者 + 顺序 + 对账）、禁言、入群审批 | 移出成员 ✅（`operator_type` + 通道先删 + `remove_group_member` 工具）；事件对账、禁言、入群审批待做 |
 | P5 | 插件工具版本化缺口修复 + 文档收尾 | 待做 |
 
 每期都要过：后端全量测试、`tsc`、四条前端闸、`changelog`。

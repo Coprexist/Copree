@@ -3135,3 +3135,38 @@ async def test_picture_that_did_not_go_out_is_told_to_the_ai(migrated_db):
     assert any("张图没能送到 QQ" in str(e.get("content") or "") for e in notes), notes
 
 
+
+async def test_outbound_filename_keeps_the_real_name():
+    """出站文件名必须用附件原名：站内快照叫 name，入站事件叫 filename，两种都要认
+
+    2026-11-29 真机事故：只认 filename → 每条出站附件都丢掉真实文件名，退回兜底名
+    qq_1.jpg；QQ 按扩展名把 16 字节的 txt 渲染成「请下载原图」的坏图，
+    群里的人只会看到「你发的啥图啊」。
+    """
+    _load_plugin_module()          # 插件包是相对导入的，先按产线方式注册一次
+    media = _plugin_module("media")
+
+    # 站内附件快照（消息表里的形状）
+    assert media.filename_of({"name": "通道测试.txt", "mime_type": "text/plain"}) == "通道测试.txt"
+    # 入站事件（官方字段名）：归一化之后下游只认 name
+    assert media.attachment_view({"filename": "a.png"})["name"] == "a.png"
+    assert media.filename_of(media.attachment_view({"filename": "a.png"}), 3, "image/png") == "a.png"
+
+    # 没有原名：按 mime 推扩展名；推不出来用 .bin，绝不默认成 .jpg
+    assert media.filename_of({"mime_type": "text/plain"}, 1).endswith(".txt")
+    assert media.filename_of({"mime_type": "application/pdf"}, 2).endswith(".pdf")
+    assert media.filename_of({"mime_type": "application/x-unknown"}, 4).endswith(".bin")
+
+async def test_raw_mention_tokens_never_reach_the_ai():
+    """正文里的 <@openid> 必须被摘掉，站内令牌 <@!206> 必须留着
+
+    2026-11-29 真机：@ 模式的载荷不带 mentions，<@4673897AFD…> 原样出现在 Copree 侧，
+    AI 会照着抄进回复。站内令牌不能一起摘——那是它照抄回去、用来 @ 人的那串。
+    """
+    _load_plugin_module()
+    fmt = _plugin_module("format")
+
+    leaked = "@D老师 <@4673897AFDB78E7BED64A02AFF58B0BA> 再试试？"
+    assert "4673897" not in fmt.strip_raw_mentions(leaked)
+    assert fmt.strip_raw_mentions(leaked) == "@D老师 再试试？"
+    assert fmt.strip_raw_mentions("欢迎<@!206> 喵") == "欢迎<@!206> 喵"

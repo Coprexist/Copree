@@ -1280,9 +1280,15 @@ async def _maybe_trigger_ai_reply(
     # （实测与归因见 docs/dev/capability_lazy_loading.md「tools 不再快照」）。
     from app.services.tool_registry import get_allowed_tools
     delay_allowed = await _is_delay_reply_allowed(db, agent)
+    # 通道能力按群现算：管理类工具在能力不满足的群里根本不出现（见 tools/base.py 的
+    # requires 闸门）。为什么每轮算而不是用锁定快照——tools 数组在请求最后，改名只重算
+    # 工具段；而能力是探测来的运行期观测，锁进会话前缀就得等解锁点才生效。
+    from app.services.plugin import channel as channel_service
+    caps = await channel_service.channel_caps(db, group_id)
     current_tools = get_allowed_tools(agent.state, thinking_enabled=effective_cfg["thinking_enabled"],
                                      delay_reply_allowed=delay_allowed,
-                                     tool_scope=getattr(agent, "tool_scope", "all") or "all")
+                                     tool_scope=getattr(agent, "tool_scope", "all") or "all",
+                                     caps=caps)
     # 语音是可选的平台能力：没配、或配了但没测通，这个工具就不出现在工具表里
     # （模型不知道有它，自然不会去调一个用不了的工具）。门控判据只有一处：voice_config
     from app.services.agent.voice_config import has_voice_capability

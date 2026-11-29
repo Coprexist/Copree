@@ -172,6 +172,11 @@ class ToolPlugin:
     # 而账本不存调用参数，只剩一个 ok 的话下一个自己无从知道当时填了什么。
     persistent_effect: bool = False
 
+    # 需要哪些通道能力才允许出现（词表见 services/plugin/channel.py 的 CAP_*）；
+    # 空集 = 无条件可用。判据是**当前群的实际能力快照**，不是插件声明：给了工具却做不到，
+    # 模型会替它向用户许下空头承诺（见 docs/dev/channel_capability.md §5.1）。
+    requires: frozenset[str] = frozenset()
+
     # 来源插件 id：目录插件的 plugin.py 里定义的工具由加载器自动填（= 插件 id），
     # 内置工具为空。卸载插件时据此精确回收，绝不误删同名的内置工具。
     owner: str = ""
@@ -412,12 +417,33 @@ class ToolRegistry:
         return bool(getattr(cls._plugins.get(name or ""), "persistent_effect", False))
 
     @classmethod
+    def requires_of(cls, name: str) -> frozenset[str]:
+        """这个工具声明的通道能力要求（没注册的名字按无条件处理）"""
+        plugin = cls._plugins.get(name or "")
+        return frozenset(getattr(plugin, "requires", frozenset()) or ())
+
+    @classmethod
+    def names_requiring(cls, cap: str) -> list[str]:
+        """声明了某个能力要求的工具名（按能力反查）。
+
+        给变更通知用：工具按能力闸门从列表里消失，通知要把「现在能用哪些」说清楚，
+        而这份名单会随 P4 加工具自动变——写死字符串迟早漏。
+        """
+        return sorted(name for name in cls._plugins if cap in cls.requires_of(name))
+
+    @classmethod
     def get_allowed_tools(
         cls, state: str, thinking_enabled: bool | None = None,
         delay_reply_allowed: bool = True,
         tool_scope: str = "all",
+        caps: frozenset[str] = frozenset(),
     ) -> list[dict]:
-        """根据 AI 状态返回允许使用的工具定义列表"""
+        """根据 AI 状态返回允许使用的工具定义列表
+
+        caps 是这个会话**当前确实具备**的通道能力标签（见 services/plugin/channel.py
+        的 channel_caps）。缺省空集的含义是「不知道」：调用方没算过能力的场景（定时唤醒、
+        后台任务、管理面板预览）不该白拿管理工具——未知一律按没有处理。
+        """
         whitelist = cls._build_whitelist()
         allowed_names = set(whitelist.get(state, []))
 
@@ -431,6 +457,13 @@ class ToolRegistry:
             t for t in cls.get_all_definitions()
             if t["function"]["name"] in allowed_names
         ]
+
+        # 通道能力闸门：能力不满足的工具在**列表里就消失**。不是「给了再在执行时拒绝」——
+        # 模型看见工具就会规划它，给一个注定失败的工具有两个代价：白烧 schema token，
+        # 并诱导它对用户许下做不到的承诺（docs/dev/channel_capability.md §5.1）。
+        # 一行就够：空 caps 时 "要求 ⊆ 已知能力" 恰好只剩「不要求任何通道能力」的工具，
+        # 与「未知按没有处理」是同一件事，不需要分支。
+        allowed = [t for t in allowed if cls.requires_of(t["function"]["name"]) <= caps]
 
         # 工具集范围是 **AI 设置项**（档位只是预设组合，见 agents.tool_scope）：
         # none=一个不给（纯文字对话）；minimal=只给「不说就办不成事」的那几个。

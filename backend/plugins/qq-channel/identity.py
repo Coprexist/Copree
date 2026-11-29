@@ -23,6 +23,8 @@ from .format import (
     _same_channel_text,
     format_channel_origin,
     parse_channel_origin,
+    raw_mention_origins,
+    strip_raw_mentions,
 )
 
 
@@ -33,7 +35,10 @@ class IdentityMixin:
         为什么：正文里的 @名字 要靠入口归一变成 <@!平台id>，前提是"这人已经是群成员"；
         而被 @ 的人可能还没说过话（还没账号）。QQ 有时还会把 @成员的提及从正文里摘掉
         （只在 mentions 里给）——那就在这里直接补 <@!id>，AI 和界面都认得。
-        只有全量模式（官方给 mentions）才做得了；@模式载荷里没有这个字段。
+
+        提及的**来源有两个**，都走同一条物化流程：官方 mentions 是高质量的那份（带昵称、
+        is_you、bot 标记）；@ 模式的载荷没有 mentions，但正文里的 <@openid> 本身就是清单
+        （见 raw_mention_origins）。只认第一个来源的话，@ 模式的消息的 @ 就只能被摘掉。
 
         QQ 写在正文里的原始提及是 `<@openid>`（**没有那个 `!`**，那是它自己的 id）：谁都不认，
         一律按 mentions 里的 origin 精确摘掉。**只有"我自己"那一条只摘不补**——点名由唤醒令牌负责，
@@ -43,8 +48,28 @@ class IdentityMixin:
         机器人的那条在 Copree 侧只剩"你好"）；认不出照旧当外部人建锚点账号，不否决。
         顺带：两边都补令牌，认亲（_same_channel_text 摘令牌后比）也才认得出来是同一条。
         """
-        mentions = [m for m in (d.get("mentions") or []) if isinstance(m, dict)]
-        if not mentions or not self._copree_group_id:
+        # 单出口清理：不管有没有提及、认不认得出人，正文里都不该留下原始提及标记。
+        # 放在外层而不是每个 return 前，就是为了以后加分支时不会漏掉某一条路径。
+        return strip_raw_mentions(
+            await self._to_platform_tokens(d, content, join_group=join_group))
+
+    async def _to_platform_tokens(self, d: dict, content: str, *, join_group: int = 0) -> str:
+        """把提及换成平台令牌；没有提及就原样返回，清理交给外层。
+
+        提及来源取**并集**，两个都要：
+
+        - 官方 mentions：质量最高的那份，带昵称、is_you、bot 标记；
+        - 正文里的 <@openid>（raw_mention_origins）：@ 模式的载荷根本没有 mentions，
+          全量模式也可能漏给。只认官方那份的话，剩下这些人就只能被摘掉。
+        """
+        if not self._copree_group_id:
+            return content
+        official = [m for m in (d.get("mentions") or []) if isinstance(m, dict)]
+        listed = {str(m.get("id") or m.get("member_openid") or "") for m in official}
+        mentions = official + [
+            {"id": origin} for origin in raw_mention_origins(content) if origin not in listed
+        ]
+        if not mentions:
             return content
 
         from sqlalchemy import select

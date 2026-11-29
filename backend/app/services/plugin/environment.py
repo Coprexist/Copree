@@ -13,6 +13,7 @@ import logging
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.utils.pure.plugin_env import (
+    ENV_CAPS_KEY,
     ENV_RULES_KEY,
     EnvContractError,
     canonical,
@@ -71,18 +72,27 @@ async def current_environment(db: AsyncSession, group_id: int, *, served: list |
 
 
 async def environment_snapshot(db: AsyncSession, group_id: int, *, served: list | None = None) -> dict | None:
-    """这个会话当前的环境快照 = 插件报的环境 + 平台自己那条（通道规矩）。
+    """这个会话当前的环境快照 = 插件报的环境 + 平台自己那两条（通道规矩、通道能力）。
 
     两处取值——每轮的 environment_turn 与解锁点的 apply_environment——必须拿到同一份：
     解锁点直接问 current_environment 的话，对齐时会把通道规矩这条平台自己的事实抹掉。
-    """
-    from app.services.plugin.channel import channel_rules
 
-    env = await current_environment(db, group_id, served=served)
-    rules = await channel_rules(db, group_id, served=served)
-    if not rules:
-        return env
-    return {**(env or {}), ENV_RULES_KEY: rules}
+    通道能力（ENV_CAPS_KEY）只进比较、不进渲染：它的用途是**变化时投一条通知**，
+    让 AI 立刻知道「本群我现在能管了」；锁进前缀就等于延后到解锁点才知道。
+    """
+    from app.services.plugin.channel import CAP_CHANNEL_MANAGE, channel_caps, channel_rules, served_instances
+
+    found = served if served is not None else await served_instances(db, group_id)
+    env = await current_environment(db, group_id, served=found)
+    if not found:
+        return env                     # 站内群：既没有通道规矩，也没有通道能力这回事
+    rules = await channel_rules(db, group_id, served=found)
+    caps = await channel_caps(db, group_id, served=found)
+    return {
+        **(env or {}),
+        ENV_RULES_KEY: rules,
+        ENV_CAPS_KEY: "manage" if CAP_CHANNEL_MANAGE in caps else "",
+    }
 
 
 def _change_text(locked: dict | None, current: dict | None) -> str:
@@ -92,8 +102,12 @@ def _change_text(locked: dict | None, current: dict | None) -> str:
     就不知道是群名人数在动还是"这个群不再接 QQ 了"这种要改行为的事。通知是账本条目，只付一次。
     """
 
+    # 平台自己塞的两条事实各有各的渲染出口（环境句 / 通道规矩段 / 能力变化段），
+    # 都不该混进「环境变化」那一句里。
+    platform_keys = {ENV_RULES_KEY, ENV_CAPS_KEY}
+
     def facts(value: dict | None) -> dict | None:
-        return {k: v for k, v in (value or {}).items() if k != ENV_RULES_KEY} or None
+        return {k: v for k, v in (value or {}).items() if k not in platform_keys} or None
 
     lines: list[str] = []
     if canonical(facts(locked)) != canonical(facts(current)):
@@ -104,7 +118,39 @@ def _change_text(locked: dict | None, current: dict | None) -> str:
             f"这个群的通道规矩变了，以这条为准：\n{rules_now}" if rules_now
             else "这个群不再接外部通道了，之前那些通道规矩不用再管。"
         ))
+    caps_before = (locked or {}).get(ENV_CAPS_KEY) or ""
+    caps_now = (current or {}).get(ENV_CAPS_KEY) or ""
+    if caps_before != caps_now:
+        lines.append(_caps_change_text(caps_now))
     return "\n".join(lines) or f"【环境变化】{render_environment(current)}"
+
+
+def _caps_change_text(caps_now: str) -> str:
+    """【能力变化】—— 通道管理权限的得失，附上因此变得可用/不可用的工具名。
+
+    为什么要列工具名：管理工具按能力从 tools 数组里消失（见 tools/base.py 的
+    requires 闸门），不会出现在技能目录里。不给名字，AI 只能猜「大概有个踢人的工具」；
+    P4 之后工具名由 ToolRegistry 按能力反查，加工具不用回来改这里。
+    """
+    names = _manage_tool_names()
+    listed = f"可用工具：{'、'.join(names)}。" if names else ""
+    if caps_now:
+        return (
+            "【能力变化】你在本群获得了通道管理权限（那边的账号是群主/管理员）："
+            f"撤回他人消息、把成员移出群、禁言现在做得到。{listed}"
+        )
+    return (
+        "【能力变化】你在本群失去了通道管理权限（不再是群主/管理员，或没探测到）："
+        "撤回他人消息、移出成员、禁言现在做不到了，别答应；自己的消息 2 分钟内仍可撤回。"
+    )
+
+
+def _manage_tool_names() -> list[str]:
+    """声明了「需要通道管理能力」的工具名（按声明反查，不写死名单）"""
+    from app.services.plugin.channel import CAP_CHANNEL_MANAGE
+    from app.tools.base import ToolRegistry
+
+    return ToolRegistry.names_requiring(CAP_CHANNEL_MANAGE)
 
 
 async def environment_turn(
@@ -132,6 +178,13 @@ async def environment_turn(
     established, locked, notified = await read_frame_env(db, agent.id, ref)
     if not established:
         await write_frame_env(db, agent.id, ref, locked=current, notified=current)
+        # 首见只建立基线、不投「环境变化」（否则一进群就先收到一条假变更）。
+        # 能力是例外：进群时**就已经**是管理员的话，之后不会再有「变化」可投，AI 会一直
+        # 不知道自己能管——而管理工具每轮现算、早就在工具表里了，正是「能调但不知道自己有」。
+        caps_now = str((current or {}).get(ENV_CAPS_KEY) or "")
+        if caps_now:
+            return current, make_entry("notice", _caps_change_text(caps_now),
+                                       flags={"drop_on_unlock": True})
         return current, None
     if not changed(notified, current):
         return locked, None

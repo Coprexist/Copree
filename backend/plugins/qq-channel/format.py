@@ -81,7 +81,62 @@ def parse_channel_origin(kind: str, raw: Any) -> tuple[str, str] | None:
         return None
     return parts[1], parts[2]
 
+# 站内令牌：<@!id>。**带不带感叹号都算**——QQ 侧两种写法都出现过
+# （入站 <@openid>、出站 <@!openid>），NapCat 的 openid 本身就是纯数字 QQ 号。
+# 平台写入用 app.utils.text.mention_token（恒为 <@!id>），识别这里放宽一档。
 _MENTION_TOKEN_RE = re.compile(r"<@!?\d+>")
+
+# 任何提及标记的**形状**：<@…>。站内令牌与通道原始提及都长这样，区别只在内容。
+# 尾巴上的可选空格一起算进匹配：摘除时连带收掉，才不会留下 "……  再试试" 的双空格洞。
+_ANGLE_MENTION_RE = re.compile(r"<@[^<>\s]*>[ \t]?")
+
+
+def strip_raw_mentions(content: str) -> str:
+    """摘掉通道原始提及标记，站内令牌原样保留。
+
+    判定只有一条：**不是站内令牌的提及标记，就是通道原始提及**。
+
+    为什么不按形状猜（长度、字符集、有没有 !）：QQ 的 openid 是 32 位 hex，但那是它的
+    实现细节——换通道、换版本就会变，写死长度是在拿别人的实现细节当判据。
+    而"我们自己的令牌是 <@!数字>"是我们自己定的契约，永远成立。
+    """
+    if not content or "<@" not in content:
+        return content
+    # 站内令牌连它后面的空格原样留下；其余标记连它自己带的那一个空格一起摘掉。
+    # **正文其它空白一个字都不动**：归一空白（收连续空格、strip 首尾）看着更干净，
+    # 实际会改掉别人正文的排版——2026-11-29 实测，那样改让 26 个与提及毫不相关的
+    # 用例挂掉（长消息分段、DM 召回等都在断言精确正文）。
+    return _ANGLE_MENTION_RE.sub(
+        lambda m: m.group(0) if _MENTION_TOKEN_RE.fullmatch(m.group(0).rstrip()) else "",
+        content)
+
+
+def raw_mention_origins(content: str) -> list[str]:
+    """正文里的通道原始提及都是谁（按出现顺序去重）。
+
+    这是 mentions 之外的**第二个来源**：@ 模式（GROUP_AT_MESSAGE_CREATE）的载荷不带
+    mentions，但用户正文里那句 <@openid> 本身就是"@ 了谁"的清单。少了这条来源，
+    唯一能做的事就只剩"把标记摘掉"——AI 也就永远看不到「这条 @ 了谁」。
+    """
+    out: list[str] = []
+    for match in _ANGLE_MENTION_RE.finditer(content or ""):
+        token = match.group(0).rstrip()    # 形状正则带一个可选尾随空格，取值时去掉
+        if _MENTION_TOKEN_RE.fullmatch(token):
+            continue                      # 站内令牌，不是外部提及
+        origin = token[2:-1].lstrip("!")
+        if origin and origin not in out:
+            out.append(origin)
+    return out
+
+
+def _drop_all_mentions(content: str) -> str:
+    """比对用：两种提及都摘掉，只剩"人说的那句话"。
+
+    认亲比的是内容：一边带站内令牌、另一边带原始 openid 的同一句话，摘干净之后才相等
+    （不摘就会认成两条不同的消息，同一条落两遍）。
+    """
+    return " ".join(_ANGLE_MENTION_RE.sub(" ", content or "").split())
+
 
 def _same_channel_text(left: Any, right: Any) -> bool:
     """两台机器人渲染出来的字节不一样，但"人说的那句话"是一样的——认亲比的是后者。
@@ -93,7 +148,7 @@ def _same_channel_text(left: Any, right: Any) -> bool:
     划算（摘掉令牌后 AI 看到的话本来就一样），所以这么定。
     """
     def stripped(text: Any) -> str:
-        return " ".join(_MENTION_TOKEN_RE.sub(" ", str(text or "")).split())
+        return _drop_all_mentions(str(text or ""))
 
     cleaned = stripped(left)
     return len(cleaned) >= MIRROR_MIN_CHARS and cleaned == stripped(right)

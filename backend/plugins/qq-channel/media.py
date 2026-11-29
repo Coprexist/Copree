@@ -13,6 +13,7 @@ QQ 这边要回答的是另外几个问题：事件里的图片地址怎么取�
 """
 from __future__ import annotations
 
+import mimetypes
 import os
 
 import httpx
@@ -124,14 +125,35 @@ async def download(url: str) -> tuple[bytes, str] | None:
     return await _channel_download(url, logger=logger)
 
 
+def attachment_view(raw: dict, *, mime: str = "") -> dict:
+    """归一化一份附件：只留平台内部用的三个键（name / mime_type / path）。
+
+    平台里附件只有一种形状（消息快照：name / mime_type / path / size），而 QQ 事件给的
+    是另一种（filename / url / content_type）。这层差异**只在这里抹平一次**——下游每个
+    函数都写 `att.get("name") or att.get("filename")` 的话，字段名迟早再漂一次，
+    而漂了没有任何地方会报错（2026-11-29 真机：16 字节的「通道测试.txt」被命名成
+    qq_1.jpg，QQ 按扩展名把它渲染成一张「请下载原图」的坏图）。
+    """
+    name = os.path.basename(str(raw.get("name") or raw.get("filename") or "").strip())
+    return {
+        "name": name,
+        "mime_type": mime or str(raw.get("mime_type") or raw.get("content_type") or ""),
+        "path": str(raw.get("path") or ""),
+    }
+
+
 def filename_of(att: dict, index: int = 0, mime: str = "") -> str:
-    """落库用的文件名：有原名就用原名，否则按 mime 后缀拼一个（去重靠内容哈希，不靠名字）"""
-    name = os.path.basename(str(att.get("filename") or "").strip())
+    """发送/落库用的文件名：有原名就用原名，否则按 mime 推一个。
+
+    入参必须是 attachment_view 归一化过的形状（只有 name 一个名字键）；
+    兜底扩展名**绝不能固定 .jpg**——命名成图片等于告诉客户端「这是张图」，
+    推不出来就用 .bin，至少不会被当成图片打开。
+    """
+    name = str(att.get("name") or "").strip()
     if name:
         return name
-    ext = ".jpg"
-    for suffix, known in _EXT_MIME.items():
-        if known == (mime or mime_of(att)):
-            ext = suffix
-            break
+    known = mime or mime_of(att)
+    ext = next((suffix for suffix, value in _EXT_MIME.items() if value == known), "")
+    if not ext:
+        ext = mimetypes.guess_extension(known or "") or ".bin"
     return f"qq_{index or 1}{ext}"

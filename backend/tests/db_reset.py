@@ -30,7 +30,8 @@ SELECT relid::regclass::text FROM refs
 """
 
 
-_TEST_DB_SUFFIXES = ("_test",)
+# 库名判据只有一份（_test，以及并行跑时派生的 _test_gw0）：删库与改 GUC 都过它
+from _dburl import is_test_database
 
 
 async def _assert_test_db(db) -> str:
@@ -42,10 +43,10 @@ async def _assert_test_db(db) -> str:
     保护放在这里而不是调用点：只要想删，就必须先过这道名。
     """
     name = (await db.execute(text("SELECT current_database()"))).scalar_one()
-    if not str(name).endswith(_TEST_DB_SUFFIXES):
+    if not is_test_database(str(name)):
         raise RuntimeError(
             f"拒绝清库：当前库是 {name!r}，不是测试库。"
-            f"这个助手会删掉外键闭包里的全部数据（{_TEST_DB_SUFFIXES} 才放行）——"
+            "这个助手会删掉外键闭包里的全部数据（库名须以 _test 结尾才放行）——"
             "先确认 DATABASE_URL/TEST_DATABASE_URL 指向测试库")
     return str(name)
 
@@ -53,7 +54,7 @@ async def _assert_test_db(db) -> str:
 async def clear(db, *roots: str) -> None:
     """清空 roots 及其外键闭包里的全部表（等价 TRUNCATE roots CASCADE，但快三个数量级）。
 
-    只在测试库上可用：库名不以 `_test` 结尾一律拒绝（见 `_assert_test_db`）。
+    只在测试库上可用：库名不是测试库一律拒绝（见 `_assert_test_db`）。
     """
     if not roots:
         return

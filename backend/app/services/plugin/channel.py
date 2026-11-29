@@ -27,6 +27,28 @@ logger = logging.getLogger(__name__)
 
 INSTANCE_PREFIX = "agent-"
 
+# ── 通道能力标签 ─────────────────────────────────────────────
+# 「这条通道现在确实具备某个能力」的标签集合：工具可见性（ToolPlugin.requires）与前端
+# 展示共用这一份**唯一词表**。新增标签 = 新增一处「怎么判定它成立」的实现；别处不许自己
+# 拼字符串——散着写的后果是「界面说能管理、工具却没给」这种自相矛盾。
+CAP_CHANNEL_MANAGE = "channel_manage"      # 能在通道侧执行管理动作（撤回他人消息、移出成员、禁言）
+
+# 标签 → 插件上报的能力字段名（契约见插件的 capabilities_for_group：纯数据，跨进程可用）
+_CAP_FIELDS: dict[str, str] = {CAP_CHANNEL_MANAGE: "manage"}
+
+
+def _instance_method(plugin_id: str, instance: str, method: str):
+    """取活着的插件实例上的一个可选方法；没有就 None。
+
+    平台对通道插件的运行期观测统一走这一处。为什么不定义 Protocol 再让插件实现：
+    通道插件是可热插拔的外部包，加一个观测点不该逼所有插件同时改抽象基类；调用方
+    也一律要能容忍缺席（实例没起、插件已卸载、方法还没实现，都只是「不知道」）。
+    """
+    from app.services.infrastructure.plugin_registry import get_by_owner
+
+    probe = getattr(get_by_owner(plugin_id, instance), method, None)
+    return probe if callable(probe) else None
+
 
 class UnknownChannel(LookupError):
     """没有这个通道——插件没声明 channel 块，或插件根本不存在"""
@@ -458,11 +480,8 @@ async def _refresh_live_group_facts(
     触发点都是用户动作（按开关、打开资料卡），所以机会不多；force=False 仍受插件那边的
     "今天问过就用手里的"约束——资料卡会被反复打开，不能每次都去问通道。
     """
-    from app.services.infrastructure.plugin_registry import get_by_owner
-
-    plugin = get_by_owner(plugin_id, instance)
-    probe = getattr(plugin, "refresh_group_facts", None)
-    if not callable(probe):
+    probe = _instance_method(plugin_id, instance, "refresh_group_facts")
+    if probe is None:
         return None
     try:
         return await probe(group_id, force=force)
@@ -561,16 +580,120 @@ async def live_mention_rule(db: AsyncSession, group_id: int, *, served: list | N
     return _mention_rule_line(_brief_full_mode(modes))
 
 
+async def channel_caps(db: AsyncSession, group_id: int, *, served: list | None = None) -> frozenset[str]:
+    """这个群**当前确实具备**的通道能力标签集合（工具可见性的唯一判定源）。
+
+    三条口径，缺一条就会说出做不到的话：
+
+    - 站内群（没有通道）没有任何通道能力：这里本就不存在「撤回别人的消息」这回事；
+    - 多通道取交集：任何一条做不到，这个能力整体不成立——AI 会拿它去承诺，说错了更糟；
+    - 读不到快照（插件没起、还没探测过、探测失败）一律不算能力。宁可少一个能力，不可多
+      一个幻觉：模型看见工具就会规划它，给一个注定失败的工具等于替它许下空头承诺。
+    """
+    found = served if served is not None else await served_instances(db, group_id)
+    if not found:
+        return frozenset()
+    earned: set[str] | None = None
+    for plugin_id, instance, _declared in found:
+        probe = _instance_method(plugin_id, instance, "capabilities_for_group")
+        reported = probe(group_id) if probe else None
+        if not reported:
+            return frozenset()      # 有一条通道说不出话，整体按「不知道」算（交集为空）
+        granted = {label for label, field in _CAP_FIELDS.items() if reported.get(field) is True}
+        earned = granted if earned is None else (earned & granted)
+    return frozenset(earned or ())
+
+
+async def managed_member_ids(db: AsyncSession, group_id: int, *, served: list | None = None) -> set[int]:
+    """通道侧可能有管理身份的那些 AI 的**成员 id**（= group_members.member_id）
+
+    只有他们能标「通道管理员」：别人的 QQ 身份是内邀白名单（11253）拉不到的，而
+    「服务这个群的通道属于哪个 AI」平台自己就知道。两套 id 口径都收：v2.0.0 之后
+    member_id 统一为 user_id，更早的成员行可能还留着 agent.id（list_members 自己
+    也做了同样的兼容）。
+    """
+    from sqlalchemy import select
+
+    from app.models.agent import Agent
+
+    found = served if served is not None else await served_instances(db, group_id)
+    agent_ids = {aid for _plugin_id, instance, _declared in found
+                 if (aid := agent_id_of(instance)) is not None}
+    if not agent_ids:
+        return set()
+    rows = (await db.execute(select(Agent.user_id).where(Agent.id.in_(agent_ids)))).all()
+    return {int(uid) for (uid,) in rows} | {int(aid) for aid in agent_ids}
+
+
+class ChannelRefused(RuntimeError):
+    """通道明确拒绝了这个动作（不是网络故障）——调用方应把原因原样告诉用户。
+
+    与「通道没连上」区分开：前者是权限问题（提示"没有管理权限"），后者是故障（提示
+    "稍后再试"）。混成一种，用户会以为是自己没权限，然后去改设置也改不好。
+    """
+
+
+async def channel_identity_of(db: AsyncSession, group_id: int, member_id: int) -> dict[str, str] | None:
+    """这个群成员在通道侧是谁（plugin_id / instance / origin）；站内成员返回 None。
+
+    判据是 external_identities 里指向同一个本地锚点（member_id = users.id）、且归属某个
+    仍在服务这个群的通道实例。它决定「删人要不要先走通道」——走错了要么删不掉，要么
+    两边不一致。
+    """
+    from sqlalchemy import select
+
+    from app.models.external import ExternalIdentity
+
+    found = await served_instances(db, group_id)
+    if not found:
+        return None
+    by_instance = {str(instance): str(plugin_id) for plugin_id, instance, _declared in found}
+    kinds = {str(_declared.get("kind")) for _plugin_id, _instance, _declared in found
+             if _declared.get("kind")}
+    if not kinds or not by_instance:
+        return None
+    rows = (await db.execute(select(ExternalIdentity).where(
+        ExternalIdentity.kind.in_(kinds),
+        ExternalIdentity.owner_scope.in_(list(by_instance)),
+        ExternalIdentity.user_id == int(member_id),
+    ))).scalars().all()
+    for row in rows:
+        plugin_id = by_instance.get(str(row.owner_scope))
+        if plugin_id:
+            return {"plugin_id": plugin_id, "instance": str(row.owner_scope),
+                    "origin": str(row.origin)}
+    return None
+
+
+async def remove_member_from_channel(db: AsyncSession, group_id: int, member_id: int) -> bool:
+    """让通道把这个人移出去：True = 走通道做了，False = 不是通道成员（按站内成员处理）。
+
+    必须先于站内删除。反过来一旦通道侧失败，站里已经把人删了，两边就永久不一致——
+    而成员列表是内邀白名单（11253），补不回来（docs/dev/channel_capability.md §6.1）。
+    没有管理权限时抛 ChannelRefused，调用方据此给用户准确的话而不是笼统的"失败"。
+    """
+    who = await channel_identity_of(db, group_id, member_id)
+    if who is None:
+        return False
+    if CAP_CHANNEL_MANAGE not in await channel_caps(db, group_id):
+        raise ChannelRefused("本群没有通道管理权限（机器人不是群主/管理员，或还没探测到）")
+    probe = _instance_method(who["plugin_id"], who["instance"], "remove_member")
+    if probe is None:
+        raise ChannelRefused("这条通道还不支持移出成员")
+    try:
+        await probe(group_id, who["origin"])
+    except PermissionError as e:
+        raise ChannelRefused(str(e)) from e
+    return True
+
+
 def _live_group_facts(plugin_id: str, instance: str, group_id: int) -> dict[str, Any] | None:
     """问活着的插件实例：这个 Copree 群对应的通道侧群叫什么、多大（拿不到就 None）
 
     与推送模式同一口径：这是运行期观测（今天拉到的群信息），不落库；重启后第一条群消息重新拉。
     """
-    from app.services.infrastructure.plugin_registry import get_by_owner
-
-    plugin = get_by_owner(plugin_id, instance)
-    probe = getattr(plugin, "facts_for_group", None)
-    return probe(group_id) if callable(probe) else None
+    probe = _instance_method(plugin_id, instance, "facts_for_group")
+    return probe(group_id) if probe else None
 
 
 
@@ -580,11 +703,8 @@ def _live_full_mode(plugin_id: str, instance: str) -> bool | None:
     为什么不落库：这是运行期观测（事件类型），不是配置；重启后第一条群消息就能重新观测到。
     给 AI 的**持久**记录在账本里（QQ 插件投的「通道变更」通知），不靠这里。
     """
-    from app.services.infrastructure.plugin_registry import get_by_owner
-
-    plugin = get_by_owner(plugin_id, instance)
-    probe = getattr(plugin, "observed_full_mode", None)
-    return probe() if callable(probe) else None
+    probe = _instance_method(plugin_id, instance, "observed_full_mode")
+    return probe() if probe else None
 
 
 def _brief_full_mode(states: list[bool | None]) -> bool | None:
