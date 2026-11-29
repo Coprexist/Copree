@@ -786,8 +786,11 @@ export default function AgentDetailPage() {
                     onClick={() => setProfileOpen(true)}
                     title={t('agentDetail:editProfileTitle')}
                     aria-label={t('agentDetail:editProfileTitle')}
-                    className="relative shrink-0 rounded-3xl bg-primary-500/10 grid place-items-center overflow-hidden ring-2 ring-primary-500/20 transition-transform hover:scale-[1.02]"
-                    style={{ width: 'clamp(96px, 12vw, 128px)', height: 'clamp(96px, 12vw, 128px)' }}
+                    className="relative z-10 shrink-0 rounded-3xl bg-primary-500/10 grid place-items-center overflow-hidden ring-2 ring-primary-500/20 transition-transform hover:scale-[1.02]"
+                    style={{
+                      width: stacked ? 'clamp(112px, 34vw, 176px)' : 'clamp(96px, 12vw, 128px)',
+                      height: stacked ? 'clamp(112px, 34vw, 176px)' : 'clamp(96px, 12vw, 128px)',
+                    }}
                   >
                     {agent.avatar_url ? (
                       <img src={agent.avatar_url} alt={agent.name} className="w-full h-full object-cover" />
@@ -796,10 +799,9 @@ export default function AgentDetailPage() {
                     )}
                   </button>
 
-                  {/* 名称与状态同一行；名字长了自己换行，不把徽章挤没 */}
-                  <div className="relative mt-3 flex flex-wrap items-center justify-center gap-x-1.5 gap-y-1">
-                    <span className="text-lg font-semibold text-textPrimary">{agent.name}</span>
-                    <span className={`text-xs px-2 py-0.5 rounded-full border ${STATE_BADGE_COLORS[agent.state] || ''}`}>
+                  {/* 排版：头像 → 状态徽章 → 名称 → 个性状态，四行居中（名称不再和徽章挤一行） */}
+                  <div className="relative -mt-2 flex shrink-0 flex-wrap items-center justify-center gap-x-1.5 gap-y-1">
+                    <span className={`text-xs px-2.5 pt-1.5 pb-0.5 rounded-b-xl border ${STATE_BADGE_COLORS[agent.state] || ''}`}>
                       {agent.state}
                     </span>
                     {agent.ai_type && agent.ai_type !== 'resonance' && (
@@ -807,6 +809,10 @@ export default function AgentDetailPage() {
                         {agent.ai_type === 'general' ? t('agentDetail:aiTypeGeneral') : t('agentDetail:aiTypeSemiGeneral')}
                       </span>
                     )}
+                  </div>
+
+                  <div className="relative mt-1 flex items-center justify-center">
+                    <span className="text-lg font-semibold text-textPrimary">{agent.name}</span>
                   </div>
 
                   {agent.status_text && (
