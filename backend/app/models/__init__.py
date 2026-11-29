@@ -45,6 +45,7 @@ from app.models.agent_state_stack import AgentStateStack
 from app.models.agent_state_chain import AgentStateChain, AgentStateChainNode
 from app.models.user_preferences import UserGroupPreference, UserDMPreference
 from app.models.user_remark import UserRemark
+from app.models.background_task import BackgroundTask
 from app.models.plugin import Plugin, UserPluginPref
 from app.models.agent_skill_relation import AgentSkillRelation
 from app.models.alarm import AgentAlarm
@@ -153,6 +154,7 @@ __all__ = [
     "UserGroupPreference",
     "UserDMPreference",
     "UserRemark",
+    "BackgroundTask",
     "Plugin",
     "UserPluginPref",
 ]

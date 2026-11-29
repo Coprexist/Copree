@@ -12,11 +12,13 @@ import logging
 
 import httpx
 
-from app.utils.outbound_http import request_pinned
+from app.utils.outbound_http import BLOCKED_TIMEOUT, BlockedFetch, request_pinned
 
 logger = logging.getLogger(__name__)
 
-SYNTH_TIMEOUT = 120.0          # 长句合成慢，但要有个上限：阻塞的回复比没有语音更糟
+# 免费档（无会员）合成一段常要一两分钟：给到 300s 才能让「转后台继续合成」真正跑完。
+# 工具层先等 60s——那是用户愿意看着等的上限，不是这次合成允许的上限。
+SYNTH_TIMEOUT = 300.0
 DETAIL_LIMIT = 200
 MINIMAX_DEFAULT_MODEL = "speech-02-hd"
 
@@ -39,6 +41,19 @@ def _redact(text: str, secret: str | None) -> str:
 
 def _base(base_url: str) -> str:
     return (base_url or "").strip().rstrip("/")
+
+
+async def _post(client, url: str, *, headers: dict, json: dict):
+    """出站 POST 的统一入口：把网络层异常翻译成 VoiceSynthError。
+
+    出站层超时抛的是 BlockedFetch（不是 httpx 异常），工具只认 VoiceSynthError——
+    以前它会一路裸奔到执行器，AI 只看到一句「执行超时」，没有任何可操作信息。
+    """
+    try:
+        return await request_pinned(client, "POST", url, headers=headers, json=json)
+    except BlockedFetch as e:
+        kind = "timeout" if e.kind == BLOCKED_TIMEOUT else "network"
+        raise VoiceSynthError(kind, f"语音服务没有响应（{e}）") from e
 
 
 def _http_error(resp: httpx.Response, secret: str | None, what: str) -> VoiceSynthError:
@@ -114,8 +129,8 @@ async def _synth_breeze(
     body: dict = {"text": text}
     if style.strip():
         body["instructions"] = style.strip()
-    resp = await request_pinned(
-        client, "POST",
+    resp = await _post(
+        client,
         f"{_base(base_url)}/text-to-speech/{voice_id}?output_format=mp3",
         headers={"Content-Type": "application/json", "xi-api-key": api_key},
         json=body,
@@ -133,8 +148,8 @@ async def _synth_minimax(
     text: str, model: str,
 ) -> bytes:
     """MiniMax t2a_v2：成功时音频在 data.audio（hex 字符串），不在 HTTP body 里"""
-    resp = await request_pinned(
-        client, "POST", f"{_base(base_url)}/t2a_v2",
+    resp = await _post(
+        client, f"{_base(base_url)}/t2a_v2",
         headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
         json={
             "model": (model or "").strip() or MINIMAX_DEFAULT_MODEL,
@@ -166,8 +181,8 @@ async def _synth_openai(
     text: str, model: str,
 ) -> bytes:
     """OpenAI 兼容 /audio/speech：直接回音频字节"""
-    resp = await request_pinned(
-        client, "POST", f"{_base(base_url)}/audio/speech",
+    resp = await _post(
+        client, f"{_base(base_url)}/audio/speech",
         headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
         json={
             "model": (model or "").strip() or "tts-1",

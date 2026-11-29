@@ -345,8 +345,25 @@ async def _purge_expired_context_segments() -> None:
         logger.warning("清理过期压缩段失败（非致命）: %s", e)
 
 
+async def _recover_background_tasks() -> None:
+    """上次进程留下的 running 后台任务标成 interrupted。
+
+    不重放：语音合成、生图这类重放会重复扣费 / 重复发送。状态留着，AI 看得到「那次断了」。
+    """
+    try:
+        from app.database import async_session
+        from app.services.background import task_service
+        async with async_session() as db:
+            count = await task_service.mark_interrupted(db)
+        if count:
+            logger.info("[OK] 后台任务恢复：%s 条 running → interrupted", count)
+    except Exception as e:  # noqa: BLE001 —— 旁路，恢复失败不影响启动
+        logger.warning("后台任务恢复失败（非致命）: %s", e)
+
+
 async def _startup_workers() -> None:
     """核心循环型后台 worker（异常退出自动重启）"""
+    await _recover_background_tasks()
     # 容量准入先装配再起 worker：从启动第一刻就有一个总闸，而不是等采样任务跑起来才有
     from app.services.infrastructure import capacity
     capacity.configure_from_settings()

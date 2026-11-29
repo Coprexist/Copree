@@ -46,8 +46,20 @@ class SendVoice(ToolPlugin):
     admin_description = "用语音说一段话。AI 想让对方听见自己的声音时调用。"
     trigger_condition = "AI 想用语音而非文字表达时"
 
+    # TTS 在免费档上经常要一两分钟：到点不判失败，交给后台继续合成（见 base.py 的交接）。
+    background = True
+    timeout_seconds = 60
+
     async def execute(self, db: AsyncSession, agent_id: int, group_id: int | None,
                       arguments: dict, context: dict) -> dict:
+        """转后台之后本轮的 db 已经交还，所以整段工作必须跑在自己的 session 上"""
+        from app.database import async_session
+
+        async with async_session() as own_db:
+            return await self._send(own_db, agent_id, group_id, arguments, context)
+
+    async def _send(self, db: AsyncSession, agent_id: int, group_id: int | None,
+                    arguments: dict, context: dict) -> dict:
         from app.chat.dm import get_or_create_dm_session, send_dm_message
         from app.chat.gm import gm_message_to_dict, send_gm_message
         from app.models.agent import Agent as AgentModel

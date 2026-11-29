@@ -156,6 +156,11 @@ class ToolPlugin:
     admin_description: str = ""     # 给管理员/用户看的工具说明
     trigger_condition: str = ""     # 触发条件（单个，用于技能背包卡片内的工具标签）
 
+    # 超时后允许转为后台任务继续跑（见 docs/dev/tool_execution.md §3.3）。
+    # 声明它的工具**必须自己开 session**：转后台时本轮的 db 已经交还，
+    # 还用传入的 db 落库会直接炸。不声明的工具超时仍按失败处理（保持旧语义）。
+    background: bool = False
+
     # ── 要点（进"技能目录"的要点区，不是 schema）──
     # 写「怎么用才对」：前置、顺序、陷阱。层级见 utils/pure/tool_catalog.NOTE_LEVELS
     # （100 铁律 / 200 场景 / 300 用法 / 400 提示），值小者先渲染、预算不够先砍大的。
@@ -471,6 +476,70 @@ class ToolRegistry:
             logger.warning(f"工具 {tool_name} 失败后回滚会话失败: {e}")
 
     @classmethod
+    async def _hand_over_to_background(
+        cls, _db: AsyncSession, job: asyncio.Task, plugin, tool_name: str,
+        agent_id: int, group_id: int | None, arguments: dict, context: dict | None,
+        started_at: float,
+    ) -> dict | None:
+        """超时的工作交给后台继续跑；返回 None 表示这个工具不许转后台。
+
+        谁能转后台是**显式声明**的（plugin.background = True），不是运行时猜：
+        这类工具必须自己开 session，不能依赖本轮事务——本轮结束它就被交还了。
+        """
+        if not getattr(plugin, "background", False):
+            return None
+
+        from app.ai.executor import add_pending_interrupt
+        from app.services.background import runner, task_service
+        from app.services.background.registry import registry
+
+        # 登记用独立 session：本轮事务里可能还有前面的写操作，不该因为「转后台」
+        # 被一起提交；runner 也才能立刻看到这条任务行。
+        from app.database import async_session
+
+        async with async_session() as bg_db:
+            task_id, evicted = await task_service.create_auto(
+                bg_db, agent_id=agent_id, tool_name=tool_name,
+                arguments=arguments, context_ref=cls._context_ref(group_id, context),
+            )
+        # 被挤掉的先取消，再告诉 AI——不告诉它就会以为那个还在跑
+        for old_id in evicted:
+            registry.cancel(old_id)
+            await add_pending_interrupt(agent_id, {
+                "type": "notice",
+                "content": (
+                    f"〔后台任务〕{old_id} 被挤掉了：同一个 AI 最多 "
+                    f"{task_service.MAX_AUTO_PER_AGENT} 个系统接管的后台任务，"
+                    "第 4 个来的时候最早的会被清掉，结果不再返回。"
+                    "想保哪个，就在它还在 running 时调 keep_task 升格成自己的后台任务。"
+                ),
+            })
+
+        registry.track(task_id, asyncio.create_task(runner.run(
+            job, task_id=task_id, agent_id=agent_id,
+            tool_name=tool_name, started_at=started_at,
+        )))
+        logger.info("工具 %s 超时转后台：agent=%s task=%s", tool_name, agent_id, task_id)
+        return {
+            "status": "running",
+            "task_id": task_id,
+            "message": (
+                f"{tool_name} 还没完成，已转为后台任务（{task_id}），结果好了会告诉你，不用重做。"
+                f"同一个 AI 最多 {task_service.MAX_AUTO_PER_AGENT} 个系统接管的后台任务，"
+                "第 4 个会清掉最早的；要保它就在它跑完前调 "
+                f'keep_task(task_id="{task_id}") 升格成自己的后台任务。'
+            ),
+        }
+
+    @staticmethod
+    def _context_ref(group_id: int | None, context: dict | None) -> str | None:
+        """后台任务的会话键：完成后知道结果属于哪个会话（与 interrupt 的口径一致）"""
+        if group_id is not None:
+            return f"group:{group_id}"
+        session_id = (context or {}).get("session_id")
+        return f"dm:{session_id}" if session_id else None
+
+    @classmethod
     async def _record_call(
         cls, db: AsyncSession, agent_id: int, tool_name: str,
         elapsed: float, success: bool, context: dict | None,
@@ -574,17 +643,27 @@ class ToolRegistry:
 
         t0 = time.monotonic()
         tool_timeout = getattr(plugin, "timeout_seconds", None) or DEFAULT_TOOL_TIMEOUT_SECONDS
+        job: asyncio.Task | None = None
         try:
             # 运行期补上插件身份：插件公共接口（如 api.enter_frame）要靠它认命名空间
             from app.services.plugin.api import plugin_context
 
             with plugin_context(getattr(plugin, "owner", "")):
-                # 卡死的工具会占住整个 AI 轮次（_active_runs 迟迟不释放 → 该 AI 永久正忙），
-                # 超时是把「永久阻塞」变成「一次可处理的失败」的最低成本办法。
-                result = await asyncio.wait_for(
-                    plugin.execute(db, agent_id, group_id, arguments, context),
-                    timeout=tool_timeout,
-                )
+                # 先起独立 task，再「等一会儿」：到点只是**不再等**，不是杀掉。
+                # wait_for 会 cancel 协程——那就不是「转后台」而是「杀掉」（见
+                # docs/dev/tool_execution.md §3.3）。只有声明 background 的工具可以续跑：
+                # 这类工具约定自己开 session，不依赖本轮事务（转后台时本轮 session 已经交还）。
+                job = asyncio.create_task(
+                    plugin.execute(db, agent_id, group_id, arguments, context))
+                done, _ = await asyncio.wait({job}, timeout=tool_timeout)
+            if not done:
+                handed_over = await cls._hand_over_to_background(
+                    db, job, plugin, tool_name, agent_id, group_id, arguments, context, t0)
+                if handed_over is not None:
+                    return handed_over
+                job.cancel()
+                raise asyncio.TimeoutError
+            result = job.result()
         except ToolError as e:
             # 作者主动声明的业务错误：配置/参数问题，没有半个写操作要回滚，也不需要 traceback
             logger.warning(

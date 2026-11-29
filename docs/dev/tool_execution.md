@@ -1,6 +1,6 @@
 # 工具执行：分派、超时、后台化与唤醒
 
-**状态**：设计稿（未实现）。2026-11-25 由外部反馈（`error-handling-2026-11-25.md`）的「工具卡死整个项目」一节展开；参考 Dify / Home Assistant / MCP / DSH 的执行层做法。
+**状态**：§3.3（超时转后台）+ 槽位/保留/查看（2026-11-29 已实现，`app/services/background/`）；§3.1 分派/执行分离、§3.4.2 的 `wake` 唤醒通道、§3.5 阻塞检测仍是设计稿。2026-11-25 由外部反馈（`error-handling-2026-11-25.md`）的「工具卡死整个项目」一节展开；参考 Dify / Home Assistant / MCP / DSH 的执行层做法。
 **范围**：工具从「AI 调用」到「结果回到 AI」的整条路径——包括内置工具、插件工具、世界技能。不含 HTTP 层与前端。
 **取代关系**：`docs/dev/error_handling.md` §3.3（工具超时）改为引用本文；本文是那一条的完整设计。
 
@@ -120,6 +120,22 @@ except asyncio.TimeoutError:
 2. **后台任务要限流**。不受控地开 task 等于把 CPU 打满。走同一个 `capacity.admission`。
 
 3. **记账发生在后台任务结束时**，不在超时那一刻——否则出现「记了一次失败，后来又成功」的双重事实。
+
+#### 3.3.1 槽位与「保留」（2026-11-29 已实现）
+
+只有**系统接管**（`origin=auto`）的任务受水位约束：同一个 AI 同时最多
+`MAX_AUTO_PER_AGENT = 3` 个，第 4 个把**最早**的挤掉（协程取消、结果丢弃，并给 AI
+一条「xx 被挤掉了」的中断，免得它以为还在跑）。AI 自己声明 `background = True`
+提交的任务（`origin=submit`）不占这 3 个名额，也不会被 FIFO 清。
+
+要保某个 auto 任务，就在它还 `running` 时调 `keep_task(task_id)`：任务升格成 submit，
+从此不占槽位、不被淘汰。`wait_task(task_id, wait_seconds)` 用来查状态或短暂等待
+（上限 60s，到点只是不再等，不取消任务）。
+
+工具要能转后台，**必须自己开 session**（`async with async_session()`）：转后台时本轮的
+db 已经交还，用传入的 db 落库会炸。声明了 `background = True` 却没做到这一点的工具，
+会在超时后以「session 已关闭」失败。槽位统计与淘汰在 `services/background/task_service.py`，
+协程句柄（强引用 / 取消 / 停机 drain）在 `registry.py`，收尾与注入在 `runner.py`。
 
 ### 3.4 完成之后：唤醒由 AI 自己决定
 
