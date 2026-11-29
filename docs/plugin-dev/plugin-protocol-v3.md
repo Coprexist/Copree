@@ -273,7 +273,7 @@ class QqChannelPlugin(ServicePlugin):
 | 收 | WebSocket 长连网关（op10 hello → op2 identify → op1 心跳 → op0 dispatch），只订 `GROUP_AND_C2C_EVENT(1<<25)`；`GROUP_AT_MESSAGE_CREATE` 是入口 |
 | 进 Copree | `send_gm_message` + `chat.group_delivery`（**与网页端同一条投递链路**：在线直推、离线暂存、唤醒 AI） |
 | 出 Copree | 注册到 `chat.outbound` 的出口；只转发绑定群里 **AI** 发的消息 |
-| 发 QQ | 群 `POST /v2/groups/{openid}/messages`、私聊 `POST /v2/users/{openid}/messages`；优先被动回复（带 `msg_id`：群 5 分钟/5 次、私聊 60 分钟/4 次），超时/超次转主动消息，并按 20/关系/分钟、60/Bot/分钟 限频 |
+| 发 QQ | 群 `POST /v2/groups/{openid}/messages`、私聊 `POST /v2/users/{openid}/messages`；优先被动回复（带 `msg_id`：群 60 分钟 / 5 次，机器人在该群是群主或管理员时 50 次；私聊 60 分钟 / 4 次——见 `plugins/qq-channel/caps.py`），超时/超次转主动消息，并按 20/关系/分钟、60/Bot/分钟 限频 |
 
 配置项（每个实例一份，加密项走插件配置表）：`app_id`、`client_secret`(secret)、`target_agent_id`（认人）、`target_agent`（显示名）、
 `copree_group_id`（可留空 = 只做私聊）、`qq_group_allowlist`、`dm_policy`、`dm_allowlist`。
@@ -294,7 +294,7 @@ class QqChannelPlugin(ServicePlugin):
 
 - 多个 QQ 群共用一个 Copree 群时，**群**回复回到最近一次来消息的那个 QQ 群（私聊不受影响）
 - 图片双向通了（入站落站内附件、出站发 `msg_type=7` 图片消息，见 channel-plugins.md §4.8）；
-  语音/视频/普通文件仍是文字占位（语音优先用官方给好的 `asr_refer_text`）
+  语音/视频/任意文件都能发（富媒体 `file_type=3/2/4`，5MB 以内二进制直传、更大走官方分片，硬上限 200MB）；入站语音仍用官方给好的 `asr_refer_text`
 - 私聊不校验"是不是 AI 的创造者"：QQ 侧没有身份锚，认人要靠绑定流程（下一步）
 - 改配置需要重启这个实例（凭据在 `start()` 时读取并生效）
 

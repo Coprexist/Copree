@@ -857,7 +857,7 @@ class InboundMixin:
 
     async def _send_quota_notice(self, *, kind: str, text: str, qq_group: str = "", openid: str = "",
                                  channel_msg_id: str = "") -> None:
-        """额度说明走被动回复（群 5 分钟 / 私聊 60 分钟窗口）；发不出去就算了——它只是解释"""
+        """额度说明走被动回复（群 60 分钟 / 私聊 60 分钟窗口，见 caps.ChannelCaps）；发不出去就算了——它只是解释"""
         client = self._client
         if client is None or not text:
             return

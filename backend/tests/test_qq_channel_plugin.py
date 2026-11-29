@@ -320,7 +320,7 @@ async def test_group_round_trip(migrated_db):
         sent = plugin._client.sent[0]
         assert sent["kind"] == "group" and sent["target"] == "QQGROUP-AAA"
         assert sent["content"] == "是挺好的"
-        assert sent["msg_id"] == "MSG-1" and sent["seq"] == 1   # 被动回复 5 分钟内最多 5 次
+        assert sent["msg_id"] == "MSG-1" and sent["seq"] == 1   # 被动回复 60 分钟窗口内最多 5 次（普通成员身份；管理员是 50 次，见 caps.py）
 
         # 同一个 msg_id 再回一条：seq 必须往前推，否则官方判定重复发送直接失败
         async with async_session() as db:
