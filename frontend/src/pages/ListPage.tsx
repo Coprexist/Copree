@@ -1,9 +1,9 @@
 import { useState, useEffect, useMemo, useCallback, type ReactNode } from 'react'
-import { useNavigate, useOutletContext, useSearchParams } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { api } from '../api/client'
 import { useT, useLang } from '../i18n/I18nContext'
 import { parseServerDate, uiLocale } from '../utils/time'
-import { Users, MessageSquare, UserPlus, Check, X, Search, ArrowLeft, Bot, User, Menu, Star } from 'lucide-react'
+import { Users, MessageSquare, UserPlus, Check, X, Search, ArrowLeft, Bot, User, Star } from 'lucide-react'
 import {
   notifyRequestsChanged, fetchPendingRequests, REQUESTS_CHANGED, REQUESTS_POLL_MS,
   type PendingRequest,
@@ -11,7 +11,7 @@ import {
 import { getStateDotColor } from '../constants'
 import { avatarGradient, avatarShadowColor } from '../utils/avatar'
 import { getStatusTextStyle, BG_CANVAS_LIGHT, BG_CANVAS_DARK } from '../utils/statusColor.tsx'
-import { IconButton, Select, UnderlineTabs } from '../components/ui'
+import { IconButton, MobileMenuButton, Select, UnderlineTabs } from '../components/ui'
 import { useTheme } from '../context/ThemeContext'
 import RemarkName from '../components/RemarkName'
 import { useRemarkIndex, remarkKey } from '../hooks/useRemarks'
@@ -227,7 +227,7 @@ export default function ListPage() {
     [remarkIndex],
   )
   const navigate = useNavigate()
-  const { openDrawer } = useOutletContext<{ openDrawer: () => void }>()
+
 
   useEffect(() => {
     loadAll()
@@ -384,13 +384,7 @@ export default function ListPage() {
     <div className="h-full flex flex-col bg-canvas">
       {/* 头部 */}
       <div className="top-bar px-4 h-14 flex items-center gap-2 shrink-0">
-        <button
-          onClick={openDrawer}
-          className="icon-btn-sm md:hidden -ml-1 text-textSecondary"
-          title={t('chatlist:menu')}
-        >
-          <Menu size={18} />
-        </button>
+        <MobileMenuButton />
         <h1 className="font-semibold text-textPrimary text-sm flex items-center gap-2">
           <Users size={16} className="text-primary-400 hidden md:inline" />
           {tab === 'list' ? t('list:tabFriends') : t('list:tabRequests')}

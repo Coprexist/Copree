@@ -190,7 +190,7 @@ import { Slider, SliderField } from '../components/ui'
 ## 4. 组件（写页面时优先用）
 
 ```tsx
-import { PageShell, PageHeader, Button, IconButton, Input, Select, Card, Badge, Slider, SliderField, Modal, Dialog, Disclosure, EmptyState, ListPanel, ExpandPanel, confirmAsync } from '../components/ui'
+import { PageShell, PageHeader, Button, IconButton, Input, Select, EditableText, SaveButton, DialogFooter, Card, Badge, Slider, SliderField, Modal, Dialog, Disclosure, EmptyState, ListPanel, ExpandPanel, confirmAsync } from '../components/ui'
 
 // 页面骨架：根容器 + 标题栏 + 滚动 + 居中等宽，一次搞定
 <PageShell
@@ -287,7 +287,7 @@ if (await confirmAsync({ title: '删除？', message: '不可恢复', danger: tr
 | 浮层让位 | 浮在内容上的块（输入区、底部导航）不占布局，就得由容器声明让位量 `--xxx-inset`，见下面「浮层让位」 |
 | 通栏灯带（出血条） | 状态条/横幅要横向出血时：外层 `relative left-1/2 w-screen -translate-x-1/2` 撑到视口宽，滚动容器加 `overflow-x-hidden` 裁边（**不要**用 `overflow-x-auto`，会多出横向滚动条）；条里的文字必须再包一层 `width: var(--page-content-w)` + `mx-auto`，才能和内容列左对齐——否则字会跑到侧栏底下（2026-11-14 概览页踩过） |
 | 顶部条 | `.top-bar`：**全站唯一**的顶部条外观——surface 底 + 一层普通的软阴影（不加发丝线、不用负扩散）。页面头（PageShell/PageHeader）、侧栏头、聊天头部、抽屉与弹窗头都挂它，别再写 `border-b border-border bg-surface`；高度统一 `h-14`。它自带 `position: relative; z-index: 10`——不抬层级时阴影会被下面不透明的卡片整段盖掉；吸顶的用 `top-bar-sticky`（不要再写裸 `sticky top-0`，会被上面那句 position 盖掉） |
-| 胶囊按钮 | 按钮四档（xs/sm/md/lg）**一律胶囊**（2026-11-15 定）：动作是「一行可以点」，形状不随尺寸变、只有高度在变；md 以前是 8px 圆角，和同排的 sm 胶囊挨在一起「一个方一个圆」已统一。`.btn-pill` 冗余（仅兼容保留）；图标钮要圆用 `.icon-btn-pill`。**不要**在元素上补 `rounded-full`——工具类在本层规则之前，同权重会被 `.btn` 的圆角盖掉 |
+| 胶囊按钮 | 按钮四档（xs/sm/md/lg）**一律胶囊**（2026-11-15 定）：动作是「一行可以点」，形状不随尺寸变、只有高度在变；md 以前是 8px 圆角，和同排的 sm 胶囊挨在一起「一个方一个圆」已统一。`.btn-pill` 已删除（全站无调用方）；只有图标钮要圆用 `.icon-btn-pill`。**不要**在元素上补 `rounded-full`——工具类在本层规则之前，同权重会被 `.btn` 的圆角盖掉 |
 | 浮起圆钮 | `.float-btn`：36px 圆形玻璃钮（"回到底部"），比 `.glass-float` 圆、小、投影浅；**挂在滚动区里**用 `absolute` 定位，挂到面板根上会把 `bottom-*` 算到输入区上 |
 | 引用（回复某条） | `<QuotedMessage>`（`components/shared/`）：气泡里的引用与输入框上方的引用条**同一份实现**，顺序固定「竖线 → 名字 → 缩略图 → 文字」；竖线用 `self-stretch`（父级常是 `items-start`，`h-full` 撑不开）；`inverse` 切深底配色、`lines` 管行数、`prefix` 给输入框那侧加「回复 」 |
 | 头像 | **只调 `utils/avatar.ts`**：`avatarGradient(senderType, hasAvatar)` 出类名、`avatarShadowColor(senderType)` 出投影色。自己 `primary-500→700`、他人 `primary-500→300`（`to-br`，深紫在左上）、系统 `rose-400→600`（`to-bl`）；有头像时末端色带 `/30`；首字字号走 `chatStyleClasses().textSize`，别在组件里另写一套 |
@@ -296,10 +296,17 @@ if (await confirmAsync({ title: '删除？', message: '不可恢复', danger: tr
 | 实体列表（插件/AI/应用） | **两行式**：上排「名称 + 类型 + 版本」，下排**一行截断的说明**（`truncate` + `title` 悬停看全文）。**完整说明与元信息（作者/来源）住详情，不住列表** —— 列表负责"认出它"，详情负责"讲清楚它" |
 | 列表里的状态 | **圆点 + 文案**（颜色即语义），别只给彩色文字 |
 | 列表里的启停 | **开关**（`<Toggle size="sm">`），不要用会变字的文字链接：位置固定、状态靠形态表达 |
+| 开关 | `<Toggle>`：两态都是**实心轨道 + 白色滑块，轨道不描边**（对齐 iOS UISwitch / Material 3）。近白底 + 2px 灰描边 + 白滑块会糊成一个灰圈，"关闭态丑"就是这三层灰叠出来的；描边还让轨道可用宽度凭空少 4px。开 `mint-400`、关 `border/60`（深色 `white/15`）；md 48×24（滑块 20）、sm 32×16（滑块 12），内距恒为 2px，位移按 px 算不按百分比 |
+| 备注（只对自己可见的称呼） | `<RemarkField>`：**收起态只占一行**「设置备注」（已有备注时显示备注本身），点开才换成输入框。Enter 保存、Esc 退出、保存后自动收起；两个按键都要 `stopPropagation`——资料卡和抽屉自己也监听 Esc，不拦会连带关掉它们 |
+| 可编辑字段（名称 / 简介 / 公告 / 规矩） | `<EditableText>`：收起态**直接显示现有文字**（多行用 `clampLines` 截断），右侧一颗铅笔点开才出输入框与保存/取消。常驻输入框会把每个没在改的字段都画成表单，一屏全是框。单行 Enter 保存、多行 Cmd/Ctrl+Enter；`onDelete` 给删除动作（排在编辑态左下角）、`extraContent` 放同一块里的勾选项 |
 | 列表里的详情 | **只读内容**用 `<ExpandPanel>` 就地展开（技能背包）；**带表单/凭据的配置**用右侧抽屉（`<Dialog layer="drawer" className="flex justify-end">` + `h-full w-full max-w-xl bg-surface border-l shadow-2xl overflow-y-auto`，见 `PluginDetailPanel`）——**先列表给状态与动作，详情按需展开** |
 | 为什么不用弹窗/悬窗放配置 | 悬窗（popover）鼠标一移开就没了，装不下表单；弹窗遮全屏，看不清"我在改列表里的哪一个"。抽屉两头都避开：列表留在原地当上下文 |
-| 设置卡的保存按钮 | **操作区统一在卡片右下角**（`flex justify-end mt-3`），按钮统一 `size="sm"`（32px）主色；不要跟输入框挤在同一行、不要用 md/40px。理由：一行里的输入框已经是 32px，旁边立一颗 40px 的按钮会把整行撑高、也让人分不清"保存的是这一格还是整张卡" |
+| 设置卡的保存按钮 | **操作区统一在卡片右下角**（`flex justify-end mt-3`），按钮统一 `size="sm"`（32px）主色；不要跟输入框挤在同一行、不要用 md/40px。理由：一行里的输入框已经是 32px，旁边立一颗 40px 的按钮会把整行撑高、也让人分不清"保存的是这一格还是整张卡"。**抽屉/面板是卡片级容器，这条同样适用**——`.card .btn` 那条降档规则不覆盖抽屉，所以抽屉里与 `.field` 并排的按钮要自己写 `size="sm"`（群设置的自定义免打扰、群名保存都栽过） |
 | 确认框 | `confirmAsync()`，不要用 `window.confirm` |
+| 保存按钮 | `<SaveButton saving saved disabled onClick />`：三态（可保存 / 保存中 / 已保存）+ `block` 整宽。别再各写一颗 `btn-primary` 自己塞 Loader 和 Check——保存中必须禁用（防连点）、有改动才亮（dirty 口径）、成功才有勾 |
+| 弹窗底部操作 | `<DialogFooter block />`：内边距、刘海屏安全区、整宽/右对齐只在这里定义，背景走 `.modal-footer`（不挂 bg-elevated，那条内描边规则不该套在整条面上） |
+| 手机端菜单键 | `<MobileMenuButton />`：全站唯一的 ☰（打开全局侧栏）。PageShell 会自动给一级页注入；有返回键的二级页不注入；桌面端侧栏常驻所以 `md:hidden`；控制台自带折叠导航，`/admin` 下不渲染 |
+| 滚动区两端渐隐 | `useScrollEdges(ref, [重挂载信号])` + `scrollFadeClass(edges)`（`hooks/useScrollEdges`）。类名只有 `scroll-fade-top` / `-bottom` / `-both` 三选一——mask 是单条属性，两个类叠加只会剩一端。渐隐只在「确实还有内容」的那一端出现：常驻底部渐隐在滚到底时会骗人，常驻顶部渐隐会吃掉停在顶时的第一行；hook 同时监听 scroll / ResizeObserver / MutationObserver，内容增减（菜单项显隐、页签切换）也算 |
 | 危险色 | `rose`；成功/在线 `mint`；强调/通知 `accent`；品牌主色 `primary`（紫） |
 | 主题色 | 一律走 `rgb(var(--tw-*))` 对应的 Tailwind 名（`bg-surface` / `text-textSecondary`…），
 不要写死 `#fff` / `bg-gray-100`（深色主题会瞎） |

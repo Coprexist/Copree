@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { api } from '../api/client'
 import { useT } from '../i18n/I18nContext'
 import { ArrowLeft, X, Loader2, ChevronRight } from 'lucide-react'
@@ -10,6 +10,7 @@ import { Disclosure, PageHeader, SliderField } from './ui'
 import { PRESETS } from './agent-create/presets'
 // 模型下拉也共用一份渲染：清单按通道给（后端 /agents/models），"当前通道不支持"的提示也在那里
 import { renderModelOptions } from './agent-create/fields'
+import { scrollFadeClass, useScrollEdges } from '../hooks/useScrollEdges'
 
 interface AgentData {
   id: number
@@ -109,6 +110,9 @@ export default function AgentSettingsModal({
 
   // ── 视图状态 ──
   const [view, setView] = useState<'main' | 'detailed'>('main')
+  // 滚动区两端渐隐：切主/详细两屏时内容整块换掉，元素没变，所以用 view 当重算信号
+  const bodyRef = useRef<HTMLDivElement>(null)
+  const bodyEdges = useScrollEdges(bodyRef, [view])
   // QQ 通道配置项多，单独开弹窗（这里是入口）
 
   // ── 主设置状态 ──
@@ -304,8 +308,11 @@ export default function AgentSettingsModal({
         {/* 底部留 16px：桌面上原本 md:pb-0 让最后一张卡片贴死在滚动区底沿，
             卡片自己的 1px 下边框看着就像底部操作栏的上边线（2026-11-29 修） */}
         {/* 上下都留呼吸：顶部 pt-4（移动端紧接 PageHeader，不能贴死；桌面端头部自带 mb-5），
-            底部 pb-4 与 .scroll-fade-y 的 14px 渐隐错开，滚到底时最后一项不会被吃掉 */}
-        <div className="scroll-fade-y space-y-5 flex-1 overflow-y-auto md:max-h-[78vh] px-4 pt-4 md:px-0 md:pt-0 md:pr-1 pb-4">
+            底部 pb-4 与两端渐隐（useScrollEdges）错开，滚到底时最后一项不会被吃掉 */}
+        <div
+          ref={bodyRef}
+          className={`${scrollFadeClass(bodyEdges)} space-y-5 flex-1 overflow-y-auto md:max-h-[78vh] px-4 pt-4 md:px-0 md:pt-0 md:pr-1 pb-4`}
+        >
 
           {/* ═══════════════════════════════════════════ 主设置 ═══════════════════════════════════════════ */}
           {view === 'main' && (

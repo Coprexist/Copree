@@ -204,7 +204,11 @@ export default function LoginPage() {
           variant: mode === 'register' ? 'register' : 'login',
         },
       }))
-      navigate('/chat')
+      // 过场先画出一帧再跳转。原来是同一 tick 一起走：主界面的挂载（Layout + 侧栏 + 首屏渲染）
+      // 和过场的动画挤在同一帧里，这一帧的阻塞会把动画时间线整段吃掉——手机上的观感就是
+      // 「刚开始就跳到快结束」。两帧 = 一帧提交样式、一帧真正画出紫幕。
+      // 紫幕一挂上就是全屏不透明的，登录页仍在下面，中间不会裸露。
+      requestAnimationFrame(() => requestAnimationFrame(() => navigate('/chat')))
     } catch (err: any) {
       setError(err.message || t('common:error'))
     } finally {

@@ -6,8 +6,12 @@
  *   ContentColumn 居中内容列 + 拖条（宽度档位见 pageWidth.ts，所有单列页面共用）
  *   WidthHandles  居中列两侧的拖条（对话列与内容列共用）
  *   PageHeader 页面标题栏
+ *   MobileMenuButton 手机端 ☰（打开全局侧栏；PageShell 自动给一级页注入）
+ *   SaveButton           统一保存按钮（可保存 / 保存中 / 已保存三态）
+ *   DialogFooter         弹窗底部操作条（内边距与安全区只在这里定义）
  *   Button / IconButton  按钮与图标按钮
  *   Input / Select       表单控件
+ *   EditableText         「显示 + 编辑」字段（收起态展示现有文字，铅笔点开才出输入框）
  *   SecretInput          密钥 / Token 输入（不用 type=password，避免被当成账号密码自动填充）
  *   PasswordInput        真·账号密码（原生 password + 眼睛按钮）
  *   AutoHeight           内容变高变矮的平滑过渡（量高度 + transition；有使用前必读的三条约束）
@@ -29,6 +33,7 @@
 export { default as Button } from './Button'
 export { default as IconButton } from './IconButton'
 export { default as Input } from './Input'
+export { default as EditableText } from './EditableText'
 export { default as SecretInput } from './SecretInput'
 export { default as PasswordInput } from './PasswordInput'
 export { default as AutoHeight } from './AutoHeight'
@@ -46,6 +51,9 @@ export { default as ListPanel, LIST_ROW_CLASS, LIST_CELL_CLASS, LIST_CELL_FLEX }
 export { default as ExpandPanel } from './ExpandPanel'
 export { default as Disclosure } from './Disclosure'
 export { default as PageHeader } from './PageHeader'
+export { default as MobileMenuButton } from './MobileMenuButton'
+export { default as SaveButton } from './SaveButton'
+export { default as DialogFooter } from './DialogFooter'
 export { default as ContentColumn } from './ContentColumn'
 export { default as WidthHandles } from './WidthHandles'
 export { default as ResizeEdges, type ResizeSide } from './ResizeEdges'

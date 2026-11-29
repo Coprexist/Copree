@@ -11,6 +11,7 @@
  */
 import type { ReactNode } from 'react'
 import PageHeader from './PageHeader'
+import MobileMenuButton from './MobileMenuButton'
 import ContentColumn from './ContentColumn'
 import { PAGE_WIDTH, type Width } from './pageWidth'
 
@@ -44,7 +45,14 @@ export default function PageShell({
 }: PageShellProps) {
   return (
     <div className="h-full flex flex-col bg-canvas">
-      <PageHeader title={title} subtitle={subtitle} onBack={onBack} leading={leading}>
+      {/* 一级页自动带手机端菜单键：其他主页面（群视界、我的）原来没有 ☰，
+          只能回聊天页才打得开侧栏；有返回键的二级页不注入，交给 onBack */}
+      <PageHeader
+        title={title}
+        subtitle={subtitle}
+        onBack={onBack}
+        leading={leading ?? (onBack ? undefined : <MobileMenuButton />)}
+      >
         {actions}
       </PageHeader>
       {/* 页面自己的滚动容器：底部余量（.pb-nav）与滚动指示条的挂载点都在这里。

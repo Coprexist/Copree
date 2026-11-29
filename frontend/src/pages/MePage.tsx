@@ -1,9 +1,10 @@
-import { useState, useEffect } from 'react'
+import { useRef, useState, useEffect } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { useT, useLang } from '../i18n/I18nContext'
 import { api } from '../api/client'
-import { Button, Dialog, IconButton, PageShell, SecretInput } from '../components/ui'
+import { Button, Dialog, DialogFooter, EditableText, IconButton, PageHeader, PageShell, SaveButton, SecretInput } from '../components/ui'
+import { scrollFadeClass, useScrollEdges } from '../hooks/useScrollEdges'
 import ExternalLinkSafe from '../components/ExternalLinkSafe'
 import { AI_TYPE_LABEL } from '../constants'
 import { fmtTokenNum, cacheHitRatePct, formatFileSize } from '../utils/format'
@@ -16,10 +17,10 @@ import { useTheme } from '../context/ThemeContext'
 import {
   User, Settings, LogOut, Shield,
   Gift, BarChart3, Bot, ChevronRight, Edit3,
-  Loader2, Check, X, ArrowRight, Activity,
+  Loader2, X, ArrowRight, Activity,
   FileText, HardDrive, Camera, Users, MessageSquare, Github, QrCode
 } from 'lucide-react'
-import AvatarPickerModal from '../components/AvatarPickerModal'
+import AvatarEditor from '../components/AvatarEditor'
 import { avatarGradient, avatarShadowColor } from '../utils/avatar'
 
 interface AgentBrief {
@@ -99,6 +100,9 @@ export default function MePage() {
 
   // 编辑资料弹窗
   const [showEditProfile, setShowEditProfile] = useState(false)
+  // 编辑资料弹窗的内容区滚动渐隐（与「AI 本体设置」同一套）
+  const editBodyRef = useRef<HTMLDivElement>(null)
+  const editBodyEdges = useScrollEdges(editBodyRef)
   const [editUsername, setEditUsername] = useState('')
   const [editPassword, setEditPassword] = useState('')
   const [editBio, setEditBio] = useState('')
@@ -106,7 +110,7 @@ export default function MePage() {
   const [editStatusColor, setEditStatusColor] = useState('')
   const [editAvatarUrl, setEditAvatarUrl] = useState('')
   const [editSaving, setEditSaving] = useState(false)
-  const [avatarPickerOpen, setAvatarPickerOpen] = useState(false)
+  const [avatarEditorOpen, setAvatarEditorOpen] = useState(false)
 
   // 文件列表 + 转发
 
@@ -306,6 +310,8 @@ export default function MePage() {
     const res = await api.upload('/user/avatar', new File([blob], `avatar.${ext}`, { type: blob.type || 'image/jpeg' }))
     setEditAvatarUrl(res.avatar_url)
     refreshUser?.()
+    // 头像预览组件要拿新地址立刻换掉大图
+    return res.avatar_url as string
   }
   const handleSaveProfile = async () => {
     setEditSaving(true)
@@ -727,25 +733,30 @@ export default function MePage() {
       {showEditProfile && (
         <Dialog onClose={() =>  setShowEditProfile(false)} className="flex items-center justify-center">
           <div
-            className="bg-surface rounded-dialog border border-border w-full max-w-sm mx-4 shadow-2xl"
+            className="bg-surface rounded-dialog border border-border w-full max-w-sm mx-4 shadow-2xl overflow-hidden"
             onClick={e => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between px-5 py-4 border-b border-border">
-              <h3 className="text-sm font-semibold text-textPrimary">{t('me:editProfileModalTitle')}</h3>
+            {/* 头/尾与「AI 本体设置」同一套：头部 top-bar 阴影、内容区两端渐隐、底部 modal-footer */}
+            <PageHeader title={t('me:editProfileModalTitle')}>
               <IconButton icon={<X size={16} />} label={t('common:close')} size="sm" onClick={() => setShowEditProfile(false)} />
-            </div>
-            <div className="p-5 space-y-4">
+            </PageHeader>
+            <div ref={editBodyRef} className={`${scrollFadeClass(editBodyEdges)} p-5 space-y-4 max-h-[70vh] overflow-y-auto`}>
               {/* 头像 */}
               <div className="flex flex-col items-center gap-2">
-                <div className="w-20 h-20 rounded-full bg-primary-500/10 flex items-center justify-center overflow-hidden border-2 border-border">
+                <button
+                  type="button"
+                  onClick={() => setAvatarEditorOpen(true)}
+                  aria-label={t('me:changeAvatar')}
+                  className="w-20 h-20 rounded-full bg-primary-500/10 grid place-items-center overflow-hidden border-2 border-border transition-opacity hover:opacity-80"
+                >
                   {editAvatarUrl ? (
                     <img src={editAvatarUrl} className="w-full h-full object-cover" />
                   ) : (
                     <User size={32} className="text-primary-400" />
                   )}
-                </div>
+                </button>
                 <button
-                  onClick={() => setAvatarPickerOpen(true)}
+                  onClick={() => setAvatarEditorOpen(true)}
                   className="flex items-center gap-1 text-xs text-primary-400 hover:text-primary-500 transition-colors"
                 >
                   <Camera size={12} />
@@ -754,34 +765,35 @@ export default function MePage() {
               </div>
               <div>
                 <label className="block text-xs font-medium text-textSecondary mb-1">{t('me:usernameField')}</label>
-                <input
-                  type="text"
+                {/* 受控模式：只负责「显示 / 点开改」，保存仍走底部的整页保存 */}
+                <EditableText
                   value={editUsername}
-                  onChange={e => setEditUsername(e.target.value)}
-                  placeholder={user.username}
-                  className="field w-full"
+                  onChange={setEditUsername}
+                  emptyText={user?.username || ''}
+                  placeholder={t('me:usernameField')}
                 />
               </div>
               <div>
                 <label className="block text-xs font-medium text-textSecondary mb-1">{t('me:bioField')}</label>
-                <textarea
-                  value={editBio}
-                  onChange={e => setEditBio(e.target.value)}
-                  placeholder={t('me:bioPlaceholder')}
+                <EditableText
+                  multiline
                   rows={3}
-                  className="field field-noresize w-full"
+                  value={editBio}
+                  onChange={setEditBio}
+                  clampLines={4}
+                  emptyText={t('me:bioPlaceholder')}
+                  placeholder={t('me:bioPlaceholder')}
                 />
               </div>
               <div>
                 <label className="block text-xs font-medium text-textSecondary mb-1">{t('me:statusTextField')}</label>
-                <input
-                  type="text"
+                <EditableText
                   value={editStatusText}
-                  onChange={e => setEditStatusText(e.target.value)}
+                  onChange={setEditStatusText}
+                  emptyText={t('me:statusTextPlaceholder')}
                   placeholder={t('me:statusTextPlaceholder')}
-                  className="field w-full"
+                  hint={t('me:statusTextChars', { n: String(editStatusText.length) })}
                 />
-                <p className="text-3xs text-textMuted mt-1">{editStatusText.length} 字</p>
               </div>
               <div>
                 <label className="block text-xs font-medium text-textSecondary mb-1">{t('me:statusColorLabel')}</label>
@@ -796,24 +808,20 @@ export default function MePage() {
                   wrapperClassName="w-full"
                 />
               </div>
-              <button
-                onClick={handleSaveProfile}
-                disabled={editSaving}
-                className="btn btn-md btn-primary w-full gap-2"
-              >
-                {editSaving ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}
-                {editSaving ? t('me:savingProfile') : t('me:saveButton')}
-              </button>
             </div>
+            <DialogFooter block>
+              <SaveButton saving={editSaving} onClick={handleSaveProfile} label={t('me:saveButton')} />
+            </DialogFooter>
           </div>
         </Dialog>
       )}
 
       {/* 头像裁剪弹窗 */}
-      {avatarPickerOpen && (
-        <AvatarPickerModal
+      {avatarEditorOpen && (
+        <AvatarEditor
+          url={editAvatarUrl || null}
           onUpload={handleAvatarPickerUpload}
-          onClose={() => setAvatarPickerOpen(false)}
+          onClose={() => setAvatarEditorOpen(false)}
           title={t('me:changeAvatar')}
         />
       )}

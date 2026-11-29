@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import { api } from '../api/client'
 import { useT } from '../i18n/I18nContext'
-import { X, Bell, BellOff, Download, Clock, ArrowLeft, Pin, Heart, Pencil } from 'lucide-react'
+import { X, Bell, BellOff, Download, Clock, ArrowLeft, Pin, Heart, Tag } from 'lucide-react'
 import Toggle from './Toggle'
 import RemarkField from './RemarkField'
 
@@ -211,7 +211,7 @@ export default function DMSettingsPanel({ sessionId, partner, myDndUntil, onClos
           {/* === 备注 === */}
           <div>
             <h3 className="text-sm font-medium text-textPrimary flex items-center gap-2 mb-3">
-              <Pencil size={14} className="text-textMuted" />
+              <Tag size={14} className="text-textMuted" />
               {t('dmSettings:remark')}
             </h3>
             {partner && (

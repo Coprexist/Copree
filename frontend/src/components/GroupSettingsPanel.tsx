@@ -6,7 +6,7 @@ import { useT } from '../i18n/I18nContext'
 import { getStateDotColor } from '../constants'
 import {  Bell, Pause, BellOff, LogOut, UserX, Shield, ShieldOff, UserPlus, Volume2, Download, Clock, Globe, Loader2, Crown, Pin, Image, Camera, Users, CheckCircle2, MessageSquare, RefreshCw } from 'lucide-react'
 import Toggle from './Toggle'
-import { Button, Slider, UnderlineTabs } from './ui'
+import { Button, EditableText, Slider, UnderlineTabs } from './ui'
 import AvatarPickerModal from './AvatarPickerModal'
 import MemberBadges from './MemberBadges'
 import RemarkField from './RemarkField'
@@ -204,12 +204,6 @@ export default function GroupSettingsPanel({ group, onClose, onUpdate, onLeave }
   const [proxyRules, setProxyRules] = useState(group?.proxy_rules || '')
   const [proxyAnnouncement, setProxyAnnouncement] = useState(group?.proxy_announcement ?? true)
   const [bio, setBio] = useState(group?.bio || '')
-  // 简介 / 公告 / 规则 共用一个「保存」：跟群上已存的值比，有改动才可点
-  const profileDirty =
-    bio !== (group?.bio || '') ||
-    announcement !== (group?.announcement || '') ||
-    proxyRules !== (group?.proxy_rules || '') ||
-    proxyAnnouncement !== (group?.proxy_announcement ?? true)
   const [pinned, setPinned] = useState(false)
   const [speakLimit, setSpeakLimit] = useState(group?.speak_limit_per_minute === -1 ? -1 : (group?.speak_limit_per_minute || 0))
   const [speakWindow, setSpeakWindow] = useState(group?.speak_limit_window_seconds || 120)
@@ -581,130 +575,112 @@ export default function GroupSettingsPanel({ group, onClose, onUpdate, onLeave }
                 </div>
               )}
 
-              {/* 群名称 */}
+              {/* 群名称：收起态就是现名，铅笔点开才出输入框与保存 */}
               <div>
                 <label className="text-xs font-medium text-textSecondary">{t('groupSettings:groupName')}</label>
-                <div className="flex gap-2 mt-1">
-                  <input
+                <div className="mt-1">
+                  <EditableText
                     value={name}
-                    onChange={e => setName(e.target.value)}
-                    disabled={!isAdmin}
-                    className="field flex-1"
-                  />
-                  {isAdmin && (
-                    <button
+                    readOnly={!isAdmin}
+                    onSave={async (next) => {
                       // 手动改群名 = 收回所有权：后端会把"跟随渠道"关掉，这里同步回显
-                      onClick={() => { setNameFromChannel(false); saveSettings({ name }) }}
-                      disabled={saving || name === group.name}
-                      className="btn btn-md btn-primary shrink-0"
-                    >
-                      {t('common:save')}
-                    </button>
-                  )}
+                      setNameFromChannel(false)
+                      const ok = await saveSettings({ name: next })
+                      if (ok) setName(next)
+                      return Boolean(ok)
+                    }}
+                  />
                 </div>
               </div>
 
               {/* 群简介：资料卡上那句"这个群是干嘛的"（没写时资料卡退回通道侧的群简介） */}
               <div>
                 <label className="text-xs font-medium text-textSecondary">{t('groupSettings:bio')}</label>
-                {isAdmin ? (
-                  <div className="mt-1 space-y-2">
-                    <textarea
-                      value={bio}
-                      onChange={e => setBio(e.target.value)}
-                      placeholder={t('groupSettings:bioPlaceholder')}
-                      rows={2}
-                      maxLength={300}
-                      className="field w-full resize-none"
-                    />
-                    <div className="text-3xs text-textMuted">{t('groupSettings:bioHint')}</div>
-                  </div>
-                ) : (
-                  <p className="mt-1 text-xs text-textMuted">{group.bio || t('groupSettings:bioEmpty')}</p>
-                )}
+                <div className="mt-1">
+                  <EditableText
+                    multiline
+                    rows={2}
+                    maxLength={300}
+                    value={bio}
+                    readOnly={!isAdmin}
+                    clampLines={3}
+                    emptyText={t('groupSettings:bioEmpty')}
+                    placeholder={t('groupSettings:bioPlaceholder')}
+                    hint={t('groupSettings:bioHint')}
+                    onSave={async (next) => {
+                      setBio(next)
+                      return Boolean(await saveSettings({ bio: next }))
+                    }}
+                  />
+                </div>
               </div>
 
-              {/* 群公告 */}
+              {/* 群公告：收起态显示全文（最多 4 行），删除动作收进编辑态 */}
               <div>
                 <label className="text-xs font-medium text-textSecondary">{t('groupSettings:announcement')}</label>
-                {isAdmin ? (
-                  <div className="mt-1 space-y-2">
-                    <textarea
-                      value={announcement}
-                      onChange={e => setAnnouncement(e.target.value)}
-                      placeholder={t('groupSettings:announcementPlaceholder')}
-                      rows={3}
-                      className="field w-full resize-none"
-                    />
-                    <div className="flex gap-2">
-                      {group.announcement && (
-                        <button
-                          onClick={async () => {
-                            try {
-                              await api.delete(`/groups/${group.id}/announcement`)
-                              setAnnouncement('')
-                              onUpdate({ announcement: null })
-                            } catch (e: any) { setError(e?.detail || t('error:operationFailed')) }
-                          }}
-                          className="btn btn-md btn-tinted-danger"
-                        >
-                          {t('groupSettings:deleteAnnouncement')}
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ) : (
-                  <p className="mt-1 text-sm text-textSecondary bg-elevated rounded-control px-3 py-2">
-                    {group.announcement || t('groupSettings:noAnnouncement')}
-                  </p>
-                )}
+                <div className="mt-1">
+                  <EditableText
+                    multiline
+                    rows={3}
+                    value={announcement}
+                    readOnly={!isAdmin}
+                    clampLines={4}
+                    emptyText={t('groupSettings:noAnnouncement')}
+                    placeholder={t('groupSettings:announcementPlaceholder')}
+                    onSave={async (next) => {
+                      setAnnouncement(next)
+                      return Boolean(await saveSettings({ announcement: next }))
+                    }}
+                    onDelete={group.announcement ? async () => {
+                      try {
+                        await api.delete(`/groups/${group.id}/announcement`)
+                        setAnnouncement('')
+                        onUpdate({ announcement: null })
+                        return true
+                      } catch (e: any) {
+                        setError(e?.detail || t('error:operationFailed'))
+                        return false
+                      }
+                    } : undefined}
+                  />
+                </div>
               </div>
 
-              {/* 决策代理：本群规矩与公告可见性（群主/管理员可改） */}
+              {/* 决策代理：本群规矩；「公告是否可见」是同一块里的开关，跟着规矩一起保存 */}
               <div>
                 <label className="text-xs font-medium text-textSecondary">{t('groupSettings:proxyRules')}</label>
-                {isAdmin ? (
-                  <div className="mt-1 space-y-2">
-                    <textarea
-                      value={proxyRules}
-                      onChange={e => setProxyRules(e.target.value)}
-                      placeholder={t('groupSettings:proxyRulesPlaceholder')}
-                      rows={3}
-                      maxLength={1000}
-                      className="field field-noresize w-full"
-                    />
-                    <div className="text-3xs text-textMuted">{t('groupSettings:proxyRulesHint')}</div>
-                    <label className="flex items-start gap-2 text-xs text-textSecondary">
-                      <input
-                        type="checkbox"
-                        checked={proxyAnnouncement}
-                        onChange={e => setProxyAnnouncement(e.target.checked)}
-                        className="mt-0.5"
-                      />
-                      <span>{t('groupSettings:proxyAnnouncement')}</span>
-                    </label>
-                    <div className="text-3xs text-textMuted">{t('groupSettings:proxyAnnouncementHint')}</div>
-                  </div>
-                ) : (
-                  <p className="mt-1 text-sm text-textSecondary bg-elevated rounded-control px-3 py-2">
-                    {group.proxy_rules || t('groupSettings:proxyRulesEmpty')}
-                  </p>
-                )}
-              </div>
-
-              {/* 资料统一保存：简介 / 公告 / 规则都是群侧数据，一次提交；群名单独保存
-                  （手动改群名会关闭「跟随渠道」，不能让改公告顺手把它关掉） */}
-              {isAdmin && (
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={() => saveSettings({ bio, announcement, proxy_rules: proxyRules, proxy_announcement: proxyAnnouncement })}
-                    disabled={saving || !profileDirty}
-                    className="btn btn-md btn-primary"
-                  >
-                    {t('common:save')}
-                  </button>
+                <div className="mt-1">
+                  <EditableText
+                    multiline
+                    rows={3}
+                    maxLength={1000}
+                    value={proxyRules}
+                    readOnly={!isAdmin}
+                    clampLines={4}
+                    emptyText={t('groupSettings:proxyRulesEmpty')}
+                    placeholder={t('groupSettings:proxyRulesPlaceholder')}
+                    hint={t('groupSettings:proxyRulesHint')}
+                    extraContent={
+                      <>
+                        <label className="flex items-start gap-2 text-xs text-textSecondary">
+                          <input
+                            type="checkbox"
+                            checked={proxyAnnouncement}
+                            onChange={e => setProxyAnnouncement(e.target.checked)}
+                            className="mt-0.5"
+                          />
+                          <span>{t('groupSettings:proxyAnnouncement')}</span>
+                        </label>
+                        <div className="text-3xs text-textMuted">{t('groupSettings:proxyAnnouncementHint')}</div>
+                      </>
+                    }
+                    onSave={async (next) => {
+                      setProxyRules(next)
+                      return Boolean(await saveSettings({ proxy_rules: next, proxy_announcement: proxyAnnouncement }))
+                    }}
+                  />
                 </div>
-              )}
+              </div>
 
               {isAdmin && (
               <>
@@ -886,7 +862,8 @@ export default function GroupSettingsPanel({ group, onClose, onUpdate, onLeave }
                       <button
                         onClick={handleCustomDnd}
                         disabled={!customDndMinutes.trim()}
-                        className="btn btn-md btn-primary shrink-0"
+                        // 与同一行的 .field（32px）同档：面板里的按钮不再比输入框高一头
+                        className="btn btn-sm btn-primary shrink-0"
                       >
                         {t('common:set')}
                       </button>

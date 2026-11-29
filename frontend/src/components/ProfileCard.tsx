@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { X, MessageSquare, UserPlus, Star, Pencil } from 'lucide-react'
+import { X, MessageSquare, UserPlus, Star } from 'lucide-react'
 import { api } from '../api/client'
 import { avatarGradient } from '../utils/avatar'
 import { useT, useLang } from '../i18n/I18nContext'
@@ -217,17 +217,15 @@ export default function ProfileCard({ entityType, entityId, entityName, state, a
           </button>
         </div>
 
-        {/* 备注：我给它的称呼，列表优先显示它（只对我可见） */}
-        <div className="mb-3 flex items-center gap-2">
-          <Pencil size={12} className="text-textMuted shrink-0" />
-          <div className="flex-1 min-w-0">
-            <RemarkField
-              targetType={remarkTarget}
-              targetId={entityId}
-              placeholder={t('profileCard:remarkPlaceholder')}
-              inputClassName="text-xs"
-            />
-          </div>
+        {/* 备注：我给它的称呼，列表优先显示它（只对我可见）。
+            没设置时只占一行「设置备注」，点开才出现输入框 */}
+        <div className="mb-3">
+          <RemarkField
+            targetType={remarkTarget}
+            targetId={entityId}
+            placeholder={t('profileCard:remarkPlaceholder')}
+            inputClassName="text-xs"
+          />
         </div>
 
         {/* 简介：群自己那份没有就用通道侧的群简介（QQ 群的"群简介"） */}

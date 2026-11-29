@@ -1,5 +1,5 @@
 import { useEffect, useReducer, useRef, useState } from 'react'
-import { ArrowLeft, Pencil, Settings, Sparkles } from 'lucide-react'
+import { ArrowLeft, Bot, Pencil, Settings, Sparkles } from 'lucide-react'
 import { api } from '../api/client'
 import { useT } from '../i18n/I18nContext'
 import { AiTypeSelector, PresetIcon, SubIcon } from './agent-create/fields'
@@ -8,6 +8,7 @@ import { CARD_ICONS, PRESETS, SUB_OPTIONS } from './agent-create/presets'
 import SubOptionModal from './agent-create/SubOptionModal'
 import DetailSettingsModal from './agent-create/DetailSettingsModal'
 import KnowledgeDocsSection from './KnowledgeDocsSection'
+import AvatarPickerModal from './AvatarPickerModal'
 import CreationAssistantPanel from './agent-create/CreationAssistantPanel'
 import { createDraft, patchDraft, type CreationDraft } from './agent-create/creationApi'
 import type { AgentForm, AgentFormApi, ModelOption, ProviderInfo } from './agent-create/types'
@@ -154,6 +155,10 @@ export default function CreateAgentPanel({
 
   // 弹窗状态
   const [showDetailSettings, setShowDetailSettings] = useState(false)
+  // 创建时就选头像：上传接口要 agent id，所以先把图存在这里，建号成功立刻补传
+  const [avatarBlob, setAvatarBlob] = useState<Blob | null>(null)
+  const [avatarPreview, setAvatarPreview] = useState<string | null>(null)
+  const [avatarPickerOpen, setAvatarPickerOpen] = useState(false)
 
   // 加载中的模型选项
   const [modelOptions, setModelOptions] = useState<ModelOption[]>([])
@@ -313,6 +318,13 @@ export default function CreateAgentPanel({
           return
         }
       }
+      // 头像要 agent id 才能传：建号后立刻补上；失败不拦创建（AI 本体已经建好了）
+      if (avatarBlob) {
+        try {
+          const ext = avatarBlob.type === 'image/gif' ? 'gif' : avatarBlob.type === 'image/png' ? 'png' : 'jpg'
+          await api.upload(`/agents/${agent.id}/avatar`, new File([avatarBlob], `avatar.${ext}`, { type: avatarBlob.type || 'image/jpeg' }))
+        } catch { /* 头像没传上去还能在详情页再换，不该把已创建的 AI 丢掉 */ }
+      }
       // 草稿的 created 状态与 agent_id 由后端在同一个事务里写（这次创建算数的唯一开关）
       onCreated(agent)
     } catch (err: any) {
@@ -400,16 +412,29 @@ export default function CreateAgentPanel({
           mobileTab === 'form' ? 'flex-1 flex flex-col min-h-0 overflow-y-auto' : 'hidden lg:block'
         }`}>
 
-        {/* ── 名称输入 ── */}
-        <div className="mb-4">
-          <label className="block text-sm font-medium mb-1.5 text-textSecondary">{t('modal:agentNameLabel')}</label>
-          <input
-            type="text"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            className="field field-lg w-full"
-            placeholder={t('modal:createAgentNamePlaceholder')}
-          />
+        {/* ── 头像 + 名称：头像打头（先看见脸再看见名字，和各家创建页的顺序一致） ── */}
+        <div className="mb-4 flex items-start gap-3">
+          <button
+            type="button"
+            onClick={() => setAvatarPickerOpen(true)}
+            title={t('modal:createAgentAvatar')}
+            aria-label={t('modal:createAgentAvatar')}
+            className="relative w-16 h-16 shrink-0 rounded-card bg-primary-500/10 grid place-items-center overflow-hidden transition-opacity hover:opacity-80"
+          >
+            {avatarPreview
+              ? <img src={avatarPreview} alt="" className="w-full h-full object-cover" />
+              : <Bot size={26} className="text-primary-400" />}
+          </button>
+          <div className="flex-1 min-w-0">
+            <label className="block text-sm font-medium mb-1.5 text-textSecondary">{t('modal:agentNameLabel')}</label>
+            <input
+              type="text"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              className="field field-lg w-full"
+              placeholder={t('modal:createAgentNamePlaceholder')}
+            />
+          </div>
         </div>
 
         {/* ── 系统提示词 ── */}
@@ -564,6 +589,22 @@ export default function CreateAgentPanel({
             defaults={defaults}
             thinkingSupported={thinkingSupported}
             onClose={() => setShowDetailSettings(false)}
+          />
+        )}
+
+        {/* 选头像：只取裁剪后的 blob 暂存，等 AI 建好才有 id 可传 */}
+        {avatarPickerOpen && (
+          <AvatarPickerModal
+            title={t('modal:createAgentAvatar')}
+            onUpload={async (blob) => {
+              setAvatarBlob(blob)
+              setAvatarPreview((prev) => {
+                if (prev) URL.revokeObjectURL(prev)
+                return URL.createObjectURL(blob)
+              })
+              setAvatarPickerOpen(false)
+            }}
+            onClose={() => setAvatarPickerOpen(false)}
           />
         )}
         </div>

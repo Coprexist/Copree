@@ -1,11 +1,11 @@
 import { useState, useEffect } from 'react'
-import { useNavigate, useOutletContext } from 'react-router-dom'
+import { useNavigate } from 'react-router-dom'
 import { api } from '../api/client'
-import { Bot, Plus, Edit3, History, Power, Download, Upload, X, RotateCcw, Menu } from 'lucide-react'
+import { Bot, Plus, Edit3, History, Power, Download, Upload, X, RotateCcw } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import Toggle from '../components/Toggle'
 import SoulImportDialog from '../components/agent-create/SoulImportDialog'
-import { Button, Dialog, IconButton, PageHeader, Select, Slider, SecretInput } from '../components/ui'
+import { Button, Dialog, MobileMenuButton, PageHeader, Select, Slider, SecretInput } from '../components/ui'
 import { useT, useLang } from '../i18n/I18nContext'
 import { fmtDate, fmtDateTime } from '../utils/time'
 
@@ -107,22 +107,14 @@ export default function AgentsPage() {
   }
 
   const navigate = useNavigate()
-  const { openDrawer } = useOutletContext<{ openDrawer: () => void }>()
+
 
   return (
     <div className="h-full flex flex-col bg-canvas">
       <PageHeader
         title={t('agents:title')}
         subtitle={t('agents:subtitle')}
-        leading={
-          <IconButton
-            size="sm"
-            icon={<Menu size={18} />}
-            label={t('chatlist:menu')}
-            onClick={openDrawer}
-            className="md:hidden -ml-1"
-          />
-        }
+        leading={<MobileMenuButton />}
       >
         <Button size="sm" variant="outline" icon={<Upload size={13} />} onClick={() => setShowImport(true)}>
           {t('agents:import')}

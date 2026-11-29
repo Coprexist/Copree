@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, type CSSProperties } from 'react'
-import { useNavigate, useOutletContext } from 'react-router-dom'
+import { useNavigate } from 'react-router-dom'
 import { api } from '../api/client'
 import ChatView from './ChatView'
 import ChatSidebar from './ChatSidebar'
@@ -16,7 +16,7 @@ import { useT } from '../i18n/I18nContext'
 import { APP_DATA_READY_EVENT } from './EnterTransition'
 import { useResizableSidebar } from '../hooks/useResizableSidebar'
 import { useRailCollapsed, RAIL_COLLAPSED_WIDTH as RAIL_W } from '../hooks/useRailCollapsed'
-import { refreshChatLists } from '../hooks/useChatLists'
+import { refreshChatLists, useChatLists } from '../hooks/useChatLists'
 import { isEmbedded } from '../embed/bridge'
 import { Dialog } from './ui'
 
@@ -65,15 +65,16 @@ interface ChatAreaProps {
 
 export default function ChatArea({ groupId, dmSessionId }: ChatAreaProps) {
   const t = useT()
-/** 群聊头部头像组件 */
-  const [groups, setGroups] = useState<Group[]>([])
+  const lists = useChatLists()
+  // 从详情返回列表页会重新挂载本组件：先用会话列表缓存垫上，否则会先画一屏空列表再等请求
+  const [groups, setGroups] = useState<Group[]>(() => (lists.groups as Group[]) || [])
   const [showCreateGroup, setShowCreateGroup] = useState(false)
   const [showInvite, setShowInvite] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
   const [profileGroup, setProfileGroup] = useState<Group | null>(null)
   const [showAddFriend, setShowAddFriend] = useState(false)
   const navigate = useNavigate()
-  const { openDrawer } = useOutletContext<{ openDrawer: () => void }>()
+
 
   const sidebarRef = useRef<HTMLDivElement>(null)
   // 世界门要盖住整个群聊面板（含面板顶部的标题栏），所以把面板节点交给 ChatView 当浮层宿主。
@@ -92,6 +93,11 @@ export default function ChatArea({ groupId, dmSessionId }: ChatAreaProps) {
       .catch(console.error)
       .finally(() => window.dispatchEvent(new Event(APP_DATA_READY_EVENT)))
   }, [])
+
+  // 首次进入时缓存还是空的：等它到了再接一次。只在本地为空时接，别盖掉在线数、免打扰这些乐观更新
+  useEffect(() => {
+    if (groups.length === 0 && lists.groups.length > 0) setGroups(lists.groups as Group[])
+  }, [lists.groups, groups.length])
 
   // 监听群设置面板发出的邀请事件
   useEffect(() => {
@@ -151,7 +157,6 @@ export default function ChatArea({ groupId, dmSessionId }: ChatAreaProps) {
           activeSessionId={dmSessionId}
           onCreateGroup={() => setShowCreateGroup(true)}
           onAddFriend={() => setShowAddFriend(true)}
-          openDrawer={openDrawer}
           hideOnMobile={hasActiveConversation && !mobileSidebarOpen}
           onMobileBack={mobileSidebarOpen ? () => setMobileSidebarOpen(false) : undefined}
           mobileFullscreen={mobileSidebarOpen}
@@ -252,7 +257,11 @@ export default function ChatArea({ groupId, dmSessionId }: ChatAreaProps) {
       ) : (
         /* ── 私信 ── */
         <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
-          <DMChatView sessionId={dmSessionId!} onMobileBack={() => setMobileSidebarOpen(true)} />
+          {/* 手机端返回必须真的回到列表路由：只把侧栏抽屉打开的话 URL 还停在
+              /chat/dm/<id>，Layout 据此判定「聊天详情」而不渲染底部导航 —— 用户看到的
+              就是"回到列表了，但下面的导航不见了"。改走 navigate 后，
+              hasActiveConversation 变空，下面的 effect 会自己把侧栏全屏铺开 */}
+          <DMChatView sessionId={dmSessionId!} onMobileBack={() => navigate('/chat')} />
         </div>
       )}
 

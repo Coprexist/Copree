@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState, type CSSProperties } from 'react'
 import { NavLink, useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { Shield, LogOut, Menu, X, ChevronLeft, BookOpen, Settings, Library } from 'lucide-react'
@@ -8,12 +8,17 @@ import { useT } from '../i18n/I18nContext'
 import { mainNavItems, navLinkClass, navIconClass } from '../utils/navRegistry.tsx'
 import { usePendingRequests } from '../hooks/usePendingRequests'
 import { useAppVersion } from '../hooks/useAppVersion'
+import { scrollFadeClass, useScrollEdges } from '../hooks/useScrollEdges'
 
 export default function Sidebar({ mobile, onClose, translucent }: { mobile?: boolean; onClose?: () => void; translucent?: boolean }) {
   const { user, logout } = useAuth()
   const navigate = useNavigate()
   const [collapsed, setCollapsed] = useState(false)
   const [toolsOpen, setToolsOpen] = useState(false)
+  // 导航区两端渐隐：滚到哪一端，哪一端就不淡出（见 hooks/useScrollEdges）。
+  // 折叠/展开换的是另一个 nav 节点，所以把 collapsed 传进去重绑监听
+  const navRef = useRef<HTMLElement | null>(null)
+  const navEdges = useScrollEdges(navRef, [collapsed])
   const t = useT()
   const pendingRequests = usePendingRequests()
   const appVersion = useAppVersion()
@@ -86,9 +91,17 @@ export default function Sidebar({ mobile, onClose, translucent }: { mobile?: boo
         </div>
       )}
 
-      {/* 主导航 — 展开模式 */}
+      {/* 主导航 — 展开模式
+          导航区自己滚：高度不够时（小屏 / 菜单项多 / 管理面板那几项）不能让下面的
+          「小工具」「退出」被挤到屏幕外——主内容滚、页脚固定，是侧边栏的常规做法 */}
       {!collapsed && (
-        <nav className="flex-1 py-3 space-y-0.5">
+        <nav
+          ref={navRef}
+          // 渐隐给到 40px：22px 只够吃掉半行，赶上菜单项之间那道留白就完全看不出来。
+          // 两端同时需要时用 scroll-fade-both——mask 是单条属性，两个类叠加只会后者覆盖前者
+          style={{ '--scroll-fade': '40px' } as CSSProperties}
+          className={`flex-1 py-3 space-y-0.5 overflow-y-auto ${scrollFadeClass(navEdges)}`}
+        >
           {mainNavItems.filter(item => !item.hidden).map((item) => (
             <NavLink
               key={item.path}

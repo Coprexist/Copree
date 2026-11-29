@@ -68,9 +68,11 @@ export default function MobileNav({ closeDrawer }: MobileNavProps) {
   // 透明度给到能看清后面内容为止（surface 只上 35%），模糊放大到 2xl 让透出来的
   // 部分化开、不至于跟图标抢注意力。选中项是一枚更亮的玻璃胶囊（glass on glass），
   // 靠图标与文字上色来表态——不给它填彩色渐变，那种高饱和药丸在深色底上像发光肿块。
+  // 层级用 z-drawer 而不是 z-modal：抽屉（全局菜单、设置面板）必须能盖住导航，
+  // 否则手机上打开侧边菜单时，导航会压在「退出」那一行上面
   return (
     <nav
-      className="md:hidden fixed left-3 right-3 z-modal"
+      className="md:hidden fixed left-3 right-3 z-drawer"
       style={{ bottom: 'calc(0.75rem + env(safe-area-inset-bottom, 0px))' }}
     >
       <div className="glass-float mx-auto max-w-md h-16 px-1.5 py-1.5">

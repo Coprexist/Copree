@@ -27,7 +27,7 @@
   --r-sm: 0.5rem;    /*  8 */
   --r-md: 0.75rem;   /* 12 */
   --r-lg: 1rem;      /* 16 */
-  /* 滚动区底部渐隐的高度：与 .scroll-fade-y 配套，改这里就够 */
+  /* 滚动区两端渐隐的高度：与 .scroll-fade-top / -bottom / -both 配套，改这里就够 */
   --scroll-fade: 14px;
   --r-pill: 9999px;  /* 兜底：滚动条、正方形（圆形效果）、以及没有高度令牌可算的元素。
                         按钮/单行输入/徽标不再用它——它们写 calc(高度 / 2)，
@@ -1011,15 +1011,26 @@
 .icon-btn-quiet:hover { color: rgb(var(--tw-text-primary)); }
 
 /* ────────────────────────────────────────────────
-   滚动区底部渐隐
+   滚动区两端渐隐
    弹窗/面板的头部、滚动区、底部栏是并排的 flex 兄弟，内容不会"钻到"它们下面，
    所以投影没有载体。过渡只能让内容自己淡出。
-   只做底部：顶部一旦淡出，滚动区第一行（比如弹窗顶部那句说明）停在顶时会被吃掉；
-   而底部是"还有内容"的提示位，淡一点不损失可读性。
+   底部是"还有内容"的提示位，可以常驻；顶部不行——停在顶时第一行会被吃掉，
+   所以顶部的那个只在真的滚下去了（scrollTop > 0）才挂上，由调用方判断。
    ──────────────────────────────────────────────── */
-.scroll-fade-y {
+/* 历史名：只淡底端，弹窗滚动区沿用 */
+.scroll-fade-y,
+.scroll-fade-bottom {
   -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - var(--scroll-fade)), transparent 100%);
   mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - var(--scroll-fade)), transparent 100%);
+}
+.scroll-fade-top {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 var(--scroll-fade));
+  mask-image: linear-gradient(to bottom, transparent 0, #000 var(--scroll-fade));
+}
+/* 两端都有：一条 mask 写完，不能两个类叠加（后者会覆盖前者） */
+.scroll-fade-both {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 var(--scroll-fade), #000 calc(100% - var(--scroll-fade)), transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 var(--scroll-fade), #000 calc(100% - var(--scroll-fade)), transparent 100%);
 }
 
 /* ────────────────────────────────────────────────
@@ -1163,6 +1174,9 @@ body[data-modal-open] .content-width-handles { display: none; }
   position: absolute;
   background: rgb(var(--wipe-vignette) / var(--shard-alpha, .13));
   pointer-events: none;
+  /* 楔形靠 clip-path 过渡生长：把这一层的重绘提前声明出去，
+     手机上少一帧几何重算，过场就不会在第一帧掉到后半段 */
+  will-change: clip-path;
   clip-path: polygon(
     var(--x0) var(--y1),
     calc(var(--x0) + 0.5px) var(--y1),

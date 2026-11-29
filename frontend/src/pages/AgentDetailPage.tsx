@@ -15,10 +15,11 @@ import {
   Image, HardDrive, Brain, Copy, Check, X, RefreshCw, Bot, Settings, User,
   ScrollText, Loader2, ChevronRight, ChevronDown, Bookmark, Tag, Database,
 } from 'lucide-react'
-import AvatarPickerModal from '../components/AvatarPickerModal'
 import AgentSettingsModal from '../components/AgentSettingsModal'
+import AgentProfileDialog from '../components/AgentProfileDialog'
+import AvatarEditor from '../components/AvatarEditor'
 import AgentApiPanel from '../components/AgentApiPanel'
-import { Button, ContentColumn, Dialog, EmptyState, IconButton, Select, UnderlineTabs } from '../components/ui'
+import { Button, ContentColumn, Dialog, EditableText, EmptyState, IconButton, Select, UnderlineTabs } from '../components/ui'
 import FilePreviewModal from '../components/FilePreviewModal'
 import ChannelCard from '../components/channels/ChannelCard'
 import EmojiPacksPanel from '../components/EmojiPacksPanel'
@@ -335,9 +336,6 @@ export default function AgentDetailPage() {
   const [deleting, setDeleting] = useState(false)
 
   // Prompt edit
-  const [editingPrompt, setEditingPrompt] = useState(false)
-  const [promptText, setPromptText] = useState('')
-  const [savingPrompt, setSavingPrompt] = useState(false)
 
   // Token
   const [token, setToken] = useState<string | null>(null)
@@ -352,8 +350,10 @@ export default function AgentDetailPage() {
   const [importing, setImporting] = useState(false)
 
   // Avatar
-  const [avatarPickerOpen, setAvatarPickerOpen] = useState(false)
-  const [uploadingAvatar, setUploadingAvatar] = useState(false)
+  // 点头像进来的「编辑资料」弹窗（与「我的」同构，换头像只是其中一步）
+  const [profileOpen, setProfileOpen] = useState(false)
+  // 页面下方那颗「更换头像」：同样是先看大图，再进选图器
+  const [avatarEditorOpen, setAvatarEditorOpen] = useState(false)
   const [previewFile, setPreviewFile] = useState<{ id: number; name: string; size: number; mime: string } | null>(null)
 
   // Storage
@@ -465,7 +465,6 @@ export default function AgentDetailPage() {
     try {
       const data = await api.get(`/agents/${agentId}`)
       setAgent(data)
-      setPromptText(data.current_system_prompt || '')
     } catch {
       navigate('/agents')
     } finally {
@@ -576,17 +575,15 @@ export default function AgentDetailPage() {
     }
   }
 
-  // Prompt save
-  const handleSavePrompt = async () => {
-    setSavingPrompt(true)
+  /** 系统提示词：交给 EditableText 的保存按钮，返回是否成功（失败时保持展开，别把改了一半的内容收掉） */
+  const savePrompt = async (text: string) => {
     try {
-      const data = await api.put(`/agents/${agentId}/config`, { system_prompt: promptText })
+      const data = await api.put(`/agents/${agentId}/config`, { system_prompt: text })
       setAgent(data)
-      setEditingPrompt(false)
+      return true
     } catch (err: any) {
-      alert(err.message || t('error:saveFailed'))
-    } finally {
-      setSavingPrompt(false)
+      alert(err.message || err.detail || t('error:saveFailed'))
+      return false
     }
   }
 
@@ -600,12 +597,14 @@ export default function AgentDetailPage() {
     }
   }
 
-  const handleUpdateAgentField = async (field: string, value: any) => {
+  const handleUpdateAgentField = async (field: string, value: any): Promise<boolean> => {
     try {
       const data = await api.put(`/agents/${agentId}/config`, { [field]: value })
       setAgent(data)
+      return true
     } catch (err: any) {
-      alert(err.message || t('error:saveFailed'))
+      alert(err.message || err.detail || t('error:saveFailed'))
+      return false
     }
   }
 
@@ -676,18 +675,12 @@ export default function AgentDetailPage() {
     }
   }
 
-  // Avatar upload via picker modal
+  // 头像上传：成功返回新地址（预览组件据此换大图）
   const handleAgentAvatarPickerUpload = async (blob: Blob) => {
-    setUploadingAvatar(true)
-    try {
-      const ext = blob.type === 'image/gif' ? 'gif' : blob.type === 'image/png' ? 'png' : 'jpg'
-      await api.upload(`/agents/${agentId}/avatar`, new File([blob], `avatar.${ext}`, { type: blob.type || 'image/jpeg' }))
-      await loadAgent()
-    } catch (err: any) {
-      alert(err?.message || err?.detail || '上传失败')
-    } finally {
-      setUploadingAvatar(false)
-    }
+    const ext = blob.type === 'image/gif' ? 'gif' : blob.type === 'image/png' ? 'png' : 'jpg'
+    const res = await api.upload(`/agents/${agentId}/avatar`, new File([blob], `avatar.${ext}`, { type: blob.type || 'image/jpeg' }))
+    await loadAgent()
+    return res.avatar_url as string
   }
 
   if (loading) {
@@ -711,13 +704,20 @@ export default function AgentDetailPage() {
             <ArrowLeft size={20} />
           </button>
           <div className="flex items-center gap-3 flex-1">
-            <div className="w-12 h-12 rounded-card bg-primary-500/10 flex items-center justify-center overflow-hidden">
+            {/* 点头像打开「编辑资料」（与「我的 → 编辑资料」同构），换头像在里面那一步 */}
+            <button
+              type="button"
+              onClick={() => setProfileOpen(true)}
+              title={t('agentDetail:editProfileTitle')}
+              aria-label={t('agentDetail:editProfileTitle')}
+              className="w-12 h-12 rounded-card bg-primary-500/10 grid place-items-center overflow-hidden shrink-0 transition-opacity hover:opacity-80"
+            >
               {agent.avatar_url ? (
                 <img src={agent.avatar_url} alt={agent.name} className="w-full h-full object-cover" />
               ) : (
                 <Bot size={24} className="text-primary-400" />
               )}
-            </div>
+            </button>
             <div>
               <h1 className="text-xl font-bold text-textPrimary">{agent.name}</h1>
               <div className="flex items-center gap-2 mt-0.5">
@@ -775,43 +775,19 @@ export default function AgentDetailPage() {
               <span className="text-textMuted text-xs font-normal">— {t('agentDetail:fullSettingsDesc')}</span>
             </Button>
 
-            {/* Quick Edit Prompt */}
- <div className="card p-4">
-              <div className="flex items-center justify-between mb-3">
-                <div className="flex items-center gap-2">
-                  <Edit3 size={16} className="text-primary-400" />
-                  <h3 className="font-medium text-textPrimary text-sm">{t('agentDetail:systemPrompt')}</h3>
-                </div>
-                {!editingPrompt ? (
-                  <button
-                    onClick={() => { setEditingPrompt(true); setPromptText(agent.current_system_prompt || '') }}
-                    className="text-xs text-primary-400 hover:text-primary-500 dark:hover:text-primary-300 transition-colors"
-                  >
-                    {t('common:edit')}
-                  </button>
-                ) : (
-                  <div className="flex gap-2">
-                    <button onClick={() => setEditingPrompt(false)} className="text-xs text-textMuted hover:text-textSecondary">
-                      <X size={14} />
-                    </button>
-                    <button onClick={handleSavePrompt} disabled={savingPrompt} className="text-xs text-primary-400 hover:text-primary-500 dark:hover:text-primary-300">
-                      {savingPrompt ? '...' : <Check size={14} />}
-                    </button>
-                  </div>
-                )}
+            {/* 系统提示词：收起态显示全文，铅笔点开才出输入框与保存 */}
+            <div className="card p-4">
+              <div className="flex items-center gap-2 mb-3">
+                <Edit3 size={16} className="text-primary-400" />
+                <h3 className="font-medium text-textPrimary text-sm">{t('agentDetail:systemPrompt')}</h3>
               </div>
-              {editingPrompt ? (
-                <textarea
-                  value={promptText}
-                  onChange={(e) => setPromptText(e.target.value)}
-                  rows={6}
-                  className="field w-full"
-                />
-              ) : (
-                <p className="text-sm text-textSecondary leading-relaxed whitespace-pre-wrap">
-                  {agent.current_system_prompt || t('agentDetail:notSet')}
-                </p>
-              )}
+              <EditableText
+                multiline
+                rows={8}
+                value={agent.current_system_prompt || ''}
+                emptyText={t('agentDetail:notSet')}
+                onSave={savePrompt}
+              />
             </div>
 
             {/* 个人资料 */}
@@ -823,32 +799,29 @@ export default function AgentDetailPage() {
               <div className="space-y-3">
                 <div>
                   <label className="text-xs text-textMuted">{t('agentDetail:bioLabel')}</label>
-                  <div className="relative mt-1">
-                    <textarea
-                      defaultValue={agent?.bio || ''}
-                      onBlur={(e) => {
-                        const val = e.target.value
-                        if (val !== (agent?.bio || '')) handleUpdateAgentField('bio', val || null)
-                      }}
+                  <div className="mt-1">
+                    <EditableText
+                      multiline
                       rows={3}
                       maxLength={500}
-                      className="field w-full"
+                      value={agent?.bio || ''}
+                      emptyText={t('agentDetail:bioPlaceholder')}
                       placeholder={t('agentDetail:bioPlaceholder')}
+                      clampLines={4}
+                      onSave={(next) => handleUpdateAgentField('bio', next || null)}
                     />
                   </div>
                 </div>
                 <div>
                   <label className="text-xs text-textMuted">{t('agentDetail:statusTextLabel')}</label>
-                  <input
-                    type="text"
-                    defaultValue={agent?.status_text || ''}
-                    onBlur={(e) => {
-                      const val = e.target.value
-                      if (val !== (agent?.status_text || '')) handleUpdateAgentField('status_text', val || null)
-                    }}
-                    className="field w-full mt-1"
-                    placeholder={t('agentDetail:statusTextPlaceholder')}
-                  />
+                  <div className="mt-1">
+                    <EditableText
+                      value={agent?.status_text || ''}
+                      emptyText={t('agentDetail:statusTextPlaceholder')}
+                      placeholder={t('agentDetail:statusTextPlaceholder')}
+                      onSave={(next) => handleUpdateAgentField('status_text', next || null)}
+                    />
+                  </div>
                   <p className="text-3xs text-textMuted mt-1">{t('agentDetail:statusTextHint')}</p>
                 </div>
                 <div>
@@ -1085,12 +1058,11 @@ export default function AgentDetailPage() {
 
                 {/* Avatar */}
                 <button
-                  onClick={() => setAvatarPickerOpen(true)}
-                  disabled={uploadingAvatar}
+                  onClick={() => setAvatarEditorOpen(true)}
                   className={ACTION_BTN}
                 >
                   <Image size={14} />
-                  {uploadingAvatar ? t('me:uploadingAvatar') : t('agentDetail:changeAvatar')}
+                  {t('agentDetail:changeAvatar')}
                 </button>
 
                 {/* Token */}
@@ -1522,11 +1494,22 @@ export default function AgentDetailPage() {
         </div>
       )}
 
-      {/* 头像选择弹窗 */}
-      {avatarPickerOpen && (
-        <AvatarPickerModal
+      {/* 资料编辑弹窗：与「我的 → 编辑资料」同一套结构 */}
+      {profileOpen && (
+        <AgentProfileDialog
+          agent={agent}
+          onClose={() => setProfileOpen(false)}
+          onSaved={(updated) => { setAgent(updated); setProfileOpen(false) }}
+          onAvatarChanged={(url) => setAgent((prev) => (prev ? { ...prev, avatar_url: url } : prev))}
+        />
+      )}
+
+      {/* 头像预览 / 更换（页面下方那颗「更换头像」同样先看大图） */}
+      {avatarEditorOpen && (
+        <AvatarEditor
+          url={agent.avatar_url}
           onUpload={handleAgentAvatarPickerUpload}
-          onClose={() => setAvatarPickerOpen(false)}
+          onClose={() => setAvatarEditorOpen(false)}
           title={t('agentDetail:changeAvatar')}
         />
       )}
