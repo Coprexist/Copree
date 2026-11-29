@@ -1066,3 +1066,23 @@ effective 快照。后者留下一笔长期代价：新能力要等这个会话 
 **遗留**：世界 AI 与各会话的 `cap_effective_versions` 里平台工具源的进度不再被读，但也没清——
 不影响行为，等下次 compact 自然对齐。
 
+
+## 本轮线上问题修复（2026-11-29：时间显示空白 + 语音超时）
+
+- **私信头部「最近在线」只剩文字**（本轮 `f576b256`）：现象是私信头部「用户 · 最近在线」
+  后面一片空白。根因是接口用 `str(datetime)` 输出「空格 + 偏移」（`2026-11-28 16:37:39.9+00:00`），
+  不是 ISO 8601——Chrome 容忍、Safari 判 Invalid Date，`formatMessageTime` 返回空串。
+  消息时间一直正常，是因为 `messages.created_at` 无时区、裸串走「补 Z」分支，把这个问题盖住了。
+  **修法**：后端新增 `timeutil.to_iso()` 作为唯一序列化出口（全仓 67 处 `str(datetime)` / `.isoformat()`
+  收口），前端 `parseServerDate` 增规范化并收口所有手写 `new Date(serverString)`；补
+  `tests/test_timestamp_format.py`（含源码守卫：再写 `str(x.created_at)` 直接红）。重启后实测
+  `partner.last_active_at` / 消息 `created_at` 均为标准 ISO。
+- **`send_voice` 经常 120 秒超时**（本轮 `e6352089`）：现象是语音工具频繁报「执行超时（120s）」，
+  同一配置偶尔 13 秒成功。根因不是「Breeze 没会员」——日志里没有任何 401/429/额度错误，
+  而是 `SYNTH_TIMEOUT` 与 `DEFAULT_TOOL_TIMEOUT_SECONDS` 同为 120s，且工具只捕获
+  `VoiceSynthError`，出站层超时抛的 `BlockedFetch` 一路裸奔；超时即 `cancel`，供应商晚到的
+  合成结果被丢弃，AI 只能重试（日志里第三次才成）。
+  **修法**：工具声明 `background = True` 后超时转后台（`create_task` + `asyncio.wait`，不取消）；
+  `background_tasks` 表（迁移 0139）记录终态，每个 AI 最多 3 个系统接管的 auto 任务、第 4 个挤掉最早的，
+  `keep_task` 可升格保名额；`send_voice` 自带 session 并先等 60s，TTS 超时提到 300s，
+  出站超时/网络异常统一归到 `VoiceSynthError`。完成后结果注入下一轮（`wake` 主动唤醒仍属设计）。

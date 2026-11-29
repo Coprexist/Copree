@@ -165,6 +165,9 @@
 | [决策层](./dev/decision_layer.md) | 开发者 | 决策技能：情景表、条件 DSL、四态返回与 notify 语义（含"没办成"与试跑工具）、do 的分派（平台身份/沙箱归属）、工具归属与 schema 单源、触发点、QQ 全量消息漏斗、未落地项 |
 | [计划与闹钟：绑状态的节奏](./dev/plan_and_alarm.md) | 开发者 | **单一来源**：计划/闹钟怎么进上下文（账本条目 + 指纹去重）、怎么绑状态帧、怎么唤醒、开关与预设（含细档） |
 | [前端界面统一规范](./dev/ui_system.md) | 前端开发者 | **单一来源**：尺度令牌 / 语义类（按钮与选中态、滑杆、卡片）/ 组件库 / 照抄模式 / 提交前自检——写界面前先读它 |
+| [时间格式：一个出口一个入口](./dev/time_format.md) | 开发者 | **单一来源**：时间列按 UTC 存、对外只走 `to_iso()`、前端只走 `parseServerDate()`；Safari 的 Invalid Date 根因与源码守卫 |
+| [备注：私有称呼](./dev/remark.md) | 开发者 | **单一来源**：表结构与所有权、`displayName` / `avatarInitial` / `sortName` 三口径、显示与搜索覆盖、前端 store |
+| [工具执行：超时与后台化](./dev/tool_execution.md) | 开发者 | 超时转后台（不取消）、每 AI 3 个 auto 槽位与 FIFO、`keep_task` 保留、完成注入；`wake` 唤醒通道仍是设计 |
 | [演示截图流水线](../scripts/screenshot/README.md) | 文档/推广维护者 | 一键生成 README 演示图：演示数据脱敏规则、CDP 截图与新增一张图的做法（中英双语） |
 
 ### 九、宣传与文章

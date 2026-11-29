@@ -153,33 +153,28 @@ if failed_tool_names and not _tool_fail_reminded:
 | `error_code == INVALID_ARGS` | 不提醒（模型自己知道改参数） |
 | `error_code == UNKNOWN_TOOL` | 不提醒（工具表里没有，改了也没用） |
 
-### 3.3 工具超时（详见 `docs/dev/tool_execution.md`）
+### 3.3 工具超时（已实现 2026-11-29，详见 `docs/dev/tool_execution.md`）
 
-**超时不是失败**：长任务到期后应转后台、完成后唤醒，而不是判 `TOOL_EXEC_FAILED`。
-完整设计（分派/执行分离、后台任务、唤醒分级、阻塞检测）在 `docs/dev/tool_execution.md`。
-本文只保留最小实现，等那份落地后这里改成调用它。
-
-`tools/base.py` 的 dispatch 包一层：
+**超时不是失败**：长任务到点后转后台继续跑，完成后把结果交给 AI，而不是判 `TOOL_EXEC_FAILED`。
+实现分三层（`app/services/background/`）：`task_service` 管持久化与槽位、`registry` 管协程句柄、
+`runner` 管收尾与注入；执行器 `tools/base.py` 只负责「先起任务，再等一会儿」。
 
 ```python
-from app.tools.config import TOOL_TIMEOUT_SECONDS  # 默认 120，可按工具覆盖
-
-try:
-    result = await asyncio.wait_for(
-        plugin.execute(db, agent_id, group_id, arguments, context),
-        timeout=getattr(plugin, "timeout_seconds", TOOL_TIMEOUT_SECONDS),
-    )
-except asyncio.TimeoutError:
-    await cls._recover_session(db, context, tool_name)   # 超时同样要收拾会话
-    logger.error("工具 %s 执行超时（%ss）", tool_name, timeout)
-    return _build_tool_error(ToolErrorCode.TOOL_EXEC_FAILED, "执行超时")
+job = asyncio.create_task(plugin.execute(...))
+done, _ = await asyncio.wait({job}, timeout=tool_timeout)
+if not done:
+    handed = await cls._hand_over_to_background(...)   # 仅 background = True 的工具
+    if handed:
+        return handed                                  # {status: "running", task_id}
+    job.cancel()
+    raise asyncio.TimeoutError                         # 未声明的工具保持旧语义
 ```
 
-**默认值取值**：长任务（世界运行、文件处理、生图）按工具声明覆盖，不用一个全局 60s 把正常慢工具砍掉。声明方式：插件类属性 `timeout_seconds: float | None`。
+规则：同一个 AI 最多 3 个**系统接管**（`auto`）的任务，第 4 个挤掉最早的，并明确告知 AI；
+`keep_task` 把任务升格成自己的、不再占槽位；`wait_task` 查或短暂等结果；重启把 `running`
+标 `interrupted`、不重放。工具要能转后台，必须**自己开 session**（本轮 db 已交还）。
 
-⚠️ 上面这段是**临时版本**（2026-11-25 已落地）：它把超时判成失败，语义是错的——
-一个只是慢的任务被说成失败，模型会重试、用户以为没做成。批次二按
-`tool_execution.md` §3.3 改成「转后台 + 完成唤醒」。
+`wake`（完成主动开新一轮）仍是设计稿；当前完成走 notify——结果注入该 AI 的下一次轮次。
 
 超时后 `_active_runs` 的释放属于帧轮生命周期（见 §5）。
 
