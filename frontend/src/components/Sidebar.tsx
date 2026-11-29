@@ -161,6 +161,16 @@ export default function Sidebar({ mobile, onClose, translucent }: { mobile?: boo
               </span>
             </NavLink>
           ))}
+          {/* 设置：展开态有这一条，折叠态早先漏了——两项必须一起改 */}
+          <NavLink
+            to="/settings"
+            onClick={() => { onClose?.() }}
+            className={navIconClass}
+            title={t('nav:settings')}
+          >
+            <Settings size={18} />
+          </NavLink>
+
           {user?.role === 'admin' && (
             <NavLink
               to="/admin"

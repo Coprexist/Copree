@@ -1444,6 +1444,18 @@ textarea.field.field-noresize { resize: none; }
   background: rgb(255 255 255 / .06);
 }
 
+/* 聊天输入框：同一套玻璃，但底更实。
+   它浮在**滚动的消息**之上，而底部导航背后是纯背景——同一档透明度放到消息上，
+   正文会从输入框里透出来（平板 + 暗色尤其明显）。
+   这里用接近 surface 的实色压住，不把可读性押在 backdrop-filter 上：
+   iPad Safari 上那层模糊偶发不生效，失效时就只剩 6% 透明了。 */
+.glass-float--input {
+  background: rgb(255 255 255 / .86);
+}
+.dark .glass-float--input {
+  background: rgb(var(--tw-surface) / .94);
+}
+
 /* 浮在内容上的圆形小按钮（"回到底部"）：同样是玻璃质感，但圆、小、投影更浅——
    .glass-float 那套 22px 圆角 + 大投影放在 36px 的圆上会像个贴歪的方块。 */
 .float-btn {
