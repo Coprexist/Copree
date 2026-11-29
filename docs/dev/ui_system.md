@@ -461,6 +461,11 @@ import { SecretInput } from '../components/ui'
 - 分组：收起态按「置顶 / 群聊 / 私信」分段，线拉通整栏、线下一层竖向渐变淡出；这条线本身就是该组的折叠开关（展开态则是整行可点）
 - 颜色一律沿用现有语义色（`bg-surface` / `border-border` / `hover:bg-elevated` / `primary-*`），不为收起态另造一套
 
+> 聊天列表**还有一层形态判定**（什么时候常驻、什么时候浮层、展开是推挤还是覆盖），
+> 由 `utils/chatSidebarMode.ts` 一个纯函数决定，见
+> [聊天会话列表：形态与断点](./chat_sidebar.md)。窄屏、以及 `/chat` 列表页（`<1024` 时整页铺满）
+> 都没有「收起成头像列」这回事。
+
 ## 11. 表情包的显示档位
 
 插件在 `emoji.json` 里挑档，渲染层只认档名：

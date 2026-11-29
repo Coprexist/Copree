@@ -33,7 +33,7 @@ export default function ChatHeader({ onBack, backTitle, avatar, title, chips, st
     <div data-float="top" className="absolute inset-x-0 top-0 z-20" style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}>
       <div className="top-bar h-14 px-3 md:px-4 flex items-center gap-2">
         {onBack && (
-          <button onClick={onBack} className="icon-btn -ml-1.5 md:hidden" title={backTitle}>
+          <button onClick={onBack} className="icon-btn -ml-1.5" title={backTitle}>
             <ArrowLeft size={18} />
           </button>
         )}

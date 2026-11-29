@@ -13,8 +13,12 @@ import { useCallback, useEffect, useState } from 'react'
 /** 侧栏收起后的宽度：四处同一档，收起时只留一枚展开按钮的宽度 */
 export const RAIL_COLLAPSED_WIDTH = 52
 
-export function useRailCollapsed(storageKey: string) {
-  const [collapsed, setCollapsed] = useState(() => localStorage.getItem(storageKey) === '1')
+export function useRailCollapsed(storageKey: string, defaultCollapsed = false) {
+  // 没存过才用调用方的默认值：聊天列表在平板上默认收起成头像列
+  const [collapsed, setCollapsed] = useState(() => {
+    const raw = localStorage.getItem(storageKey)
+    return raw === null ? defaultCollapsed : raw === '1'
+  })
 
   useEffect(() => {
     localStorage.setItem(storageKey, collapsed ? '1' : '0')

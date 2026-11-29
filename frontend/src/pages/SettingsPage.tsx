@@ -16,6 +16,7 @@ import { defaultPrefs, loadFromStorage, saveToStorage, apply } from '../utils/cs
 import type { MagicVisionPrefs } from '../utils/cssFilters'
 import { useResizableSidebar } from '../hooks/useResizableSidebar'
 import { useRailCollapsed, RAIL_COLLAPSED_WIDTH as RAIL_W } from '../hooks/useRailCollapsed'
+import { useChatSidebarPrefs } from '../hooks/useChatSidebarLayout'
 import VerificationCodeInput from '../components/VerificationCodeInput'
 import { LANGUAGES } from '../i18n/languages'
 import { NOTICE_BOX_CLASS, NOTICE_TEXT_CLASS, useNotice } from '../hooks/useNotice'
@@ -45,6 +46,20 @@ const TIMEZONES = [
   'Australia/Sydney',
   'UTC',
 ]
+
+/** 会话列表：显不显示 */
+const SIDEBAR_VISIBILITY_OPTIONS = [
+  { value: 'auto', labelKey: 'settings:sidebarAuto', descKey: 'settings:sidebarAutoDesc' },
+  { value: 'always', labelKey: 'settings:sidebarAlways', descKey: 'settings:sidebarAlwaysDesc' },
+  { value: 'never', labelKey: 'settings:sidebarNever', descKey: 'settings:sidebarNeverDesc' },
+] as const
+
+/** 会话列表：常驻后怎么展开（与宽度无关） */
+const SIDEBAR_EXPAND_OPTIONS = [
+  { value: 'auto', labelKey: 'settings:sidebarExpandAuto', descKey: 'settings:sidebarExpandAutoDesc' },
+  { value: 'overlay', labelKey: 'settings:sidebarExpandOverlay', descKey: 'settings:sidebarExpandOverlayDesc' },
+  { value: 'push', labelKey: 'settings:sidebarExpandPush', descKey: 'settings:sidebarExpandPushDesc' },
+] as const
 
 const CHAT_STYLES = [
   { value: 'cozy', key: 'settings:cozyMode', descKey: 'settings:cozyModeDesc' },
@@ -98,6 +113,11 @@ export default function SettingsPage() {
   const [language, setLanguage] = useState('zh')
   const [magicVision, setMagicVision] = useState<MagicVisionPrefs>(() => loadFromStorage() || defaultPrefs())
   const [chatStyle, setChatStyle] = useState('cozy')
+  // 会话列表的显示与展开方式：与聊天页共用同一份 localStorage（改完立即生效）
+  const {
+    visibility: sidebarVisibility, expand: sidebarExpand,
+    setVisibility: setSidebarVisibility, setExpand: setSidebarExpand,
+  } = useChatSidebarPrefs()
   const [uiScale, setUiScale] = useState(() => {
     try { return parseFloat(localStorage.getItem('ui_scale') || '1') } catch { return 1 }
   })
@@ -594,6 +614,54 @@ export default function SettingsPage() {
             >
               <div className="font-medium">{t(s.key)}</div>
               <div className="text-3xs mt-0.5 opacity-70">{t(s.descKey)}</div>
+            </button>
+          ))}
+        </div>
+      </div>
+
+
+      {/* 会话列表：显示方式与展开方式 */}
+ <div id="settings-chatlist" className={(activeTab === 'chatstyle' ? '' : 'hidden') + ' card p-3 md:p-6 scroll-mt-16'}>
+        <div className="flex items-center gap-2 mb-4">
+          <Layout size={18} className="text-primary-400" />
+          <h2 className="font-semibold text-textPrimary">{t('settings:chatListTitle')}</h2>
+        </div>
+        <p className="text-xs text-textMuted mb-3">{t('settings:chatListDesc')}</p>
+
+        <p className="text-2xs text-textMuted mb-1.5">{t('settings:chatListShow')}</p>
+        <div className="flex flex-col gap-3 sm:flex-row">
+          {SIDEBAR_VISIBILITY_OPTIONS.map((o) => (
+            // ui-standard-ignore: 与聊天样式同一套「整卡可选」的分段卡片，不是按钮形态
+            <button
+              key={o.value}
+              onClick={() => setSidebarVisibility(o.value)}
+              className={`flex-1 px-4 py-3 rounded-card border text-sm font-medium transition-all text-left ${
+                sidebarVisibility === o.value
+                  ? 'border-primary-500 bg-primary-500/10 text-primary-400'
+                  : 'border-border bg-canvas text-textSecondary hover:border-primary-500/30'
+              }`}
+            >
+              <div className="font-medium">{t(o.labelKey)}</div>
+              <div className="text-3xs mt-0.5 opacity-70">{t(o.descKey)}</div>
+            </button>
+          ))}
+        </div>
+
+        <p className="text-2xs text-textMuted mt-4 mb-1.5">{t('settings:chatListExpand')}</p>
+        <div className="flex flex-col gap-3 sm:flex-row">
+          {SIDEBAR_EXPAND_OPTIONS.map((o) => (
+            // ui-standard-ignore: 同上，分段卡片
+            <button
+              key={o.value}
+              onClick={() => setSidebarExpand(o.value)}
+              className={`flex-1 px-4 py-3 rounded-card border text-sm font-medium transition-all text-left ${
+                sidebarExpand === o.value
+                  ? 'border-primary-500 bg-primary-500/10 text-primary-400'
+                  : 'border-border bg-canvas text-textSecondary hover:border-primary-500/30'
+              }`}
+            >
+              <div className="font-medium">{t(o.labelKey)}</div>
+              <div className="text-3xs mt-0.5 opacity-70">{t(o.descKey)}</div>
             </button>
           ))}
         </div>

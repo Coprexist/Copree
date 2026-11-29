@@ -182,6 +182,11 @@ interface ChatSidebarProps {
   onCollapse?: () => void
   /** 桌面端收起态：整栏收成头像列（宽 52，由外层给宽度） */
   railCollapsed?: boolean
+  /**
+   * 点了某个会话、即将跳转时调用。外层用它把浮层收起来——
+   * 浮层展开时点另一个会话，默认应该收起（否则跳过去还盖在聊天上）。
+   */
+  onItemNavigate?: () => void
 }
 
 /** 从 localStorage 读取折叠状态，默认展开 */
@@ -209,6 +214,7 @@ const ChatSidebar = memo(function ChatSidebar({
   mobileFullscreen,
   onCollapse,
   railCollapsed,
+  onItemNavigate,
 }: ChatSidebarProps) {
   // 会话列表来自唯一来源（hooks/useChatLists）：一条新消息就地改那一份，不重拉；
   // 这里只负责在「列表本身可能变了」时喊它重拉（建群、进新私信、自己发过消息）
@@ -359,9 +365,12 @@ const ChatSidebar = memo(function ChatSidebar({
       <button
         key={key}
         data-avatar-key={key}
-        onClick={() => navigate(item.kind === 'group'
-          ? `/chat/gm/${item.data.id}`
-          : `/chat/dm/${item.data.session_id}`)}
+        onClick={() => {
+          onItemNavigate?.()
+          navigate(item.kind === 'group'
+            ? `/chat/gm/${item.data.id}`
+            : `/chat/dm/${item.data.session_id}`)
+        }}
         title={name}
         aria-label={name}
         className={'relative shrink-0 transition-colors ' + shape + ' ' + (
@@ -443,6 +452,7 @@ const ChatSidebar = memo(function ChatSidebar({
         if (g.id === activeGroupId && mobileFullscreen) {
           onMobileBack?.()
         } else {
+          onItemNavigate?.()
           navigate(`/chat/gm/${g.id}`)
         }
       }}
@@ -503,6 +513,7 @@ const ChatSidebar = memo(function ChatSidebar({
         if (s.session_id === activeSessionId && mobileFullscreen) {
           onMobileBack?.()
         } else {
+          onItemNavigate?.()
           navigate(`/chat/dm/${s.session_id}`)
         }
       }}
@@ -556,7 +567,7 @@ const ChatSidebar = memo(function ChatSidebar({
   return (
     <div ref={rootRef} className={`w-full bg-surface border-r border-border shrink-0 flex-col flex h-full ${
       hideOnMobile && !nothingSelected ? 'hidden' : 'flex'
-    } md:flex`}>
+    }`}>
       {railCollapsed ? (
         <>
           {/* 收起态：只剩一列头像。样式全部沿用展开时的语义色（surface / border / 主色高亮），
@@ -608,7 +619,9 @@ const ChatSidebar = memo(function ChatSidebar({
         {onCollapse && (
           <button
             onClick={() => { captureRailOrigin(); onCollapse?.() }}
-            className="icon-btn-sm hidden md:inline-flex text-textMuted hover:text-textPrimary"
+            // 显示与否完全由调用方传不传 onCollapse 决定（窄屏、列表页铺满时都不传）。
+            // 这里再写一次 md: 断点，就等于把「有没有第二栏」又判了一遍，两处会走偏。
+            className="icon-btn-sm text-textMuted hover:text-textPrimary"
             title={t('common:collapse')}
             aria-label={t('common:collapse')}
           >

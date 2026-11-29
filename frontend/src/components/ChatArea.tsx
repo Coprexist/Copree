@@ -16,6 +16,8 @@ import { useT } from '../i18n/I18nContext'
 import { APP_DATA_READY_EVENT } from './EnterTransition'
 import { useResizableSidebar } from '../hooks/useResizableSidebar'
 import { useRailCollapsed, RAIL_COLLAPSED_WIDTH as RAIL_W } from '../hooks/useRailCollapsed'
+import { useChatSidebarPrefs, useResidentSidebar, useRoomySidebar } from '../hooks/useChatSidebarLayout'
+import { resolveSidebarMode } from '../utils/chatSidebarMode'
 import { refreshChatLists, useChatLists } from '../hooks/useChatLists'
 import { isEmbedded } from '../embed/bridge'
 import { Dialog } from './ui'
@@ -82,7 +84,16 @@ export default function ChatArea({ groupId, dmSessionId }: ChatAreaProps) {
   const [groupPanelEl, setGroupPanelEl] = useState<HTMLDivElement | null>(null)
   const { sidebarWidth, handleResizeStart } = useResizableSidebar('chat_sidebar_width', sidebarRef)
   // 聊天列表收起：和管理页、设置页、DSH 共用一份存法
-  const [collapsed, toggleRail] = useRailCollapsed('chat_sidebar_collapsed')
+  // 两个门槛都来自 media query 订阅（跨断点会重渲，不在渲染里读 window.innerWidth）
+  const resident = useResidentSidebar()
+  const roomy = useRoomySidebar()
+
+  // 平板与桌面**各记各的收起状态**：共用一份时，桌面展开过会把平板也带成「展开」，
+  // 于是平板一进来列表就铺满（实测踩过两次）。平板没存过时默认收起成头像列。
+  const [collapsed, toggleRail] = useRailCollapsed(
+    roomy ? 'chat_sidebar_collapsed' : 'chat_sidebar_collapsed_tablet',
+    !roomy,
+  )
 
   // 加载群聊列表
   useEffect(() => {
@@ -125,66 +136,108 @@ export default function ChatArea({ groupId, dmSessionId }: ChatAreaProps) {
 
   const hasActiveConversation = !!(groupId || dmSessionId)
 
-  // 移动端侧边栏全屏状态：初始化时根据当前条件直接计算，避免闪烁
-  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(() => {
-    return !hasActiveConversation && window.innerWidth < 768
-  })
+  const { visibility, expand } = useChatSidebarPrefs()
 
-  // 手机上是全屏抽屉（mobileSidebarOpen），那时不套用桌面收起态
-  const railCollapsed = collapsed && !mobileSidebarOpen
+  // 窄屏：抽屉开/关（跟路由自动走，不记忆）。常驻：收起/展开（记在 localStorage）
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(() => {
+    return !hasActiveConversation && !resident
+  })
+  const sidebarOpen = resident ? !collapsed : mobileSidebarOpen
+
+  /**
+   * 这一页是列表页还是对话页——先于形态判定：
+   *   /chat（没有选中会话）= **列表页**，列表就是这一页的主体；
+   *   /chat/:id          = **对话页**，列表才有 rail / push / overlay / hidden 这回事。
+   */
+  const listPage = !hasActiveConversation
+
+  /**
+   * 形态只在 chatSidebarMode 里算一次，组件这边照着画。
+   * 以前容器用 fillList、内容用 mode，两个判断源各算一遍——
+   * 平板列表页于是变成「铺满的容器里一条居中的头像列」（fillList=true 但 mode='rail'）。
+   * 现在列表页铺满就是 mode='full' 这一种形态，rail 不可能同时成立。
+   */
+  const mode = resolveSidebarMode({ resident, roomy, visibility, expand, open: sidebarOpen, listPage })
+  const fillList = mode === 'full'
 
   // 活跃对话状态变化时，自动切换移动端侧边栏
   useEffect(() => {
-    if (window.innerWidth >= 768) return
-    if (hasActiveConversation) {
-      setMobileSidebarOpen(false)  // 进入对话 → 关闭侧边栏
-    } else {
-      setMobileSidebarOpen(true)   // 离开对话 → 全屏展示侧边栏
-    }
-  }, [hasActiveConversation])
+    // 只有窄屏需要跟着路由自动开合；常驻时不改用户手动收起的状态
+    if (resident) return
+    setMobileSidebarOpen(!hasActiveConversation)
+  }, [hasActiveConversation, resident])
+
+  /** 浮层打开时点遮罩关闭：常驻档是「收起」，抽屉档是「关掉」 */
+  const closeOverlay = () => {
+    if (resident) { if (!collapsed) toggleRail() } else setMobileSidebarOpen(false)
+  }
 
   return (
     <div className="flex h-full relative">
       {/* 统一侧边栏：群聊 + 私信列表（桌面端可拖拽调整宽度；嵌入模式隐藏，由宿主导航） */}
+      {/* 浮层的遮罩：面板 z-drawer(40) 盖在它上面，点空白处收起列表 */}
+      {!listPage && mode === 'overlay' && (
+        <div className="absolute inset-0 z-overlay bg-black/40" onClick={closeOverlay} />
+      )}
       {!EMBED && (
       <div
         ref={sidebarRef}
-        className={`shrink-0 ${mobileSidebarOpen ? 'absolute inset-0 z-overlay' : 'hidden md:block'} md:relative md:z-auto`}
-        style={!mobileSidebarOpen ? { width: railCollapsed ? RAIL_W : sidebarWidth } : undefined}
+        // 形态由 resolveSidebarMode 决定，这里只照着画：push/rail 占布局、
+        // overlay 浮在上面、hidden 滑到屏幕外（保留平移，返回时才有动画）。
+        // 宽度只在占布局时设——浮层同时改 width 会触发重排，把 transform 过渡的帧吃掉。
+        // 浮层是**一条 left 面板**（宽 200–500，默认 320），不是铺满整屏——
+        // 铺满就成了「拉通」，用户看到的是一整屏列表而不是盖在聊天上的抽屉。
+        // 收起态滑到屏幕外时也保留同样的宽度，滑出距离才和它一致。
+        className={`shrink-0 transition-transform duration-200 ease-out ${
+          fillList
+            ? 'relative w-full'
+            : mode === 'push' || mode === 'rail'
+              ? 'relative'
+              : mode === 'overlay'
+                ? 'absolute inset-y-0 left-0 z-drawer translate-x-0 shadow-2xl shadow-black/40'
+                : 'absolute inset-y-0 left-0 -translate-x-full pointer-events-none'
+        }`}
+        style={fillList ? undefined
+          : mode === 'rail' ? { width: RAIL_W } : { width: sidebarWidth }}
       >
         <ChatSidebar
           activeGroupId={groupId}
           activeSessionId={dmSessionId}
           onCreateGroup={() => setShowCreateGroup(true)}
           onAddFriend={() => setShowAddFriend(true)}
-          hideOnMobile={hasActiveConversation && !mobileSidebarOpen}
-          onMobileBack={mobileSidebarOpen ? () => setMobileSidebarOpen(false) : undefined}
-          mobileFullscreen={mobileSidebarOpen}
-          onCollapse={toggleRail}
-          railCollapsed={railCollapsed}
+          // 显隐交给 translate-x 控制：留 hidden 会让列表内容在滑出动画开始前就消失
+          hideOnMobile={false}
+          onMobileBack={mode === 'overlay' && !resident ? () => setMobileSidebarOpen(false) : undefined}
+          mobileFullscreen={mode === 'overlay' && !resident}
+          // 窄屏没有「收起成头像列」这回事；列表页整页就是列表，也没有，
+          // 所以这两种情况都不给收起按钮
+          onCollapse={resident && !fillList ? toggleRail : undefined}
+          railCollapsed={mode === 'rail'}
+          // 浮层展开时点了另一个会话：先收起再跳，别把面板盖在聊天上带过去。
+          // 列表页不在此列——那一页的列表本来就不收起
+          onItemNavigate={!listPage && mode === 'overlay' ? closeOverlay : undefined}
         />
         {/* 拖拽手柄（仅桌面端；收起后没有宽度可拖） */}
-        {!railCollapsed && (
+        {mode === 'push' && (
           <div
-            className="hidden md:block absolute top-0 -right-1.5 w-1.5 h-full cursor-col-resize hover:bg-primary-400/30 active:bg-primary-400/50 transition-colors z-overlay"
+            className="absolute top-0 -right-1.5 w-1.5 h-full cursor-col-resize hover:bg-primary-400/30 active:bg-primary-400/50 transition-colors z-overlay"
             onMouseDown={handleResizeStart}
           />
         )}
       </div>
       )}
 
-      {/* ── 右侧主区域 ── */}
-      {!hasActiveConversation ? (
-        <div
-          className="flex flex-1 items-center justify-center bg-canvas relative"
-          onClick={mobileSidebarOpen ? () => setMobileSidebarOpen(false) : undefined}
-        >
+      {/* ── 右侧主区域 ──
+          窄档的列表页整页只有列表（不渲染这里）；桌面的列表页仍然是
+          「列表 + 右侧空态」两栏，和改动前一模一样。 */}
+      {!fillList && !hasActiveConversation ? (
+        <div className="flex flex-1 items-center justify-center bg-canvas relative">
           <div className="text-center px-4">
             <MessageBubblePlaceholder />
             <p className="mt-4 text-base md:text-lg text-textSecondary font-medium">{t('chat:selectConversation')}</p>
             {groups.length === 0 ? (
               <button
-                onClick={(e) => { e.stopPropagation(); setShowCreateGroup(true) }}
+                onClick={() => setShowCreateGroup(true)}
                 className="btn btn-md btn-primary mt-5 shadow-lg shadow-primary-500/20"
               >
                 {t('chat:createFirstGroup')}
@@ -204,7 +257,9 @@ export default function ChatArea({ groupId, dmSessionId }: ChatAreaProps) {
           style={{ '--header-inset': CHAT_HEADER_INSET } as CSSProperties}
         >
           <ChatHeader
-            onBack={() => navigate('/chat')}
+            // 非桌面（<1024）的对话页都给返回：一键回列表页。
+            // 桌面上两栏并排、列表一直在，不需要。
+            onBack={roomy ? undefined : () => navigate('/chat')}
             backTitle={t('chat:sessionList')}
             avatar={currentGroup ? <GroupAvatarHeader g={currentGroup} onClick={() => setProfileGroup(currentGroup)} /> : null}
             title={currentGroup
@@ -261,7 +316,9 @@ export default function ChatArea({ groupId, dmSessionId }: ChatAreaProps) {
               /chat/dm/<id>，Layout 据此判定「聊天详情」而不渲染底部导航 —— 用户看到的
               就是"回到列表了，但下面的导航不见了"。改走 navigate 后，
               hasActiveConversation 变空，下面的 effect 会自己把侧栏全屏铺开 */}
-          <DMChatView sessionId={dmSessionId!} onMobileBack={() => navigate('/chat')} />
+          {/* 与群聊同一条判据：非桌面都给返回 */}
+          <DMChatView sessionId={dmSessionId!}
+            onMobileBack={roomy ? undefined : () => navigate('/chat')} />
         </div>
       )}
 
