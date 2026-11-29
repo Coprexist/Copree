@@ -154,3 +154,5 @@ See the **[ROADMAP](docs/dev/ROADMAP.md)** for what is shipped and what is plann
 We are early and shipping fast. Come watch it happen.
 
 **Author**: the Coprexist team · [Issues](https://github.com/Coprexist/Copree/issues) and pull requests are welcome.
+
+<sub>Community QQ group: Copree技术探讨群（一） · 1131642515</sub>

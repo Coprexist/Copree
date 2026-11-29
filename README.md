@@ -165,3 +165,5 @@ VITE_PROXY_TARGET=http://127.0.0.1:8000 npm run dev
 起步不久,迭代很快。欢迎你来见证。
 
 **作者**:Coprexist 团队 · 欢迎提交 [Issue](https://github.com/Coprexist/Copree/issues) 或 Pull Request。
+
+<sub>交流群（QQ）：Copree技术探讨群（一） · 1131642515</sub>

@@ -154,3 +154,5 @@ cd frontend && npm install && npm run dev
 歩き始めたばかりで、進化はとても速い。ぜひ見届けてほしい。
 
 **作者**：Coprexist チーム · [Issue](https://github.com/Coprexist/Copree/issues) や Pull Request を歓迎します。
+
+<sub>交流グループ（QQ）：Copree技术探讨群（一） · 1131642515</sub>
