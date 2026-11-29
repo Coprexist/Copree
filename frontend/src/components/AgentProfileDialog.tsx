@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { Bot, Camera, X } from 'lucide-react'
+import { Bot, X } from 'lucide-react'
 import { api } from '../api/client'
 import { useT } from '../i18n/I18nContext'
 import { useScrollEdges, scrollFadeClass } from '../hooks/useScrollEdges'
@@ -100,14 +100,6 @@ export default function AgentProfileDialog({ agent, onClose, onSaved, onAvatarCh
               ) : (
                 <Bot size={32} className="text-primary-400" />
               )}
-            </button>
-            <button
-              type="button"
-              onClick={() => setEditorOpen(true)}
-              className="flex items-center gap-1 text-xs text-primary-400 hover:text-primary-500 transition-colors"
-            >
-              <Camera size={12} />
-              {t('agentDetail:viewAvatar')}
             </button>
           </div>
 

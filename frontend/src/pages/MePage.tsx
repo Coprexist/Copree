@@ -18,7 +18,7 @@ import {
   User, Settings, LogOut, Shield,
   Gift, BarChart3, Bot, ChevronRight, Edit3,
   Loader2, X, ArrowRight, Activity,
-  FileText, HardDrive, Camera, Users, MessageSquare, Github, QrCode
+  FileText, HardDrive, Users, MessageSquare, Github, QrCode
 } from 'lucide-react'
 import AvatarEditor from '../components/AvatarEditor'
 import { avatarGradient, avatarShadowColor } from '../utils/avatar'
@@ -754,13 +754,6 @@ export default function MePage() {
                   ) : (
                     <User size={32} className="text-primary-400" />
                   )}
-                </button>
-                <button
-                  onClick={() => setAvatarEditorOpen(true)}
-                  className="flex items-center gap-1 text-xs text-primary-400 hover:text-primary-500 transition-colors"
-                >
-                  <Camera size={12} />
-                  {t('me:changeAvatar')}
                 </button>
               </div>
               <div>
