@@ -91,20 +91,32 @@ export default function AvatarEditor({ url, onUpload, onClose, title }: AvatarEd
           <IconButton icon={<X size={16} />} label={t('common:close')} size="sm" onClick={onClose} />
         </PageHeader>
 
-        {/* 正方形、左右拉通：微信 / QQ 点开头像都是这么给的——不套圆框、不额外留边 */}
-        <div ref={boxRef} className="flex-1 min-h-0 grid place-items-center overflow-hidden bg-elevated">
-          <div
-            className={side ? 'overflow-hidden' : 'w-full aspect-square overflow-hidden'}
-            style={side ? { width: side, height: side } : undefined}
-          >
-            {preview
-              ? <img src={preview} alt="" className="w-full h-full object-cover" />
-              : <div className="w-full h-full grid place-items-center"><Bot size={64} className="text-primary-400" /></div>}
+        {/* 正方形、左右拉通：微信 / QQ 点开头像都是这么给的——不套圆框、不额外留边。
+            正方形取宽高的较小边，剩下的留白拿同一张图放大模糊填满，
+            不给"一条纯色边"——Apple Music / 相册这类封面预览的常规做法 */}
+        <div ref={boxRef} className="flex-1 min-h-0 relative overflow-hidden bg-elevated">
+          {preview && (
+            <img
+              src={preview}
+              alt=""
+              aria-hidden
+              className="absolute inset-0 w-full h-full object-cover blur-2xl scale-110 opacity-50"
+            />
+          )}
+          <div className="absolute inset-0 grid place-items-center">
+            <div
+              className={side ? 'overflow-hidden shadow-lg' : 'w-full aspect-square overflow-hidden shadow-lg'}
+              style={side ? { width: side, height: side } : undefined}
+            >
+              {preview
+                ? <img src={preview} alt="" className="w-full h-full object-cover" />
+                : <div className="w-full h-full grid place-items-center"><Bot size={64} className="text-primary-400" /></div>}
+            </div>
           </div>
         </div>
 
         <DialogFooter className="[&>*]:flex-1">
-          <Button variant="secondary" icon={<Download size={14} />} disabled={!preview} onClick={() => void handleDownload()}>
+          <Button variant="outline" icon={<Download size={14} />} disabled={!preview} onClick={() => void handleDownload()}>
             {t('common:downloadAvatar')}
           </Button>
           <Button icon={<Camera size={14} />} disabled={uploading} onClick={() => setPickerOpen(true)}>
