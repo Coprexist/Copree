@@ -16,10 +16,11 @@ QQ 通道 — 把 Copree 的 AI 接入 QQ（官方 QQ 机器人 API v2）
 凭据从插件配置读（加密落库、接口不回显），不写环境变量、不进日志。
 
 已知限制（v1，先写在这里，免得被当成 bug）：
-- 图片双向通了：收——QQ 的图下下来存成站内附件（AI 的多模态上下文拿得到字节）；
-  发——走 `msg_type=7` 图片消息，与正文格式无关，纯文本模式也发得出去。
-  没做的是语音（要转 silk）、视频（要转码）、普通文件（要另走 file_name）：
-  它们在正文里仍是 `[语音]`/`[文件]` 占位，AI 不会瞎猜内容
+- 富媒体双向通了：收——QQ 的图下下来存成站内附件（AI 的多模态上下文拿得到字节）；
+  发——走 `msg_type=7`：图片 file_type=1、语音 3（失败退 4）、**其余任意文件 4**，
+  与正文格式无关，纯文本模式也发得出去。5MB 以内二进制直传，更大走官方分片上传（上限 200MB）
+- 群管理尚未接：机器人是管理员时官方允许禁言/入群审批/删成员，但平台还没注册这些能力，
+  先只声明事实（`bot_state` 探测 + 回复额度按身份分档）
 - 多个 QQ 群共用一个 Copree 群时，群回复回到**最近一次来消息**的那个 QQ 群
 - 私聊不校验"是不是 AI 的创造者"：QQ 侧没有身份锚，认人要靠绑定流程（下一步）
 - 引用目前只做群消息（双向：QQ 引用 → 站内引用块，站内引用 → message_reference）。私聊既没记
@@ -42,6 +43,7 @@ from app.services.plugin.api import ServicePlugin, service
 from app.services.plugin.tasks import PluginTasks
 from app.utils.pure.channel_landing import flag_on
 
+from .caps import ChannelCaps
 from .common import (
     DEDUP_SIZE,
     _msg_type_of,
@@ -119,6 +121,9 @@ class QqChannelPlugin(IdentityMixin, InboundMixin, OutboundMixin, GatewayMixin, 
         self._union_cache: dict[str, tuple[float, str]] = {}
         self._union_order: deque[str] = deque()
         self._member_info_denied = False
+        # 能力快照（QQ 群 openid → ChannelCaps）：谁能管、能回几句。官方不推身份事件、
+        # 成员接口又是白名单，只能主动探（bot_state）+ 缓存 + 事件作废，见 caps.py 模块头
+        self._caps: dict[str, ChannelCaps] = {}
         # 这个群的推送模式（最近一次观测到的事件类型 + 时间）：True=全量、False=只喂点名。
         # None = 本次启动后还没收到过群消息。通道说明据此选文案；给 AI 的持久记录在账本里
         self._full_mode: tuple[bool, float] | None = None

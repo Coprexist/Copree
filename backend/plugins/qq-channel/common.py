@@ -15,8 +15,10 @@ from .format import _MENTION_TOKEN_RE
 logger = logging.getLogger(__name__)
 
 # ── 本通道自己的常量（时限、频控、缓存上限）──
-GROUP_WINDOW, GROUP_MAX = 300, 5           # 被动回复窗口：群 5 分钟/5 次
-DM_WINDOW, DM_MAX = 3600, 4                # 单聊 60 分钟/4 次
+# 被动回复的窗口与次数**不在这里定义**：官方 2026-11-17 起群消息放宽到 60 分钟 / 50 次
+# （次数那条有条件：机器人开发者是群主或管理员），单聊仍是 60 分钟 / 4 次。实际取值按
+# 每个群的能力快照算（见 caps.py 的 ChannelCaps.reply_window / reply_max），这里只留一个
+# 指针——数字写两遍，改一处另一处就漂。
 UNREACHABLE_NOTICE_BASE = 300              # "发不出去"提示的起始回避间隔：5 分钟
 UNREACHABLE_NOTICE_MAX = 5 * 86400         # 一直发不出去就翻倍回避，最高 5 天一条
 UNION_TTL_SECONDS = 86400                  # 补拉到的 union 缓存一天

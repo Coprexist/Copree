@@ -28,8 +28,14 @@ MEDIA_VIDEO = 2
 MEDIA_VOICE = 3
 MEDIA_FILE = 4
 
-# 单次上传上限 20MB（官方），base64 后还要 ×4/3：这里按原始字节先卡一道，留出余量
-MAX_UPLOAD_BYTES = 15 * 1024 * 1024
+# 官方富媒体的两条硬口径（2026 版文档）：
+#   二进制直传（file_data）单次 ≤ 5MB，超过必须走 URL 或分片
+#   任何类型硬上限 200MB，超了平台直接报错
+# 旧代码卡的是 15MB 并按"单次上传 20MB"留余量——那是错的：6MB 的图今天就会被拒。
+DIRECT_UPLOAD_MAX = 5 * 1024 * 1024
+MEDIA_HARD_MAX = 200 * 1024 * 1024
+# md5_10m 的口径：文件前 10002432 字节（官方写死，不要改成 10MB 整）
+MD5_10M_BYTES = 10002432
 # 入站取图的超时与体积上限：QQ 的图通常几百 KB，超过 15MB 的当异常
 DOWNLOAD_TIMEOUT = 20.0
 DOWNLOAD_MAX_BYTES = 15 * 1024 * 1024
@@ -62,6 +68,11 @@ def mime_of(att: dict) -> str:
         return raw
     ext = os.path.splitext(str(att.get("filename") or att.get("name") or ""))[1].lower()
     return _EXT_MIME.get(ext, "")
+
+
+def is_sendable_video(att: dict) -> bool:
+    """mp4 走视频消息（file_type=2，对面看到封面可播放）；别的格式按文件发"""
+    return mime_of(att) in ("video/mp4",)
 
 
 def is_sendable_image(att: dict) -> bool:

@@ -12,6 +12,15 @@ import time
 from collections import deque
 from typing import Any
 
+from .caps import (
+    CAPS_FAIL_TTL,
+    CAPS_MAX,
+    CAPS_TTL,
+    INVALIDATE_EVENTS,
+    ChannelCaps,
+    from_bot_state,
+    unknown_caps,
+)
 from .common import (
     BOT_PER_MINUTE,
     DEDUP_SIZE,
@@ -37,6 +46,10 @@ class InboundMixin:
         # （心跳是 op11、不进这里，所以不会刷屏）
         if event not in ("READY", "RESUMED"):
             logger.info(f"QQ 事件[{self.instance}]: {event}")
+        if event in INVALIDATE_EVENTS:
+            # 身份/接收设置可能变了，但我们收到的载荷里**没有新值**（官方不推权限变更）：
+            # 唯一能做的是丢掉旧快照，下一条消息到来时重新探一次
+            self.invalidate_caps(str(data.get("group_openid") or "") or None)
         if event == "READY":
             self.bot_name = str((data.get("user") or {}).get("username") or "")
             # 会话 id 是重连续接（op6）的唯一凭据，必须记下来；丢了就只能重新鉴权，
@@ -533,6 +546,72 @@ class InboundMixin:
         """
         hit = [f for origin, f in self._group_facts.items() if self._landing_group(origin) == int(group_id)]
         return max(hit, key=lambda f: float(f.get("at") or 0)) if hit else None
+
+    # ── 能力快照（谁能管、能回几句）────────────────────────────
+    async def _caps_of(self, qq_group: str, *, force: bool = False) -> ChannelCaps:
+        """这个 QQ 群的能力快照：探测一次管 CAPS_TTL 秒
+
+        为什么必须缓存：bot_state 是 30 QPM 的限流接口，而收消息是高频的；它答的又恰恰是
+        低频变化的事实（身份、接收设置）。探测失败也缓存一小会儿（CAPS_FAIL_TTL）——
+        没有权限时每条消息都去撞一次 11253 是白跑一趟。
+        """
+        now = time.time()
+        cached = self._caps.get(qq_group)
+        if cached and not force:
+            ttl = CAPS_TTL if cached.source == "probe" else CAPS_FAIL_TTL
+            if now - cached.observed_at < ttl:
+                return cached
+        client = self._client
+        if client is None:
+            return cached or unknown_caps(now=now)
+        try:
+            snap = from_bot_state(await client.bot_state(qq_group), now=now)
+        except Exception as e:
+            logger.info(
+                f"探测 QQ 群能力失败（按未知处理，{int(CAPS_FAIL_TTL)} 秒内不重试）："
+                f"{type(e).__name__}: {e}"
+            )
+            snap = unknown_caps(now=now)
+        self._caps[qq_group] = snap
+        if len(self._caps) > CAPS_MAX:
+            oldest = min(self._caps, key=lambda k: self._caps[k].observed_at)
+            self._caps.pop(oldest, None)
+        return snap
+
+    def caps_for_qq(self, qq_group: str) -> ChannelCaps:
+        """同步读（发消息时用）：没探过就是 unknown，按最保守算
+
+        为什么不在这里现探：为了一句回复多等一次限流接口不值得，而且 unknown 的默认值
+        （普通成员：60 分钟 / 5 次）本来就够用；真需要现探的是群设置里的「重新检测」。
+        """
+        return self._caps.get(str(qq_group)) or unknown_caps(now=0.0)
+
+    def invalidate_caps(self, qq_group: str | None = None) -> None:
+        """作废快照：官方只有那几个事件会告诉我们「可能变了」，其余靠 TTL 兜"""
+        if qq_group:
+            self._caps.pop(str(qq_group), None)
+        else:
+            self._caps.clear()
+
+    async def refresh_caps(self, group_id: int, *, force: bool = True) -> ChannelCaps | None:
+        """现探一次（群设置里的「重新检测」、管理操作被拒后的纠偏）
+
+        寻址与 refresh_group_facts 同一套：先看映射表，再看见过消息的群。都没有就说明
+        这个群还没收到过通道消息，也就没有通道侧群标识——等下一句话来自然就有了。
+        """
+        origins = [o for o in self._group_map if self._landing_group(o) == int(group_id)]
+        if not origins:
+            origins = [o for o in self._seen_groups if self._landing_group(o) == int(group_id)]
+        for origin in origins:
+            snap = await self._caps_of(origin, force=force)
+            if snap.source == "probe":
+                return snap
+        return None
+
+    def caps_for_group(self, group_id: int) -> ChannelCaps | None:
+        """平台派生用（badge / 工具可见性）：多群共用一个落点群时取最近探测的那份"""
+        hits = [c for o, c in self._caps.items() if self._landing_group(o) == int(group_id)]
+        return max(hits, key=lambda c: c.observed_at) if hits else None
 
     def _seen_before(self, msg_id: str) -> bool:
         """相同 msg_id 可能重复推送（官方明说），不去重就会重复回答"""

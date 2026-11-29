@@ -14,10 +14,6 @@ from typing import Any, Sequence
 from app.utils.message_serializer import normalize_attachments
 
 from .common import (
-    DM_MAX,
-    DM_WINDOW,
-    GROUP_MAX,
-    GROUP_WINDOW,
     UNREACHABLE_NOTICE_BASE,
     UNREACHABLE_NOTICE_MAX,
     _serialize_same_text,
@@ -36,10 +32,12 @@ from .format import (
 from .media import (
     MEDIA_FILE,
     MEDIA_IMAGE,
+    MEDIA_VIDEO,
     MEDIA_VOICE,
     download,
     filename_of,
     is_sendable_image,
+    is_sendable_video,
     is_sendable_voice,
     mime_of,
 )
@@ -871,7 +869,8 @@ class OutboundMixin:
         target = str(route.get("qq") or "")
         if not await self._wait_for_slot(target):
             raise RuntimeError("触发频控（单会话 20/分钟、Bot 60/分钟），过一分钟再试")
-        window, limit = (GROUP_WINDOW, GROUP_MAX) if kind == "group" else (DM_WINDOW, DM_MAX)
+        caps = self.caps_for_qq(target)
+        window, limit = caps.reply_window(kind), caps.reply_max(kind)
         msg_id = route.get("msg_id") or None
         seq = int(route.get("seq") or 0)
         fresh = (time.time() - float(route.get("ts") or 0)) < window
@@ -890,7 +889,7 @@ class OutboundMixin:
                     f"这条消息的回复次数用完了（一条最多 {limit} 次），等下一条消息再开口"
                 )
             # 群聊没有主动推送（2025-04-21 起下线），也没有召回字段：只能等下一次 @
-            raise RuntimeError(f"被动回复窗口已过（{GROUP_WINDOW // 60} 分钟），QQ 群聊没有主动/召回能力")
+            raise RuntimeError(f"被动回复窗口已过（{window // 60} 分钟），QQ 群聊没有主动/召回能力")
         else:
             # 私聊走互动召回：官方只给单聊 is_wakeup，且 30 天内每个周期只有一条
             msg_id = None
@@ -973,12 +972,13 @@ class OutboundMixin:
         # 语音走同一条路：mp3 直接以 file_type=3 上传就能播（2026-11-14 私聊实测）。客户端
         # 不收时接口也可能回 200（静默失败，探测不出来），所以真发失败才降级成文件
         # （file_type=4，带文件名，对面能下载听）——顺序一次写好，不是每轮试探。
+        # 图片与任意文件同样走 msg_type=7：官方 file_type=4 收任意格式，附件不再有"发不出去"的类型。
         media_sent = 0
         media_skipped = 0
         for index, att in enumerate(attachments or [], start=1):
             voice = is_sendable_voice(att)
-            if not voice and not is_sendable_image(att):
-                continue
+            video = (not voice) and is_sendable_video(att)
+            image = (not voice) and (not video) and is_sendable_image(att)
             path = _attachment_file(str(att.get("path") or ""))
             if path is None:
                 logger.warning(
@@ -991,7 +991,12 @@ class OutboundMixin:
                 continue
             file_name = filename_of(att, index, mime_of(att))
             # 语音先试语音消息、失败退成文件；图片只走图片。每次尝试各占一次回复额度。
-            for file_type in ((MEDIA_VOICE, MEDIA_FILE) if voice else (MEDIA_IMAGE,)):
+            # 三类兜底：语音先试 3、失败退 4；图片 1；**其余任意文件按 4**（官方支持任意格式，
+            # 发出是文件卡片可下载）。不在这里判类型，失败就会让 AI 的文件凭空消失。
+            for file_type in (
+                (MEDIA_VOICE, MEDIA_FILE) if voice
+                else ((MEDIA_VIDEO,) if video else ((MEDIA_IMAGE,) if image else (MEDIA_FILE,)))
+            ):
                 try:
                     file_info = await client.upload_media(kind, target, path, file_type, file_name)
                     media_data = await client.send_media(

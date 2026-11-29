@@ -332,9 +332,9 @@ class QqClient:
                            file_name: str = "") -> str:
         """把一份本地文件传成 QQ 的媒体引用，返回发消息要用的 `file_info`
 
-        为什么不走 Markdown 内嵌图（`![](url)`）：那要求机器人有 MD 权限、客户端也得会
-        渲染 MD，有的 QQ 端根本不显示。图片消息（`msg_type=7` + `file_info`）是普通消息
-        类型，与正文格式无关，纯文本模式下照样发、对面照样看得见。
+        为什么必须在这里分流：官方二进制直传只收 5MB（file_data），再大要走分片；
+        而附件都在本机（没有公网 URL），URL 上传那条路用不上。
+        旧实现卡的是 15MB 并按"单次上传 20MB"留余量，6MB 的图就会被平台拒——已按官方口径修正。
 
         同一份内容在同一个会话里只传一次：官方给的 `file_info` 带 ttl，重复上传纯属浪费
         （一张图被反复 @ 出来是常见事）。
@@ -343,13 +343,13 @@ class QqClient:
         import hashlib
         import os
 
-        from .media import MAX_UPLOAD_BYTES
+        from .media import DIRECT_UPLOAD_MAX, MEDIA_HARD_MAX, MD5_10M_BYTES
 
         size = os.path.getsize(path)
-        if size > MAX_UPLOAD_BYTES:
+        if size > MEDIA_HARD_MAX:
             raise RuntimeError(
-                f"图片 {size // 1024 // 1024}MB 超过 QQ 单次上传上限 "
-                f"（{MAX_UPLOAD_BYTES // 1024 // 1024}MB）"
+                f"文件 {size // 1024 // 1024}MB 超过 QQ 富媒体硬上限 "
+                f"（{MEDIA_HARD_MAX // 1024 // 1024}MB）"
             )
         data = await asyncio.to_thread(_read_bytes, path)
         digest = hashlib.sha1(data).hexdigest()
@@ -357,17 +357,24 @@ class QqClient:
         cached = self._media_cache.get(key)
         if cached and cached[1] > time.time():
             return cached[0]
-        body: dict[str, Any] = {
-            "file_type": int(file_type),
-            "srv_send_msg": False,          # 只上传、不直接发：发送由 send_media 决定顺序
-            "file_data": base64.b64encode(data).decode(),
-        }
-        if file_name:
-            body["file_name"] = file_name[:120]
         scope = "groups" if kind == "group" else "users"
-        uploaded = await self._post(
-            f"/v2/{scope}/{target}/files", body, what="上传 QQ 媒体", timeout=60.0,
-        )
+        base = f"/v2/{scope}/{target}"
+        if size <= DIRECT_UPLOAD_MAX:
+            uploaded = await self._post(
+                f"{base}/files",
+                {
+                    "file_type": int(file_type),
+                    "srv_send_msg": False,      # 只上传、不直接发：发送由 send_media 决定顺序
+                    "file_data": base64.b64encode(data).decode(),
+                    "file_name": file_name[:120] if file_name else "",
+                },
+                what="上传 QQ 媒体", timeout=60.0,
+            )
+        else:
+            uploaded = await self._upload_chunked(
+                base, data, file_type=file_type, file_name=file_name,
+                md5_10m=hashlib.md5(data[:MD5_10M_BYTES]).hexdigest(),
+            )
         file_info = str(uploaded.get("file_info") or "")
         if not file_info:
             raise RuntimeError(f"上传 QQ 媒体没有拿到 file_info：{uploaded}")
@@ -378,6 +385,62 @@ class QqClient:
                 self._media_cache.pop(next(iter(self._media_cache)))
             self._media_cache[key] = (file_info, time.time() + ttl - 60)
         return file_info
+
+    async def _upload_chunked(self, base: str, data: bytes, *, file_type: int,
+                              file_name: str, md5_10m: str) -> dict:
+        """大文件走官方分片：upload_prepare → 逐片 PUT → part_finish → 合并
+
+        三步都是平台规定的顺序，没有可省的：预上传给 upload_id 与预签名 URL、每片 PUT 成功后
+        必须回报完成、全部完成后再调一次上传接口合并。并发数按服务端下发的 upload_config
+        （默认 1）——顺序上传换来的是可重试、可定位，几百 MB 的附件本来也不多。
+        """
+        import hashlib
+
+        prepared = await self._post(
+            f"{base}/upload_prepare",
+            {
+                "file_type": int(file_type),
+                "file_size": str(len(data)),
+                "file_name": (file_name or "file")[:120],
+                "md5": hashlib.md5(data).hexdigest(),
+                "sha1": hashlib.sha1(data).hexdigest(),
+                "md5_10m": md5_10m,
+            },
+            what="QQ 预上传", timeout=60.0,
+        )
+        upload_id = str(prepared.get("upload_id") or "")
+        parts = prepared.get("parts") or []
+        if not upload_id or not parts:
+            raise RuntimeError(f"QQ 预上传没有返回分片信息：{prepared}")
+        http = await self._client()
+        offset = 0
+        for part in parts:
+            chunk = data[offset: offset + int(part.get("block_size") or len(data))]
+            offset += len(chunk)
+            # 预签名 URL 自带鉴权，不能再加 Authorization 头（加了反而会被 COS 判签名不符）
+            res = await http.put(str(part.get("presigned_url") or ""), content=chunk, timeout=120.0)
+            if res.status_code >= 400:
+                raise RuntimeError(f"QQ 分片上传失败（HTTP {res.status_code}）：{res.text[:200]}")
+            await self._post(
+                f"{base}/upload_part_finish",
+                {
+                    "upload_id": upload_id,
+                    "part_index": int(part.get("index") or 0),
+                    "block_size": str(len(chunk)),
+                    "md5": hashlib.md5(chunk).hexdigest(),
+                },
+                what="QQ 分片完成", timeout=60.0,
+            )
+        return await self._post(
+            f"{base}/files",
+            {
+                "file_type": int(file_type),
+                "srv_send_msg": False,
+                "file_name": (file_name or "file")[:120],
+                "upload_id": upload_id,
+            },
+            what="上传 QQ 媒体（分片合并）", timeout=120.0,
+        )
 
     async def send_media(self, kind: str, target: str, file_info: str,
                          msg_id: str | None = None, msg_seq: int = 1,
@@ -451,6 +514,28 @@ class QqClient:
             data = {}
         if res.status_code >= 400 or data.get("code"):
             raise RuntimeError(f"取群信息失败（HTTP {res.status_code}）：{data}")
+        return data
+
+
+
+    async def bot_state(self, group_openid: str) -> dict:
+        """机器人在这个群里的身份与接收设置（官方 30 QPM）
+
+        这是**唯一**能知道「我们是不是管理员」的接口：腾讯不推身份变化事件（群事件只有 7 个，
+        没有「被设为管理员」），群成员列表/成员信息又是内邀白名单（11253）。
+        调用方按 TTL 缓存结果，不要每条消息都问——它是限流接口，也换不来变化更快的答案。
+        """
+        http = await self._client()
+        res = await http.get(
+            f"/v2/groups/{group_openid}/bot_state",
+            headers={"Authorization": f"QQBot {await self.token()}"},
+        )
+        try:
+            data = res.json() if res.content else {}
+        except Exception:
+            data = {}
+        if res.status_code >= 400 or data.get("code"):
+            raise RuntimeError(f"取机器人群内状态失败（HTTP {res.status_code}）：{data}")
         return data
 
 
