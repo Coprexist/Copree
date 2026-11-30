@@ -19,6 +19,7 @@ docker exec -e TEST_DATABASE_URL="postgresql+asyncpg://<用户>:<密码>@postgre
 cd frontend
 ./node_modules/.bin/tsc -p tsconfig.json --noEmit   # 已开 noUnusedLocals / noUnusedParameters
 node scripts/check-ui.mjs
+node scripts/check-voice-bars.mjs
 node scripts/check-i18n.mjs && node scripts/check-i18n-keys.mjs && node scripts/check-i18n-parity.mjs && node scripts/check-i18n-hardcoded.mjs
 ```
 
@@ -34,6 +35,12 @@ node scripts/check-i18n.mjs && node scripts/check-i18n-keys.mjs && node scripts/
 en 少一个键、ja 少一个 `{count}` 都不会崩、不会报错，只在某一种语言的界面上静默变形。
 新增文案时三语一起写。确有不该一致的情况（例如文案本身在示范 `{变量名}` 这种格式），
 在脚本的 `EXEMPT` 里登记并写清理由；登记了却不再命中任何问题会报「过期例外」，逼你回来删。
+
+前端有一条 **条数曲线闸**（`frontend/scripts/check-voice-bars.mjs`，`npm run voice:check`）：
+语音波形的「时长 → 条数」是一个纯函数（`utils/voiceBars.ts`），库里没有前端测试框架，
+所以按既有做法用纯函数 + 断言表钉住。它盯的是四个数：1 秒 16 条、4 秒 25 条、
+100 秒还没触顶而 140 秒已经触顶、1~400 秒单调不减。**别把斜率当手调参数**——
+触顶点是 `TOUCH_TOP_SECONDS`，斜率由它反推；改斜率最容易改出「16 秒就顶住」的版本。
 
 前端还有一条 **硬编码文案闸**（`frontend/scripts/check-i18n-hardcoded.mjs`，同样随 `npm run i18n:check` 跑）：
 上面三条都以「文案已经走了 `t()`」为前提，看不见「压根没走 i18n 的可见文案」。这条用 TypeScript AST

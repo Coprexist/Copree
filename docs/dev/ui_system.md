@@ -243,10 +243,24 @@ if (await confirmAsync({ title: '删除？', message: '不可恢复', danger: tr
 // 右边外斜；圆角半径由条宽按比例给（large = 顶宽 × 0.32，inline = 半宽），别写固定像素值。
 // inline（聊天）taper = 0，退化为规整圆角胶囊；large（弹窗）taper = 0.16，上窄下宽、圆角小而利落。
 // 可调项只有两个常量：锥度 taper（0 = 完全竖直）与圆角比例 0.32。
+//
+// 条数与宽度（2026-11-30 定）：**条宽固定、整条长度随时长变**。一条的宽度 = BASE_BARS 条时的
+// 步长（inline 138/32 = 4.3125px，large 300/32 = 9.375px），所以条数决定宽度：
+//   条数 = clamp(16 + 斜率 × log2(秒), 16, 48)
+//   斜率 = (48 − 16) / log2(TOUCH_TOP_SECONDS)，**不是手调的数**
+//   1 秒 = 16（下限）、4 秒 = 25、16 秒 = 34、2 分钟 = 47、约 138 秒触顶 48
+// 触顶点写成常量 TOUCH_TOP_SECONDS（要求落在 100~140 秒）：想换触顶点只改它，
+// 斜率跟着重算。**别回头去调斜率**——4.5→8 会得到「16 秒就顶住」的版本，
+// 那样 2 分钟的语音又和 16 秒一样长，等于把档位换了个地方。
+// 这一个算法在 utils/voiceBars.ts 里（纯函数，组件只调它），断言在
+// scripts/check-voice-bars.mjs（npm run voice:check）：1s=16、4s=25、100s 未触顶、
+// 140s 已触顶、1~400 秒单调不减、时长未知时等于 BASE_BARS。
+// 宽度算法只有 barStepOf 一处，绘制与 CSS 宽度都调它——两处各算一遍就会出现
+// 「CSS 宽度变了、canvas 缓冲没重画」的拉伸（刚进页面时条数与条宽一起失真就是这个）。
 <VoiceMessage
   fileId={att.file_id}                 // 附件走 fileId
   src={url}                            // 直链/世界文件走 src（二选一）
-  size="large"                         // inline（聊天，240px）| large（弹窗，420px）
+  size="large"                         // inline（聊天）| large（预览弹窗，条更宽）
   transcript={transcript}              // 有就显示，没有只显示波形
 />
 ```

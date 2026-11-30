@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Pause, Play } from 'lucide-react'
 import { fileDownloadUrl } from '../api/client'
+// 条数（时长 → 几根条）是纯函数，单独放在 utils 里，由 scripts/check-voice-bars.mjs 断言
+import { BASE_BARS, barsForDuration } from '../utils/voiceBars'
 // m:ss 的口径放在 utils/format 里只写一份：播放时间与存储页的语音时长共用
 import { formatClock as clock } from '../utils/format'
 
@@ -16,9 +18,20 @@ import { formatClock as clock } from '../utils/format'
  * 静止时显示按时间排的静态形状；播放中显示实时电平；暂停定格在最后一帧。
  */
 
-const WIDTH = 240
 const CANVAS_W = 138
+const CANVAS_W_LARGE = 300
 const HEIGHT = 24
+const HEIGHT_LARGE = 44
+// 整条宽度以「BASE_BARS 条时的步长」为一条的宽度，条数变了条宽不变、
+// 整条按条数伸缩（16 条短、48 条长）。反过来做（画布定宽、按条数分格）会让
+// 条数与条宽互相拉扯：16 条变粗、48 条变细。
+const BAR_STEP_INLINE = CANVAS_W / BASE_BARS
+const BAR_STEP_LARGE = CANVAS_W_LARGE / BASE_BARS
+// 条数定了宽度就定了：组件渲染（canvas 的 CSS 宽度、整条盒子）与 canvas 绘制都走这一个函数，
+// 不许各算一遍——两处算法一旦漂移，画面就是「CSS 宽度和缓冲内容对不上」的拉伸
+const barStepOf = (large: boolean) => (large ? BAR_STEP_LARGE : BAR_STEP_INLINE)
+// 元数据还没到时的默认形状：就是基准条数（宽度与基准完全一致）
+const INITIAL_BARS = BASE_BARS
 const F_MIN = 80
 const F_MAX = 8000
 const BINS_PER_BAR = 32
@@ -55,12 +68,6 @@ const PROP_FRAME_DECAY = 0.85
 // v2 的权重每帧都一样，直接预算成常量，不在渲染循环里 pow
 const WAVE_WEIGHTS = Array.from({ length: PROP_FRAMES }, (_, idx) => Math.pow(PROP_FRAME_DECAY, idx + 1))
 
-function barsForDuration(seconds: number): number {
-  if (!Number.isFinite(seconds) || seconds <= 0) return 32
-  if (seconds < 3) return 16
-  if (seconds > 120) return 48
-  return 32
-}
 
 function barsOf(seed: number, count: number): number[] {
   let x = (seed || 1) >>> 0
@@ -125,10 +132,7 @@ export default function VoiceMessage({ fileId, src, name, isMine, transcript, sh
 
   // 尺寸只在这里分档：波形画多大、按钮多大、文稿几行，都从这一处派生
   const large = size === 'large'
-  const canvasW = large ? 300 : CANVAS_W
-  const canvasH = large ? 44 : HEIGHT
-  const boxW = large ? 420 : WIDTH
-  const initialBars = large ? 44 : 32
+  const canvasH = large ? HEIGHT_LARGE : HEIGHT
 
   const audioUrl = src ?? (fileId != null ? fileDownloadUrl(fileId) : '')
   // 静态波形的种子按文件身份取：同一个文件每次打开都是同一个形状，不同文件各不相同
@@ -137,8 +141,14 @@ export default function VoiceMessage({ fileId, src, name, isMine, transcript, sh
   const [playing, setPlaying] = useState(false)
   // 文稿默认只露两行（聊天列表不该被一段转写撑高），点一下展开全文、再点收回
   const [expanded, setExpanded] = useState(false)
-  const [barCount, setBarCount] = useState(initialBars)
-  const [shape, setShape] = useState<number[]>(() => barsOf(seed, initialBars))
+  // 形状是条数的唯一来源：以前另有 barCount state，靠「记得成对 set」保持一致，
+  // draw 里还得写 `shape.length || barCount` 兜底——那个兜底就是它们会跑偏的证据。
+  const [shape, setShape] = useState<number[]>(() => barsOf(seed, INITIAL_BARS))
+  const barCount = shape.length
+
+  // 画布长度跟着条数走（一条的宽度 = 32 条时的步长）；播放键、时长与出入留白是固定开销
+  const canvasW = barCount * barStepOf(large)
+  const boxW = canvasW + (large ? 120 : 102)
 
   const accent = isMine ? 'rgba(255,255,255,0.95)' : cssVar('--tw-primary-400', 'rgb(139, 92, 246)')
   const track = isMine ? 'rgba(255,255,255,0.32)' : cssVar('--tw-border', 'rgba(128,128,128,0.35)')
@@ -148,17 +158,21 @@ export default function VoiceMessage({ fileId, src, name, isMine, transcript, sh
     if (!canvas) return
     const ctx = canvas.getContext('2d')
     if (!ctx) return
+    // 宽度由条数和固定步长**现算**，不读组件里那份渲染值：元数据刚到、state 还没提交时，
+    // 读到的会是上一帧的宽度，画出来的内容就和随后的 CSS 宽度对不上（canvas 被拉伸，
+    // 条数与条宽一起失真——就是「刚进页面时看着不对、一播就正常」那个症状）
+    const count = shape.length
+    const barStep = barStepOf(large)
+    const width = count * barStep
     const dpr = window.devicePixelRatio || 1
-    if (canvas.width !== Math.round(canvasW * dpr) || canvas.height !== Math.round(canvasH * dpr)) {
-      canvas.width = Math.round(canvasW * dpr)
+    if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(canvasH * dpr)) {
+      canvas.width = Math.round(width * dpr)
       canvas.height = Math.round(canvasH * dpr)
     }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-    ctx.clearRect(0, 0, canvasW, canvasH)
+    ctx.clearRect(0, 0, width, canvasH)
 
-    const count = shape.length || barCount
-    const step = canvasW / count
-    const barW = Math.max(1.5, step * 0.55)
+    const barW = Math.max(1.5, barStep * 0.55)
     const mid = canvasH / 2
     // 大尺寸（预览弹窗）用「上窄下宽、左边竖直、右边外扩」的锥形条——尺寸够大才看得出笔锋；
     // 聊天里一根只有 2px 多宽，锥形看不出来还会让边缘发毛，那里保持规整圆角条
@@ -173,7 +187,7 @@ export default function VoiceMessage({ fileId, src, name, isMine, transcript, sh
       const h = Math.min(canvasH, Math.max(2, level * canvasH))
       const top = mid - h / 2
       const bottom = mid + h / 2
-      const x = i * step + (step - barW) / 2
+      const x = i * barStep + (barStep - barW) / 2
       const wTop = barW * (1 - taper / 2)
       const wBot = barW * (1 + taper / 2)
       // 造型：顶部小半圆、左边竖直、底部左半圆、右下尖角、右边缘外斜——就是原来那个「好看的样子」，
@@ -205,17 +219,24 @@ export default function VoiceMessage({ fileId, src, name, isMine, transcript, sh
       // 进度线：开始从 0 长到满高，结束时从中间缩到 0，同时跟着整段淡出
       const lineH = canvasH * lineScale * playedAlpha
       if (lineVisible && progress > 0 && lineH > 0.5) {
-        ctx.fillRect(Math.min(canvasW - 1, Math.max(0, progress * canvasW)), (canvasH - lineH) / 2, 1.5, lineH)
+        ctx.fillRect(Math.min(width - 1, Math.max(0, progress * width)), (canvasH - lineH) / 2, 1.5, lineH)
       }
       ctx.globalAlpha = 1
     }
-  }, [accent, track, shape, barCount, canvasW, canvasH, large])
+  }, [accent, track, shape, canvasH, large])
 
   const drawRef = useRef(draw)
   useEffect(() => { drawRef.current = draw }, [draw])
 
   // 静态形状镜像：开始/结束的过渡要拿它当终点
   useEffect(() => { shapeRef.current = shape }, [shape])
+
+  // 形状或画布宽度一变就立刻重画一次静态形状：挂载、元数据到达（16/32/48 条）、
+  // inline↔large 切换都走这里。没有它就会出现「CSS 宽度改了、缓冲还是旧内容」——
+  // canvas 被拉伸后条数和条宽一起失真，而且不播放就一直错着。
+  useEffect(() => {
+    drawRef.current(0, false)
+  }, [canvasW, shape])
 
   const buildBuckets = useCallback((analyser: AnalyserNode, sampleRate: number, count: number) => {
     const bins = analyser.frequencyBinCount
@@ -465,8 +486,7 @@ export default function VoiceMessage({ fileId, src, name, isMine, transcript, sh
 
   useEffect(() => {
     setPlaying(false)
-    setBarCount(initialBars)
-    setShape(barsOf(seed, initialBars))
+    setShape(barsOf(seed, INITIAL_BARS))
     settleRef.current = null
     envHistRef.current = []
     envPosRef.current = 0
@@ -476,7 +496,8 @@ export default function VoiceMessage({ fileId, src, name, isMine, transcript, sh
     smoothRef.current = []
     historyRef.current = []
     envRef.current = 0
-    drawRef.current(0, false)
+    // 不在 setState 之后立刻画：那一刻拿到的还是旧闭包（旧条数、旧宽度）。
+    // 画由依赖 [canvasW, shape] 的 effect 统一负责，只有一处入口。
     return () => {
       if (rafRef.current != null) cancelAnimationFrame(rafRef.current)
       rafRef.current = null
@@ -559,13 +580,12 @@ export default function VoiceMessage({ fileId, src, name, isMine, transcript, sh
         onLoadedMetadata={(e) => {
           const el = e.currentTarget
           const next = barsForDuration(el.duration)
-          setBarCount(next)
-          setShape(barsOf(seed, next))
+          // 条数没变就不换数组：否则每首元数据都白触发一次重渲染与重画
+          setShape((prev) => (prev.length === next ? prev : barsOf(seed, next)))
           entrySmoothRef.current = []
           levelsRef.current = []
           smoothRef.current = []
           historyRef.current = []
-          drawRef.current(0, false)
           if (timeRef.current) timeRef.current.textContent = clock(el.duration)
         }}
       />

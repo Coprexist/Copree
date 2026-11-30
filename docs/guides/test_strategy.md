@@ -546,8 +546,9 @@ async def migrated_db():
 ### 6.1 现状：没有自动化 E2E
 
 仓库里**没有**前端 E2E 套件：没有 Playwright 依赖、没有 `frontend/e2e/` 目录，
-`frontend/package.json` 的 scripts 只有构建、预览与静态闸（`i18n:check` / `ui:check` / `proxy:check`）。
+`frontend/package.json` 的 scripts 只有构建、预览与静态闸（`i18n:check` / `ui:check` / `proxy:check` / `voice:check`）。
 CI 里有一个前端 job，做**类型检查 + 三条静态闸**，仍然不跑任何测试（见第十节）。
+（`voice:check` 目前是本地闸，尚未挂进 CI——与 `ui:check` 同样的处境。）
 
 因此「端到端」目前 = **部署后人工回归**，按附录清单走一遍。
 
@@ -879,6 +880,7 @@ jobs:
 | 前端 i18n key 完整性 | ✅ CI 阻断（`npm run i18n:check`）——2026-09-13 新增 |
 | 前端 i18n 三语对齐 | ✅ CI 阻断（`check-i18n-parity.mjs`，随 `npm run i18n:check`）——2026-11-27 新增 |
 | 前端 i18n 硬编码文案 | ✅ CI 阻断（`check-i18n-hardcoded.mjs`，随 `npm run i18n:check`；存量棘轮只减不增）——2026-11-27 新增 |
+| 语音波形条数曲线 | ✅ 本地闸（`scripts/check-voice-bars.mjs`，`npm run voice:check`）——2026-11-30 新增；纯函数 + 断言表，与 `check-chat-sidebar-mode` 同一套做法，未挂 CI |
 | 增量覆盖率 | ✅ CI 阻断（仅 PR）——2026-09-13 新增 |
 | 整体覆盖率阈值 | ❌ **故意不设**：当门禁只会奖励写"调用了但没断言"的假用例 |
 | 代码风格（Ruff / ESLint）| ❌ 未接入 CI |
