@@ -8,7 +8,7 @@ QQ 通道 — 把 Copree 的 AI 接入 QQ（官方 QQ 机器人 API v2）
 一条链路，两头都不另立门户：
   收：WebSocket 长连网关（op10 hello → op2 identify → op1 心跳），只订 GROUP_AND_C2C_EVENT；
       群里被 @、或有人私聊机器人 → 落进 Copree（群消息进绑定的群，私信进与该 AI 的私信会话）
-  发：AI 的回复 → app/chat/outbound.py 的出口分发 → REST 发回 QQ（群消息 / 私聊消息）
+  发：AI 的回复 → app/chat/sinks.py 的出口分发 → REST 发回 QQ（群消息 / 私聊消息）
 
 为什么坚持官方 API：第三方协议端（NapCat / mirai / go-cqhttp 一类）违反用户协议、有风控封号风险，
 只适合自用；要对外提供的通道必须走官方机器人。
@@ -283,7 +283,7 @@ class QqChannelPlugin(IdentityMixin, InboundMixin, OutboundMixin, GatewayMixin, 
         self._ready = False
         self.started_at = time.time()
 
-        from app.chat.outbound import register_sink
+        from app.chat.sinks import register_sink
 
         # 出口注册名用 **key（带实例）**：id 是插件类型，两个实例同名会互相顶掉——
         # 2026-09-25 线上实测：新绑的第二个 QQ 通道把第一个的出口覆盖，群 64 的 AI 回复被静默丢弃
@@ -298,7 +298,7 @@ class QqChannelPlugin(IdentityMixin, InboundMixin, OutboundMixin, GatewayMixin, 
         return True
 
     async def stop(self) -> bool:
-        from app.chat.outbound import unregister_sink
+        from app.chat.sinks import unregister_sink
 
         unregister_sink(getattr(self, "_sink_handle", None) or self.key)
         self._routes.clear()

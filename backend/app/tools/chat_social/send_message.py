@@ -3,7 +3,6 @@ send_gm（群聊消息）工具 — AI 在群聊中发送消息
 """
 import asyncio
 import logging
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.tools.base import ToolPlugin, ToolRegistry
 from app.utils.text import COLOR_SYNTAX_HINT
@@ -27,44 +26,44 @@ class SendGm(ToolPlugin):
 
     async def execute(self, db: AsyncSession, agent_id: int, group_id: int | None,
                       arguments: dict, context: dict) -> dict:
-        from app.chat.gm import ai_sender_id, send_gm_message, gm_message_to_dict
-        from app.models.agent import Agent as AgentModel
+        from app.chat.send import Actor, Address, IntakeRejected, SendRequest, accept, deliver
 
-        # 统一用 user_id 作为 sender_id（v2.0.0 迁移后所有消息 sender_id 均为 users.id）
-        a_obj = (await db.execute(select(AgentModel).where(AgentModel.id == agent_id))).scalar_one_or_none()
-        user_id = await ai_sender_id(db, agent_id)
-
-        target_group = arguments.get("group_id", group_id)
+        target_group = int(arguments.get("group_id", group_id))
         content = arguments["content"]
         reply_to = arguments.get("reply_to")
 
-        message = await send_gm_message(
-            db, group_id=target_group, sender_type="ai",
-            sender_id=user_id, content=content, reply_to=reply_to,
-        )
-        await db.commit()
+        # 只构造请求：地址、身份、正文。落库、取时间、广播都在受理/投递两层
+        try:
+            envelope = await accept(db, SendRequest(
+                address=Address.group(target_group),
+                sender=Actor.ai(int(agent_id)),
+                origin=self.outbound_origin(context, self.name),
+                content=content,
+                reply_to=reply_to,
+                sender_name=context.get("agent_name"),
+            ))
+        except IntakeRejected as e:
+            return {"error": True, "message": e.message}
 
-        # WebSocket 广播
-        agent_name = context.get("agent_name", f"AI:{agent_id}")
-        sender_avatar = getattr(a_obj, 'avatar_url', None) if a_obj else None
-        msg_data = gm_message_to_dict(message, sender_name=agent_name, sender_avatar_url=sender_avatar)
-        manager = context.get("manager")
-        if manager:
-            await manager.broadcast_to_group(
-                target_group,
-                {"type": "message", "data": msg_data},
-            )
+        try:
+            delivered = await deliver(db, [envelope], manager=context.get("manager"))
+        except Exception as e:
+            return {"error": True, "message": f"消息发不出去：{e}"}
+        message_id = delivered[0].message_id
 
-        # 推入消息队列，触发其他 AI 回复
+        # 推入消息队列，触发其他 AI 回复。
+        # 这**不是**投递的职责，也不属于受理：入站的 wake_group_ai 明确只认人类消息
+        # （避免 AI 自问自答），AI 之间的接话靠工具这条链续，所以它留在工具里，
+        # 排在投递之后（见 docs/dev/outbound.md §6.4 的口径说明）。
         from app.ai.response_worker import message_queue
         next_depth = context.get("chain_depth", 0) + 1
         try:
             message_queue.put_nowait({
                 "group_id": target_group,
-                "message_id": message.id,
+                "message_id": message_id,
                 "content": content,
                 "sender_type": "ai",
-                "sender_id": user_id,  # v2.0.0: 统一用 user_id
+                "sender_id": envelope.sender_id,  # v2.0.0: 统一用 user_id
                 "chain_depth": next_depth,
             })
         except asyncio.QueueFull:
@@ -88,7 +87,7 @@ class SendGm(ToolPlugin):
         except Exception:
             logger.debug("记录消息吞吐量失败（不影响发消息）", exc_info=True)
 
-        return {"success": True, "message_id": message.id}
+        return {"success": True, "message_id": message_id}
 
 
 ToolRegistry.register(SendGm)

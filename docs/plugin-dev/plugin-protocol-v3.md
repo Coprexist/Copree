@@ -272,7 +272,7 @@ class QqChannelPlugin(ServicePlugin):
 |---|---|
 | 收 | WebSocket 长连网关（op10 hello → op2 identify → op1 心跳 → op0 dispatch），只订 `GROUP_AND_C2C_EVENT(1<<25)`；`GROUP_AT_MESSAGE_CREATE` 是入口 |
 | 进 Copree | `send_gm_message` + `chat.group_delivery`（**与网页端同一条投递链路**：在线直推、离线暂存、唤醒 AI） |
-| 出 Copree | 注册到 `chat.outbound` 的出口；只转发绑定群里 **AI** 发的消息 |
+| 出 Copree | 注册到 `chat.sinks` 的出口；只转发绑定群里 **AI** 发的消息 |
 | 发 QQ | 群 `POST /v2/groups/{openid}/messages`、私聊 `POST /v2/users/{openid}/messages`；优先被动回复（带 `msg_id`：群 60 分钟 / 5 次，机器人在该群是群主或管理员时 50 次；私聊 60 分钟 / 4 次——见 `plugins/qq-channel/caps.py`），超时/超次转主动消息，并按 20/关系/分钟、60/Bot/分钟 限频 |
 
 配置项（每个实例一份，加密项走插件配置表）：`app_id`、`client_secret`(secret)、`target_agent_id`（认人）、`target_agent`（显示名）、
@@ -286,7 +286,7 @@ class QqChannelPlugin(ServicePlugin):
    而它跟 WebSocket 其实没关系。抽出来后 **ws 路由与外部通道共用**：
    `message_view` / `fanout_group_message` / `wake_group_ai` / `forward_group_message_federated` /
    `maybe_vectorize_group_message`。`ws.py` 因此少了约 125 行，投递口径仍然只有一处。
-2. `app/chat/outbound.py` —— 群消息出口分发（可注册多个出口）。原来 `send_gm_message` 里硬写了一句
+2. `app/chat/sinks.py` —— 群消息出口分发（可注册多个出口）。原来 `send_gm_message` 里硬写了一句
    "喂给绑定世界"，现在世界是第一个 sink，QQ 通道是第二个；加通道不用再改核心。
    单个 sink 抛异常只记日志：**外部通道坏了不能拖垮"发消息"本身**。
 

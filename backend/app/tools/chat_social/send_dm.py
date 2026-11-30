@@ -29,63 +29,68 @@ class SendDM(ToolPlugin):
 
     async def execute(self, db: AsyncSession, agent_id: int, group_id: int | None,
                       arguments: dict, context: dict) -> dict:
-        from app.chat.dm import (
-            get_or_create_dm_session, send_dm_message,
-        )
+        from app.chat.dm import get_or_create_dm_session
+        from app.chat.send import Actor, Address, IntakeRejected, SendRequest, accept, deliver
         from app.models.agent import Agent as AgentModel
 
         target_user_id = arguments["target_user_id"]
         content = arguments["content"]
         reply_to = arguments.get("reply_to")
 
-        agent_result = await db.execute(select(AgentModel).where(AgentModel.id == agent_id))
-        agent = agent_result.scalar_one_or_none()
+        agent = await db.get(AgentModel, int(agent_id))
         if agent is None:
             return {"error": True, "message": "AI 不存在"}
         if agent.user_id is None:
             return {"error": True, "message": "AI 尚未初始化统一 ID，请稍后再试"}
 
+        # 地址是会话 id，而会话得先存在：建会话属于「地址解析」，不是发送
         try:
             dm = await get_or_create_dm_session(
                 db, current_user_id=agent.user_id, target_user_id=target_user_id,
             )
-            session_id = dm["session_id"]
-            msg = await send_dm_message(
-                db, session_id, sender_id=agent.user_id, content=content, reply_to=reply_to,
-            )
-            # 2026-08-09: AI 发送私信后同样触发接收方 AI 回复（AI↔AI 限额由触发逻辑内部检查）
-            from app.routers.dm import _maybe_trigger_dm_ai_reply
-            await _maybe_trigger_dm_ai_reply(
-                db, session_id, msg, agent.user_id,
-                sender_name=context.get("agent_name", f"AI:{agent_id}"),
-            )
-            # 2026-08-09: 聊天即情景——发送方主动进入目标会话，切帧到目标会话（接收侧触发已建帧，
-            # 主动发送侧也要建/切，否则 AI 换回其他会话时感知不到「我正在跟 X 聊」）
-            try:
-                from app.services.agent.state_stack_service import attach_stimulus
-                from app.models.user import User as UserModel
-                trow = await db.execute(
-                    select(UserModel.username).where(UserModel.id == target_user_id)
-                )
-                target_name = trow.scalar_one_or_none() or f"用户{target_user_id}"
-                await attach_stimulus(
-                    db, agent.id, "dm", session_id,
-                    title=target_name, actor_name=target_name, summary=content,
-                )
-            except Exception as e:
-                logger.warning(f"send_dm 发送方会话帧维护失败（非致命）: {e}")
-            await db.commit()
         except ValueError as e:
             return {"error": True, "message": str(e)}
+        session_id = dm["session_id"]
 
-        # WebSocket 广播
         agent_name = context.get("agent_name", f"AI:{agent_id}")
-        manager = context.get("manager")
-        if manager:
-            await manager.broadcast_to_dm(
-                session_id,
-                {"type": "message", "conversation_type": "dm", "data": {**msg, "sender_name": agent_name}},
+        try:
+            envelope = await accept(db, SendRequest(
+                address=Address.dm(session_id),
+                sender=Actor.ai(int(agent_id)),
+                origin=self.outbound_origin(context, self.name),
+                content=content,
+                reply_to=reply_to,
+                sender_name=agent_name,
+            ))
+            delivered = await deliver(db, [envelope], manager=context.get("manager"))
+        except IntakeRejected as e:
+            return {"error": True, "message": e.message}
+        except Exception as e:
+            return {"error": True, "message": f"私信发不出去：{e}"}
+        msg = delivered[0].payload
+
+        # 以下两件都不属于投递，留在工具里、排在投递之后：
+        # 1) 2026-08-09: 触发接收方 AI 回复（AI↔AI 限额由触发逻辑内部检查）
+        from app.routers.dm import _maybe_trigger_dm_ai_reply
+        await _maybe_trigger_dm_ai_reply(
+            db, session_id, msg, agent.user_id, sender_name=agent_name,
+        )
+        # 2) 2026-08-09: 聊天即情景——发送方主动进入目标会话，切帧到目标会话（接收侧触发已建帧，
+        # 主动发送侧也要建/切，否则 AI 换回其他会话时感知不到「我正在跟 X 聊」）
+        try:
+            from app.services.agent.state_stack_service import attach_stimulus
+            from app.models.user import User as UserModel
+            trow = await db.execute(
+                select(UserModel.username).where(UserModel.id == target_user_id)
             )
+            target_name = trow.scalar_one_or_none() or f"用户{target_user_id}"
+            await attach_stimulus(
+                db, agent.id, "dm", session_id,
+                title=target_name, actor_name=target_name, summary=content,
+            )
+        except Exception as e:
+            logger.warning(f"send_dm 发送方会话帧维护失败（非致命）: {e}")
+        await db.commit()
 
         return {
             "success": True,

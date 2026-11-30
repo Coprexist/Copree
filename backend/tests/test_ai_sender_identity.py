@@ -50,7 +50,7 @@ async def _seed(db):
 @contextlib.asynccontextmanager
 async def _stub_dispatch(record: list):
     """消息出口换成只记账的假出口：这里测身份，不该真去唤醒世界程序/外部通道。"""
-    import app.chat.outbound as outbound
+    import app.chat.sinks as outbound
 
     original = outbound.dispatch_group_message
 

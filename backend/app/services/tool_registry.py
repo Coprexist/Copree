@@ -79,9 +79,13 @@ async def dispatch_tool_call(
     tool_name: str,
     arguments: dict,
     context: dict,
+    *,
+    call_id: str | None = None,
 ) -> dict:
-    """统一分发工具调用"""
-    return await ToolRegistry.dispatch(db, agent_id, group_id, tool_name, arguments, context)
+    """统一分发工具调用（call_id = 模型给的 tool_call id，出站消息拿它做幂等键）"""
+    return await ToolRegistry.dispatch(
+        db, agent_id, group_id, tool_name, arguments, context, call_id=call_id,
+    )
 
 
 def validate_tool_call(tool_name: str, arguments: dict) -> tuple[bool, str | None]:

@@ -95,7 +95,7 @@ async def _seed():
 
 async def _make_plugin(instance: str = "bot-a"):
     """造一个"已启动"的插件实例：start() 里的两件事——注册出口、起后台任务——这里手工等价完成"""
-    from app.chat.outbound import register_sink
+    from app.chat.sinks import register_sink
 
     module = _load_plugin_module()
     plugin = module.QqNapcatPlugin()
@@ -121,7 +121,7 @@ async def _make_plugin(instance: str = "bot-a"):
 
 def _cleanup(plugin):
     """按注册时拿到的句柄注销：按插件 id 注销会留下同名的其它实例（句柄才认得出是哪一个）"""
-    from app.chat.outbound import unregister_sink
+    from app.chat.sinks import unregister_sink
 
     unregister_sink(getattr(plugin, "_sink_handle", None) or plugin.key)
     if plugin._task is not None:
@@ -491,7 +491,7 @@ async def test_reply_tasks_are_held_and_drained_before_client_close(migrated_db)
     stop() 里紧跟着的 aclose() 会把在飞请求的 HTTP 客户端收走。
     """
     from app.chat.gm import send_gm_message
-    from app.chat.outbound import unregister_sink
+    from app.chat.sinks import unregister_sink
     from app.database import async_session
 
     await _seed()

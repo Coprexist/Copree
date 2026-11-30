@@ -9,6 +9,7 @@ import asyncio
 import time
 import json
 import logging
+import uuid as _uuid
 from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -160,6 +161,26 @@ class ToolPlugin:
     # 声明它的工具**必须自己开 session**：转后台时本轮的 db 已经交还，
     # 还用传入的 db 落库会直接炸。不声明的工具超时仍按失败处理（保持旧语义）。
     background: bool = False
+
+    # 转后台的工作完成之后，主动叫醒 AI 一轮，把结果送到它眼前。
+    #
+    # 默认 False＝只把结果排进队列，等它下一次自己说话时看到（不白烧一轮）。
+    # 但有些工具的结果是**用户已经能看到的东西**（语音、图片），AI 却以"还在后台"
+    # 收场：它不知道到底发没发出去，下一轮就可能把同一句话换个形式再发一遍
+    # （2026-11-30 实测：语音超时转后台后，模型补了一条一模一样的文字）。
+    @staticmethod
+    def outbound_origin(context: dict | None, tool_name: str) -> str:
+        """一次工具调用的幂等键：同一轮的同一个 tool_call 只算一次意图。
+
+        turn_id 由 executor 每轮生成、call_id 是模型给的 tool_call id（都由 dispatch 塞进
+        context）。缺 id 的调用方（测试替身、世界侧 skill）退化成随机串——宁可多投一次，
+        也不能把两次真实发言合成一条。
+        """
+        ctx = context or {}
+        turn_id, call_id = ctx.get("turn_id"), ctx.get("call_id")
+        if turn_id and call_id:
+            return f"{turn_id}:{call_id}"
+        return _uuid.uuid4().hex
 
     # ── 要点（进"技能目录"的要点区，不是 schema）──
     # 写「怎么用才对」：前置、顺序、陷阱。层级见 utils/pure/tool_catalog.NOTE_LEVELS
@@ -551,6 +572,7 @@ class ToolRegistry:
         registry.track(task_id, asyncio.create_task(runner.run(
             job, task_id=task_id, agent_id=agent_id,
             tool_name=tool_name, started_at=started_at,
+            context_ref=cls._context_ref(group_id, context),
         )))
         logger.info("工具 %s 超时转后台：agent=%s task=%s", tool_name, agent_id, task_id)
         return {
@@ -600,8 +622,13 @@ class ToolRegistry:
     async def dispatch(
         cls, db: AsyncSession, agent_id: int, group_id: int | None,
         tool_name: str, arguments: dict, context: dict,
+        *, call_id: str | None = None,
     ) -> dict:
         """统一分发工具调用，记录性能指标"""
+        # 这次调用的身份交给工具：出站消息的幂等键（SendRequest.origin）由 turn_id + call_id
+        # 拼成。复制一份而不是改调用方的 dict——同一轮的 context 是所有工具共用的。
+        if call_id:
+            context = {**(context or {}), "call_id": call_id}
         plugin = cls._plugins.get(tool_name)
         if plugin is None:
             # 兜底：世界侧文件式 skill（群 AI 调用绑定世界的居民能力；agent 绑定或群绑定）

@@ -16,7 +16,7 @@ from app.utils.multimodal import attachment_marks, with_transcripts
 from app.utils.text import render_mention_with_names
 from app.utils.pure.history import make_entry
 from app.utils.pure.prompting import format_message, format_time_shanghai
-from app.utils.pure.timeutil import to_iso
+from app.utils.pure.timeutil import to_iso, utc_now
 
 logger = logging.getLogger(__name__)
 
@@ -426,6 +426,7 @@ async def send_gm_message(
     source: str = "user",
     allow_non_member: bool = False,
     via: str | None = None,
+    created_at: datetime | None = None,
 ) -> Message:
     """创建消息（支持附件，非 owner 发送含附件消息时自动创建转发引用）
 
@@ -481,6 +482,13 @@ async def send_gm_message(
         reply_to=reply_to,
         attachments=attachments,
         via=via,
+        # 时间由调用方给：投递层（chat/send/deliver.py）在落库那一刻取 utc_now() 传进来，
+        # 回填/世界这类不经过投递层的路径才落到这里的兜底。
+        # 为什么不能靠 server_default：模型上的是 func.now()，而 PostgreSQL 的 now() 是
+        # **事务开始时间**。慢工具（语音合成等）在事务里等外部 IO 时，事务一开就是几十秒，
+        # 插入时拿到的还是那个旧时刻——消息的 created_at 会比实际发出早一大截，
+        # 于是 id 顺序与时间顺序交叉，前端按 id 排序后屏幕上出现「晚的在上面」。
+        created_at=created_at or utc_now(),
     )
     db.add(message)
     await db.flush()
@@ -493,7 +501,7 @@ async def send_gm_message(
     await db.refresh(message)
 
     # 群消息出口：所有关心这条消息的消费者从这里接出去（世界感知、QQ 通道…）
-    from app.chat.outbound import dispatch_group_message
+    from app.chat.sinks import dispatch_group_message
 
     await dispatch_group_message(db, group_id, message, source)
 

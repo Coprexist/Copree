@@ -12,7 +12,6 @@ response_worker 里的门控）；没配的 AI 根本不知道有这功能。
 import logging
 from datetime import datetime
 
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.tools.base import ToolPlugin, ToolRegistry
@@ -49,6 +48,8 @@ class SendVoice(ToolPlugin):
     # TTS 在免费档上经常要一两分钟：到点不判失败，交给后台继续合成（见 base.py 的交接）。
     background = True
     timeout_seconds = 60
+    # 完成后不额外叫醒自己：结果会作为一条 notice 排进上下文，它下次说话自然看到。
+    # 发消息不需要为「确认发没发」白烧一轮（见 docs/dev/outbound.md §十）。
 
     async def execute(self, db: AsyncSession, agent_id: int, group_id: int | None,
                       arguments: dict, context: dict) -> dict:
@@ -60,9 +61,8 @@ class SendVoice(ToolPlugin):
 
     async def _send(self, db: AsyncSession, agent_id: int, group_id: int | None,
                     arguments: dict, context: dict) -> dict:
-        from app.chat.dm import get_or_create_dm_session, send_dm_message
-        from app.chat.gm import gm_message_to_dict, send_gm_message
-        from app.models.agent import Agent as AgentModel
+        from app.chat.dm import get_or_create_dm_session
+        from app.chat.gm import ai_sender_id
         from app.services.agent.voice_config import voice_of
         from app.services.agent.voice_tts import VoiceSynthError, synthesize
         from app.services.content.file_service import ai_stored_path, upload_file
@@ -106,10 +106,21 @@ class SendVoice(ToolPlugin):
             }
 
         # ── 合成 ──
+        # 合成是几十秒到一两分钟的 HTTP 调用，**不能占着事务**：一边白白握着连接，
+        # 一边可能撞上 idle_in_transaction 超时；更隐蔽的是 PostgreSQL 的 now() 是事务
+        # 开始时间，事务一开就是几十秒，插入时拿到的还是旧时刻（消息时间戳因此错位，
+        # 见 chat/gm.py 里 created_at 的说明）。
+        # 先把要用的配置取成普通值，再结束事务去合成。
+        provider = eff.provider
+        base_url = eff.base_url
+        api_key = eff.api_key or ""
+        voice_id = eff.voice_id
+        model = eff.model or ""
+        await db.commit()
         try:
             audio = await synthesize(
-                provider=eff.provider, base_url=eff.base_url, api_key=eff.api_key or "",
-                voice_id=eff.voice_id, text=text, style=style, model=eff.model or "",
+                provider=provider, base_url=base_url, api_key=api_key,
+                voice_id=voice_id, text=text, style=style, model=model,
             )
         except VoiceSynthError as e:
             logger.warning(f"send_voice 合成失败（agent={agent_id}, kind={e.kind}）: {e.message}")
@@ -153,56 +164,44 @@ class SendVoice(ToolPlugin):
         }]
 
         # ── 发出去 ──
-        agent_name = context.get("agent_name", f"AI:{agent_id}")
-        sender_avatar = None
-        agent_user_id = None
-        a_obj = (await db.execute(select(AgentModel).where(AgentModel.id == agent_id))).scalar_one_or_none()
-        if a_obj is not None:
-            sender_avatar = a_obj.avatar_url
-            agent_user_id = a_obj.user_id
+        # 只构造一条 SendRequest：地址、身份、内容、附件。发到哪、以谁的名义发、时间怎么取、
+        # 广播给谁，全是受理层（intake）与投递层（deliver）的事——工具不再碰库、不再拼
+        # 消息字典、不再自己广播（docs/dev/outbound.md §三）。
+        from app.chat.send import Actor, Address, IntakeRejected, SendRequest, accept, deliver
 
+        agent_name = context.get("agent_name", f"AI:{agent_id}")
         if target_user is not None:
-            if agent_user_id is None:
-                return {"error": True, "message": "AI 尚未初始化统一用户 ID"}
+            # 地址是会话 id，而会话要先存在：建会话属于「地址解析」，不是发送
             session = await get_or_create_dm_session(
-                db, current_user_id=agent_user_id, target_user_id=int(target_user),
+                db, current_user_id=await ai_sender_id(db, int(agent_id)),
+                target_user_id=int(target_user),
             )
             if session is None:
                 return {"error": True, "message": "无法创建 DM 会话"}
-            try:
-                msg = await send_dm_message(
-                    db, session["session_id"], sender_id=agent_user_id,
-                    content=" ", attachments=attachments,
-                )
-                await db.commit()
-            except Exception as e:
-                await db.rollback()
-                logger.error(f"send_voice DM 失败: {e}", exc_info=True)
-                return {"error": True, "message": f"语音发不出去：{e}"}
-            manager = context.get("manager")
-            if manager:
-                await manager.broadcast_to_dm(
-                    session["session_id"],
-                    {"type": "message", "conversation_type": "dm",
-                     "data": {**msg, "sender_name": agent_name}},
-                )
-            return {"success": True, "message": "语音发出去了", "attachments": attachments}
+            address = Address.dm(session["session_id"])
+        else:
+            address = Address.group(int(target_group))
 
         try:
-            message = await send_gm_message(
-                db, group_id=int(target_group), sender_type="ai", sender_id=agent_user_id,
-                content="", attachments=attachments,
-            )
-            await db.commit()
+            envelope = await accept(db, SendRequest(
+                address=address,
+                sender=Actor.ai(int(agent_id)),
+                origin=self.outbound_origin(context, self.name),
+                # 语音的正文是空的，靠附件说话（私信侧的落库原语要求正文非空，沿用原来的一个空格）
+                content=" " if target_user is not None else "",
+                attachments=tuple(attachments),
+                kind="voice",
+                sender_name=agent_name,
+            ))
+        except IntakeRejected as e:
+            return {"error": True, "message": f"语音发不出去：{e.message}"}
+
+        try:
+            await deliver(db, [envelope], manager=context.get("manager"))
         except Exception as e:
-            await db.rollback()
-            logger.error(f"send_voice 群聊失败: {e}", exc_info=True)
+            logger.error(f"send_voice 投递失败: {e}", exc_info=True)
             return {"error": True, "message": f"语音发不出去：{e}"}
 
-        msg_data = gm_message_to_dict(message, sender_name=agent_name, sender_avatar_url=sender_avatar)
-        manager = context.get("manager")
-        if manager:
-            await manager.broadcast_to_group(int(target_group), {"type": "message", "data": msg_data})
         return {"success": True, "message": "语音发出去了", "attachments": attachments}
 
 

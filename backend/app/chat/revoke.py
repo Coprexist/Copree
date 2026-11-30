@@ -140,7 +140,7 @@ async def revoke_group_message(db, message, *, actor_id: int | None, is_admin: b
         db, context_ref=context_ref(group_id=message.group_id), message_id=message.id, speaker=speaker
     )
     # 通道侧一起撤（QQ 只在 2 分钟内、且要它有权限）：结果如实带回给调用方
-    from app.chat.outbound import dispatch_revoke
+    from app.chat.sinks import dispatch_revoke
 
     channel = await dispatch_revoke(db, message.group_id, message)
     logger.info(

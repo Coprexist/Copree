@@ -732,6 +732,12 @@
 
 - AI 角色卡的状态徽章改由 `overflow-hidden` 容器在头像底边统一裁切：徽章上沿被切平、只剩「上直下圆」的挂牌形。此前靠头像图片的不透明度遮挡，未设置头像时底色是半透明的，徽章会整块从里面透出来。
 
+- **语音超时转后台后，同一句话被说了两遍，还排错了位置**：`send_voice` 合成超过 60s 转后台继续跑，模型收到「还没完成，结果好了会告诉你」，就把同一句用文字又说了一遍；后台 TTS 随后成功，用户看到「语音 + 一模一样的文字」。同时那条语音的 `created_at` 停在事务开始的时刻——PostgreSQL 的 `now()` 是**事务开始时间**，而合成那几十秒事务一直开着，于是消息时间比实际发出早一大截，id 与时间交叉，前端按 id 排序后屏幕上出现「00:35 在 00:34 上面」。两处治根：群消息显式记发送时刻（`send_gm_message` 调 `utc_now()`，与私信同口径）；`send_voice` 在调 TTS 前 `commit()` 结束事务，不占着连接等外部 IO。另外给工具加 `wake` 静态声明（默认 `False`）：语音这类「结果用户已经能听到」的工具完成后叫醒 AI 一轮（走 `resume` 事件，仍遵守默认不唤醒），让它自己确认，不再靠猜。
+
+- 语音消息偶发重复与顺序错乱：TTS 合成的长事务让 `created_at` 冻在事务开始时刻（PostgreSQL 的 `now()` 是**事务开始时间**），消息时间比实际发出早一大截，前端按 id 排序后出现「晚的在上面」；现由投递层显式取 `utc_now()` 并作为参数传给 `send_gm_message`。同时删除给「模型以为没发」配的 `ToolPlugin.wake` 与 `runner._wake_for_result`：后台任务结果统一走 `add_pending_interrupt` 一条 notice，下一轮自然看到，不为「确认发没发」白烧一轮。
+
+- 语音波形在**刚进页面**时被拉伸：元数据到达后条数从默认 32 变成 16/48，画布 CSS 宽度变了但缓冲没有重画，条数与条宽一起失真，播放一次才恢复正常。根因是同一件事存了两份——条数既有 `barCount` state 又有 `shape`（`draw` 里还得写 `shape.length || barCount` 兜底），宽度在组件与绘制函数里各算一遍，且 `setState` 之后同步调用的还是旧闭包里的绘制函数。现收敛为：条数只由 `shape.length` 派生、宽度只由 `barStepOf(large)` 计算、重画只由依赖 `[canvasW, shape]` 的 effect 触发（`setBarCount` 与两处同步 `draw` 调用一并删除）。
+
 ### 🔧 变更
 
 - **评论通知只在需要动手时报**：一次回十条评论时，十条「公开成功」对 AI 没有任何增量信息，
@@ -840,6 +846,8 @@
 
 - **聊天会话列表的形态收敛成一个纯函数**：`utils/chatSidebarMode.ts` 的 `resolveSidebarMode({ listPage, resident, roomy, visibility, expand, open })` 决定五种形态（hidden / rail / overlay / push / full），配 20 条矩阵自测。三个判断分开——**这一页是列表页还是对话页**（`/chat` 没有选中会话且 `<1024` 时是 `full`：整页铺满，收不收起、浮不浮层、「总是隐藏」都不适用）、**宽度只决定有没有第二栏**（门槛 768px——平板竖屏正好放得下一条 52px 头像列，再窄就只有抽屉开 / 关）、**有第二栏后怎么展开只看用户偏好**（`auto` 时 ≥1024 推挤、更窄浮层；选了 `overlay` / `push` 则无视宽度）。桌面的列表页保持「列表 320 + 右侧空态」两栏不动。窄屏与列表页都没有「收起成头像列」这个动作。断点从四处（`ChatArea` 的 `window.innerWidth`、`ChatSidebar` 根容器的 `md:flex`、收起按钮的 `hidden md:inline-flex`、`ChatHeader` 的 `md:hidden`）收到 `useResidentSidebar()` / `useRoomySidebar()`（`matchMedia`）；非桌面（`<1024`）的对话页给返回按钮，浮层展开时选中别的会话会先收起。设置 › 聊天样式新增「会话列表」卡：显示（跟随自动宽度 / 总是显示 / 总是隐藏）与展开方式（跟随自动宽度 / 浮层覆盖 / 推挤挤压），存 `chat_sidebar_visibility` / `chat_sidebar_expand`，收起状态桌面与平板分两个键存，改完立即生效。口径见 `docs/dev/chat_sidebar.md`。
 
+- 语音波形条数从三档改为**随时长连续变化**：`条数 = clamp(16 + 4.5 × log2(秒), 16, 48)`——1 秒 16 条（下限）、4 秒 25 条、16 秒 34 条、2 分钟 47 条、约 138 秒触顶 48 条。原先 3~120 秒共用 32 条，4 秒和 2 分钟的波形一样长；现在长度真的反映时长，且没有档位跳变。斜率取 4.5 是因为触顶点 = 2^(32/斜率)：+8 会在 16 秒顶住、+5 是 84 秒，要求触顶落在 100~140 秒。条宽仍固定（inline 4.3125px、large 9.375px），`barStepOf` 仍是宽度的唯一算法，行波按秒、响度环形队列按帧均未改。
+
 ### ⚡ 性能
 
 - 管理台概览的灯带余光原本挂在滚动内容里，520px 高的全宽遮罩层随滚动反复重新栅格化，低内存机器上滚起来是一顿一顿的。改为 `sticky` 常驻背景（顶边粘在内容区顶部、向上出血盖住容器内边距），滚动时不再参与重排与重栅格，只作一次初始绘制；横向由滚动容器裁边，不再糊到左侧页面列表上。
@@ -853,6 +861,10 @@
 - 高级卡提成平台标准样式 `index.css` 的 **.card-tinted**（+ `ui/TintedCard` 外壳）：4px 顶线 + 线下方**同一条**半透明品牌渐变，"透"的观感由渐变盖在内容之上得来。形状统一、**浓度分两档**（默认淡档给宽卡；`.tint-deep` 给窄小焦点卡），投影抬档另拆成 `.card-elevated`——否则角色卡只因为"改用统一样式"就悄悄变高。AI 详情页角色卡已改用该平台类，**改造前后逐像素一致**（`compare -metric AE` = 0，用静态头像的 D 老师卡对比；动态头像会因 GIF 帧不同产生假差异）。
 
 - **创建助手的会话改成账本**：以前每轮把整段对话存成快照（`ai_conversation_logs`），现在照抄群视界机器人的做法，新表 `agent_creation_messages` 一行一条。上下文 = 恒定 system + 摘要 + 压缩边界之后的**全部**历史 + 本轮消息 + 末尾的「当前状态」块——不用「最近 N 条」窗口，前缀只增不减，prompt 缓存跨轮命中；表单快照这种每轮都变的东西放末尾，不碰前缀。压缩复用 `services/chat_compact.py`（与群世界同一份），用户退出创建页时用 `keepalive` 触发，距上轮超过 6 小时也会在下一轮开始时补一次。工具消息**进**上下文并配对重放（群世界是丢掉的）——它查的是人设资料，原文就是要用的材料。迁移 `0141` 把每个旧草稿的最新快照拆进新表（幂等、旧日志保留作回滚），旧对话一条不丢。口径见 `docs/dev/creator_session.md`。
+
+- 出站发送拆成两块：`app/chat/send/intake.py`（受理——地址、身份、资格、内容，只产出一条不可变的 `Envelope`）与 `deliver.py`（投递——落库、取时间、幂等、广播）。`send_gm` / `send_dm` / `send_file` / `send_voice` / `cross_post` 不再自己调 `send_gm_message` / `send_dm_message`、不再自己 commit 与广播，只构造一条 `SendRequest`；消息时间只由投递层在落库那一刻取。守卫 `tests/test_outbound_boundary.py` 钉住「`app/tools/**` 不出现落库原语」「原语必须接受 `created_at`」「`wake_*` 只在入站」。世界 AI 与群助手仍直连落库原语（缺 `Actor` 来源），见 `docs/dev/outbound.md` 第十一节。
+
+- `app/chat/outbound.py` 改名为 `app/chat/sinks.py`：它管的是「消息落库之后谁还要知道」（世界感知、QQ 通道、撤回的出口注册与分发），与新增的 `app/chat/send/`（消息**怎么发出去**：受理 → 投递）方向相反，两个都叫 outbound 会让后来者分不清该改哪个。同步改了 7 个源文件（`gm` / `dm` / `revoke` / 两个 QQ 插件 / 5 个测试文件）、测试文件改名 `test_sinks_registry.py`、4 篇文档，两个模块头都写清了分工与时序。`CHANGELOG` 历史条目与 `data/agents/*/knowledge` 的运行时快照保持原样（它们记录的是当时的事实）。
 
 ### 🗑 移除
 
@@ -975,6 +987,8 @@
 
 - AI 详情页角色卡的**名字优先在空格处断行**：此前「Deepseek 大肥鱼」在 172px 的身份栏里被逐字断成「Deepseek 大 / 肥鱼」（中文默认逐字可断）。改用 `word-break: keep-all`（中文整词不断）+ `overflow-wrap: anywhere`（单词本身比这一栏还宽时才兜底硬断），现在断成「Deepseek / 大肥鱼」。
 
+- 语音波形改为**条宽固定、画布长度随时长变**：以 32 条时的步长为基准（聊天 138/32、预览弹窗 300/32），16 条整条短一点、48 条长一点，不再靠「画布定宽、按条数分格」把条挤细或挤粗；32 条的像素与改动前完全一致，行波相位（按秒推进）与响度环形队列（按帧推进）未动。
+
 ### 🧹 清理
 
 - 前端清掉 19 处未使用声明（含随输入框抽成 `ChatInput` 后失效的旧 @提及实现），并打开 `noUnusedLocals` / `noUnusedParameters` 编译门禁——以后新增死代码会在 `tsc` 阶段直接失败
@@ -982,6 +996,8 @@
 ### 🧪 测试
 
 - 新增源码卫生守卫 `tests/test_python_hygiene.py`：扫描 `app/` 下全部 `.py`，把无效转义与文件头 BOM 当失败，随全量测试自动跑（CI 的 `pytest tests/` 会捡到）。测试替身收敛到 `tests/_fakes.py`，按 AsyncSession 的真实形状配 mock——`execute()` 返回同步 Result、`begin_nested()` 是同步方法返回 async context manager——消掉了 6 条「coroutine was never awaited」。
+
+- 语音波形的「时长 → 条数」抽成纯函数 `frontend/src/utils/voiceBars.ts`，并新增断言闸 `scripts/check-voice-bars.mjs`（`npm run voice:check`，同时进了 AGENTS.md 的检查清单与 test_strategy 的闸门表）：钉 1 秒 16 条、4 秒 25 条、100 秒未触顶而 140 秒已触顶、1~400 秒单调不减、时长未知时等于基准 32 条。触顶点改为常量 `TOUCH_TOP_SECONDS`，斜率由它反推——这条闸的主要用途是拦住「把斜率当手调参数、调出 16 秒触顶」的回归。
 
 ### 📝 文档与工程
 

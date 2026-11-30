@@ -9,7 +9,7 @@ pytestmark = pytest.mark.anyio
 
 
 async def test_same_name_sinks_all_fire():
-    from app.chat.outbound import dispatch_group_message, register_sink, unregister_sink
+    from app.chat.sinks import dispatch_group_message, register_sink, unregister_sink
 
     calls: list[str] = []
 
@@ -27,7 +27,7 @@ async def test_same_name_sinks_all_fire():
 
 
 async def test_one_bad_sink_does_not_block_the_others():
-    from app.chat.outbound import dispatch_group_message, register_sink, unregister_sink
+    from app.chat.sinks import dispatch_group_message, register_sink, unregister_sink
 
     calls: list[str] = []
 

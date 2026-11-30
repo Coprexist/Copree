@@ -723,6 +723,9 @@ async def _tool_call_loop(
     # 本轮的唯一标识：开场写到帧上，收尾按它找回同一帧（§4.3）。
     # 用会话键反推是猜——同一会话先后两轮、一轮中途被切帧都会猜错。
     _turn_id = uuid.uuid4().hex[:12]
+    # 出站消息的幂等键要用它（见 ToolPlugin.outbound_origin）：工具拿不到 _turn_id 本身，
+    # 只能从 context 取
+    context["turn_id"] = _turn_id
     # 已经就"Key 不可用"给用户发过一条带降级上下文的私信：末尾别再补一条同义的
     _notified_fatal = False
     # 收尾轮：轮次用尽却一句话没发时白送一轮（只送一次），否则整轮检索等于白做
@@ -1141,7 +1144,10 @@ async def _tool_call_loop(
                     # 带着没提交的写去等它返回，等于把行锁抵押给一个正在等我们的调用——
                     # 2026-11-07 群 81 的自锁死就是这么来的（见 docs/dev/conversation_history.md）。
                     await db.commit()
-                    result = await dispatch_tool_call(db, agent.id, group_id, tool_name, arguments, context)
+                    result = await dispatch_tool_call(
+                        db, agent.id, group_id, tool_name, arguments, context,
+                        call_id=tc_id or None,
+                    )
                     if stack_before is not None:
                         await segment_log.record_leave(
                             db, agent, stack_before=stack_before, messages=messages,

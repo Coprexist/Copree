@@ -12,7 +12,7 @@ QQ 通道（NapCat / OneBot v11） — 用第三方协议端把 Copree 的 AI �
 
 一条链路，两头都不另立门户（与 qq-channel 完全一致）：
   收：群消息 → 绑定的 Copree 群（与网页端同一条投递链路）；私聊 → 与该 AI 的私信会话
-  发：AI 的回复 → app/chat/outbound.py 的出口分发 → HTTP 发回 QQ
+  发：AI 的回复 → app/chat/sinks.py 的出口分发 → HTTP 发回 QQ
 
 已知限制（骨架 v1）：
 - 富媒体不回传；收到的图片/语音/文件只转成文字占位，让 AI 知道"有人发了东西"
@@ -862,7 +862,7 @@ class QqNapcatPlugin(ServicePlugin):
         self.connected = False
         self.started_at = time.time()
 
-        from app.chat.outbound import register_sink
+        from app.chat.sinks import register_sink
 
         # 出口注册名用 **key（带实例）**：id 是插件类型，两个实例同名会互相顶掉——
         # 2026-09-25 线上实测：新绑的第二个 QQ 通道把第一个的出口覆盖，群 64 的 AI 回复被静默丢弃
@@ -875,7 +875,7 @@ class QqNapcatPlugin(ServicePlugin):
         return True
 
     async def stop(self) -> bool:
-        from app.chat.outbound import unregister_sink
+        from app.chat.sinks import unregister_sink
 
         unregister_sink(getattr(self, "_sink_handle", None) or self.key)
         self._route.clear()

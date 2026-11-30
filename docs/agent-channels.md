@@ -3,7 +3,7 @@
 > 状态：已实现（最近更新 v0.4.10，2026-09-26）。入口在「我的 AI → 设置 → 通道」，页面里按通道分子项（有几条由插件声明）。
 > 相关代码：app/routers/channels.py、app/services/plugin/{channel,runtime_control}.py、
 > app/services/channel/{identity,anchor}.py（通道身份目录与锚点账号）、
-> app/chat/outbound.py（出口注册表）、app/chat/revoke.py（撤回）、
+> app/chat/sinks.py（出口注册表）、app/chat/revoke.py（撤回）、
 > backend/plugins/qq-channel/（官方）、backend/plugins/qq-napcat/（协议端）、
 > frontend/src/components/channels/{ChannelCard,ChannelModal}.tsx
 

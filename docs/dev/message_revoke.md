@@ -30,7 +30,7 @@
   只给"看过它"的 AI 补通知（没看过的以后拿到的本来就是占位）；
 - `utils/pure/history.revoked_notice()` / `revoked_text()` —— 文案的唯一来源。
 
-**通道联动 `app/chat/outbound.py`**：出站注册表新增 **revoke 出口**
+**通道联动 `app/chat/sinks.py`**：出站注册表新增 **revoke 出口**
 （与发消息相反：这里**等**每个通道回答，因为要把"撤没撤掉"如实告诉用户；
 返回 `None` 表示这条不归它管）。QQ 侧调 `DELETE /v2/groups/{openid}/messages/{id}`。
 

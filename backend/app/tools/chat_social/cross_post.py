@@ -76,55 +76,41 @@ class CrossPost(ToolPlugin):
 
         full_content = f"📢 **跨对话引用**（来自「{source_name}」）\n\n{content}"
 
+        # 目标地址：群直接是群号；私信参数给的是 dm_sessions.id（内部主键），
+        # 而消息要的是 session_id（"小id_大id"），这里换一次
+        from app.chat.send import Actor, Address, IntakeRejected, SendRequest, accept, deliver
+
         try:
             if target_type == "group":
-                from app.chat.gm import send_gm_message, gm_message_to_dict, is_group_member
-                if not await is_group_member(db, target_id, "ai", agent.user_id):
-                    return {"error": True, "message": f"你不是群 {target_id} 的成员，无法发消息"}
-                message = await send_gm_message(
-                    db, group_id=target_id, sender_type="ai",
-                    sender_id=agent.user_id, content=full_content,
-                )
-                await db.flush()
-                manager = context.get("manager")
-                if manager:
-                    msg_data = gm_message_to_dict(message, sender_name=agent.name, sender_avatar_url=agent.avatar_url)
-                    await manager.broadcast_to_group(
-                        target_id, {"type": "message", "data": msg_data},
-                    )
-                return {"success": True, "message_id": message.id, "target_type": "group", "target_id": target_id}
-
+                address = Address.group(int(target_id))
             else:
-                from app.chat.dm import get_or_create_dm_session, send_dm_message
                 from app.models.dm import DMSession
                 dm_result = await db.execute(sa_select(DMSession).where(DMSession.id == target_id))
                 dm_session = dm_result.scalar_one_or_none()
                 if dm_session is None:
                     return {"error": True, "message": f"私信会话 #{target_id} 不存在"}
+                address = Address.dm(dm_session.session_id)
 
-                if agent.user_id not in (dm_session.user1_id, dm_session.user2_id):
-                    return {"error": True, "message": "你不是这个私信会话的参与者，无法发消息"}
-
-                msg = await send_dm_message(
-                    db, dm_session.session_id,
-                    sender_id=agent.user_id, content=full_content,
-                )
-                await db.flush()
-                manager = context.get("manager")
-                if manager:
-                    await manager.broadcast_to_dm(
-                        dm_session.session_id,
-                        {"type": "message", "conversation_type": "dm",
-                         "data": {**msg, "sender_name": agent.name}},
-                    )
-                return {"success": True, "message_id": msg["id"], "target_type": "dm",
-                        "session_id": dm_session.session_id}
-
-        except ValueError as e:
-            return {"error": True, "message": str(e)}
+            # 资格（在不在群 / 是不是会话参与者）由受理层判，工具不再各查一遍
+            envelope = await accept(db, SendRequest(
+                address=address,
+                sender=Actor.ai(int(agent_id)),
+                origin=self.outbound_origin(context, self.name),
+                content=full_content,
+                sender_name=agent.name,
+            ))
+            delivered = await deliver(db, [envelope], manager=context.get("manager"))
+        except IntakeRejected as e:
+            return {"error": True, "message": e.message}
         except Exception as e:
             logger.error(f"cross_post 失败 (agent={agent_id}): {e}", exc_info=True)
             return {"error": True, "message": f"跨对话发消息失败: {e}"}
+
+        if target_type == "group":
+            return {"success": True, "message_id": delivered[0].message_id,
+                    "target_type": "group", "target_id": target_id}
+        return {"success": True, "message_id": delivered[0].message_id,
+                "target_type": "dm", "session_id": delivered[0].envelope.request.address.id}
 
 
 ToolRegistry.register(CrossPost)

@@ -5,7 +5,7 @@
 > 参考实现：`backend/plugins/qq-channel/`（官方 QQ 机器人，生产在用）。
 > 相关代码：`app/models/external.py`、`app/services/channel/{identity,anchor}.py`（身份目录与锚点账号）、
 > `app/services/plugin/channel.py`、`app/services/plugin/catalog.py`、
-> `app/chat/{gm,dm,group_delivery,dm_delivery,outbound}.py`
+> `app/chat/{gm,dm,group_delivery,dm_delivery,sinks}.py`
 
 ## 0. 职责怎么分
 
@@ -164,7 +164,7 @@ await maybe_vectorize_group_message(db, 落地群, message)
 
 - 必须是**主站同一条投递链路**，不要自己另写一套「给 AI 发消息」；
 - `via=kind` 让群里能看出这条来自哪个通道（前端据此显示「来自 QQ」这类标识）；
-- 出站：AI 的回复走 `app/chat/outbound.py` 的出口分发到你的插件（实现 sink）。
+- 出站：AI 的回复走 `app/chat/sinks.py` 的出口分发到你的插件（实现 sink）。
 
 **私信**（`_deliver_to_dm`）：
 
@@ -205,7 +205,7 @@ wake_dm_ai(session_id, payload, sender_id=发消息的人, sender_type="human")
 
 ## 4.1 出站出口：三条，按需注册
 
-`app/chat/outbound.py` 是出口注册表。注册名用 **`ServicePlugin.key`**（带实例），不要用插件 id ——
+`app/chat/sinks.py` 是出口注册表。注册名用 **`ServicePlugin.key`**（带实例），不要用插件 id ——
 两个实例同名会互相顶掉（2026-09 线上事故：第二个 QQ 通道把第一个的出口覆盖，群里 AI 的回复被静默丢弃）。
 `register_sink` 返回**句柄**，stop 时按句柄注销：
 

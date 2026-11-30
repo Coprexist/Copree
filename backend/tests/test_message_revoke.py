@@ -116,7 +116,7 @@ async def test_is_group_admin(migrated_db):
 
 async def test_dispatch_revoke_reports_every_channel():
     """撤回要**等**每个通道回答：成功 / 失败 / 不归我管（None）三种都能如实带上。"""
-    from app.chat.outbound import dispatch_revoke, register_sink, registered_sinks, unregister_sink
+    from app.chat.sinks import dispatch_revoke, register_sink, registered_sinks, unregister_sink
 
     class _Msg:
         id = 1

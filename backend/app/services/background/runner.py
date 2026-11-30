@@ -33,6 +33,7 @@ async def run(
     agent_id: int,
     tool_name: str,
     started_at: float,
+    context_ref: str | None = None,
 ) -> None:
     """等 job 结束，落终态并通知 AI。被取消时直接退出（终态由调用方写）。"""
     try:
