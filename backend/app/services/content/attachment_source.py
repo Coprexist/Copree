@@ -4,7 +4,7 @@
 JSON 字符串）是领域事实；工具只该决定「收哪几个、怎么回执」。两件事混在工具类里时，
 换个取数口径（比如以后按 file_id 反查所在消息）就得去动工具，而工具是被模型当作契约看的。
 
-编号口径来自 multimodal.attachment_sequence：上下文里给 AI 看的 [图片 2] 与
+编号口径来自 multimodal.attachment_sequence：上下文里给 AI 看的 `- 图片 2` 与
 file_fetch(indexes=[2]) 必须是同一个东西，所以两侧都只认这一份函数。
 """
 from __future__ import annotations

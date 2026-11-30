@@ -31,12 +31,17 @@ def test_voice_attachment_previews_as_placeholder():
 
 
 def test_voice_preview_carries_duration():
-    """有时长就写进去（快照里的 duration_ms，缺了只退回 [语音]，不显示 0'00"）"""
+    """有时长就写进去（快照里的 duration_ms，缺了只退回 [语音]，不显示 0'00"）
+
+    超过 1 分钟也带收尾引号（1'42"）：以前这里漏了那个引号，<60 秒是 42" 、
+    >=60 秒变成 1'42 ，同一列里两种写法。时长写法现在只有 message_block.duration_label
+    一处（账本、语音段、列表预览共用），漏不掉。
+    """
     def voice(ms):
         return [{**VOICE[0], "duration_ms": ms}]
 
     assert text_preview("", voice(42_000)) == '[语音 42"]'
-    assert text_preview("", voice(102_000)) == "[语音 1'42]"
+    assert text_preview("", voice(102_000)) == "[语音 1'42\"]"
     assert text_preview("", voice(12_400)) == '[语音 12"]'
     assert text_preview("", voice(None)) == "[语音]"
 

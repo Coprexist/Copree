@@ -152,7 +152,7 @@ def build_context(agent, frame: dict, history: list[dict], message_text: str,
             continue
         speaker = _SPEAKER.get(str(entry.get("actor") or ""), "群成员")
         tail.append(f"- {speaker}：{text}")
-    # 附件必须点明：正文里图片会被压成 [图片]，不写清"带了什么"，代理就会当成"没内容"
+    # 附件必须点明：账本条目里图片只剩一个图片段（`- 图片 1`），不写清"带了什么"，代理就会当成"没内容"
     # （2026-11-14 真机：代理判"只是发图，没叫我或派活"→ 不唤醒，AI 因此一直没看到那张图）
     # @ 到谁由调用方在正文里注好（decider._mention_annotated）：<@!id>（名字）（不是你）。
     # 裸令牌加上去，模型会拿它跟"我是谁"比对——2026-11-14 群 77 就是这么把它判成点名的

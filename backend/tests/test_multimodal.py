@@ -13,13 +13,13 @@ import os
 import shutil
 import tempfile
 
+from app.utils.pure.message_block import render_segments
 from app.utils.multimodal import (
     IMAGE_NOTE_PREFIX,
     IMAGE_PLACEHOLDER,
     VISION_UNSUPPORTED_HINT,
-    attachment_marks,
+    attachment_segments,
     build_content,
-    emoji_mark,
     image_attachments,
     image_note,
     image_placeholder,
@@ -77,15 +77,15 @@ EMOJI = {
 
 
 def test_emoji_attachments_stay_out_of_vision():
-    """表情不发字节：文字标记已经把「发生了什么」说清楚了。
+    """表情不发字节：段已经把「发生了什么」说清楚了。
 
-    一旦把那张 PNG 也发过去，模型会收到两条互相冗余的信息——「[表情:微笑]」
-    和一张笑脸图——它就会去解读图片（有时还把两者当成两件事）。表情只需要 emoji_mark。
+    一旦把那张 PNG 也发过去，模型会收到两条互相冗余的信息——「- 表情：微笑」
+    和一张笑脸图——它就会去解读图片（有时还把两者当成两件事）。表情只需要那个段。
     """
     assert image_attachments([EMOJI]) == []
     assert image_attachments([EMOJI, IMG]) == [IMG], "同一消息里的真图片仍要进多模态"
-    assert emoji_mark(EMOJI) == "[表情:微笑]"
-    assert emoji_mark(IMG) == "", "普通图片不是表情"
+    assert render_segments(attachment_segments([EMOJI])) == ["- 表情：微笑"]
+    assert render_segments(attachment_segments([IMG])) == ["- 图片"], "普通图片不是表情"
 
 
 def test_is_image_looks_at_mime_type_only():
@@ -232,26 +232,26 @@ def test_with_transcripts_fills_attachment_text():
     assert with_transcripts(own, {199: "库里的"})[0]["transcript"] == "快照里已经带了", "不覆盖已有值"
 
 
-def test_attachment_marks_show_voice_transcript():
-    """语音的标记要用它念出来的那句话，不是文件名。
+def test_voice_segment_shows_the_transcript():
+    """语音段要用它念出来的那句话，不是文件名。
 
     AI 的语音就是它自己的文字念出来的，transcript 现成（send_voice 写入）；没有它，
-    AI 回看历史只看到 voice_xxx.mp3，等于对说过的话失忆。人的语音在转写前退回 [语音]。
+    AI 回看历史只看到 voice_xxx.mp3，等于对说过的话失忆。人的语音在转写前只写时长。
     """
-    from app.utils.multimodal import attachment_marks
-
-    said = attachment_marks([{
+    said = render_segments(attachment_segments([{
         "file_id": 199, "name": "voice_20261114033204_49.mp3", "size": 103296,
-        "mime_type": "audio/mpeg", "transcript": "晚自习别熬太晚。",
-    }])
-    assert said == "[语音] 晚自习别熬太晚。", said
+        "mime_type": "audio/mpeg", "transcript": "晚自习别熬太晚。", "duration_ms": 4100,
+    }]))
+    assert said == ['- 语音 4"：晚自习别熬太晚。'], said
 
-    bare = attachment_marks([{"file_id": 200, "name": "voice_x.mp3", "mime_type": "audio/mpeg"}])
-    assert bare == "[语音]", bare
-    assert "voice_x.mp3" not in bare, "语音标记里不该出现文件名"
+    bare = render_segments(attachment_segments(
+        [{"file_id": 200, "name": "voice_x.mp3", "mime_type": "audio/mpeg"}]))
+    assert bare == ["- 语音"], bare
+    assert "voice_x.mp3" not in bare[0], "语音段里不该出现文件名"
 
-    long = attachment_marks([{"mime_type": "audio/mpeg", "transcript": "嗯" * 300}])
-    assert len(long) == len("[语音] ") + 200, "文稿进上下文要截到 200 字"
+    long = render_segments(attachment_segments(
+        [{"mime_type": "audio/mpeg", "transcript": "嗯" * 300}]))[0]
+    assert len(long) == len("- 语音：") + 200, "文稿进上下文要截到 200 字"
     assert long.endswith("…")
 
 
@@ -267,19 +267,18 @@ def test_is_vision_unsupported_error_matches_real_wording():
 # 多附件编号：file_fetch(indexes=[2]) 的号必须和 AI 在上下文里看到的一致
 
 def test_single_attachment_is_not_numbered():
-    assert attachment_marks([IMG]) == "[图片]"
-    assert emoji_mark(EMOJI) == "[表情:微笑]"
+    assert render_segments(attachment_segments([IMG])) == ["- 图片"]
+    assert render_segments(attachment_segments([EMOJI])) == ["- 表情：微笑"]
 
 
 def test_multiple_attachments_are_numbered():
     """一条消息带多个附件时每项都带号，AI 才能指认「第 2 个」。"""
-    assert attachment_marks([IMG, TXT]) == "[图片 1] [文件 2] a.txt（1 B）"
-    assert emoji_mark(EMOJI, index=2) == "[表情 2:微笑]"
+    assert render_segments(attachment_segments([IMG, TXT])) == ["- 图片 1", "- 文件 2 a.txt（1 B）"]
 
 
 def test_emoji_takes_a_number_too():
     """表情不占号的话，AI 数出来的附件数会比实际少一个。"""
-    assert attachment_marks([EMOJI, IMG]) == "[表情 1:微笑] [图片 2]"
+    assert render_segments(attachment_segments([EMOJI, IMG])) == ["- 表情 1：微笑", "- 图片 2"]
 
 
 def test_is_vision_unsupported_error_ignores_unrelated_failures():

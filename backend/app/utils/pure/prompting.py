@@ -203,33 +203,29 @@ def chronological(rows: list) -> list:
 
 
 def format_message(msg: dict, agent_name: str = "", max_content_len: int = 200) -> str:
+    """结构化的一条消息 → **一个块**（文档 docs/dev/conversation_history.md §4.3）。
+
+    多会话上下文、当前对话、向量检索、轮内注入全部走这里；真正的写法只有
+    `message_block.render_block` 一处，这里只负责把 dict 摊成它的入参。
+
+    msg 结构: {time, speaker_name, speaker_id?, is_self?, content, message_id?}
+    max_content_len: 正数 = 正文截到这么多字（跨会话存档用几十字做"话题线索"），
+    <=0 = 不截断（群聊/私信/轮内注入都是不截的那一档，正文早由折叠管着）。
     """
-    纯函数：统一格式化单条消息。多会话上下文、当前对话、向量检索全部走这里。
-    结构化输入 → 一行文本输出。
+    from app.utils.pure.message_block import render_block, speaker_label, text_segment
 
-    msg 结构: {time, speaker_name, speaker_id?, is_self?, content, prefix?, message_id?}
-    """
-    parts: list[str] = []
-    if msg.get("time"):
-        parts.append(f"[{msg['time']}]")
-    if msg.get("prefix"):
-        parts.append(msg["prefix"])
-
-    if msg.get("is_self"):
-        speaker = f"你（{agent_name}）"
-    elif msg.get("speaker_id") is not None:
-        # 名字为空时不能原样渲染：模型看到「None（id=90）」会真的 @None（用户 2026-09-25 实测）
-        speaker = f"{msg.get('speaker_name') or '未知'}（id={msg['speaker_id']}）"
-    else:
-        speaker = msg.get("speaker_name") or "未知"
-
-    content = msg.get('content', '')
+    content = msg.get("content") or ""
     if max_content_len > 0:
         content = content[:max_content_len]
-    parts.append(f"{speaker}: {content}")
-    if msg.get("message_id"):
-        parts.append(f"[msg_id={msg['message_id']}]")
-    return " ".join(parts)
+    return render_block(
+        time=msg.get("time") or "",
+        speaker=speaker_label(
+            name=msg.get("speaker_name") or "", speaker_id=msg.get("speaker_id"),
+            is_self=bool(msg.get("is_self")), agent_name=agent_name,
+        ),
+        message_id=msg.get("message_id"),
+        segments=[text_segment(content)] if content else [],
+    )
 
 
 def format_context_for_ai(conversations: list[dict], agent_name: str) -> list[dict]:

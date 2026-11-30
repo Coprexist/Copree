@@ -42,7 +42,8 @@ class ExpandMessage(ToolPlugin):
             return {"error": True, "message": "请指定要展开的消息 ID"}
 
         from app.config import settings
-        from app.utils.multimodal import attachment_marks, text_attachment_blocks
+        from app.utils.multimodal import attachment_segments, text_attachment_blocks
+        from app.utils.pure.message_block import render_segments
 
         result = await db.execute(
             select(Message.id, Message.content, Message.attachments)
@@ -62,9 +63,12 @@ class ExpandMessage(ToolPlugin):
                 expanded[str(mid)] = f"[消息 {mid} 不存在或不属于此群]"
                 continue
             content = render_mention_with_names(row[1] or "", mentioned)
-            marks = attachment_marks(row[2], said=content)
-            if marks:
-                content = f"{marks} {content}" if content else marks
+            # 附件按段铺（与账本同一份写法）：展开出来的内容也是给 AI 读的，
+            # 两处各写一种，就会"历史里是段行、展开后变成一行标记"
+            lines = render_segments(attachment_segments(row[2]))
+            if lines:
+                segment_block = "\n".join(lines)
+                content = f"{content}\n{segment_block}" if content else segment_block
             # 文本附件在这里才读内容：一次最多两份，展开多条时不至于把回复撑爆
             if inlined < 2:
                 block = text_attachment_blocks(row[2], settings.data_dir, max_chars=1500)

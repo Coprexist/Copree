@@ -4,7 +4,8 @@
 （[{file_id, path, name, size, mime_type}]）转成 OpenAI 兼容的 content。
 
 三条约定（改这里即可，别在调用方各写一遍）：
-- 只有光栅图（png/jpeg/gif/webp）进多模态，其余附件降级为文本标记；SVG 虽然也是
+- 只有光栅图（png/jpeg/gif/webp）进多模态，其余附件在上下文里由"段"说明（见
+  attachment_segments：形态层，与这里的多模态层是两件事）；SVG 虽然也是
   image/*，但供应商的视觉接口不收，且 base64 的 XML 给模型等于噪声；
 - 没有可用图片时返回纯字符串——payload 与不带图的消息完全一致，prompt cache 友好；
 - 历史消息一律用 image_placeholder() 降级，只让"最新一条"带真实图片字节，避免 token 爆炸。
@@ -17,6 +18,10 @@ import os
 
 from app.utils.message_serializer import normalize_attachments
 from app.utils.mime import IMAGE_MIMES
+from app.utils.pure.message_block import (
+    REVOKED_PREVIEW, Segment, clip_preview, duration_label, emoji_segment,
+    file_segment, file_size_label, image_segment, voice_segment,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -62,7 +67,7 @@ def is_audio(att: dict) -> bool:
 
 
 # 语音文稿进上下文的上限：它只是"这条说了什么"的摘要，全文靠转写字段本身
-TRANSCRIPT_MARK_MAX = 200
+TRANSCRIPT_MAX = 200
 
 
 def is_vision_image(att: dict) -> bool:
@@ -74,10 +79,10 @@ def is_vision_image(att: dict) -> bool:
 def image_attachments(attachments) -> list[dict]:
     """取出可进多模态的图片附件（纯函数，兼容 JSON 字符串 / None / 非法值）。
 
-    **表情不算**：它在上下文里由 emoji_mark 渲染成 `[表情:名字]`，文字已经把
+    **表情不算**：它在上下文里由 attachment_segments 渲染成「表情」段，文字已经把
     「发生了什么」说清楚了。再把那张 PNG 一并发给视觉模型，等于同一件事说两遍——
-    模型会去解读那张笑脸（有时还把 "表情:微笑" 和图上的人脸当成两条信息），
-    而且白花一份视觉 token。表情只需要那个文本标记。
+    模型会去解读那张笑脸（有时还把"表情：微笑"和图上的人脸当成两条信息），
+    而且白花一份视觉 token。表情只需要那个段。
     """
     # normalize_attachments 的契约是 list | None（JSON 坏了 / 传入 None 都返回 None），
     # 所以必须 `or []` 兜底——漏了它会让"没有附件的普通消息"整条路径抛 TypeError
@@ -348,20 +353,6 @@ def is_text_attachment(att: dict) -> bool:
     return name.endswith(TEXT_SUFFIXES)
 
 
-def _size_text(size) -> str:
-    try:
-        n = int(size or 0)
-    except (TypeError, ValueError):
-        return ""
-    if n <= 0:
-        return ""
-    if n < 1024:
-        return f"{n} B"
-    if n < 1024 * 1024:
-        return f"{n / 1024:.1f} KB"
-    return f"{n / 1024 / 1024:.1f} MB"
-
-
 def with_transcripts(attachments, transcripts: dict[int, str] | None) -> list | None:
     """把文件级的文稿补进附件快照（纯函数）。
 
@@ -384,21 +375,28 @@ def with_transcripts(attachments, transcripts: dict[int, str] | None) -> list | 
 def is_emoji(att: dict) -> bool:
     """这个附件是不是表情。
 
-    为什么不让标记层自己猜：入口已经把表情落成**普通图片附件**（见
+    为什么不让渲染层自己猜：入口已经把表情落成**普通图片附件**（见
     plugin.catalog.take_image_faces），字节层面它和随手发的一张图完全一样。
     身份只来自 `emoji_asset_file` 写进附件快照的元数据，也只有新消息有。
 
-    「是不是表情」只有这一处判断：标记层（emoji_mark）与多模态（image_attachments）
+    「是不是表情」只有这一处判断：段层（attachment_segments）与多模态（image_attachments）
     都认它——两个地方各写一遍 `a.get("emoji")`，迟早有一处忘了改。
     """
     return isinstance(att.get("emoji"), dict)
 
 
+def emoji_name(att: dict) -> str | None:
+    """表情附件 → 名字；不是表情返回 None（名字可能为空，段里就只写「表情」）。"""
+    if not is_emoji(att):
+        return None
+    return " ".join(str((att.get("emoji") or {}).get("name") or "").split())
+
+
 def attachment_sequence(attachments) -> list[tuple[int, dict]]:
-    """消息里的附件按出现顺序编号（1 起）：标记层与 file_fetch 共用这一份口径。
+    """消息里的附件按出现顺序编号（1 起）：段层与 file_fetch 共用这一份口径。
 
     为什么要有编号：一条消息能带多张图/多个文件，AI 想「收第二张」得有个能说出口的
-    指认。编号只在一条消息带多个附件时才写进标记（见 attachment_marks），但两侧必须
+    指认。编号只在一条消息带多个附件时才写进段（见 attachment_segments），但两侧必须
     数同一批东西——一边跳了卡片、另一边没跳，编号就会错位一格。
     """
     body = (
@@ -408,71 +406,66 @@ def attachment_sequence(attachments) -> list[tuple[int, dict]]:
     return list(enumerate(body, start=1))
 
 
-def _label(base: str, index: int | None) -> str:
-    """一个附件标记：多附件消息带编号（[图片 2]），单附件不带（[图片]）"""
-    return f"[{base} {index}]" if index else f"[{base}]"
+def attachment_segments(attachments, *, transcripts: dict[int, str] | None = None) -> list[Segment]:
+    """附件 → 段（形态的唯一来源，文档 §4.2/§4.3）。
 
-
-def emoji_mark(att: dict, *, index: int | None = None) -> str:
-    """表情附件 → "[表情:名字]"；不是表情返回空串。
-
-    index 只给「一条消息带多个附件」的标记用：那时每项都带号，表情不能是例外，
-    否则 AI 数出来的附件数会和消息里的实际数量对不上。
-
-    已经进账本的旧消息没有该元数据，不回溯，仍旧渲染成 [图片]（2026-11-22 定的口径）。
-    """
-    if not is_emoji(att):
-        return ""
-    face = att.get("emoji") or {}
-    name = " ".join(str(face.get("name") or "").split())
-    head = f"[表情 {index}" if index else "[表情"
-    return head + (f":{name}]" if name else "]")
-
-
-def attachment_marks(attachments, *, said: str = "") -> str:
-    """把附件铺成一行文字标记：表情 [表情:名字]、图片 [图片]、语音 [语音]（带文稿）、
-    其余 [文件] 名（大小）。
-
-    一条消息带多个附件时，每项都带编号（[图片 1] [图片 2]）：AI 想收其中一个就用
+    一条消息带多个附件时，每段都带编号（`- 图片 1` / `- 图片 2`）：AI 想收其中一个就用
     file_fetch(indexes=[2]) 指认，两侧的号由 attachment_sequence 同一份给出。
-
-    群聊与私信共用（私信原先自己有套 [文件: a, b] 的写法，两处口径会分叉）。
-    卡片类附件（好友/群邀请）没有文件语义，不进标记。
-
-    said = 这条消息的正文：正文里已经写了 [图片]，就不再补一个同样的标记——
-    通道入站（QQ 图片）的正文本身就带占位，再叠一次会让 AI 和人都看到两个 [图片]。
+    卡片类附件（好友/群邀请）没有文件语义，不进段。
 
     语音优先用附件上的 transcript：没有它，AI 只能看到 `voice_20261114033204_49.mp3`
     这种文件名——连自己刚说过什么都不知道（AI 的语音就是它自己的文字念出来的，
-    文稿是现成的，见 send_voice）。没有 transcript 的（人的语音、还没转写）退回文件名。
+    文稿是现成的，见 send_voice）。没有 transcript 的（人的语音、还没转写）只写时长；
+    已经进账本的旧消息没有表情元数据，也不回溯，仍旧按图片段渲染（2026-11-22 定的口径）。
     """
-    seq = attachment_sequence(attachments)
+    seq = attachment_sequence(with_transcripts(attachments, transcripts))
     numbered = len(seq) > 1
-    marks: list[str] = []
+    out: list[Segment] = []
     for idx, att in seq:
         num = idx if numbered else None
         if is_image(att):
-            mark = emoji_mark(att, index=num)
-            if mark:
-                marks.append(mark)
-            elif IMAGE_PLACEHOLDER not in (said or ""):
-                marks.append(_label("图片", num))
-            continue
-        if is_audio(att):
-            said_text = " ".join(str(att.get("transcript") or "").split())
-            if said_text:
-                if len(said_text) > TRANSCRIPT_MARK_MAX:
-                    said_text = said_text[: TRANSCRIPT_MARK_MAX - 1] + "…"
-                marks.append(f"{_label('语音', num)} {said_text}")
-            else:
-                marks.append(_label("语音", num))
-            continue
-        name = str(att.get("name") or att.get("path") or "文件")
-        size = _size_text(att.get("size"))
-        marks.append(
-            f"{_label('文件', num)} {name}（{size}）" if size else f"{_label('文件', num)} {name}"
-        )
-    return " ".join(marks)
+            face = emoji_name(att)
+            out.append(emoji_segment(face, num) if face is not None else image_segment(num))
+        elif is_audio(att):
+            said = " ".join(str(att.get("transcript") or "").split())
+            if len(said) > TRANSCRIPT_MAX:
+                said = said[: TRANSCRIPT_MAX - 1] + "…"
+            out.append(voice_segment(att.get("duration_ms"), said, num))
+        else:
+            out.append(file_segment(
+                str(att.get("name") or att.get("path") or "文件"), att.get("size"), num))
+    return out
+
+
+def reply_preview(*, text: str = "", attachments=None, revoked: bool = False) -> str:
+    """回复段的预览：原消息开头 20 字；没有正文时按**形态**给一句占位。
+
+    占位不是复述，是"原消息是个什么"：不写它，AI 会以为被回复的是条空消息。
+    撤回优先于一切（撤回就是不想让那句话继续传播，预览也一样）。
+    """
+    if revoked:
+        return REVOKED_PREVIEW
+    flat = " ".join(str(text or "").split())
+    if flat:
+        return clip_preview(flat)
+    items = [a for a in (normalize_attachments(attachments) or []) if isinstance(a, dict)]
+    audio = next((a for a in items if is_audio(a)), None)
+    if audio is not None:
+        duration = duration_label(audio.get("duration_ms"))
+        return f"（{duration} 的语音，无文稿）" if duration else "（语音，无文稿）"
+    # 表情排在图片前面：它和"随手一张图"是两件事，预览也得说清是哪件
+    faces = [emoji_name(a) for a in items if is_emoji(a)]
+    if faces:
+        return "（表情 " + "、".join(n or "未命名" for n in faces) + "）"
+    images = sum(1 for a in items if is_image(a))
+    if images == 1:
+        return "（图片）"
+    if images > 1:
+        return f"（{images} 张图片）"
+    files = [a for a in items if not is_image(a)]
+    if files:
+        return f"（文件 {files[0].get('name') or files[0].get('path') or '文件'}）"
+    return ""
 
 
 def text_attachment_blocks(
@@ -497,7 +490,7 @@ def text_attachment_blocks(
         try:
             if os.path.getsize(physical) > max_bytes:
                 blocks.append(
-                    f"[文件] {att.get('name') or rel}（{_size_text(att.get('size'))}，太大没有内联，"
+                    f"[文件] {att.get('name') or rel}（{file_size_label(att.get('size'))}，太大没有内联，"
                     "需要内容请让发送者贴出来或分片发）"
                 )
                 continue

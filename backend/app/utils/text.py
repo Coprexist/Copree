@@ -53,15 +53,16 @@ def mentions_user(content: str, user_id: int) -> bool:
     return int(user_id) in iter_mention_ids(content)
 
 
-# 上下文尾部的消息号标记：format_message 加在每条消息末尾，给 AI 认"要引用哪条"
-_MSG_ID_MARK_RE = re.compile(r'\s*\[msg_id=(\d+)\]\s*$')
+# 消息号标记：块 header 里的 `〔msg_id=N〕`（v1 曾是行尾的 `[msg_id=N]`，
+# 旧排版的历史里还在，所以两种都认）。
+_MSG_ID_MARK_RE = re.compile(r"\s*[\[〔]msg_id=(\d+)[\]〕]\s*$")
 
 
 def take_trailing_msg_id(content: str) -> tuple[str, int | None]:
-    """收掉正文末尾的 [msg_id=N]，返回 (清理后的正文, N)。
+    """收掉正文末尾的消息号标记，返回 (清理后的正文, N)。
 
-    那个标记是**给 AI 读的**（format_message 把它加在每条消息尾部，好让它知道回复哪条），
-    但模型有时把它当成"回复语法"抄进自己的正文——用户就看到一串 [msg_id=2477] 的噪音
+    那个标记是**给 AI 读的**（块 header 里写着这条消息的编号，好让它知道回复哪条），
+    但模型有时把它当成"回复语法"抄进自己的正文——用户就看到一串 `[msg_id=2477]` 的噪音
     （2026-09-25 私信里实测 4 条）。正确写法是 reply_to 参数：入口把标记收下来，
     正好当成它的本意。只认**末尾**那一个，正文中间提到的数字不动。
     """

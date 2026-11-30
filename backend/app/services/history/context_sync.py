@@ -1,4 +1,4 @@
-"""群聊历史 → 账本：请求体里「用户/外界带来了什么」的唯一入口
+"""群聊/私信历史 → 账本：请求体里「用户/外界带来了什么」的唯一入口
 
 设计见 docs/dev/conversation_history.md §0/§4：
 - 请求体 = [锁定 system 段] + [账本历史] + [尾部读数]，历史段内**只追加**；
@@ -7,6 +7,9 @@
 - 幂等：没有新消息就一条不写，渲染出的还是同一份字节（前缀命中）。
 
 旧实现（build_messages 里按"最新 N 条"重建窗口）每轮让前缀前移 → 整段 miss，这里是那条的替代。
+
+本模块只做两件事：**把消息渲染成条目**（group_entries / dm_entries，同步与 compact 重渲染
+共用同一处，不许有第二套渲染）和**在唯一合法的解锁点重写账本**（rewrite_context）。
 """
 from __future__ import annotations
 
@@ -71,40 +74,9 @@ async def _fold_repeats(db: AsyncSession, agent_id: int, context_ref: str,
     return fold_repeats(events, last)
 
 
-async def rewrite_context(db: AsyncSession, agent, context_ref: str, *,
-                          summary: str, keep_last: int) -> list[dict]:
-    """**解锁点**重写整段账本：摘要 + 原样搬运的事件 + 最近 keep_last 条。
-
-    全仓唯一允许动中段的地方（§0：compact / 超时压缩是唯一重写点）；其它路径只能 append。
-    事件类（缺口/便签/通知）不揉进摘要，原样搬到摘要之后——它们是契约，不是内容。
-    账本空就什么都不做（不动 = 不误清）。
-    """
-    from app.utils.pure.history import is_compressible, make_entry
-
-    entries = await history_service.read(db, agent.id, context_ref)
-    if not entries:
-        return []
-    kept_seqs = {e["seq"] for e in (entries[-keep_last:] if keep_last > 0 else [])}
-
-    def _survives(e: dict) -> bool:
-        # 带 `drop_on_unlock` 的（便签投递/撤下通知）**投递过才离场**：没投出去的原样搬进
-        # 新账本——解锁只发生在某次唤醒内部，条目若是在轮次之外落的（失败通知就是），
-        # 这一轮不一定带得上它，丢了就再也没人看见。锁定态的渲染不改账本，不会断缓存。
-        flags = e.get("flags") or {}
-        if flags.get("drop_on_unlock"):
-            return not flags.get("seen")
-        return e["seq"] in kept_seqs or not is_compressible(e)
-
-    events = [e for e in entries if _survives(e)]   # 顺序天然还是 seq 顺序（保留的是后缀）
-    head = [make_entry("summary", summary)] if (summary or "").strip() else []
-    await history_service.clear(db, agent.id, context_ref)
-    rewritten = await history_service.append(db, agent.id, context_ref, head + events)
-    logger.info(
-        f"Agent({agent.id}) 会话 {context_ref} 解锁重写：{len(entries)} → {len(rewritten)} 条"
-        f"（摘要 {len(head)} + 保留/事件 {len(events)}）"
-    )
-    return rewritten
-
+# ═══════════════════════════════════════════════════════════════
+# 消息 → 条目（同步与 compact 重渲染的唯一装配处）
+# ═══════════════════════════════════════════════════════════════
 
 async def _transcripts_of(db: AsyncSession, rows) -> dict[int, str]:
     """这批消息附件里出现过的文件 → 文稿（一次查完）。
@@ -123,6 +95,60 @@ async def _transcripts_of(db: AsyncSession, rows) -> dict[int, str]:
     return await transcripts_for(db, ids) if ids else {}
 
 
+async def group_entries(db: AsyncSession, agent, rows, *, max_len: int) -> list[dict]:
+    """一批群消息 → 账本条目（顺序与 rows 一致）。
+
+    **compact 重渲染也走这里**：重渲染若另写一套装配，就会和同步慢慢分叉，变成"同一版
+    渲染有两个实现"，而这正是这次要收口的东西。
+    """
+    from app.utils.message_serializer import mention_names as resolve_mention_names
+
+    if not rows:
+        return []
+    agent_name = getattr(agent, "name", "") or ""
+    agent_user_id = getattr(agent, "user_id", None)
+    names = await gm.resolve_speaker_names(db, rows)
+    # @ 的名字一次查全：正文里是 <@!id>，AI 侧要读成人名（见 docs/dev/mention_ids.md）
+    mentioned = await resolve_mention_names(db, [m.content or "" for m in rows])
+    transcripts = await _transcripts_of(db, rows)
+    replies = await gm.resolve_reply_targets(
+        db, rows, agent_name=agent_name, agent_user_id=agent_user_id)
+    return [
+        gm.gm_message_entry(
+            m, agent_name=agent_name, agent_user_id=agent_user_id,
+            speaker_name=names.get((m.sender_type, m.sender_id)), max_len=max_len,
+            mention_names=mentioned, transcripts=transcripts, reply=replies.get(m.id),
+        )
+        for m in rows
+    ]
+
+
+async def dm_entries(db: AsyncSession, agent, rows) -> list[dict]:
+    """一批私信 → 账本条目（顺序与 rows 一致）。与 group_entries 同一套语义。"""
+    from app.chat import dm as dm_api
+
+    if not rows:
+        return []
+    agent_name = getattr(agent, "name", "") or ""
+    agent_user_id = getattr(agent, "user_id", None)
+    names = await dm_api.resolve_dm_sender_names(db, rows)
+    transcripts = await _transcripts_of(db, rows)
+    replies = await dm_api.resolve_reply_targets(
+        db, rows, agent_name=agent_name, agent_user_id=agent_user_id)
+    return [
+        dm_api.dm_message_entry(
+            m, agent_name=agent_name, agent_user_id=agent_user_id,
+            sender_name=names.get(m.sender_id), transcripts=transcripts,
+            reply=replies.get(m.id),
+        )
+        for m in rows
+    ]
+
+
+# ═══════════════════════════════════════════════════════════════
+# 同步：水位之后的新消息补进账本
+# ═══════════════════════════════════════════════════════════════
+
 async def sync_dm_history(db: AsyncSession, agent, session_id: str, *, cap: int) -> list[dict]:
     """把水位之后的新私信补进账本，返回**整段**历史条目（与群聊同一套语义）。
 
@@ -130,7 +156,6 @@ async def sync_dm_history(db: AsyncSession, agent, session_id: str, *, cap: int)
     """
     from sqlalchemy import select as sa_select
 
-    from app.chat import dm as dm_api
     from app.models.dm import DMMessage
 
     ref = context_ref(session_id=session_id)
@@ -142,7 +167,6 @@ async def sync_dm_history(db: AsyncSession, agent, session_id: str, *, cap: int)
         .order_by(DMMessage.id.desc()).limit(cap)
     )).scalars().all()
     rows = sorted(rows, key=lambda m: m.id)  # 按 id 归正（与群聊同一口径）
-    transcripts = await _transcripts_of(db, rows)
 
     skipped = 0
     if rows:
@@ -156,15 +180,7 @@ async def sync_dm_history(db: AsyncSession, agent, session_id: str, *, cap: int)
     batch: list[dict] = []
     if skipped:
         batch.append(gap_entry(skipped, ref=str(rows[0].id)))
-    if rows:
-        names = await dm_api.resolve_dm_sender_names(db, rows)
-        agent_name = getattr(agent, "name", "") or ""
-        agent_user_id = getattr(agent, "user_id", None)
-        for m in rows:
-            batch.append(dm_api.dm_message_entry(
-                m, agent_name=agent_name, agent_user_id=agent_user_id,
-                sender_name=names.get(m.sender_id), transcripts=transcripts,
-            ))
+    batch.extend(await dm_entries(db, agent, rows))
     if batch:
         entries = entries + await history_service.append(db, agent.id, ref, batch)
     return entries
@@ -184,23 +200,8 @@ async def sync_group_history(db: AsyncSession, agent, group_id: int, *, cap: int
 
     # 水位之后**最新**的一窗（不是最旧的一页）：见 gm.get_gm_messages_after_watermark
     rows = await gm.get_gm_messages_after_watermark(db, group_id, watermark or None, limit=cap)
-
-    agent_name = getattr(agent, "name", "") or ""
-    agent_user_id = getattr(agent, "user_id", None)
-    names = await gm.resolve_speaker_names(db, rows) if rows else {}
-    # @ 的名字一次查全：正文里是 <@!id>，AI 侧要读成人名（见 docs/dev/mention_ids.md）
-    from app.utils.message_serializer import mention_names as resolve_mention_names
-
-    mentioned = await resolve_mention_names(db, [m.content or "" for m in rows]) if rows else {}
-    transcripts = await _transcripts_of(db, rows)
-    kept = take_newest_within([
-        gm.gm_message_entry(
-            m, agent_name=agent_name, agent_user_id=agent_user_id,
-            speaker_name=names.get((m.sender_type, m.sender_id)), max_len=max_len,
-            mention_names=mentioned, transcripts=transcripts,
-        )
-        for m in rows
-    ], BATCH_MAX_CHARS)
+    kept = take_newest_within(
+        await group_entries(db, agent, rows, max_len=max_len), BATCH_MAX_CHARS)
 
     # 水位与本批第一条之间被条数/字数预算吃掉的：折成缺口条目（只报条数，
     # 读原文靠 read_conversation），排在这批最前面
@@ -214,3 +215,110 @@ async def sync_group_history(db: AsyncSession, agent, group_id: int, *, cap: int
     if batch:
         entries = entries + await history_service.append(db, agent.id, ref, batch)
     return entries
+
+
+# ═══════════════════════════════════════════════════════════════
+# 解锁点：重写账本（唯一允许动中段的地方）
+# ═══════════════════════════════════════════════════════════════
+
+async def rewrite_context(db: AsyncSession, agent, context_ref: str, *,
+                          summary: str, keep_last: int,
+                          group_id: int | None = None,
+                          session_id: str | None = None) -> list[dict]:
+    """**解锁点**重写整段账本：摘要 + 原样搬运的事件 + 最近 keep_last 条。
+
+    全仓唯一允许动中段的地方（§0：compact / 超时压缩是唯一重写点）；其它路径只能 append。
+    事件类（缺口/便签/通知）不揉进摘要，原样搬到摘要之后——它们是契约，不是内容。
+    账本空就什么都不做（不动 = 不误清）。
+
+    group_id / session_id 只用来做一件事：把保留的旧排版消息**按当前渲染版本重渲染**
+    （见 _rerender_entries）。顺序仍是 seq 顺序，重写后账本从 1 重新领号。
+    """
+    from app.utils.pure.history import is_compressible, make_entry
+
+    entries = await history_service.read(db, agent.id, context_ref)
+    if not entries:
+        return []
+    kept_seqs = {e["seq"] for e in (entries[-keep_last:] if keep_last > 0 else [])}
+
+    def _survives(e: dict) -> bool:
+        # 带 drop_on_unlock 的（便签投递/撤下通知）**投递过才离场**：没投出去的原样搬进
+        # 新账本——解锁只发生在某次唤醒内部，条目若是在轮次之外落的（失败通知就是），
+        # 这一轮不一定带得上它，丢了就再也没人看见。锁定态的渲染不改账本，不会断缓存。
+        flags = e.get("flags") or {}
+        if flags.get("drop_on_unlock"):
+            return not flags.get("seen")
+        return e["seq"] in kept_seqs or not is_compressible(e)
+
+    events = [e for e in entries if _survives(e)]   # 顺序天然还是 seq 顺序（保留的是后缀）
+    events = await _rerender_entries(
+        db, agent, events, group_id=group_id, session_id=session_id)
+    head = [make_entry("summary", summary)] if (summary or "").strip() else []
+    await history_service.clear(db, agent.id, context_ref)
+    rewritten = await history_service.append(db, agent.id, context_ref, head + events)
+    logger.info(
+        f"Agent({agent.id}) 会话 {context_ref} 解锁重写：{len(entries)} → {len(rewritten)} 条"
+        f"（摘要 {len(head)} + 保留/事件 {len(events)}）"
+    )
+    return rewritten
+
+
+async def _rerender_entries(db: AsyncSession, agent, entries: list[dict], *,
+                            group_id: int | None = None,
+                            session_id: str | None = None) -> list[dict]:
+    """把保留的**旧排版**消息条目按当前版本重渲染（compact 是唯一换字节的机会）。
+
+    只碰 `kind=message` 且 `flags.render_version < RENDER_VERSION` 的条目：
+    已经是当前版本的字节不动（重渲染一次等于白付一次前缀 miss 的代价）。
+
+    重渲染走与同步**同一处装配**（group_entries / dm_entries），所以结果和"当初按新版落库"
+    完全一致；取不到原始消息的（被删了、ref 不是消息 id、渲染抛错）**原样搬运**并记日志——
+    迁移失败不该让 compact 失败，旧排版也仍然可读。
+    """
+    from app.utils.pure.message_block import RENDER_VERSION, entry_render_version
+
+    stale = [e for e in entries
+             if (e.get("kind") or "") == "message" and entry_render_version(e) < RENDER_VERSION]
+    if not stale:
+        return entries
+    try:
+        fresh = await _rerendered_by_ref(
+            db, agent, stale, group_id=group_id, session_id=session_id)
+    except Exception as e:
+        logger.warning(f"compact 重渲染失败，按原字节搬运（非致命）：{e}")
+        return entries
+    if not fresh:
+        return entries
+    out: list[dict] = []
+    for entry in entries:
+        new = fresh.get(entry.get("ref") or "")
+        if new is None:
+            out.append(entry)
+            continue
+        out.append({**entry, "content": new["content"],
+                    "flags": {**(entry.get("flags") or {}), **(new.get("flags") or {})}})
+    logger.info(f"Agent({agent.id}) 解锁重渲染：{len(fresh)} 条消息条目升到 render v{RENDER_VERSION}")
+    return out
+
+
+async def _rerendered_by_ref(db: AsyncSession, agent, entries: list[dict], *,
+                             group_id: int | None, session_id: str | None) -> dict[str, dict]:
+    """按 ref（= 消息 id）回表取原始消息，重新渲染成条目，返回 {ref: 条目}。"""
+    from sqlalchemy import select as sa_select
+
+    ids = {int(e["ref"]) for e in entries if str(e.get("ref") or "").isdigit()}
+    if not ids:
+        return {}
+    if session_id:
+        from app.models.dm import DMMessage
+        rows = (await db.execute(
+            sa_select(DMMessage).where(DMMessage.id.in_(ids)))).scalars().all()
+        fresh = await dm_entries(db, agent, sorted(rows, key=lambda m: m.id))
+    else:
+        from app.models.group import Group
+        from app.models.message import Message
+        rows = (await db.execute(
+            sa_select(Message).where(Message.id.in_(ids)))).scalars().all()
+        max_len = gm.group_max_len(await db.get(Group, group_id) if group_id else None)
+        fresh = await group_entries(db, agent, sorted(rows, key=lambda m: m.id), max_len=max_len)
+    return {str(e.get("ref") or ""): e for e in fresh}

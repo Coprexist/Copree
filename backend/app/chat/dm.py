@@ -17,9 +17,8 @@ from app.models.agent import Agent
 from app.models.federation import FederatedEntity
 from app.models.friendship import Friendship
 from app.utils.display_name import display_name, display_names
-from app.utils.multimodal import attachment_marks, with_transcripts
-from app.utils.pure.history import make_entry
-from app.utils.pure.prompting import format_message, format_time_shanghai
+from app.utils.pure.message_block import MISSING_PREVIEW, ReplyTarget, speaker_label
+from app.utils.pure.prompting import format_time_shanghai
 from app.utils.pure.timeutil import to_iso
 
 logger = logging.getLogger(__name__)
@@ -46,29 +45,69 @@ async def resolve_dm_sender_names(db, messages) -> dict[int, str]:
 
 def dm_message_entry(message, *, agent_name: str, agent_user_id: int | None,
                      sender_name: str | None = None,
-                     transcripts: dict[int, str] | None = None) -> dict:
+                     transcripts: dict[int, str] | None = None,
+                     reply: ReplyTarget | None = None) -> dict:
     """一条私信 → 账本条目（**渲染即落库**：content 就是发给模型的最终字节）。
 
-    附件名注入正文（对方发了什么文件，AI 得知道）；私信不截断正文（与旧路径同口径）。
+    与群聊同一处装配（`chat.entry`）；私信不折叠正文（与旧路径同口径）。
     """
-    content = message.content or ""
-    marks = attachment_marks(with_transcripts(message.attachments, transcripts), said=content)
-    if marks:
-        content = f"{marks} {content}" if content else marks
-    if getattr(message, "revoked_at", None):
-        from app.utils.pure.history import revoked_text
+    from app.chat.entry import message_entry
 
-        content = revoked_text()      # 撤回的只留占位（附件也不提了）
     is_self = message.sender_id == agent_user_id
-    rendered = format_message({
-        "time": format_time_shanghai(message.created_at),
-        "speaker_name": sender_name or f"用户{message.sender_id}",
-        "speaker_id": None if is_self else message.sender_id,
-        "is_self": is_self,
-        "content": content,
-        "message_id": message.id,
-    }, agent_name, max_content_len=-1)
-    return make_entry("message", rendered, actor="self" if is_self else "user", ref=str(message.id))
+    speaker = speaker_label(
+        name=sender_name or "", speaker_id=None if is_self else message.sender_id,
+        is_self=is_self, agent_name=agent_name,
+    )
+    revoked = bool(getattr(message, "revoked_at", None))
+    return message_entry(
+        time=format_time_shanghai(message.created_at), speaker=speaker,
+        message_id=message.id, actor="self" if is_self else "user",
+        text="" if revoked else (message.content or ""),
+        attachments=getattr(message, "attachments", None), transcripts=transcripts,
+        reply=reply, revoked=revoked,
+    )
+
+
+async def resolve_reply_targets(db, rows, *, agent_name: str,
+                                agent_user_id: int | None) -> dict[int, ReplyTarget]:
+    """这批私信"在回哪条" → {**这条消息**的 id: 回复段素材}（一次查完）。
+
+    与群聊同一套口径（`gm.resolve_reply_targets` 那份注释讲清了为什么回复是消息层的事实）；
+    差别只有模型与号段：私信没有 sender_type，名字一律走 display_names。
+    """
+    from sqlalchemy import select as sa_select
+
+    from app.utils.multimodal import reply_preview
+
+    returning = {int(m.id): int(m.reply_to) for m in rows or []
+                 if getattr(m, "reply_to", None)}
+    if not returning:
+        return {}
+    targets = (await db.execute(
+        sa_select(DMMessage).where(DMMessage.id.in_(set(returning.values())))
+    )).scalars().all()
+    names = await resolve_dm_sender_names(db, targets) if targets else {}
+    by_id = {t.id: t for t in targets}
+    out: dict[int, ReplyTarget] = {}
+    for message_id, target_id in returning.items():
+        target = by_id.get(target_id)
+        if target is None:
+            out[message_id] = ReplyTarget(target_id, "", MISSING_PREVIEW)
+            continue
+        out[message_id] = ReplyTarget(
+            message_id=target_id,
+            speaker=speaker_label(
+                name=names.get(target.sender_id) or "",
+                speaker_id=None if target.sender_id == agent_user_id else target.sender_id,
+                is_self=target.sender_id == agent_user_id, agent_name=agent_name,
+            ),
+            preview=reply_preview(
+                text=target.content or "",
+                attachments=getattr(target, "attachments", None),
+                revoked=bool(getattr(target, "revoked_at", None)),
+            ),
+        )
+    return out
 
 
 class DMIntent(str, Enum):
@@ -375,7 +414,7 @@ async def send_dm_message(
     """发送私信消息"""
     # 表情归一：与群聊同一条契约（字符→unicode；图片表情→附件，见 catalog）
     from app.services.plugin import catalog
-    # AI 抄回来的 [msg_id=N] 收掉：标记是给它读的，N 属本会话就当成本意。
+    # AI 抄回来的 〔msg_id=N〕 收掉：标记是给它读的，N 属本会话就当成本意（旧排版也认）。
     from app.utils.text import take_trailing_msg_id
 
     content = await catalog.normalize_emoji_text(db, content)

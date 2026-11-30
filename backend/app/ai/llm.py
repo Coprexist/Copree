@@ -791,10 +791,11 @@ async def _bound_world_sources(db, agent, group_id: int | None) -> list[str]:
 async def _collect_injection_events(db, agent, context_ref: str, entries: list[dict],
                                      prompt_source: str,
                                      world_sources: list[str] = ()) -> list[dict]:
-    """历史之后、尾部读数之前的一次性事件：便签投递/撤下 + 能力变更通知。
+    """历史之后、尾部读数之前的一次性事件：便签/交接/好友申请/格式变更 + 能力变更通知。
 
     群聊与私信两条路径曾经各抄一遍这几行；语义要求是「紧跟历史」，所以收成一处——
     下次加事件源时才不会只改了一条路。环境变更由调用方追加（它已在构建前缀时算过）。
+    **一次性事实只有这一个落历史的地方**：想落一条"AI 该知道一次"的事，往这里加。
     world_sources：这个世界会话用得上的世界技能源。它们的定义是**按版本快照锁定**的，改动
     要等解锁才进前缀，所以必须像平台工具一样发通知；而通知只有走这里才落账本、才活过一轮
     （以前直接在拼【本群世界】那段 append 一条 system 消息，这一轮说完就没了）。
@@ -809,7 +810,28 @@ async def _collect_injection_events(db, agent, context_ref: str, entries: list[d
     events += await _deliver_handover(db, agent, entries)
     events += await _deliver_focus_notices(db, agent)
     events += await _deliver_friend_requests(db, agent, entries)
+    render_notice = _render_migration_notice(entries)
+    if render_notice:
+        events.append(render_notice)
     return events
+
+
+def _render_migration_notice(entries: list[dict]) -> dict | None:
+    """账本里还有旧排版的消息 → 一条【格式变更通知】（一次性，落在历史之后）。
+
+    **只读判定**：不改任何旧条目、不补写 flags、不触发压缩。旧排版可读，所以通知只是
+    "方便时下次 compact 顺手收敛"，不逼 AI 为格式单独烧一轮。
+    幂等靠账本自己的 (kind=notice, ref=render:vN)：同 ref 同内容的事件在写入时就被折叠
+    （context_sync._fold_repeats），投过一次就不再投；compact 重写后旧消息已是新排版，
+    这条通知也跟着 drop_on_unlock 一起离场。
+    """
+    from app.utils.pure.history import make_entry
+    from app.utils.pure.message_block import NOTICE_REF, migration_notice
+
+    notice = migration_notice(entries)
+    if not notice:
+        return None
+    return make_entry("notice", notice, ref=NOTICE_REF, flags={"drop_on_unlock": True})
 
 
 async def _deliver_friend_requests(db, agent, entries: list[dict]) -> list[dict]:
@@ -1256,7 +1278,7 @@ async def _attach_attachments_to_message(
     """把 messages[index] 的附件升级成模型能读的内容（图片 parts / 文本正文块）。
 
     只让"本轮"的带图消息携带真实图片，历史消息保持纯文本。这不是为了护 prompt cache：
-    历史那段的图早在进账本时就已经定成 [图片]，尾巴上的"真图 → 标记"变化本来就不在前缀里
+    历史那段的图早在进账本时就已经定成图片段（`- 图片 1`），尾巴上的"真图 → 段"变化本来就不在前缀里
     （见 docs/dev/conversation_history.md §7）。这里只负责省钱——历史每轮重带图要多花
     vision token。文本文件同理，只在最新一条消息里内联正文。
 
@@ -1351,10 +1373,10 @@ async def _turn_image_messages(db, slots: list, orm_model, fallback_idx, fallbac
     """本轮用户消息里**所有**带图消息 → [(下标, ORM)]（按时间正序）；没有就空列表。
 
     为什么不是"只认最后一条"：先发图、再补一句"收到了吗"是群里最常见的连发。只认最后一条
-    时，那句文字会成为"最新一条用户消息"，图退化成历史里的 [图片] 标记——2026-11-14 真机
+    时，那句文字会成为"最新一条用户消息"，图退化成历史里的图片段——2026-11-14 真机
     上 AI 就是回"还是只有[图片]，我这边没收到内容"。
 
-    为什么不是"只给一张"（2026-11-25 改）：群友连发三张，AI 只收到一张却按三条 [图片] 标记
+    为什么不是"只给一张"（2026-11-25 改）：群友连发三张，AI 只收到一张却按三条图片段
     说"都看到了"。张数不该拍脑袋定——图片折算成字数，由注入层按每条消息的字数上限决定
     给几张（见 _attach_attachments_to_message 的 max_len）。
     """
@@ -1741,13 +1763,13 @@ async def build_messages(
         min_unread = msg_window["min_unread_messages"]
         
         from app.models.message import Message as MessageModel
+        from app.chat.gm import group_max_len
         from app.services.history.context_sync import append_events, sync_group_history
-        from app.utils.pure.history import FOLD_LIMIT, ROLE_BY_ACTOR, latest_message_ref, make_entry, undelivered
+        from app.utils.pure.history import ROLE_BY_ACTOR, latest_message_ref, make_entry, undelivered
 
-        # 群设置优先；没设过就用折叠默认值。0 是"不折叠"，不能当假值兜掉
-        max_len = getattr(group_obj, "max_msg_display_len", None) if group_obj else None
-        if max_len is None:
-            max_len = FOLD_LIMIT
+        # 群设置里的单条展示上限（0 = 不折叠，没设过 = FOLD_LIMIT）。
+        # 与 compact 重渲染读同一处：两处各算一次，重渲染就会把旧消息折成另一段字节
+        max_len = group_max_len(group_obj)
 
         group_ref = session_ref
 

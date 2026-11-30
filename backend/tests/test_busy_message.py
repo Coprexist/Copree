@@ -142,9 +142,11 @@ async def test_each_busy_message_becomes_its_own_block(migrated_db):
             assert len(injected) == 2, injected
             blocks = [interrupt_message_block(pm, "古河渚")["content"] for pm in injected]
             assert "第一句" in blocks[0] and "第二句" in blocks[1], blocks
-            assert "[msg_id=2147]" in blocks[0] and "[msg_id=2149]" in blocks[1], blocks
+            assert "〔msg_id=2147〕" in blocks[0] and "〔msg_id=2149〕" in blocks[1], blocks
             assert "书爱（id=113）" in blocks[0], blocks[0]      # 说话人名字与 id 都要能认出来
             assert all(b.startswith("[") for b in blocks), blocks  # 带时间戳的一行
+            # 块要有头有尾：header 的号与收尾配对，AI 才知道一条消息到哪儿结束
+            assert blocks[0].splitlines()[-1] == "  〔/2147〕", blocks[0]
         finally:
             chat_chain_manager.release_claim(110, 69)
             await drain_pending_interrupts(47)

@@ -49,11 +49,15 @@ async def unlock_context(db: AsyncSession, agent, *, group_id: int | None, sessi
 
     async def _rewrite_history():
         if ref:
-            await rewrite_context(db, agent, ref, summary=summary, keep_last=DEFAULT_KEEP_LAST_N)
+            # 会话身份一起传下去：重写要把保留的旧排版消息重渲染，得知道回哪张表取原文
+            await rewrite_context(
+                db, agent, ref, summary=summary, keep_last=DEFAULT_KEEP_LAST_N,
+                group_id=group_id, session_id=session_id,
+            )
 
     async def _release_remote_images():
         # 上传时按 context_ref 登记了该会话用到的远端图（deepseek_upload_files）；历史里只有
-        # [图片] 标记、不带 file_id，所以压缩重写账本之后这些引用就没人用了，按会话卸载。
+        # 图片段、不带 file_id，所以压缩重写账本之后这些引用就没人用了，按会话卸载。
         # 卸载放在 rewrite_history 之后：账本已经换上摘要，再删远端就不会有半截引用。
         # 失败只记日志——卸载是省配额，不能让压缩本身跟着失败。
         from app.services.ai.deepseek_files import release_context_images

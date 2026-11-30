@@ -12,10 +12,9 @@ from app.models.group import DEFAULT_CONCURRENT_AI_LIMIT, Group, GroupMember
 from app.models.message import Message
 from app.models.agent import Agent as AgentModel
 from app.utils.message_serializer import mention_names, preview_of, revoked_preview
-from app.utils.multimodal import attachment_marks, with_transcripts
 from app.utils.text import render_mention_with_names
-from app.utils.pure.history import make_entry
-from app.utils.pure.prompting import format_message, format_time_shanghai
+from app.utils.pure.message_block import MISSING_PREVIEW, ReplyTarget, speaker_label
+from app.utils.pure.prompting import format_time_shanghai
 from app.utils.pure.timeutil import to_iso, utc_now
 
 logger = logging.getLogger(__name__)
@@ -464,7 +463,7 @@ async def send_gm_message(
     content, emoji_attachments = await catalog.take_image_emoji_attachments(db, content, packs)
     if emoji_attachments:
         attachments = [*(attachments or []), *emoji_attachments]
-    # 同上一条的道理：上下文里的 [msg_id=N] 标记被抄进正文时收掉，
+    # 同上一条的道理：条目 header 里的 〔msg_id=N〕 被抄进正文时收掉（旧排版的 [msg_id=N] 也认），
     # N 确实是本群的消息就当成本意——它本来就是要"回复那条"
     from app.utils.text import take_trailing_msg_id
 
@@ -679,44 +678,106 @@ async def link_group_mentions(db, group_id: int, content: str) -> str:
 def gm_message_entry(message, *, agent_name: str, agent_user_id: int | None,
                      speaker_name: str | None = None, max_len: int | None = None,
                      mention_names: dict[int, str] | None = None,
-                     transcripts: dict[int, str] | None = None) -> dict:
+                     transcripts: dict[int, str] | None = None,
+                     reply: ReplyTarget | None = None) -> dict:
     """一条群消息 → 账本条目（**渲染即落库**：content 就是发给模型的最终字节）。
 
-    同一列消息每次渲染必须字节一致——差一个字符，从它开始的前缀全部 miss（§0）。
+    这里只做"群侧"的事：谁在说话、正文怎么折（@ 注脚 + 超长折叠）。块的写法交给
+    `chat.entry`——群聊与私信共用那一处，两边各写一遍迟早分叉。
+    同一列消息每次渲染必须字节一致：差一个字符，从它开始的前缀全部 miss（§0）。
     """
-    from app.utils.pure.history import FOLD_LIMIT, fold_text, revoked_text
+    from app.chat.entry import message_entry
+    from app.utils.pure.history import FOLD_LIMIT, fold_text
 
-    if getattr(message, "revoked_at", None):
-        # 撤回的只渲染占位（原文留在库里、但不再进上下文）——
-        # "撤回后才进历史"的那些因此天然只有占位，不用另外判断
-        content = revoked_text()
-    else:
+    is_self = message.sender_type == "ai" and message.sender_id == agent_user_id
+    speaker = speaker_label(
+        name=speaker_name or "", speaker_id=None if is_self else message.sender_id,
+        is_self=is_self, agent_name=agent_name,
+    )
+    revoked = bool(getattr(message, "revoked_at", None))
+    text = ""
+    if not revoked:
         body = message.content or ""
         # 存储层用 <@!id>（唯一、改名不漂），但 AI 读到令牌只会反问"213 是哪位"：
         # 补一个名字注脚，id 原样留在前面——AI 照抄它就能 @ 到同一个人
         if mention_names:
             body = render_mention_with_names(body, mention_names)
         # 超长消息折成「前 75% + 省略标记 + 后 25%」：只截前半会让 AI 对自己的话失忆
-        content = fold_text(
+        text = fold_text(
             body, limit=FOLD_LIMIT if max_len is None else max_len, expand_id=message.id
         )
-        # 附件铺在正文前：平台上直接带的附件以前在群聊里完全消失（只有 QQ 通道
-        # 自己把 [文件] 名字拼进了正文），AI 既看不到文件名也读不到内容
-        # 语音文稿的家在 file_metadata（消息快照只留 file_id），渲染前补一次 AI 才读得到
-        marks = attachment_marks(
-            with_transcripts(getattr(message, "attachments", None), transcripts), said=content)
-        if marks:
-            content = f"{marks} {content}" if content else marks
-    is_self = message.sender_type == "ai" and message.sender_id == agent_user_id
-    rendered = format_message({
-        "time": format_time_shanghai(message.created_at),
-        "speaker_name": speaker_name or "未知",
-        "speaker_id": None if is_self else message.sender_id,
-        "is_self": is_self,
-        "content": content,
-        "message_id": message.id,
-    }, agent_name, max_content_len=5000)
-    return make_entry("message", rendered, actor="self" if is_self else "user", ref=str(message.id))
+    # 附件段在 chat.entry 里铺：语音文稿的家是 file_metadata（快照只留 file_id），
+    # 那里按 transcripts 补一次 AI 才读得到"这条语音说了什么"
+    return message_entry(
+        time=format_time_shanghai(message.created_at), speaker=speaker,
+        message_id=message.id, actor="self" if is_self else "user", text=text,
+        attachments=getattr(message, "attachments", None), transcripts=transcripts,
+        reply=reply, revoked=revoked,
+    )
+
+
+async def resolve_reply_targets(db, rows, *, agent_name: str,
+                                agent_user_id: int | None) -> dict[int, ReplyTarget]:
+    """这批消息"在回哪条" → {**这条消息**的 id: 回复段素材}（一次查完）。
+
+    键是"在回复的那条消息"，调用方拿到这批消息就能直接 `replies.get(m.id)`，
+    不用自己处理"原消息查不到"——那件事在这里一次兜住，键就是消息自己的 id。
+
+    `messages.reply_to` 是**消息层**的事实：谁在回什么，由结构说，不靠正文里抄一句引用
+    （引用是业务层的 `file_references`，两件事，别混）。原消息的说话人与开头 20 字必须在
+    渲染这条消息时就定下来——AI 否则要自己回头翻是哪条，翻不到就开始编。
+
+    查不到的（被删 / 越了历史边界）也返回一条 MISSING_PREVIEW：省掉它等于把"他在回一条
+    有内容的话"降级成"随便回了一句"，而这两件事对理解完全不同。
+    """
+    from sqlalchemy import select as sa_select
+
+    from app.utils.multimodal import reply_preview
+
+    returning = {int(m.id): int(m.reply_to) for m in rows or []
+                 if getattr(m, "reply_to", None)}
+    if not returning:
+        return {}
+    targets = (await db.execute(
+        sa_select(Message).where(Message.id.in_(set(returning.values())))
+    )).scalars().all()
+    names = await resolve_speaker_names(db, targets) if targets else {}
+    mentioned = await mention_names(db, [t.content or "" for t in targets]) if targets else {}
+    by_id = {t.id: t for t in targets}
+    out: dict[int, ReplyTarget] = {}
+    for message_id, target_id in returning.items():
+        target = by_id.get(target_id)
+        if target is None:
+            out[message_id] = ReplyTarget(target_id, "", MISSING_PREVIEW)
+            continue
+        is_self = target.sender_type == "ai" and target.sender_id == agent_user_id
+        out[message_id] = ReplyTarget(
+            message_id=target_id,
+            # 预览里的 @ 令牌换成名字：抓 20 字必然先撞上令牌，不换等于预览是一串 id
+            speaker=speaker_label(
+                name=names.get((target.sender_type, target.sender_id)) or "",
+                speaker_id=None if is_self else target.sender_id,
+                is_self=is_self, agent_name=agent_name,
+            ),
+            preview=reply_preview(
+                text=render_mention_with_names(target.content or "", mentioned),
+                attachments=getattr(target, "attachments", None),
+                revoked=bool(getattr(target, "revoked_at", None)),
+            ),
+        )
+    return out
+
+
+def group_max_len(group_obj) -> int:
+    """群设置里的单条展示上限（0 = 不折叠，没设过 = FOLD_LIMIT）。
+
+    账本渲染与 compact 重渲染都读这一处：两处各算一次，重渲染就会用另一个上限把旧消息
+    折成另一段字节，等于每次 compact 都白改一遍历史。
+    """
+    from app.utils.pure.history import FOLD_LIMIT
+
+    value = getattr(group_obj, "max_msg_display_len", None) if group_obj else None
+    return FOLD_LIMIT if value is None else int(value)
 
 
 async def count_messages_between(db, group_id: int, *, after_id: int, before_id: int) -> int:

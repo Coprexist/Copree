@@ -11,6 +11,7 @@ from app.models.sender import Sender
 
 
 import re
+from app.utils.pure.message_block import duration_label
 from app.utils.pure.timeutil import to_iso
 
 
@@ -52,14 +53,13 @@ def revoked_preview(sender_name: str | None = None) -> str:
 def voice_label(duration_ms: int | None) -> str:
     """语音在列表里的写法：[语音] / [语音 12"] / [语音 1'42"]
 
+    时长写法与账本、与语音条的段共用 message_block.duration_label（唯一来源）：
+    三处各写一遍取整，迟早在 `59.6 秒` 这种边界上一处写 1'00"、一处写 60"。
+
     时长缺失（老消息的快照里没有、或探测失败）就退回不带时长的写法，不显示 0'00"。
     """
-    if not duration_ms or duration_ms <= 0:
-        return "[语音]"
-    total = int(round(duration_ms / 1000))
-    if total < 60:
-        return f'[语音 {total}"]'
-    return f"[语音 {total // 60}'{total % 60:02d}]"
+    label = duration_label(duration_ms)
+    return f"[语音 {label}]" if label else "[语音]"
 
 
 def make_preview(content: str | None, attachments: list | str | None = None, max_len: int = 50) -> str:

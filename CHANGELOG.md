@@ -738,6 +738,8 @@
 
 - 语音波形在**刚进页面**时被拉伸：元数据到达后条数从默认 32 变成 16/48，画布 CSS 宽度变了但缓冲没有重画，条数与条宽一起失真，播放一次才恢复正常。根因是同一件事存了两份——条数既有 `barCount` state 又有 `shape`（`draw` 里还得写 `shape.length || barCount` 兜底），宽度在组件与绘制函数里各算一遍，且 `setState` 之后同步调用的还是旧闭包里的绘制函数。现收敛为：条数只由 `shape.length` 派生、宽度只由 `barStepOf(large)` 计算、重画只由依赖 `[canvasW, shape]` 的 effect 触发（`setBarCount` 与两处同步 `draw` 调用一并删除）。
 
+- 会话预览的语音时长超过 1 分钟时少了收尾引号（`[语音 1'42]`）：时长写法统一收敛到 `message_block.duration_label`，账本、语音段、列表预览三处共用一处。
+
 ### 🔧 变更
 
 - **评论通知只在需要动手时报**：一次回十条评论时，十条「公开成功」对 AI 没有任何增量信息，
@@ -847,6 +849,8 @@
 - **聊天会话列表的形态收敛成一个纯函数**：`utils/chatSidebarMode.ts` 的 `resolveSidebarMode({ listPage, resident, roomy, visibility, expand, open })` 决定五种形态（hidden / rail / overlay / push / full），配 20 条矩阵自测。三个判断分开——**这一页是列表页还是对话页**（`/chat` 没有选中会话且 `<1024` 时是 `full`：整页铺满，收不收起、浮不浮层、「总是隐藏」都不适用）、**宽度只决定有没有第二栏**（门槛 768px——平板竖屏正好放得下一条 52px 头像列，再窄就只有抽屉开 / 关）、**有第二栏后怎么展开只看用户偏好**（`auto` 时 ≥1024 推挤、更窄浮层；选了 `overlay` / `push` 则无视宽度）。桌面的列表页保持「列表 320 + 右侧空态」两栏不动。窄屏与列表页都没有「收起成头像列」这个动作。断点从四处（`ChatArea` 的 `window.innerWidth`、`ChatSidebar` 根容器的 `md:flex`、收起按钮的 `hidden md:inline-flex`、`ChatHeader` 的 `md:hidden`）收到 `useResidentSidebar()` / `useRoomySidebar()`（`matchMedia`）；非桌面（`<1024`）的对话页给返回按钮，浮层展开时选中别的会话会先收起。设置 › 聊天样式新增「会话列表」卡：显示（跟随自动宽度 / 总是显示 / 总是隐藏）与展开方式（跟随自动宽度 / 浮层覆盖 / 推挤挤压），存 `chat_sidebar_visibility` / `chat_sidebar_expand`，收起状态桌面与平板分两个键存，改完立即生效。口径见 `docs/dev/chat_sidebar.md`。
 
 - 语音波形条数从三档改为**随时长连续变化**：`条数 = clamp(16 + 4.5 × log2(秒), 16, 48)`——1 秒 16 条（下限）、4 秒 25 条、16 秒 34 条、2 分钟 47 条、约 138 秒触顶 48 条。原先 3~120 秒共用 32 条，4 秒和 2 分钟的波形一样长；现在长度真的反映时长，且没有档位跳变。斜率取 4.5 是因为触顶点 = 2^(32/斜率)：+8 会在 16 秒顶住、+5 是 84 秒，要求触顶落在 100~140 秒。条宽仍固定（inline 4.3125px、large 9.375px），`barStepOf` 仍是宽度的唯一算法，行波按秒、响度环形队列按帧均未改。
+
+- 消息块渲染升级到 v2：形态（语音/图片/文件/表情）从正文挪进**段行**，块由 header（`[时间] 说话人〔msg_id=N〕`）与缩进收尾 `〔/N〕` 配对；回复（`messages.reply_to`，消息层事实）作为恒第一的「回复」段呈现，带 20 字预览。新消息条目记 `flags.render_version`；**旧账本字节永不重写**，请求体是 `[旧账本][格式变更通知][新消息]`，前缀不断；通知只建议 compact，`rewrite_context` 在 compact 时按同一处装配重渲染保留的消息条目（失败降级原样搬）。
 
 ### ⚡ 性能
 

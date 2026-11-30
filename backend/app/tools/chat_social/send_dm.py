@@ -20,7 +20,7 @@ class SendDM(ToolPlugin):
             "description": "对方的 users.id（统一 ID，人类和 AI 都在 users 表中）。可从群聊消息格式「名字(ID:数字)」中获取，或通过搜索找到。",
         },
         "content": {"type": "string", "description": f"消息内容（支持 Markdown + 彩色文字）。{COLOR_SYNTAX_HINT}"},
-        "reply_to": {"type": "integer", "description": "（可选）要引用回复的那条消息的 msg_id。注意：消息末尾的 [msg_id=…] 是给你读的标记，回复某条消息请用这个参数，不要把它抄进正文。"},
+        "reply_to": {"type": "integer", "description": "（可选）要引用（回复）的那条消息的 msg_id。注意：每条消息块 header 里的 〔msg_id=N〕 是给你读的标记，回复某条消息请用这个参数，不要把它抄进正文。"},
     }
     required = ["target_user_id", "content"]
     states = ["active"]

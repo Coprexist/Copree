@@ -9,7 +9,8 @@ import os
 import tempfile
 from datetime import datetime
 
-from app.utils.multimodal import attachment_marks, text_attachment_blocks
+from app.utils.multimodal import attachment_segments, text_attachment_blocks
+from app.utils.pure.message_block import render_segments
 
 TXT = {"name": "幻想小说创作自测试卷.txt", "path": "attachments/幻想小说创作自测试卷.txt",
        "size": 13943, "mime_type": "text/plain", "file_id": 167}
@@ -36,25 +37,27 @@ def _write(data_dir: str, rel: str, body: str) -> None:
         f.write(body)
 
 
-def test_marks_name_the_file_and_its_size():
-    assert attachment_marks([TXT]) == "[文件] 幻想小说创作自测试卷.txt（13.6 KB）"
-    # 多附件时每项带号：号就是 file_fetch(indexes=[N]) 要的那个，必须按附件在消息里的
-    # 位置数——即使某一项因为正文已经写了 [图片] 而没显示，号也不能重排。
-    assert attachment_marks([TXT, PNG]) == "[文件 1] 幻想小说创作自测试卷.txt（13.6 KB） [图片 2]"
-    assert attachment_marks([CARD]) == "", "邀请卡片不是文件"
-    assert attachment_marks(None) == ""
+def test_segments_name_the_file_and_its_size():
+    assert render_segments(attachment_segments([TXT])) == [
+        "- 文件 幻想小说创作自测试卷.txt（13.6 KB）"]
+    # 多附件时每段带号：号就是 file_fetch(indexes=[N]) 要的那个，必须按附件在消息里的
+    # 位置数——一边跳了卡片、另一边没跳，号就会错位一格。
+    assert render_segments(attachment_segments([TXT, PNG])) == [
+        "- 文件 1 幻想小说创作自测试卷.txt（13.6 KB）", "- 图片 2"]
+    assert attachment_segments([CARD]) == [], "邀请卡片不是文件"
+    assert attachment_segments(None) == []
 
 
-def test_image_mark_is_not_repeated_when_the_text_already_says_it():
-    """正文已经写了 [图片]（QQ 入站的占位），就不再补一个 → 同一条消息只该出现一次
+def test_shape_lives_in_the_structure_not_in_the_text():
+    """形态由段说，正文写什么都不影响它。
 
-    2026-11-14 真机：AI 收到「[图片] [图片]」两个标记，回"还是只有[图片]两个字"。
+    以前正文里带了 [图片]（通道入站的占位）就把标记省掉——那是内容层反过来压制结构层，
+    也正是"AI 自己打一句 [图片] 就伪造出形态"的另一面。现在两层各说各的：
+    正文说"他说了什么"，段说"这条带了什么、第几个"。
     """
-    assert attachment_marks([PNG], said="[图片]") == ""
-    assert attachment_marks([PNG], said="看这个 [图片] 好看吗") == ""
-    assert attachment_marks([PNG], said="看这个") == "[图片]", "正文没提图时仍要补标记"
-    # 图片被正文吞掉了，文件的号仍是 1（它在消息里就是第一个附件）
-    assert attachment_marks([TXT, PNG], said="[图片]") == "[文件 1] 幻想小说创作自测试卷.txt（13.6 KB）"
+    assert render_segments(attachment_segments([PNG])) == ["- 图片"]
+    assert render_segments(attachment_segments([TXT, PNG])) == [
+        "- 文件 1 幻想小说创作自测试卷.txt（13.6 KB）", "- 图片 2"], "号按消息里的位置数"
 
 
 def test_group_entry_carries_attachments():
@@ -62,7 +65,7 @@ def test_group_entry_carries_attachments():
 
     text = gm_message_entry(_Msg("我帮你发过来。", [TXT]), agent_name="鲸鱼娘", agent_user_id=120)["content"]
 
-    assert "[文件] 幻想小说创作自测试卷.txt（13.6 KB）" in text
+    assert "- 文件 幻想小说创作自测试卷.txt（13.6 KB）" in text
     assert "我帮你发过来。" in text
 
 
@@ -74,7 +77,7 @@ def test_dm_entry_carries_attachments_in_the_same_way():
 
     text = dm_message_entry(msg, agent_name="鲸鱼娘", agent_user_id=120)["content"]
 
-    assert "[文件] 幻想小说创作自测试卷.txt（13.6 KB）" in text
+    assert "- 文件 幻想小说创作自测试卷.txt（13.6 KB）" in text
 
 
 def test_revoked_message_drops_the_marks_too():
@@ -83,7 +86,7 @@ def test_revoked_message_drops_the_marks_too():
     text = gm_message_entry(_Msg("我帮你发过来。", [TXT], revoked_at=datetime(2026, 11, 1, 15, 0)),
                             agent_name="鲸鱼娘", agent_user_id=120)["content"]
 
-    assert "[文件]" not in text
+    assert "幻想小说创作自测试卷" not in text, "撤回的连附件名都不提"
 
 
 def test_text_attachment_content_is_inlined_and_clipped():

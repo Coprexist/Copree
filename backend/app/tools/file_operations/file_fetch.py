@@ -19,11 +19,11 @@ class FileFetch(ToolPlugin):
     description = (
         "把别人发给你的文件（消息附件）收进你自己的文件空间。群聊与私信都能收，任何文件类型都能收"
         "（图片、文档、音频……）。不传参数 = 收最近一条带附件的消息里的全部附件；"
-        "一条消息带多个附件时，按上下文里的编号挑（[图片 2] 就是 indexes=[2]），可一次给多个。"
+        "一条消息带多个附件时，按上下文里的编号挑（- 图片 2 就是 indexes=[2]），可一次给多个。"
         "要收的是**某条具体消息**（典型：用户引用着一条旧消息说「把那张图再发一遍」）时给 "
-        "message_id——上下文里每条消息都带 [msg_id=...]，用那个数。"
+        "message_id——每条消息的 header 里都写着 〔msg_id=N〕，用那个数。"
         "收进来之后就能用 file_read / file_share / send_file 正常使用它（包括把图再发出去）。"
-        "只是看一眼不用收——当轮消息的图片和文本内容平台已经放进上下文了（历史里只剩 [图片] 标记）；"
+        "只是看一眼不用收——当轮消息的图片和文本内容平台已经放进上下文了（历史里只剩图片段）；"
         "收是为了留下、转发或二次加工。"
     )
     segment = "file_operations"
@@ -31,8 +31,8 @@ class FileFetch(ToolPlugin):
         "file_ids": {"type": "array", "items": {"type": "integer"},
                      "description": "要收的附件 id，可一次给多个（如 [51, 52]）。"},
         "message_id": {"type": "integer",
-                       "description": "按消息收：这条消息里的附件。消息 id 就是上下文里的 "
-                                      "[msg_id=...]；不给则取最近一条带附件的消息。"},
+                       "description": "按消息收：这条消息里的附件。消息 id 就是条目 header 里的 "
+                                      "〔msg_id=N〕；不给则取最近一条带附件的消息。"},
         "indexes": {"type": "array", "items": {"type": "integer"},
                     "description": "按编号收：当前这条（或 message_id 指定的）消息里第几个附件"
                                    "（1 起，如 [1, 3]）。与 file_ids 二选一。"},
