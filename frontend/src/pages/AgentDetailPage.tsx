@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, type ReactNode } from 'react'
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom'
 import { api } from '../api/client'
 import { useAuth } from '../context/AuthContext'
-import { STATE_BADGE_COLORS } from '../constants'
+import { STATE_BADGE_COLORS, AI_TYPE_LABEL } from '../constants'
 import Toggle from '../components/Toggle'
 import { useT, useLang } from '../i18n/I18nContext'
 import { fmtDate, fmtDateTime } from '../utils/time'
@@ -796,19 +796,16 @@ export default function AgentDetailPage() {
 
                   {/* 排版：头像 → 状态徽章 → 名称 → 个性状态，四行居中（名称不再和徽章挤一行）
                       徽章上提 8px 压在头像底边上，只露下半个、上沿被切平（上直下圆的挂牌）。
+                      AI 类型（通用 / 半通用）**不放这一格**：它是内部档位，挂在头像下面最容易
+                      跟着截图漏给外人；挪到下方「模型配置」的参数清单，与配置档位、AI 身份同类。
                       裁切交给这层 overflow-hidden：它的顶边就是头像底边，所以「设了头像」和
                       「没设头像（底色只有 10% 主色、是透光的）」切在同一位置——先前靠头像 img
                       不透明来遮，没头像时就整块透出来，是两副样子。 */}
                   <div className="relative shrink-0 overflow-hidden">
-                    <div className="-mt-2 flex flex-wrap items-center justify-center gap-x-1.5 gap-y-1">
+                    <div className="-mt-2 flex justify-center">
                       <span className={`text-xs px-2.5 pt-1.5 pb-0.5 rounded-b-xl border ${STATE_BADGE_COLORS[agent.state] || ''}`}>
                         {agent.state}
                       </span>
-                      {agent.ai_type && agent.ai_type !== 'resonance' && (
-                        <span className="text-xs px-2 py-0.5 rounded-full border border-accent-400/40 bg-accent-400/10 text-accent-400">
-                          {agent.ai_type === 'general' ? t('agentDetail:aiTypeGeneral') : t('agentDetail:aiTypeSemiGeneral')}
-                        </span>
-                      )}
                     </div>
                   </div>
 
@@ -955,6 +952,14 @@ export default function AgentDetailPage() {
                     {agent.config_profile === 'chat' ? t('agentDetail:profileChat') :
                      agent.config_profile === 'immersive' ? t('agentDetail:profileImmersive') :
                      t('agentDetail:profileDigitalLife')}
+                  </span>
+                </div>
+                {/* AI 类型从身份卡的挂牌挪到这里：与「配置档位」「AI 身份」同属内部参数，
+                    共振档也照常列出——参数清单缺一行比多一行更奇怪 */}
+                <div>
+                  <span className="text-textMuted">{t('agentDetail:aiType')}</span>
+                  <span className="text-textPrimary">
+                    {AI_TYPE_LABEL[agent.ai_type] ? t(AI_TYPE_LABEL[agent.ai_type].key) : agent.ai_type}
                   </span>
                 </div>
                 <div>
