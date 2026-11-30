@@ -734,6 +734,8 @@ test_qq_channel_plugin` 合计 **114/114**。仍是工作区改动，未提交�
 - **AI 文件查找**：`file_service.ai_file(db, agent_id, ref)` 收口"前缀 + 查元数据"，`send_file` 不再自己
   拼 `ai_stored_path` 再查；"归不归它所有"仍由调用方按 metadata 判（读共享文件的路径不受影响）。
 - **`[图片]` 不再叠两次**：`attachment_marks(attachments, said=正文)`——正文已经写了占位就不再补标记。
+  （render v2 起该函数收敛为 `attachment_segments`：形态进段之后正文与结构各说各的，
+  这条 `said` 抑制随之不需要了。）
   真机上 AI 收到「[图片] [图片]」两个标记，回"只有[图片]两个字"。
 - **图片 mime 一套**：`app/utils/mime.py:IMAGE_MIMES`，多模态（`VISION_MIMES` 沿用旧名）与 QQ 媒体层
   都从这里取，不再各写一份同样的集合。
@@ -1099,7 +1101,8 @@ effective 快照。后者留下一笔长期代价：新能力要等这个会话 
   而 `file_fetch` 没有按消息取的能力。
   **修法**：`json_column(none_as_null=True)` 让 `Message.attachments` 的 None 落 SQL NULL；
   迁移 0140 把历史 JSON null 清成 NULL 并加 CHECK（NULL 或非空数组）；取数层改名
-  `message_attachments` 并新增 `message_id`（上下文里每条消息都带 `[msg_id=...]`）；
+  `message_attachments` 并新增 `message_id`（上下文里每条消息都带消息号；当时写在行尾，
+  现为块 header 里的 `〔msg_id=N〕`）；
   「没有附件」的几种历史形态在 Python 侧统一归一，不再让 SQL 判空；工具失败日志补原因
   （原来只记「工具失败: file_fetch」，定位得去翻 `ai_conversation_logs`）。
   **验证**：`tests/test_attachment_source.py` 补真库用例（JSON null / 空数组 / SQL NULL 都要跳过、

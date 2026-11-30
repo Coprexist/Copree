@@ -145,7 +145,7 @@ QQ 那个「机器人可获取的群聊消息范围」开关**没有通知**，�
 - `backend/tests/test_mentions.py`：令牌往返、入口归一（含空格昵称 / 边界 / 歧义弃用 / 幂等）、出口渲染、摘开头 @、双写法识别。
 - `backend/tests/test_display_name.py`：改名后列表/会话头/气泡同口径、人类与无 agent 行的兜底、
   给 AI 看的 @ 名字渲染、改名后 `@新名` 仍能归一成 `<@!id>`。
-- `backend/tests/test_echoed_context_markers.py`：AI 把 `[msg_id=…]` 抄进正文时的收口。
+- `backend/tests/test_echoed_context_markers.py`：AI 把消息号标记（旧排版 `[msg_id=…]`、现为块 header 里的 `〔msg_id=N〕`）抄进正文时的收口。
 - `test_qq_channel_plugin.py` / `test_qq_napcat_plugin.py`：出站真 @（`<@!openid>` / CQ 码）、
   认不出的令牌不发出、全量事件补全正文、被 @ 的人建成群成员、
   **摘开头 @ 分「点名 / 全量」两种场景**、**原始 `<@openid>` 不进库**、

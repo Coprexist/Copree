@@ -128,6 +128,11 @@
 - [ ] 实测前缀缓存：同一 AI 换群触发时 `cached_tokens` 占比是否随拼装顺序命中
 - [ ] 影子已开（`.env` 里 `ENABLED=1`、`ENFORCE=0`），攒够样本后统计正确拦截 / 误杀，再开 enforce
 - [ ] 判定表旁路：`proxy_judgements` 目前只有写入与统计，出一份按帧/按天的查询（看真实拦截率）
+- [ ] **代理读账本条目时去掉块骨架的冗余**（2026-12-01 render v2 记）：`recent_ledger` 直接把条目
+  `content` 压成一行喂给代理，而条目现在是整块（header 里有说话人、末尾有 `〔/N〕` 收尾），
+  与 `- 你：` 那层说话人前缀重复了一遍。可选做法是给代理一份"只取段内容"的投影
+  （`message_block` 里加一个摘要函数），代价是下游第二个渲染面；也可以先量一下它对判定与
+  token 的实际影响再决定。**别在用不带渲染版本的旧条目上做**——混排期两种排版同时存在。
 
 ## 🧊 前缀快照的下一步（2026-11-14 记，未做）
 
@@ -144,10 +149,11 @@
 - [x] **AI 语音自带文稿**（2026-11-14 已落地）：文稿写进 **`file_metadata.transcript`**（唯一来源，
   迁移 `0113`；AI 语音 = 它念的 text），消息快照只留 `file_id`——文稿会变，塞进 N 条消息就会
   N 份不一致、转发一次还会丢。读取按 id 补：账本（`context_sync._transcripts_of` +
-  `with_transcripts`，渲染成 `[语音] 那句话`，截 200 字）、前端语音条（`GET /fs/transcripts`，
+  `with_transcripts` → `attachment_segments`，渲染成语音段 `- 语音 4"：那句话`，截 200 字）、
+  前端语音条（`GET /fs/transcripts`，
   只回读得到的、拿到就缓存）、转发（按元数据重建后同样按 id 补）。写入只有一处
   `file_service.set_transcript()`——ASR 将来也走它。用例
-  `test_with_transcripts_fills_attachment_text` / `test_attachment_marks_show_voice_transcript`。
+  `test_with_transcripts_fills_attachment_text` / `test_voice_segment_shows_the_transcript`。
   人的语音仍需要下面的 ASR。
 - [x] **语音配置走「厂商 + 配置档」**（2026-11-22 已落地）：与 LLM 同构，迁移 `0125`
   把 `agent_voice_configs` 的老数据转成语音厂商 + 配置档并绑定 `voice_profile_id`；
@@ -162,8 +168,8 @@
     老消息没有这个字段就是没有，不需要迁移。
   - **时机**：后端**异步转写**（上传完、或 QQ 入站后入队），完成后经现有 WS 广播把 transcript
     补到那条消息上，前端就地更新。站内录音与 QQ 语音走**同一条通路**，不写两份。
-  - **消费方**：① 前端语音条下面显示可折叠小字；② `utils/multimodal.attachment_marks()` 在音频
-    标记里带上它——只做 UI 等于人看得见、AI 仍听不见。
+  - **消费方**：① 前端语音条下面显示可折叠小字；② `utils/multimodal.attachment_segments()` 在
+    语音段里带上它——只做 UI 等于人看得见、AI 仍听不见。
   - **不做**：浏览器 `SpeechRecognition`（只在 Chrome/Edge，音频发到 Google 服务器，国内不可用）。
   - **备选**：本地 faster-whisper / whisper.cpp 作为「绝不出网」开关；代价是模型 145MB~480MB，
     CPU 上大约 5 倍实时。
@@ -181,7 +187,7 @@
 
 ## 🎨 待办：内置更多开源表情素材（2026-11-15）
 
-- [ ] **内置 Twemoji 表情包**（CC-BY 4.0，需署名）：沿用 \`scripts/render_emoji.py\` 的渲染管线
+- [ ] **内置 Twemoji 表情包**（CC-BY 4.0，需署名）：沿用 `scripts/render_emoji.py` 的渲染管线
       （128×128 透明底 PNG），打包成第二个内置包（暂名「表情·Twemoji」），包信息里写来源与许可链接。
 - [ ] **不内置初音未来等角色表情**：Crypton 的 Piapro 角色许可只覆盖个人非商用创作，
       把素材打进对外分发的产品需另行取得授权；官方 LINE 表情禁止再分发，第三方面板站
