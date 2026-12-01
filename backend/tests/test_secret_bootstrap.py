@@ -112,3 +112,24 @@ def test_unreadable_file_falls_back_to_generation(tmp_path):
     assert result.value == "fresh"
     assert result.source == GENERATED
     assert _read(target) == "fresh"
+
+def test_settings_bootstrap_writes_secret_files(tmp_path, monkeypatch):
+    """真实走一遍 Settings 的生成路径。
+
+    单测只覆盖纯函数；os.replace、目录权限这类"只有真跑才会炸"的细节（2026-12-01 漏了
+    import os 就是这么暴露的），靠这一条兜住。
+    """
+    for key in ("DB_PASSWORD", "DB_PASSWORD_FILE", "JWT_SECRET_KEY", "DATABASE_URL", "DATABASE_URL_SYNC"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.chdir(tmp_path)          # 别让仓库根的 .env 混进来
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://u@127.0.0.1:5432/d")
+    monkeypatch.setenv("DATABASE_URL_SYNC", "postgresql://u@127.0.0.1:5432/d")
+
+    from app.config import Settings
+
+    settings = Settings()
+
+    secrets_dir = tmp_path / ".secrets"
+    assert (secrets_dir / "db_password").read_text(encoding="utf-8").strip() == settings.db_password
+    assert (secrets_dir / "jwt_secret").read_text(encoding="utf-8").strip() == settings.jwt_secret_key
