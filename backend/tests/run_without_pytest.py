@@ -101,6 +101,14 @@ def _load(module_name: str, path: Path):
     return module
 
 
+class _UnsupportedFixture(LookupError):
+    """本运行器实现不了的 fixture（例如 monkeypatch）。
+
+    「跑不了」和「没通过」是两件事：算成失败会让发版预检永远红，而真正该看的是
+    pytest 的结果（容器里默认没有它，CI 里跑）。
+    """
+
+
 class _FixtureResolver:
     """按名解析 conftest 中的 fixture，仅支持现有用例用到的形态。"""
 
@@ -114,7 +122,7 @@ class _FixtureResolver:
             return self._cache[name]
         fn = getattr(self._conftest, name, None)
         if fn is None:
-            raise LookupError(f"未定义的 fixture: {name}")
+            raise _UnsupportedFixture(f"未支持的 fixture: {name}")
         if inspect.isasyncgenfunction(fn):
             gen = fn()
             value = await gen.__anext__()
@@ -145,7 +153,7 @@ async def _run(selectors: list[str]) -> int:
     conftest = _load("conftest", TESTS_DIR / "conftest.py")
     resolver = _FixtureResolver(conftest)
 
-    passed, failures, matched = 0, [], 0
+    passed, failures, skipped, matched = 0, [], [], 0
     timings: list[tuple[float, str]] = []
     for path in sorted(TESTS_DIR.glob("test_*.py")):
         # 选择器不含 :: 时按文件名过滤，避免白导入无关模块
@@ -174,6 +182,9 @@ async def _run(selectors: list[str]) -> int:
                 timings.append((cost, node))
                 # 每个用例耗时都打出来：无 pytest 时排查"整套为什么慢"只能靠这个
                 print(f"  PASS  {node}  ({cost:.2f}s)")
+            except _UnsupportedFixture as exc:
+                skipped.append(node)
+                print(f"  SKIP  {node}  ({exc})")
             except Exception:
                 failures.append(node)
                 print(f"  FAIL  {node}")
@@ -190,9 +201,11 @@ async def _run(selectors: list[str]) -> int:
     print(f"用例耗时合计 {total:.1f}s；最慢 8 个：")
     for cost, node in slowest:
         print(f"  {cost:6.2f}s  {node}")
-    print(f"RESULT passed={passed} failed={len(failures)}")
+    print(f"RESULT passed={passed} failed={len(failures)} skipped={len(skipped)}")
     for f in failures:
         print(f"  - {f}")
+    for s in skipped:
+        print(f"  skipped: {s}")
     return 1 if failures else 0
 
 

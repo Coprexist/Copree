@@ -180,7 +180,12 @@ def cmd_check(args: argparse.Namespace) -> int:
 
 
 def _run_tests() -> bool:
-    """按 docs/guides/test_strategy.md 的口径跑全量（容器内、指向 _test 库）。"""
+    """按 docs/guides/test_strategy.md 的口径跑全量（容器内、指向 _test 库）。
+
+    优先 pytest：镜像里默认没有它，装了就用权威口径。没装时退回最小运行器
+    （`tests/run_without_pytest.py`），并把它不支持的 fixture 记为跳过——
+    「跑不了」不是「没通过」，否则发版预检会永远红。
+    """
     if not shutil.which("docker"):
         print(f"{_BAD} 没有 docker，跑不了容器内测试")
         return False
@@ -196,9 +201,25 @@ def _run_tests() -> bool:
         return False
     url = f"postgresql+asyncpg://ai_chat:{password}@ai_group_postgres:5432/ai_group_chat_test"
     sync = url.replace("+asyncpg", "")
+    envs = ("-e", f"TEST_DATABASE_URL={url}", "-e", f"TEST_DATABASE_URL_SYNC={sync}")
+
+    has_pytest = _run(
+        "docker", "exec", "ai_group_backend", "python", "-c",
+        "import pytest, pytest_asyncio, pytest_timeout",
+    ).returncode == 0
+    if has_pytest:
+        print("  运行器：pytest（权威口径）")
+        result = _run(
+            "docker", "exec", "-w", "/app", *envs,
+            "ai_group_backend", "python", "-m", "pytest", "tests", "-q", "--timeout=90",
+        )
+        lines = [line for line in result.stdout.strip().splitlines() if line.strip()]
+        print("  " + (lines[-1] if lines else (result.stderr or "").strip()[-300:]))
+        return result.returncode == 0
+
+    print(f"{_WARN} 容器内没有 pytest，退回最小运行器（不支持 monkeypatch 一类 fixture，那些用例记为 SKIP）")
     result = _run(
-        "docker", "exec", "-w", "/app",
-        "-e", f"TEST_DATABASE_URL={url}", "-e", f"TEST_DATABASE_URL_SYNC={sync}",
+        "docker", "exec", "-w", "/app", *envs,
         "ai_group_backend", "python", "tests/run_without_pytest.py",
     )
     tail = [line for line in result.stdout.splitlines() if line.startswith("RESULT")]
