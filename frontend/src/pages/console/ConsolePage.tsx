@@ -7,9 +7,6 @@ import { useResizableSidebar } from '../../hooks/useResizableSidebar'
 import { useRailCollapsed } from '../../hooks/useRailCollapsed'
 import { ContentColumn, UnderlineTabs } from '../../components/ui'
 import { FeedbackHost, openFeedback } from '../../components/FeedbackDialog'
-import ReleaseNotesDialog from '../../components/ReleaseNotesDialog'
-import { useReleaseNotes } from '../../hooks/useReleaseNotes'
-import { useAuth } from '../../context/AuthContext'
 import { CONSOLE_WORKSPACES, findConsoleItem, workspaceOf } from './workspaces'
 import { rememberTab } from './recentTabs'
 
@@ -34,11 +31,6 @@ const railItemClass = (collapsed: boolean, active: boolean) =>
 
 export default function ConsolePage() {
   const t = useT()
-  const { user } = useAuth()
-  // 「更新说明」：进入管理台拉一次。接口只对管理员开放，普通用户不调用
-  const { data: releaseNotes } = useReleaseNotes(user?.role === 'admin')
-  const [releaseNotesOpen, setReleaseNotesOpen] = useState(false)
-  const releaseNotesPrompted = useRef(false)
   const [searchParams, setSearchParams] = useSearchParams()
   const current = findConsoleItem(searchParams.get('tab'))
   const [activeKey, setActiveKey] = useState(current.key)
@@ -64,17 +56,6 @@ export default function ConsolePage() {
 
   // 首页的「最近访问」靠这条记录：页签真正生效时记一次（左栏点、URL 进、首页跳都算）
   useEffect(() => { rememberTab(activeKey) }, [activeKey])
-
-  // 更新说明的自动弹窗只在本次进入管理台时判断一次：关掉之后 data 还会变（markSeen 会清 pending），
-  // 每变一次就重新判断的话，弹窗会自己弹回来
-  useEffect(() => {
-    if (releaseNotesPrompted.current || !releaseNotes) return
-    releaseNotesPrompted.current = true
-    // pending 由后端按版本比较算好；前端只补一个防御——这一版确实有说明才弹，空窗比不弹更糟
-    if (releaseNotes.pending && releaseNotes.entries.some((entry) => entry.version === releaseNotes.current)) {
-      setReleaseNotesOpen(true)
-    }
-  }, [releaseNotes])
 
   // 切页从顶部开始：滚动容器是复用的 DOM，不归零就会带着上一页的滚动位置（指示条看着像"串了"）
   useEffect(() => {
@@ -255,16 +236,6 @@ export default function ConsolePage() {
       </div>
 
       <FeedbackHost />
-
-      {/* 更新说明：进入管理台时拉一次，pending 非空才弹。
-          普通用户到不了这个页面（App.tsx 的 AdminGuard），但 enabled 仍按角色显式判断，
-          保证这个管理员接口不会被无关页面顺手调走。 */}
-      <ReleaseNotesDialog
-        open={releaseNotesOpen}
-        data={releaseNotes}
-        onClose={() => setReleaseNotesOpen(false)}
-        initialMode="current"
-      />
     </div>
   )
 }

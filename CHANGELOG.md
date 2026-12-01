@@ -232,7 +232,7 @@
   此前只有"按会话读最近 N 条"（`read_conversation`）与"按 id 展开"（`expand_message`），
   关键词检索是空的——用户说"你搜一下"时 AI 根本没有可调的工具。
 
-- **管理员能看到「这版能做什么」**：新增更新说明（`backend/app/resources/release_notes/<version>.md`，每版一篇，文件名即 `app_version`），升级后经 `GET /system/release-notes` 给管理员弹一次——只给管理员、每人每版一次，首次安装、普通重启与降级都不弹。CHANGELOG 仍是变更日志（面向维护者），这里是面向管理员的说明，两份文件的分工与格式见 [更新说明](docs/dev/release_notes.md)；`scripts/release.py check` 会校验该版本有说明文件，发版时漏写直接红。
+- **管理员能看到「这版能做什么」**：新增更新说明（`backend/app/resources/release_notes/<version>.md`，每版一篇，文件名即 `app_version`），管理员**一登录就弹**（在首页、聊天页都算，不要求先点进管理台；登录页是公开路由，天然不弹），只给管理员、每人每版一次，首次安装、普通重启与降级都不弹。CHANGELOG 仍是变更日志（面向维护者），这里是面向管理员的说明，两份文件的分工与格式见 [更新说明](docs/dev/release_notes.md)；`scripts/release.py check` 会校验该版本有说明文件，发版时漏写直接红。
 
 ### 🐛 修复
 

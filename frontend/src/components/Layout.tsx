@@ -13,6 +13,7 @@ import { loadFromStorage, apply } from '../utils/cssFilters'
 import { isEmbedded } from '../embed/bridge'
 import { useAuth } from '../context/AuthContext'
 import UpdateBanner from './UpdateBanner'
+import AdminReleaseNotesPrompt from './AdminReleaseNotesPrompt'
 import { APP_READY_EVENT, APP_DATA_READY_EVENT } from './EnterTransition'
 import { Dialog } from './ui'
 
@@ -271,6 +272,8 @@ export default function Layout() {
         {/* 桌面安装版有新版本时贴在内容区顶部（网页版用户看不到——升级是管理员的事，
             网页版管理员去「管理面板 → 通用」看完整卡片） */}
         {!EMBED && <UpdateBanner enabled={user?.role === 'admin'} />}
+        {/* 管理员更新说明：登录后自动弹一次，不要求先点进管理台 */}
+        {!EMBED && <AdminReleaseNotesPrompt enabled={user?.role === 'admin'} />}
         {/* pb-nav = 悬浮胶囊占的高度（见 index.css）：内容照常从胶囊下面穿过，滚到底时
             最后一条停在胶囊上沿。只有内容真在 main 里滚的页面才挂（见 scrollsInMain）；
             页面自带滚动容器的，余量归它自己，main 再挂一段就只会把内容盒压矮。 */}
