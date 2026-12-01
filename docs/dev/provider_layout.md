@@ -63,7 +63,7 @@ Jinja Exception: System message must be at the beginning
 
 ## 运行时只读，两条路径同一条规则
 
-- 用户配置档：`services/agent/api_config_resolver.py::provider_system_layout()`
+- 用户配置档：`services/agent/api_config_resolver.py` 把厂商行的 `system_layout` / `system_layout_source` 交给同一入口
 - 管理员通道：`utils/pure/provider_config.py::resolve_system_layout()`
 
 两者都是：有来源 → 信 `system_layout`；没来源（空、脏值、或历史条目里的默认值）→

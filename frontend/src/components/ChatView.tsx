@@ -1425,7 +1425,7 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
       </div>
 
       {/* 资料卡 */}
-      {/* 手机端滚动条：轨道止于浮起的输入区上沿（不传 bottomInset 会一路画到输入框底下） */}
+      {/* 手机端滚动条：轨道止于浮起的输入区上沿（底边读容器上的 data-composer-inset） */}
       {/* 全端同一根：手机上它为了绕开悬浮输入区，桌面上同样没有原生条（.chat-scroll 已收起） */}
       <MobileScrollbar containerRef={containerRef} always />
 

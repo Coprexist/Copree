@@ -39,7 +39,7 @@
   把 `reclaim_after` 定到一分钟后」，没被转发过的字节由每分钟扫一次的回收器带走——撤回
   事务里不删盘，删失败能重试、能凑批。
 
-- **管理台设置收成一个分档**：原先散在「通用 / 能力 / 数据」三个工作区的配置页签收进新的
+- **管理台设置页签收进一个工作区**：原先散在「通用 / 能力 / 数据」三个工作区的配置页签收进新的
   「设置」工作区，首项是设置总览（每域一张摘要卡 + 「详细设置 →」，表单本体只留在详情页，
   避免同一表单两处渲染各自维护）；运行时参数、模型与嵌入从「系统设置」页底部拆成独立页签。
   新增「监控 › 文件告警」页，把日额度 / 配额 / 清理三类系统消息单列一页（每类每天只记一条、
@@ -54,16 +54,7 @@
   QQ 那边的名字由消息自带的 ext 文本给出，按名字落图，通道不必再存一份对照表。
   已有 AI 的开关决定由迁移 `0118` 跟着旧 id 搬过去，旧 `plugins` 行删除。
 
-- **语音自带文稿**：AI 的语音本来就是它自己的文字念出来的，`send_voice` 现在把那段 `text` 写进
-  **`file_metadata.transcript`**（迁移 `0113`，唯一来源）。不塞进消息的 attachments 快照，是因为
-  文稿会变（先没有、转写完才有、重转还会改），进 N 条消息就是 N 份不一致，转发一次还会丢。
-  消息侧只留 `file_id`，读的时候按 id 补：账本渲染前 `context_sync` 批量查 + `with_transcripts()`，
-  前端语音条走 `GET /fs/transcripts`（只回你读得到的、拿到就缓存），转发按元数据重建后同样按 id 补。
-  于是三件事同时成立：AI 回看历史不再只看到 `[文件] voice_xxx.mp3（101KB）` 这行文件名（以前等于
-  对说过的话失忆）、其他 AI 也读得到、语音条下面直接显示这两行文字。
-  `utils/multimodal.attachment_marks()` 的音频标记从 `[文件] voice_x.mp3（101KB）` 变成
-  `[语音] 晚自习别熬太晚。`（进上下文截 200 字）。写入只有一处 `file_service.set_transcript()`，
-  人的语音将来由 ASR 写同一个字段——见 `docs/dev/TODO.md`「🎙 语音」。
+- **语音自带文稿**：AI 的语音本来就是它自己的文字念出来的，`send_voice` 现在把那段 `text` 写进 **`file_metadata.transcript`**（迁移 `0113`，唯一来源）。不塞进消息的 attachments 快照，是因为文稿会变（先没有、转写完才有、重转还会改），进 N 条消息就是 N 份不一致，转发一次还会丢。消息侧只留 `file_id`，读的时候按 id 补：账本渲染前 `context_sync` 批量查，前端语音条走 `GET /fs/transcripts`（只回你读得到的、拿到就缓存），转发按元数据重建后同样按 id 补。于是三件事同时成立：AI 回看历史不再只看到一行文件名（以前等于对说过的话失忆）、其他 AI 也读得到、语音条下面直接显示这两行文字。附件标记随之从 `[文件] voice_x.mp3（101KB）` 变成 `[语音] 晚自习别熬太晚。`（进上下文截 200 字）；人的语音将来由 ASR 写同一个字段，见 [待办](docs/dev/TODO.md) 的「🎙 语音」。
 
 - **输入框改成悬浮玻璃胶囊，并把那份样式提成平台类**：聊天输入区去掉整条分隔线，改成浮在内容上的
   圆角胶囊（半透明 + 模糊 + 软投影），与手机端底部导航同一个做法；这一份外观收进
@@ -75,40 +66,11 @@
   顺带修掉「回到底部」按钮挂错父级的老问题——它原来挂在面板根上，`bottom-*` 量到的是含输入区
   的整块面板，会落进输入框里。说明见 `docs/dev/ui_system.md`。
 
-- **输入区浮在消息之上，滚动条跟着收口**：输入区不再占布局空间（`absolute inset-x-0 bottom-0`），
-  消息一直滚到面板底、从玻璃胶囊下面过去；它自己的高度由 `ResizeObserver` 量出来写进
-  `--composer-inset`，滚动区底部留白与滚动条轨道都读这同一个值（与 `--mobile-nav-reserved` /
-  `.pb-nav` 同一套做法，不再各算一套）。手机断点内原生滚动条收起，改由
-  `components/MobileScrollbar.tsx` 画：给它加了 `containerRef` 参数以便在聊天页复用（原来只服务
-  底部导航），并让它**能拖能点**——外壳 16px 宽好按、`touch-none` 不带动页面、按滑轨即跳转、
-  拖动按「轨道可动长度 ↔ scrollHeight」换算。滚动期间**不进 React**：几何只在容器尺寸变时
-  `setState`，滑块位置直接写 `transform`、透明度直接写 `style`，每帧零重渲染（此前每帧
-  `getComputedStyle` 读变量还会强制样式重算，是「进度条卡卡的」的根因，改读 `data-composer-inset`）。
-  轨道浅紫 `primary-500/15`、滑块灰 `textMuted/70`。
+- **输入区浮在消息之上，滚动条跟着收口**：输入区不再占布局空间（`absolute inset-x-0 bottom-0`），消息一直滚到面板底、从玻璃胶囊下面过去；它自己的高度由 `ResizeObserver` 量出来写进 `--composer-inset`，滚动区底部留白与滚动条轨道都读这同一个值（与 `--mobile-nav-reserved` / `.pb-nav` 同一套做法，不再各算一套）。手机断点内原生滚动条收起，改由 `components/MobileScrollbar.tsx` 画，并让它**能拖能点**——外壳 16px 宽好按、`touch-none` 不带动页面、按滑轨即跳转、拖动按「轨道可动长度 ↔ scrollHeight」换算。滚动期间不进 React：几何只在容器尺寸变时 `setState`，滑块位置直接写 `transform`；轨道浅紫 `primary-500/15`、滑块灰 `textMuted/70`。
 
-- **顶部条统一成一条浮条（`.top-bar`）**：以前每个页面各写一句 `border-b border-border bg-surface`，
-  边界淡到看不见、滚动时也没有层次；现在收成一个平台类——surface 底 + 一层普通的软阴影（不加发丝线、不用负扩散，否则细线只出现在左右两端），
-  页面头（PageShell/PageHeader）、应用侧栏头、会话列表头、设置页、控制台、抽屉、弹窗、预览页全部挂它，
-  高度统一 `h-14`（它自带 `position: relative; z-index: 10`——不抬层级时，下面不透明的卡片会把头部投下的阴影整段盖掉；吸顶的用 `top-bar-sticky`）。聊天头部另外从"贴边的白板"改成**浮在消息上的一条**（新组件
-  `components/shared/ChatHeader.tsx`，群聊与私信共用一份：32px 头像 + 名字 + 一行副标题 + `.icon-btn`
-  操作区；静音态用新的 `.icon-btn.is-alert`、头像走 `utils/avatar`、补了 `env(safe-area-inset-top)`）。
-  消息从条底下滚过去；条本身**不加渐变也不加模糊**——加了就和页面顶部条深浅不一（用户指出过三处顶部条颜色不同），
-  只留 `.top-bar` 那一层软阴影，于是全站顶部条只有一种样子。让位量（高度 3.5rem + 0.5rem 呼吸间距 + 刘海安全区）
-  单独放在 `components/shared/chatHeaderInset.ts`（组件文件只导出组件，免得 Fast Refresh 失效），
-  `.chat-scroll` 的顶部留白与 `MobileScrollbar` 的轨道上沿都按它收（滚动条改量 `[data-float="top"]` 的下沿）。
-  「跳至未读」「错误 Toast」「重连提示」与常驻的「在沉浸式界面打开」也随之落到条的下沿（后者不再占布局，
-  高度由 `--header-strip` 让位）。顺带修掉群聊头部把「在线人数」挤在标题旁的排法（改成一行副标题）
-  与私信头部写死头像渐变的老问题。
+- **顶部条统一成一条浮条（`.top-bar`）**：以前每个页面各写一句 `border-b border-border bg-surface`，边界淡到看不见、滚动时也没有层次。现在收成一个平台类——surface 底 + 一层软阴影、高度统一 `h-14`，页面头、应用侧栏头、会话列表头、设置页、控制台、抽屉、弹窗、预览页全部挂它（吸顶用 `top-bar-sticky`；它自带 `z-index: 10`，否则下面不透明的卡片会把阴影整段盖掉）。聊天头部另外从贴边的白板改成**浮在消息上的一条**（`components/shared/ChatHeader.tsx`，群聊与私信共用），消息从条底下滚过去；条本身不加渐变也不加模糊——加了就和页面顶部条深浅不一，全站顶部条只有一种样子。让位量单独放在 `chatHeaderInset.ts`。
 
-- **群设置 / 私信设置的表单收口到平台类**：输入框与文本域原来是手写的
-  `bg-elevated border border-border rounded-control px-3 py-2 text-sm`——半径 12、38px，
-  而且 `:root:not(.dark) .bg-elevated` 还会给它们补一圈内描边，跟真边框叠成两条灰线，看着发糊。
-  现在统一成 `.field`（40px、半径 8、canvas 底、焦点紫圈），多行用 `textarea.field` 加新增的
-  `.field-noresize`；旁边的保存按钮也从手写的 `px-3 py-2 bg-primary-500 …`（同一个动作两种尺寸并存）
-  换成 `.btn .btn-md` / `.btn-sm`，与输入框严格等高。同时给 `.btn` 补了两个浅底变体
-  `.btn-tinted` / `.btn-tinted-danger`（"让 AI 重新生成"这类要区分语义但不想实心的动作），
-  并把 `:root:not(.dark) .bg-elevated` 的内描边排除表单控件——这是输入框发糊的根因，全站其余手写输入框
-  一并受益（还剩约 30 处没迁移到 `.field`，按 `docs/dev/ui_system.md` 的口径逐步换）。
+- **群设置 / 私信设置的表单收口到平台类**：输入框与文本域原来是手写的 `bg-elevated border border-border rounded-control px-3 py-2 text-sm`（半径 12、38px），而 `:root:not(.dark) .bg-elevated` 还会给它们补一圈内描边，跟真边框叠成两条灰线、看着发糊。现在统一成 `.field`（40px、半径 8、canvas 底、焦点紫圈），多行用 `textarea.field` 加新增的 `.field-noresize`；旁边的保存按钮换成 `.btn .btn-md` / `.btn-sm`，与输入框严格等高。同批给 `.btn` 补了 `.btn-tinted` / `.btn-tinted-danger` 两个浅底变体，并把内描边规则排除表单控件——这是输入框发糊的根因，全站其余手写输入框一并受益（还剩约 30 处没迁移，按 [UI 体系](docs/dev/ui_system.md) 的口径逐步换）。
 
 - **Copree 里的 DSH 对话页改用平台类**：这一页本来就在我们自己的前端里（`pages/DshChatPage.tsx`），
   之前却是另写一套：`h-10 border-b` 的顶栏、`rounded-2xl border bg-elevated/40` 的输入卡片、
@@ -118,25 +80,11 @@
   `.btn-outline.is-active`（分段控件只有这一种做法）、窄屏会话下拉换成 `.field-sm`、
   新建会话换成新增的 `.btn-tinted`。
 
-- **卡片收口到 `.card`：我的 AI、群视界列表，以及 16 处手写卡片**：我的 AI 的卡片原来是
-  `bg-surface border border-border rounded-card` 加一堆手写徽章——状态是 `px-2 py-0.5 rounded-full` 自己拼的、
-  「共振 / 深度推理 / 已修改」两种深浅不一的色块、底部动作是四个 `px-2 py-1` 的裸文字按钮。现在卡片用
-  `.card .card-interactive`、状态统一走新增的 `STATE_CHIP`（active=chip-mint / dnd=chip-rose /
-  inactive=chip-muted / blocked=chip-accent，收在 `constants.ts` 与 `STATE_BADGE_COLORS` 并列）、
-  属性标签统一 `.chip`、动作行换成 `.btn-xs .btn-ghost`。**群视界列表改成一屏多个的卡片**
-  （`sm:grid-cols-2`）：名称 + id + 状态 chip + 两行简介 + 绑定信息，底部只留「设计」「打开」，
-  绑定 / 唤醒 / 删除收进右上 `···` 菜单（六个按钮挤一行原本会折成两行）；创建世界那两个输入框
-  顺带换成 `.field` / `textarea.field`。另外把 16 处 `bg-surface border border-border rounded-card`
-  直接换成 `.card`（半径同为 12px，纯去重、不动外观）。还剩 45 处 `bg-surface border border-border`
-  （多为 8px 的 `rounded-control` 小面板、以及带 `shadow-2xl` 的弹窗壳）没动——弹窗本身已经有投影，
-  再挂 `.card` 反而会把 `shadow-2xl` 压掉。**「同档位」的卡片再扫了一遍**：按"bg-surface + rounded-card + 单色描边"
-  的写法（不管类名顺序）又收了 67 处——我的页「我的 AI」小卡、AI 详情页那十来块面板、设置页各区、`ListPanel`……
-  集市条目卡与「我的 AI」小卡另外单独改（它们原来带 `hover:border`，改成 `.card-interactive` 的悬停底），
-  于是一屏里的卡片现在统一是同一档浮起。
+- **卡片收口到 `.card`**：「我的 AI」、群视界列表与 16 处手写 `bg-surface border border-border rounded-card` 统一换成平台类；状态徽章收进新增的 `STATE_CHIP`（active / dnd / inactive / blocked 四档），属性标签走 `.chip`，动作行换成 `.btn-xs .btn-ghost`。群视界列表改成一屏多个的卡片（`sm:grid-cols-2`），绑定 / 唤醒 / 删除收进右上 `···` 菜单——六个按钮挤一行原本会折成两行。按「同档位写法」再收 67 处，一屏里的卡片现在统一是同一档浮起；带投影的弹窗壳不挂 `.card`，否则会把 `shadow-2xl` 压掉。规则见 [UI 体系](docs/dev/ui_system.md)。
 
 - **管理台「用量分析」页三处修整**：① 「每个 AI 每天花多少」与「按用户 · AI 用量明细」本来是两张独立的白卡（一张 `p-5`、一张 `overflow-hidden`），看着像两个数据源；现在并成一张卡，用**下划线分块**切换（新增 `usage:matrixTabShort` / `usage:byUserTab` 两个标签），矩阵那块移进「居民 AI」版面。② 矩阵最左的 AI 名在日间主题下会消失：sticky 单元格自带 `bg-surface` 白底、名字只靠继承取色；现在表格与单元格都显式写 `text-textPrimary`。③ 单 AI 每日柱状图原来把 prompt / completion / reasoning / cached 四种直接摞起来——prompt 里含着 cached、completion 里含着 reasoning，等于**重复计数**；现在拆成互不重叠的四段，自下而上「输出 → 深度推理 → 输入（未命中缓存）→ 输入（命中缓存）」，命中缓存压在最上层，配色换成紫系四档（`stackColors()`，深色另给一套），tooltip 标题带上当天总量。
 
-- **管理面板「概览」页收拾了一遍**：「需要你处理」不再是白卡，改成**通栏灯带**——没有圆角、描边、投影，横向铺满内容区（`left-1/2 w-screen -translate-x-1/2` + 外层 `overflow-x-hidden` 裁边，比给控制台外壳开一个全宽槽省事得多）。没事时整条是深绿渐变（mint-700 → 500），标题下面一句 `text-base` 的白字「暂无待处理，一切正常」当主语；有事时同一条换成琥珀渐变，条目用白字 + `bg-white/15` 的图标底。
+- **管理面板「概览」页重排**：「需要你处理」不再是白卡，改成**通栏灯带**——没有圆角、描边、投影，横向铺满内容区（`left-1/2 w-screen -translate-x-1/2` + 外层 `overflow-x-hidden` 裁边，比给控制台外壳开一个全宽槽省事得多）。没事时整条是深绿渐变（mint-700 → 500），标题下面一句 `text-base` 的白字「暂无待处理，一切正常」当主语；有事时同一条换成琥珀渐变，条目用白字 + `bg-white/15` 的图标底。
 
 - **账本里的工具条目只留要紧的**：一轮的工具盘点原先整条落账本（`[本轮工具] send_gm(ok)；end_turn(ok)`），
   成功的读类调用只回一个 ok，没有信息量；而压缩时这类事件条目原样搬运，只增不减（线上单段会话积了 164 条，
@@ -196,13 +144,13 @@
 
 - 表情包支持三档显示尺寸：插件在 `emoji.json` 里用 `default_size`（整包）或 `size`（单张）挑 `s` / `m` / `l`，不写默认 `m`。只影响输入框表情面板，消息正文里的表情尺寸不变。
 
-- AI 可以编辑自己的知识库了，而且**不存在第二个编辑入口**：知识库正文本来就是文件空间里的 `knowledge/<path>`，索引维护挂在文件写路径上（`file_service` 的 `ai_write_file` / `ai_move_file` / `ai_delete_file` 调 `knowledge_service.sync_on_write/move/delete`），所以 `file_write`、`file_edit`、`file_delete` 照写就行，不必新学一个知识库专有工具（也避免和 `manage_records` 抢语义）。新建文档的标题取正文首个 `#`、摘要取首个段落；**创建者在界面上手改过的标题/摘要不会被 AI 覆盖**。写入受 `agents.is_ai_editable`（AI 自修改总开关）约束，关闭时三个文件工具碰 `knowledge/` 会明确报错。AI 详情页的知识库列表大小与时间改为以磁盘 `stat` 为准，所以 AI 通过任何路径改了正文（含 `run_script` 直写），创建者刷新就能看到最新。索引注入另加上限 `INDEX_MAX_ENTRIES = 40` 条，其余只报数量——109 份文档全量铺进系统提示，每轮都要为它付 token。
+- AI 可以编辑自己的知识库，而且**不存在第二个编辑入口**：知识库正文本来就是文件空间里的 `knowledge/<path>`，索引维护挂在文件写路径上（`file_service` 的 `ai_write_file` / `ai_move_file` / `ai_delete_file` 调 `knowledge_service.sync_on_write/move/delete`），所以 `file_write` / `file_edit` / `file_delete` 照写就行，不必再学一个知识库专有工具、也避免和 `manage_records` 抢语义。新建文档的标题取正文首个 `#`、摘要取首个段落；创建者在界面上手改过的标题与摘要不会被 AI 覆盖。写入受 `agents.is_ai_editable`（AI 自修改总开关）约束，关闭时三个文件工具碰 `knowledge/` 会明确报错。AI 详情页的列表大小与时间改为以磁盘 `stat` 为准，任何路径（含 `run_script` 直写）改了正文、刷新就能看到最新。索引注入另加上限 40 条、其余只报数量——百来份文档全量铺进系统提示，每轮都要为它付 token。设计见 [AI 知识库](docs/dev/agent_knowledge.md)。
 
 - 创建 AI 时可以填知识库了，而且创建助手也会写：创建表单里新增「知识库（可选）」区段（`form.knowledge`，`KnowledgeDocsSection`），这一阶段它是**虚拟的**——AI 还没有文件空间，文档只是表单/草稿快照里的一串 `{title, summary, content}`；建号那一刻才由 `POST /agents` 的 `knowledge` 字段交给 `_persist_knowledge_docs()` 逐条落成真正的 `knowledge/` 文件 + 索引行，之后与用户在 AI 详情页手动加的资料完全同构。创建助手多了 `set_knowledge_docs` 工具（写同一份表单清单，事件复用 `form`，前端零改动），人设里只留「每次说话都要用到」的部分，世界观、私史、成批示例对话、参考资料放进知识库，需要时由 AI 自己 `file_read`，不占系统提示词。空正文篇目跳过，单篇写失败不影响建号。
 
 - 厂商编辑器加「刷新模型」：从端点现取真实模型清单，只追加不覆盖已有行。ollama / llama.cpp / LM Studio / vLLM 一律可用，本机装了新模型点一下就能选。
 
-- **AI 设置项：模型只回文字时的处理方式**（`agents.plain_text_action`）。平台里 AI 靠调 `send_gm` / `send_dm` 说话（多会话才分得清发给谁），模型若只把话说在正文里，原来的口径是「静默留账 + 提醒一次」，一条都不发。现在这是**可选项**：默认 `silent`（维持现状），选 `send` 则直接发到它当前正在说话的那个会话——不外推、不跨会话，所以 2026-10-18 担心的「这句可能是给别的对话的」在这个显式选择下不成立。判定收在 `executor._plain_text_send_enabled()` 一个入口，默认值有测试锁死。
+- **AI 设置项：模型只回文字时的处理方式**（`agents.plain_text_action`）。平台里 AI 靠调 `send_gm` / `send_dm` 说话（多会话才分得清发给谁），模型若只把话说在正文里，原来的口径是「静默留账 + 提醒一次」，一条都不发。现在这是**可选项**：默认 `silent`（维持现状），选 `send` 则直接发到它当前正在说话的那个会话——不外推、不跨会话，所以「这句可能是给别的对话的」这一顾虑在这个显式选择下不成立。判定收在 `executor._plain_text_send_enabled()` 一个入口，默认值有测试锁死。
 
 - **AI 设置项：工具集范围**（`agents.tool_scope`：all / minimal / none）。原来 77 个工具无条件全发（约 1.75 万 token），小模型在几十个 schema 里挑不准、返回文字不调工具，本地 CPU 上这些 token 还要真金白银地预填充。`minimal` 只留 7 个「不说就办不成事」的工具（send_gm / send_dm / send_file / send_voice / expand_message / recall_message / end_turn），体积 5.2 万字符 → 5.4 千字符。判定入口 `ToolRegistry.get_allowed_tools(..., tool_scope=)`，五个调用点（群聊、私信、闹钟 ×2、系统提示段）统一带上。
 
@@ -248,10 +196,7 @@
   - `GET /user/api-config/scenarios` / `PUT /user/api-config/scenarios/{key}`：场景清单与开关，行内直接带该种类当前默认档（与 `/defaults` 共用同一份取数，不在两处各查一遍）。
   - `resolve_llm` / `resolve_user_llm` / `resolve_voice_config` 增加 `scenario` 参数：只门控 ③ 用户默认档，关掉的场景整档跳过并给出 `scenario_off` 原因；探测、自检类调用不传即不受影响。语音默认档同时接进解析链——这条语音既没绑档也没填地址时才用默认档兜底。
 
-- 默认配置改为「场景 = 一条有序的配置路由」：每个场景（AI 对话 / 群世界调度 / 智能整理 / 创建助手 / 语音）可挂多条配置、按序尝试，每格有子开关，场景有总开关；失败格标红点、读过才清。全局默认档（`user_api_profiles.is_default`）取消，迁移 0137 把原默认档复制进每个对应场景的第一格。
-  - `user_api_scenario_routes` / `user_api_scenario_status` 两张新表；设置页「API 配置 → 默认配置」重做为场景卡片（当前优先、排序、添加/移除、子开关、红点）。
-  - 场景接口拆到 `routers/user_api_config_scenarios.py`（清单、总开关、整体保存序列、红点已读），数据规则在 `services/agent/api_scenario_service.py`；解析链纯判断拆到 `resolver_core.py`，取数壳保留原入口。
-  - 「优先使用本人配置」两级都要：用户级（`users.prefer_own_key`，恢复写入）+ AI 级（`agents.prefer_own_config`，三态：跟随账号 / 开 / 关），AI 级覆盖用户级；AI 详情 → API 页签内显示在「实际使用」上方。
+- 默认配置改为「场景 = 一条有序的配置路由」：每个场景（AI 对话 / 群世界调度 / 智能整理 / 创建助手 / 语音）可挂多条配置、按序尝试，每格有子开关、场景有总开关，失败格标红点、读过才清；全局默认档（`user_api_profiles.is_default`）取消，迁移 `0137` 把原默认档复制进每个对应场景的第一格。数据在 `user_api_scenario_routes` / `user_api_scenario_status` 两张新表，接口拆到 `routers/user_api_config_scenarios.py`、规则在 `services/agent/api_scenario_service.py`，解析链的纯判断拆到 `resolver_core.py`。设置页「API 配置 → 默认配置」重做为场景卡片（当前优先、排序、添加/移除、子开关、红点）。「优先使用本人配置」两级都要：用户级（`users.prefer_own_key`）与 AI 级（`agents.prefer_own_config`，三态：跟随账号 / 开 / 关），AI 级覆盖用户级。见 [API 配置](docs/dev/api_profiles.md)。
 
 - `file_fetch` 支持一条消息里的多个附件：上下文标记带编号（`[图片 2]`），用 `indexes=[2]` 指认第几个、`file_ids` 按 id 收、一次可收多个；不传参数则收整条消息的全部附件（旧实现只取第一个）。取数与选区下沉到 `services/content/attachment_source.py`，与标记层共用同一份编号口径。
 
@@ -279,28 +224,15 @@
 
 - 管理台「设置」新增**维护公告**页：暂停服务弹窗与温馨提示的文案、配色、图片从概览页搬到这里（概览是「现在要你处理的事」，公告文案是运营内容）。概览的维护卡保留开关，并多一颗「编辑文案」直达该页。
 
-- **从 DeepSeek 官方导出包导入聊天记录**：导出包里的 `chat_sessions/<uuid>.json` 现在能被直接识别
-  （`deepseek.export_raw`）——按 `current_message_id` 沿 `parent_id` 回溯出用户当时看的主链，
-  思考与联网搜索丢弃并在预览里计数，附件只留文件名与大小（拿不到原文件就如实标「无原文件」）。
-  前端在本地解包，只上传用户选中的那一篇，因此新增通用的分片上传通道 `POST /imports/uploads`
-  （4MB 一片、默认上限 32MB，片大小由后端下发）；上传只落临时目录、只有本人能续传/完成/取消，
-  聚合后的 JSON 供 `/chat-import/resolve-upload` 解析，用完即删，1 小时未完成的自动清理。
-
-- **从 DeepSeek 导出包导入对话**：创建 AI 的「从聊天记录导入」多了一条入口——直接选官方导出的
-  `deepseek_data-<日期>.zip`。**zip 不上传**：浏览器端自己读中央目录、只切出要用的数据区，
-  deflate 解码交给 `fflate`（理由见「依赖更新」），先读包内 `chat_session_index.json`（约 430KB）
-  列出全部会话的标题、条数、时间与置顶，单选一篇后再解那一篇（实测最大 10MB）——322MB 的包
-  离开浏览器的只有这几 MB，也不会因为「整包读进内存」把页面撑爆。
-  上传走新开的通用分片通道（`/imports/uploads`：init → 逐片 PUT → complete，单片 4MB、
-  单次上限 32MB，可断点续传、可取消），聚合完才交给解析器；`/chat-import/resolve-upload`
-  与原有 `/resolve` 返回同一份结构，预览、智能整理、落库链路一行未改。
-  解析侧新增 `deepseek.export_raw`：认 `chat_sessions/<id>.json` 的原始格式，按
-  `current_message_id` 沿 `parent_id` 回溯主分支——分享页那套按 `message_id` 建索引的
-  `_branch` 对它是错的，会把整篇对话缩成一句，所以两个解析器靠主键互斥区分。只取
-  `REQUEST` / `RESPONSE`，被丢弃的思考与联网搜索按篇计数写进预览警告，
-  用户不会在不知情的情况下少了一半内容。
+- **从 DeepSeek 官方导出包导入对话**：创建 AI 的「从聊天记录导入」多一条入口——直接选官方导出的 `deepseek_data-<日期>.zip`，包内 `chat_sessions/<uuid>.json` 由新增的 `deepseek.export_raw` 解析：按 `current_message_id` 沿 `parent_id` 回溯出当时看的主链（分享页那套按 `message_id` 建索引会把整篇缩成一句，两个解析器靠主键互斥区分），只取请求与回复，被丢弃的思考与联网搜索按篇计数写进预览警告，附件拿不到原文件就如实标「无原文件」。**zip 不上传**：浏览器端自己读中央目录、只切出要用的数据区，deflate 解码交给 `fflate`，先读包内索引列出全部会话、单选一篇后再解那一篇，几百 MB 的包离开浏览器的只有几 MB。上传走通用分片通道（init → 逐片 PUT → complete，单片 4MB、单次上限 32MB，可断点续传、可取消），聚合完才交给解析器，预览、智能整理与落库链路一行未改。契约见 [聊天记录导入](docs/dev/chat_import.md) 与 [分片上传](docs/dev/upload_chunks.md)。
 
 - 文档卫生守卫 `tests/test_markdown_hygiene.py`：扫「程序会读」的两个 markdown 根——`app/services/world/api_docs/`（喂给世界 AI，管理页也渲染）与 `docs/`（AI 经 `services/docs/library` 查手册），拦三件事：反引号转义残留、代码围栏不配对、UTF-8 BOM。根目录分别用 `world_api_docs.DOCS_ROOT` 与 `docs/library.resolve_root()` 取，挂载位置或打包布局变了守卫跟着变；另有一条自检确认根真的解析到——根丢了会让扫描静默零命中，那比没有守卫更坏。
+- **关键词搜聊天记录**：新工具 `search_messages`——按 `query` 搜**AI 自己在的**群与私信，
+  可带 `group_id` / `sender_id` / `days` / `limit`，回会话、消息 id、时间与命中片段（±24 字）。
+  此前只有"按会话读最近 N 条"（`read_conversation`）与"按 id 展开"（`expand_message`），
+  关键词检索是空的——用户说"你搜一下"时 AI 根本没有可调的工具。
+
+- **管理员能看到「这版能做什么」**：新增更新说明（`backend/app/resources/release_notes/<version>.md`，每版一篇，文件名即 `app_version`），升级后经 `GET /system/release-notes` 给管理员弹一次——只给管理员、每人每版一次，首次安装、普通重启与降级都不弹。CHANGELOG 仍是变更日志（面向维护者），这里是面向管理员的说明，两份文件的分工与格式见 [更新说明](docs/dev/release_notes.md)；`scripts/release.py check` 会校验该版本有说明文件，发版时漏写直接红。
 
 ### 🐛 修复
 
@@ -354,18 +286,7 @@
   另加 `tests/test_prefix_lock_wiring.py` 检查两个 builder 的代码对象都引用了这两个名字 ——
   将来谁再拆路径忘了接，这条测试直接红。
 
-- **「录音中」活不过 30 秒，合成到一半自己退回「思考中」**，合成到一半自己退回「思考中」**：前端给“正在说话”定的兜底是 30 秒，
-  而 send_voice 走外部 TTS，11-14 实测一条语音从调用到收尾 **136 秒**（14:45:40 → 14:47:56），
-  30 秒一到状态自己就撤了。更糟的是「思考中」的清除挂在一次性 1.5 秒定时器上，切会话/重连时
-  被 pendingTimers 一起清掉，于是它会**永久残留**；进会话的恢复接口 /groups|dm/{id}/activity
-  又只回放思考态，刷新一次正在合成语音的人就变回在想。
-  现在：兜底改成 5 分钟且每收到一次 state=speaking 就重新计时（按 AI 一条计时器，不是共用的一次性
-  定时器）；ai_typing 一到达就在同一批 setState 里摘掉 thinking；后端 _thinking_state 多一个 state
-  字段（thinking/typing/speaking），executor 广播工具活动时用 mark_activity_state() 同步，
-  activity_key() 收成会话键的唯一拼法，恢复接口三态回放。
-  顺带把活动指示条从消息滚动流里挪进输入区顶部——它原来挂在消息末尾、靠 sticky bottom 兜底，
-  会被消息带着跑（看起来夹在两条消息中间）；现在跟着输入区一起浮起，高度被 ResizeObserver 计进
-  composerH，消息区底部留白自动让开，不压最后一条。
+- **「录音中」活不过 30 秒，合成到一半自己退回「思考中」**：前端给「正在说话」定的兜底是 30 秒，而外部 TTS 一条语音从调用到收尾要一两分钟，时间一到状态自己就撤了。更糟的是「思考中」的清除挂在一次性定时器上，切会话或重连时被一起清掉，于是它会**永久残留**；进会话的恢复接口又只回放思考态，刷新一次正在合成语音的人就变回在想。现在：兜底改为 5 分钟且每收到一次 `state=speaking` 就重新计时（按 AI 各一条）；`ai_typing` 一到达就在同一批 setState 里摘掉 thinking；后端 `_thinking_state` 增加 `state` 字段（thinking / typing / speaking），恢复接口三态回放。另把活动指示条从消息流里挪进输入区顶部——它原来挂在消息末尾靠 sticky 兜底，会被消息带着跑。
 
 - **语音配置保存完，AI 还是哑的**：能不能发语音只看 probe_ok，而写回它的入口只有语音 tab 的
   「测试」按钮——改任何字段都会把旧结论作废，用户改完忘了点测试，send_voice 就从工具表里消失
@@ -381,47 +302,9 @@
   ——前端只有看到 qr_state === live 才会把码采纳进卡片，少了这两个字段，码拿到了也会被判成“已过期”、
   卡片一直停在等待状态。
 
-- **聊天页的滚动条：桌面端先是一根都没有，后来变成两根**：.chat-scroll 收起原生条的规则写在
-  @media (max-width: 767px) 里，桌面端其实一直是那根 5px 原生条；统一改用 MobileScrollbar 之后
-  （新增 always），原生条与自绘条就同时出现了。现在原生条两端都收起，只留自绘条一根。
-  同时把它变轻：内容变高改由 ResizeObserver 盯滚动容器的子元素，只更新“可滚动距离”、不重渲染；
-  MutationObserver 缩到只看 main 的直接子节点（只捕捉“页面换了”），不再像以前那样递归盯整棵子树、
-  靠 250ms 节流兜住流式输出的每一帧；滚动回调里也不再读 scrollHeight/clientHeight（那是强制布局）。
-  滑块位置进一步交给 **CSS 滚动驱动动画**（滚动容器声明命名时间轴 + 滑块 animation-timeline，
-  timeline-scope 提升到 body 作用域），由合成线程按滚动进度直接算，内容动一帧、滑块跟一帧；
-  不支持的浏览器（Safari 26 前、Firefox 159 前）回退到原来的 JS 每帧写位移，两套写法写的是同一个
-  translate 属性，不会叠成两倍位移。随后又补了两处：内容高度变化时连**滑块长度与可走距离**一起重算
-  （之前只更新了“可滚动距离”，进场时内容还没加载完量出来的是一根满高的长条，之后内容长高它就不再变，
-  滑块按旧距离走、看着“变慢”了）；动画补 `animation-fill-mode: both`，否则滚到底那一格进度正好 100%、
-  动画算 finished 又把位移整个撤掉，滑块会弹回顶部（headless Chrome 137 实测：滚到 max 时 computed
-  translate 变回 none）。最后，动画终点放到 **100.1%**（keyframes 里位移相应乘 1.001）：进度一旦到
-  100% 动画就被判 finished，**合成器不再驱动它**，再往回滚虽然 playState 回到 running，帧率却掉回
-  主线程那条路——滑轮到底再往上就「又变慢了」。实测改后从顶到底全程 running，到底位移误差
-  < 0.01px。再往里一层：滑块拆成「可走距离 + 滑块」两层，动画挂在可走距离那一层、关键帧只写
-  静态的 0 → 100.1%，**不再引用实时变量**——断点切换、内容加载都会改这个距离，关键帧里引变量
-  意味着每次变化都要重解析一遍，滚动动画会被挪出合成线程（放大界面到手机断点后又变慢就是这个）。
-  滑块长短与可走距离仍直接写 DOM，流式输出时不进 React。
+- **聊天页的滚动条：桌面端先是一根都没有，后来变成两根**：`.chat-scroll` 收起原生条的规则只写在 `@media (max-width: 767px)` 里，桌面端一直是那根 5px 原生条；统一改用 `MobileScrollbar` 之后，原生条与自绘条又同时出现。现在两端都收起原生条、只留自绘的一根，并把它做轻：几何只在容器尺寸变化时进一次 state，滑块位置直接写 `transform`、透明度写 `style`，滚动期间不经过 React——此前每帧读 `getComputedStyle` 是「进度条卡卡的」的根因；滑块位置进一步交给 CSS 滚动驱动动画，由合成线程按滚动进度算，不支持的浏览器回退到 JS 每帧写同一个 `translate`。iOS / iPadOS 的系统 overlay 指示器关不掉（WebKit bug 236586），这些设备只留系统那一条。几何、关键帧与降级见 [UI 体系](docs/dev/ui_system.md)。
 
-- **工具目录一改，所有活跃会话的前缀从第 0 字节失效**：缓存命中率 11-12/13 还是 98.5%/98.2%，
-  11-14 掉到 85.7%。拆开看不是"没锁"——`cap_effective_versions` / `cap_effective_allowed`
-  锁的版本号与工具名单当天一次都没变，变的是**渲染出来的文字**：技能目录里的
-  `可用工具：93 个 → 94（send_voice）→ 95（file_fetch + 大肥鱼表情包）` 是每轮现算的，
-  于是 7 次整段失效、多付约 283k 未命中。
-  现在把**渲染结果**整段钉住：`agents.cap_effective_prefix`（JSONB，迁移 `0117`），
-  首见渲染一份存下（带 sha256），之后每轮发出去的就是这份字节，`_build_tools_segment` /
-  `_emoji_packs_note` / `_build_memory_index` 怎么改都进不了活跃会话。
-  唯一读写口是 `ai/prefix.py` 的 `locked()`（锁定态只发旧字节，换新只由 `mark_prefix_fresh`
-  在 compact / clear 时清空），键带人格变体（`agent-prompt-{id}[-u{uid}]`），否则群里 per-user
-  覆盖会让 B 读到 A 的人设。
-  配套三件"不靠后来者自觉"的东西：`SECTIONS`（前缀段清单，与 `ContextConfig` 对账，
-  漏登记就测试红）、`guard()`（有人在 `locked()` 之后又往前缀里塞东西 → 抛 `PrefixDrift`）、
-  `notice_sources()`（通知源清单只有一份，有源的段必须在里面）。
-  顺带补上一个真缺口：**表情包清单此前不在版本链里**，加"大肥鱼"24 张时前缀变了却零通知；现在
-  `emoji-packs` 与人格 / 记忆索引 / 平台工具并列，加包删包都会发【能力变更通知】。
-  每条快照约 14KB，**每 AI 最多留 64 条**（超出按最近使用丢弃最旧的），进很多群也不会慢性膨胀。
-  探测与渲染刻意保持一条路径（构建函数既登记版本又产出文本）：命中快照时会多跑一遍构建，
-  实测每次唤醒净增 1 次查询（约 3%），换零漂移。设计与取舍见
-  `docs/dev/capability_lazy_loading.md`「锁的是发出去的字节」。
+- **工具目录一改，所有活跃会话的前缀从第 0 字节失效**：缓存命中率一度掉到 85.7%，而版本号与工具名单当天一次都没变——变的是**渲染出来的文字**（技能目录里的「可用工具：93 个 → 94 → 95」每轮现算），于是 7 次整段失效、多付约 283k 未命中。现在把**渲染结果**整段钉住：首见渲染一份存进 `agents.cap_effective_prefix`（迁移 `0117`，带 sha256），之后每轮发出去的就是这份字节；`locked()` 是唯一读写口，换新只由 `mark_prefix_fresh` 在 compact / clear 时触发，键带人格变体。配套三件不靠后来者自觉的东西：`SECTIONS`（前缀段清单，与 `ContextConfig` 对账，漏登记就测试红）、`guard()`（`locked()` 之后再往前缀里塞东西即抛 `PrefixDrift`）、`notice_sources()`（通知源清单只有一份）。同批补上一个真缺口：表情包清单此前不在版本链里，加包删包都不发通知。设计与取舍见 [能力懒加载](docs/dev/capability_lazy_loading.md)。
 
 - **会话列表的预览不认撤回、不脱彩色标签**：侧栏那一行以前把原文直接截断给你看，于是
   撤回后预览还挂着原话（刷新也甩不掉）、`[blue]123[/blue]` 显示成标签字面量、纯语音显示成
@@ -449,39 +332,11 @@
   （`forward` 行 43 → human 27 / ai 3）。用例
   `test_file_access::test_ai_sending_its_own_file_is_not_a_forward`。
 
-- **代理把「@ 别人」读成「点名让我」，起身替人接话**：代理拿到的正文是入口归一后的裸令牌
-  （`<@!120> 那你在这里发条语音吧……`），「@ 的是谁」只能靠猜——2026-11-14 群 77 真机，
-  书爱 @ 的是大肥鱼，化学老师却判「点名让我发语音，接我的话」并接了话（`proxy_judgements #464`，
-  wake=true、448ms）。现在交给代理的正文里，@ 会就地注成 `<@!120>（Deepseek 大肥鱼）（不是你）`——
-  `decider._mention_annotated` 现算名字（`message_serializer.mention_names` → `display_names`，
-  与账本同一份来源），渲染复用 `render_mention_with_names(extra=…)`，与账本已有的
-  `<@!id>（名字）` 只差最后三个字。代理只在「没点名本人」时才被问到（`_proxy_applies`），
-  所以"不是你"是事实、不是推断；带 @ 的消息才加（近期 7.3%），**+19 字**。
-  同一条消息重跑：修前 wake=true「点名让我发语音」，修后 wake=false「话是对别人说的，没叫我」。
+- **代理把「@ 别人」读成「点名让我」，起身替人接话**：代理拿到的正文是入口归一后的裸令牌（`<@!120> 那你在这里发条语音吧……`），「@ 的是谁」只能靠猜，于是群里 @ 的是甲、它却判「点名让我发语音」并接了话。现在交给代理的正文里，@ 会就地注成 `<@!120>（某位成员）（不是你）`——`decider._mention_annotated` 现算名字（`message_serializer.mention_names` → `display_names`，与账本同一份来源），渲染复用 `render_mention_with_names(extra=…)`。代理只在「没点名本人」时才被问到（`_proxy_applies`），所以「不是你」是事实、不是推断；带 @ 的消息才加，**+19 字**。同一条消息重跑：修前 wake=true「点名让我发语音」，修后 wake=false「话是对别人说的，没叫我」。
 
-- **聊天「往上翻」翻出的是几周前的零散旧消息，刷新还会直接落到一周前**（2026-11-14 群 81 真机）：
-  两个根因。① `get_gm_messages()` 的 `before_id` 分支只过滤 `id <`、**没有 ORDER BY**，
-  SQL 按物理顺序给回最早那批，前端排完序就是「旧消息夹在最新几条上面」（`after_id` 早有升序，
-  这个镜像分支漏了）；首屏一并从 `desc(created_at)` 改成 `desc(id)`，三种取法同口径，
-  同秒插入不再抖。② 首屏无条件 `catchUpFrom(lastRead)`，最多回填 50 页、又把回填到的第一条当成
-  「首条未读」钉在视口；而 `loadMessages` 把 `newestIdRef` 写成「这一页的最后一条」，每翻一页
-  下次追新就再往前退一页，存下的已读位置跟着被污染。修法：游标 ref 收敛成**一个**镜像 effect
-  （只有 `messages` 变了才写），首屏不补中间段，定位门槛 `AUTO_LOCATE_RECENT=10`（首条未读离末尾
-  超过 10 条就落到最新，不再把视口留在中间）。另修：未读为 0 时凭空画出的「新消息」分割线
-  （拿不到 `lastRead` 就把首屏第一条当边界）已删。复现与验证见
-  [线上修复记录](docs/dev/online_fixes.md)。
+- **聊天「往上翻」翻出的是几周前的零散旧消息，刷新还会直接落到一周前**：两个根因。① `get_gm_messages()` 的 `before_id` 分支只过滤 `id <`、**没有 ORDER BY**，SQL 按物理顺序给回最早那批，前端排完序就是「旧消息夹在最新几条上面」；首屏一并从 `desc(created_at)` 改成 `desc(id)`，三种取法同口径。② 首屏无条件 `catchUpFrom(lastRead)`，最多回填 50 页，又把回填到的第一条当成「首条未读」钉在视口；而 `loadMessages` 把游标写成「这一页的最后一条」，每翻一页下次追新就再往前退一页，存下的已读位置跟着被污染。现在游标收敛成一个镜像 effect（只有 `messages` 变了才写），首屏不补中间段，定位门槛 `AUTO_LOCATE_RECENT=10`；另删掉未读为 0 时凭空画出的「新消息」分割线。复现与验证见 [线上修复记录](docs/dev/online_fixes.md)。
 
-- **重启慢的真凶是"停止"：容器 PID 1 是 sh，SIGTERM 送不到 uvicorn，每次都被 SIGKILL 硬杀**
-  （2026-11-07 夜）：`docker restart` 要 15.08s 才返回，其中 start→就绪只占 4.9s，剩下 ≈10s 在等停止，
-  而日志里一条 `[STOP]` / `Shutting down` 都没有。根因：`docker-compose.yml` 的
-  `sh -c "python prestart.py && uvicorn ..."` **没有 `exec`**，PID 1 是 sh；sh 在等前台子进程时不转发
-  SIGTERM，uvicorn 全程不知道要退出，Docker 等满 10s 超时后 SIGKILL——每次重启都在硬杀正在跑的回合。
-  修法：① compose 加 `init: true`（tini 当 PID 1，回收 chromium/世界子进程并转发信号）+ 命令加 `exec`
-  （uvicorn 取代 sh）；② `prestart.py` 加迁移指纹快速路径（迁移集合没变就跳过 `alembic upgrade head`，
-  省 1.5~2s），每行带时刻与相对耗时并 flush（stdout 块缓冲会让 docker 时间戳撒谎）；③ 向量维度自检挪到
-  bootstrap 后台任务，启动耗时改成无条件打日志；④ 关闭流程拆成每步限时+计时的 `_shutdown_step`
-  （总预算 ≤ graceful timeout，某步卡住不再拖到被硬杀）。
-  实测：`docker restart` 15.08s → **6.18s**，stop 阶段 10s → **1.0s 且全程有日志**，prestart 2.1s → 0.05s。
+- **重启慢的根因在「停止」：容器 PID 1 是 sh，SIGTERM 送不到 uvicorn，每次都被 SIGKILL 硬杀**：`docker restart` 要 15.08s 才返回，其中 start→就绪只占 4.9s，剩下约 10 秒在等停止，日志里一条 `[STOP]` / `Shutting down` 都没有——compose 的 `sh -c "python prestart.py && uvicorn ..."` 没有 `exec`，PID 1 是 sh 且等前台子进程时不转发 SIGTERM，Docker 等满超时后硬杀正在跑的回合。修法：① compose 加 `init: true`（tini 当 PID 1，回收世界子进程并转发信号）+ 命令加 `exec`；② `prestart.py` 加迁移指纹快速路径，每行带时刻与相对耗时并 flush；③ 向量维度自检挪到 bootstrap 后台任务；④ 关闭流程拆成每步限时计时的 `_shutdown_step`，总预算不超过 graceful timeout。实测 restart 15.08s → 6.18s，stop 阶段 10s → 1.0s 且全程有日志。
 
 - **测试清库助手加了库名闸**：`db_reset.clear()` 先查 `current_database()`，库名不以 `_test` 结尾
   直接拒绝（`_assert_test_db`）。2026-11-05 一个绕过 conftest 的探针脚本只设了 `TEST_DATABASE_URL`、
@@ -540,23 +395,7 @@
   qq-channel 与 qq-napcat 共用。见 [线上修复记录](docs/dev/online_fixes.md)；
   测试 `test_channel_target_binding.py`。
 
-- **QQ 登录卡片上那张二维码永远是旧的**：卡片把 `qrcode.png` 原样交给前端，
-  可这张图从 2026-10-30 11:19 起就没再更新过——用户每次扫码都是"二维码已过期"，
-  扫多快都一样。QQ 授权码只有约 2 分钟寿命，协议端本来每 2 分钟换一张；
-  10-30 20:45 那次登录会话以 `ErrType:1 ErrCode:1` 终止后**出码任务停了**，
-  文件冻在原地，卡片照样把它渲染成"请扫码"。现在协议端侧的登录进度改成只报判定
-  （`qr_state`：够新鲜 / 等下一张 / 轮转已停）加剩余秒数，**只有够新鲜的才连图带
-  链接一起给**；卡片默认不摆码，点「获取登录二维码」才展示，展示时带倒计时，
-  轮转停了就直说要重启协议端——不会再有人对着几天前的死码扫。
-  （判停窗口收紧到 `QR_STALL=150`：健康轮转每 122 秒必换一张，之前给的 300 秒
-  让"扫码失败后轮转停掉"这种现象要空转 5 分钟才报停，界面一直显示"正在申请"。）
-  交互按用户口径定稿：**点了才向协议端要**、拿到后整张快照留着手动管理，
-  **过期不自动续**（协议端换了新票也不会顶掉手里那张），过期不收起只标「已过期」并压暗，
-  **刷新按钮常驻、一分钟最多 3 次**（冷却时显示剩余秒数），倒计时归零即过期。
-  判定改为 `live` / `expired` / `stalled`（`live` 才带图，并附剩余秒数）。
-  代码：`plugins/qq-napcat/plugin.py`（`_qr_state` / `_hosted_login`）、
-  `ChannelCard.tsx`；测试 `test_qq_napcat_qr_freshness.py`；
-  证据与阈值来由见 [线上修复记录](docs/dev/online_fixes.md)。
+- **QQ 登录卡片上那张二维码永远是旧的**：卡片把 `qrcode.png` 原样交给前端，而这张图从那次登录会话异常终止起就没再更新——授权码只有约 2 分钟寿命，协议端本该每 2 分钟换一张，出码任务停了以后文件冻在原地，卡片照样渲染成「请扫码」。现在协议端只报判定（`qr_state`：够新鲜 / 等下一张 / 轮转已停）加剩余秒数，**只有够新鲜的才连图带链接一起给**；卡片默认不摆码，点「获取登录二维码」才展示并带倒计时，轮转停了就直说要重启协议端。交互定稿为「点了才要、拿到后手动管理、过期不自动续、刷新一分钟最多 3 次」，判停窗口 150 秒（健康轮转每 122 秒必换一张）。判据与阈值来由见 [线上修复记录](docs/dev/online_fixes.md)，测试 `test_qq_napcat_qr_freshness.py`。
 
 - **点「转发」说已发送，对方却收不到文件**：`file_references` 的唯一键是
   (file_id, referrer_type, referrer_id)——设计文档 §5.3 定的是"同一引用方只留一条、
@@ -575,27 +414,9 @@
   那一份（与 `frame_roster` 同一条规矩）：写入仍落当前帧，解锁点照旧对齐现值，环境真变了只多一条
   账本通知。见 [线上修复记录](docs/dev/online_fixes.md)。
 
-- **会话帧出链后再来消息，拉起原来那条，不再新建**：`ensure_active_frame` 原先只在链上找本会话的帧，
-  找不到就 `make_state_frame` 新建一条——于是同一段会话每轮攒一条帧（线上 agent 1 的 `group:66` 攒了
-  167 条），新帧没有 `env_locked` / `roster_locked` / `notes` / `tail`，锁被重建、头部字节换掉、
-  整段前缀作废（起因见上一条）。现在没有链上帧时先去存储里找同 `context_ref` 的那条（可能已出链、
-  可能一直沉睡），把它拉起（`status=active`，`_save` 对账上链、归位到链尾），**帧 id 不变**：帧 id 是
-  闹钟、计划板记着的长期指针，换一条等于让它们指向空气。只有这段会话从没建过帧才新建。出链只是它
-  这会儿没在跑，不等于这个状态没了——触发来由写进 `why`：「由于外界环境改变，替他把帧拉起」。
-  同一批把「运行集合」的措辞统一成「状态链」（代码 65 处、文档 21 处，逐句改过句读，不是整词替换）。
-  测试 `test_frame_lifecycle::test_the_same_conversation_revives_its_own_frame`，见
-  [帧的生命周期](docs/dev/frame_lifecycle.md)。
+- **会话帧出链后再来消息，拉起原来那条，不再新建**：`ensure_active_frame` 原先只在链上找本会话的帧，找不到就 `make_state_frame` 新建——于是同一段会话每轮攒一条帧（线上单群攒了 167 条），新帧没有 `env_locked` / `roster_locked` / `notes` / `tail`，锁被重建、头部字节换掉、整段前缀作废。现在没有链上帧时先去存储里找同 `context_ref` 的那条（可能已出链、可能一直沉睡），把它拉起（`status=active`，`_save` 对账上链、归位到链尾），**帧 id 不变**——帧 id 是闹钟、计划板记着的长期指针，换一条等于让它们指向空气；只有这段会话从没建过帧才新建。出链只是它这会儿没在跑，不等于这个状态没了。同批把「运行集合」的措辞统一成「状态链」。见 [帧的生命周期](docs/dev/frame_lifecycle.md)。
 
-- **帧身份收到 `context_ref` 一个口上，存量重复帧由迁移 `0109` 归并**：上一条修好"唤醒不再新建"
-  之后，"一段会话至多一帧"仍靠三处各写一遍的挑选规则维持（`ensure_active_frame` 两段扫描、
-  `read_frame_env` 一段向后扫描、插件 `_frame_with_ref`）；规则要变就得改三处，而存储里的重复帧
-  一条没消。现在认帧只有 `pure.frame_of` 一个口（在跑的优先、都结束了取最近激活），切会话、
-  `push_state`、插件代建、进世界全走它；`read_frame_env` 退回只读当前帧，不再为"锁在更早那条帧上"
-  的存量形状留分支。迁移 `0109_one_frame_per_context`：同一 `context_ref` 只留一帧（当前帧优先、
-  其次最近激活），被并帧上还有内容的字段（环境锁、便签副本、待告知、原文尾巴、调用计数）并进幸存者，
-  指向被并帧的长期指针改到幸存者（`agent_alarms.frame_id`、`agent_state_chain_node`），然后把那几条帧
-  删掉；归并规则内联在迁移里，不 import 应用代码。用例 `test_frame_storage_migration`（4 条）与
-  `test_frame_lifecycle` 新增的 `push_state` 复活用例，见 [帧的生命周期](docs/dev/frame_lifecycle.md)。
+- **帧身份收到 `context_ref` 一个口上，存量重复帧由迁移 `0109` 归并**：「一段会话至多一帧」原先靠三处各写一遍的挑选规则维持（`ensure_active_frame` 两段扫描、`read_frame_env` 一段向后扫描、插件 `_frame_with_ref`），规则要变就得改三处，而存储里的重复帧一条没消。现在认帧只有 `pure.frame_of` 一个口（在跑的优先、都结束了取最近激活），切会话、`push_state`、插件代建、进世界全走它。迁移 `0109_one_frame_per_context` 对同一 `context_ref` 只留一帧，被并帧上还有内容的字段（环境锁、便签副本、待告知、原文尾巴、调用计数）并进幸存者，指向被并帧的长期指针改到幸存者，然后把那几条帧删掉；归并规则内联在迁移里、不 import 应用代码。见 [帧的生命周期](docs/dev/frame_lifecycle.md)。
 
 - **B 站回复全变成视频下的新评论**：`reply` 只发 `root`、从不发 `parent`，而 B 站对这一种缺失
   不报错（`code=0`），直接把回复当成新评论丢到最顶层；模型偶尔还会把楼中楼的 `rpid` 当 `root`
@@ -610,7 +431,11 @@
   顶层 1 个请求定案，楼中楼按 `page.count` 直接跳时间序最后一页（刚发的那条必然在末尾）。
   验证：重扫后 `plugin_bilibili__pending` 9 → 0，40 秒内结算完毕；日志里 9 条只发了 10 个请求。
 
-- 接本地模型不再每轮 500：llama.cpp `--jinja` 直接执行模型自带的 Jinja 模板，Qwen 系对非首位的 system 会 `raise_exception`（辰天实测每轮 500）。现在按对端模板决定 system 摆放——**稳定块**（人格/帧清单/会话定位）合并成头部一条，**动态块**（记忆召回、上一轮交接、上下文读数）就地降级为 user 并在正文前加 `[系统]` 标记，位置不动、缓存断点位置不变；`anywhere` 通道（DeepSeek / OpenAI）行为逐字节不变。
+- **本地推理通道的 system 摆放：保存时定下来，并且带来源**：严格 ChatML 模板只接受开头的 system，而平台默认把它放在对话中段，对端每轮 400/500，表现是 AI 一句话不说、界面上看不出异常；`llama.cpp --jinja` 直接执行模型自带的 Jinja 模板时，Qwen 系对非首位的 system 还会 `raise_exception`。现在判定只有一处：手选 > 探测 > 预设 > 按地址保守猜，保存时把结论与**来源**一起写进配置，运行时只读结论；`source` 为空表示「从未判定」而不是「任何位置都行」，缺来源一律回落预设再按地址猜。另有一处位置规则：稳定块合并成一条系统消息之后，若历史窗口从 `assistant` 开头（裁剪的常态），这条消息不能就地塞进第一条 user——那会让它落在对话中段、位置随窗口逐轮漂移，模型读到的也是「已经说过话了，怎么又来一段设定」；前面还有消息时新建一条放最前。见 [按对端 chat 模板适配消息结构](docs/dev/chat_template_compat.md)。
+
+- **探测与「刷新模型清单」只用这条配置自己的 Key**：以前连通性探测在请求没带 Key 时回落到账号级 Key，等于拿 A 家的 Key 去敲 B 家的地址（违反「Key 不跨厂商借」），还把没配 Key 的用户挡在 400 外。现在只读该配置自己的 Key（厂商默认 Key → 配置档覆盖），没有就空着发——本地引擎本来就不校验，`ollama` / `llama.cpp` 这类服务因此空 Key 也能探。
+
+- **AI 的思考开关不再由平台替它决定**：判定「这条通道能不能开关思考」原先只认 `deepseek.com`，`ollama` / `llama.cpp` / `vLLM` 一律当成不支持，AI 设置里那个开关根本不渲染，代码只好无条件发 `reasoning_effort: "none"` 把思考硬关掉——思考型模型（qwen3 这类）的思考与正文抢同一个输出额度，正文常年为空，用户看到的现象是「AI 一言不发」。现在判据收成 `llm_endpoint.thinking_supported_for()` 一个入口：**地址即事实**（DeepSeek 认 `thinking` 对象、本机与内网自建服务认 `reasoning_effort`），其余厂商才看用户勾选；`executor` / `agents` / `provider_config` / `api_config_resolver` 四处各自的旧判据全部改走它。同时补上 `ollama` 的 `reasoning` 字段——原来只认 DeepSeek 的 `reasoning_content`，思考内容被整段丢弃，日志与界面里都看不到它想过什么。三态口径见「变更」一节。
 
 - 修复接入 API 配置档后 AI 全线不回消息：`UserApiProvider.options` 少了 `Column(...)` 包装，ORM 没有映射这一列，运行时读到的是类型对象而不是模型清单，回复链路每轮都在 `provider_info_of` 里抛 `AttributeError`。
 
@@ -622,8 +447,6 @@
 
 - 上下文窗口改按**部署端点**判定：`deepseek-r1:7b` 这类名字含 `deepseek` 的本地模型曾被套上 128K 窗口，导致 copree 既不压缩也不裁剪，把两万多 token 整段发出去，被 ollama 默认的 `num_ctx=4096` 静默截掉开头（人格、协议、状态全丢），模型只能对着尾部系统提示复述。现在本机/内网端点一律按保守窗口算——早压一次只多花一次摘要，被静默截断则不会报错，只会让模型对着半截上下文胡说。
 
-- `system_layout=none` 下稳定块的落位：历史窗口从 `assistant` 开头时（历史裁剪的常态），合并后的稳定块曾就地塞进**第一条 user**，实际落在对话中段——位置随窗口每轮漂移（缓存前缀跟着断），模型读到的也是「已经说过话了，怎么又来一段设定」。现在前面还有消息时新建一条放最前，且不改原有对话时序。
-
 - 保存厂商的默认 Key 写错了列名：厂商表把它存在 `default_api_key_encrypted`、配置档表存在 `api_key_encrypted`，写入端统一按后者赋值——SQLAlchemy 允许在实例上挂任意属性，于是 Key 被挂到一个不存在的字段上，既不报错也不落库。表现就是「填了 Key、点保存、重开还是空」，反复填都无效。现在两张表的列名由常量显式指定，并在测试里锁住（厂商新建/改 Key/改其它字段不清 Key/空串清空四条，含变异验证）。
 
 - 发送消息后输入框不再停在撑开的高度：发送时把「内容撑出来的高度」清回单行，用户自己拖出来的高度保留。
@@ -634,23 +457,11 @@
 
 - 预设访问器统一成同一份归一化形状：`get_preset()` 原先直接返回原始 dict，插件商城保存 llama.cpp / lmstudio / vllm 预设必然 500（`KeyError: 'work_model'`，这三家本地预设只写了 `chat_model`）；现在两个访问器共用 `_normalized()`，遍历预设置信 `get_all_presets()`，并补了形状契约回归测试（`tests/test_provider_presets_contract.py`）。顺带清掉与表结构完全脱节的死代码 `api_key_pool_service.py`（零引用，且按旧列 `provider` / `api_key` / `last_used_at` 访问已重构的表）。
 
-- 自己填的本地 / 中转站地址不再把 system 消息塞进对话中段：保存时判一次 system 摆放并记下来源（手选 > 探测 > 预设 > 按地址保守猜），运行时只读结论；早先缺少判定证据的行按地址保守取 `leading`。此前用户接了本机 llama-server 跑 Qwen 模板时，每轮都报 `System message must be at the beginning`（500）。
-
 - 删除 AI 不再报「服务器内部错误」：指向 `users` / `agents` 的 67 个外键一次补齐删除语义（从属数据级联删除、用量与审计记录留成 NULL），删除链不再依赖「先删谁后删谁」的手工顺序；作者注销后商城作品仍在架上（`author_name` 已冗余），只是不能再以作者身份同步到 GitHub
 
 - 世界对话里「AI 正在回复时又发一条」不再可能丢掉：插入消息被取出、落库前抛异常时会放回队列重放，而不是从队列与数据库里同时消失；含附件/空文本的批次也不会再被整批重落成两条一样的消息
 
 - 世界对话不再「永远处理中」：进行中标记带心跳与租约，进程被强杀或收尾写库失败留下的死标记会在租约过期后被忽略，刷新页面能正常再发消息
-
-- 管理员配的本地模型通道不再被「历史默认值」拖住：`system_layout` 有没有值不等于有没有人判断过，解析时改为同时看 `system_layout_source`（只有 user / detected / preset 三种来源算结论），没来源的老条目回落预设再按地址猜；`build_provider_config` 现在写值一并写来源，两个入口（管理员 provider_config 与用户配置档）收敛到同一个判定函数
-
-- 接入本地模型不再被「请先配置 API Key」拦住：连通性探测与「刷新模型清单」只读这条配置自己的 Key（厂商默认 Key → 配置档覆盖），不再借用用户账号级 Key——「Key 不跨厂商借」在探测这条路上同样成立；ollama / llama.cpp 这类不需要鉴权的本地引擎空 Key 也能探
-
-- **本地模型（ollama）的思考型模型终于会说话了**：qwen3 这类模型在 ollama 的 OpenAI 兼容层默认先思考，思考 token 和正文抢同一个 `max_tokens`——实测 qwen3:4b 在 CPU 上 256 token 花 42 秒、800 token 花 109 秒，正文全是空串，用户看到的现象是「AI 一言不发」。现在对本地端点显式发 `reasoning_effort: "none"`（ollama 实测有效；llama.cpp / vLLM 会忽略，不会 400），同样 128 token 17 秒就出正文。同时补上 ollama 的 `reasoning` 字段：原来只认 DeepSeek 的 `reasoning_content`，思考内容被整段丢弃，日志与展示里都看不到它想过什么。
-
-- **布局结论必须带来源才算数 + 探测只用本厂商的 Key**：库里存着的 `system_layout` 以前一律当结论用——脏值、旧默认值、从没探测过的 `anywhere` 都算，于是「有值 ≠ 有结论」这个坑一直在（照它拼出中间 system，换一台严格模板的本地通道就直接 400）。现在只有带来源的值（手选 / 探测 / 预设）才算结论，其余回落预设、再按地址猜。另一条：`test-api-connection` 以前在请求没带 Key 时回落到账号级 Key，等于拿 A 家的 Key 去敲 B 家的地址（违反「Key 不跨厂商借」），还把没配 Key 的用户挡在 400 外——现在只读该厂商自己的 Key，没有就空着发（本地服务本来就不校验）。
-
-- **本地模型的「深度推理」开关不再是隐身状态**：原来判定「这条通道能不能开关思考」只认 `deepseek.com`（`config.py` 的 `is_thinking_supported_for`），ollama / llama.cpp / vLLM 一律被当成「不支持」，AI 设置里那个开关根本不渲染，上一版只能退而在代码里无条件发 `reasoning_effort: "none"` 把思考硬关掉。现在判据收成 `llm_endpoint.thinking_supported_for()` 一个入口：**地址即事实**（DeepSeek 认 `thinking` 对象、本地自建服务认 `reasoning_effort`），其余厂商才看用户勾选。`executor` / `agents` / `provider_config` / `api_config_resolver` 四处各自的旧判据全部改走它。
 
 - 工具执行不再无声失败：`dispatch` 加 `asyncio.wait_for` 超时（默认 120s，插件可用 `timeout_seconds` 覆盖，超时同样复原会话）；工具返回 `error=True` 时注入一条失败提醒（一个 turn 一次），对外动作（`send_gm`/`send_dm`/`send_voice`/`send_file`）失败额外私信 AI 的主人，避免「以为发了」。
 
@@ -658,7 +469,7 @@
 
 - 忙时注入缓冲超上限（20 条）不再静默丢弃：下一轮 `drain` 时附一条说明「有 N 条没送进来，用 read_conversation 往回翻」，与群消息窗口截断的 `gap` 口径一致。
 
-- **AI 的 API 配置收成一条链**：原先「用谁的 Key、打哪个地址、用哪个模型」有四五份实现（`api_config_resolver` / `llm_credentials` / `user_credentials` / 两个私有小函数），其中三份的文档还都写着「唯一入口」。现在只有 `api_config_resolver.resolve_llm()` 一处判断：① AI 绑定的配置档 → ② 池配置 → ③ 用户默认配置，一档要么整条命中、要么整条跳过，不再有「地址来自 A、Key 来自 B」。`users.api_base_url/api_key_encrypted` 与 `agents.api_base_url/api_key_encrypted` 两档裸 Key 从解析链删除（迁移 `0131` 清空，清空前把有 Key 但没绑配置档的 AI 补建成配置档），`prefer_own_key` 开关删除（池固定排在用户默认之前）。「没有 Key」的判断改成「这条通道需不需要 Key」——本地 llama.cpp / ollama 不校验 Key，以前会被当成「没配置」而一句话不说。设置页显示的是默认配置档，不再回显已不生效的旧值。
+- **AI 的 API 配置收成一条链**：原先「用谁的 Key、打哪个地址、用哪个模型」有四五份实现（`api_config_resolver` / `llm_credentials` / `user_credentials` / 两个私有小函数），其中三份的文档还都写着「唯一入口」。现在只有 `api_config_resolver.resolve_llm()` 一处判断：① AI 绑定的配置档 → ② 池配置 → ③ 用户默认配置，一档要么整条命中、要么整条跳过，不再有「地址来自 A、Key 来自 B」。`users` 与 `agents` 两档裸 Key（`api_base_url` / `api_key_encrypted`）从解析链删除（迁移 `0131` 清空，清空前把有 Key 但没绑配置档的 AI 补建成配置档），`prefer_own_key` 开关删除（池固定排在用户默认之前）。「没有 Key」的判断改成「这条通道需不需要 Key」——本地 llama.cpp / ollama 不校验 Key，以前会被当成「没配置」而一句话不说。设置页显示的是默认配置档，不再回显已不生效的旧值。见 [API 配置](docs/dev/api_profiles.md)。
 
 - **AI 设置里填的 Key 现在真的生效**：几个旧表单还在提交 `api_base_url` / `api_key`，而解析链已不读那两个裸列。写入端现在把它们翻译成一条配置档并绑定（`services/agent/legacy_config_bridge.py`），不再「填了却没反应」；用户全局设置同理，翻译成默认配置档。这段桥是阶段性的——前端切到「选择配置档」后，桥与两个裸列一起删。
 
@@ -671,8 +482,6 @@
 - 图片的生命周期漏了「卸载」：压缩（解锁点）新增 `release_remote_images` 步骤，某个 `remote_file_id` 的最后一行引用消失时才真的 `DELETE` 远端；中途换 key（余额不足退回池额度）时只减**这次请求用到的图**在旧作用域下的引用，别的 AI、同一 AI 的别的状态、以及这个状态用旧 key 传过的其他图都不动。
 
 - 厂商回 400 说「file_id 不存在/过期/已删」时整轮请求失败、对方收不到回复：现在把 file 块就地降级成 `[图片]` 占位并**只重发一次**，同时把这些 id 标进进程内失效集，下一轮注入时重新上传。
-
-- DeepSeek 的 AI 在群里被 @ 后不回复：运行中的进程里 `app.utils.multimodal` 还是旧版（容器挂载代码但 uvicorn 没开 `--reload`），而新代码的 `app.ai.llm` 在首次延迟导入时引用了新常量 `IMAGE_CHAR_HEADROOM`，ImportError 打断了那一轮的判定与构建。重启后端后 `migration=0133`、启动无报错、QQ 通道就绪。
 
 - 帧只挂不弹导致 AI 卡死：额度耗尽时 `close()` 只改 `turn_state`、不改 `status`，帧一直占着 active；现在出链统一走 `end_frames(code=, reason=, by=)`，被动出链（额度耗尽 / 异常 / 重启残留 / 回收）固定给该会话账本写一条 cutoff 告知，`close()` 同时置 `status=ended` 并记 `ended_code` / `ended_reason`。
 
@@ -744,6 +553,8 @@
 
 - 接口文档与开发文档里的转义残留：整篇曾被当成字符串字面量处理过，于是每个反引号都写着「反斜杠+反引号」，代码围栏因此不是围栏——`03-files.md` 的 13 个代码块在管理页与 AI 眼里全是裸文本、行内代码也带着反斜杠。现还原成真围栏，并把 `\${WORLD_ID}`、`\\uXXXX` 这类多转义一层的示例改回可直接复制的写法；同样问题一并修在 `08-errors-security.md`、`docs/dev/bilibili_channel.md`、`docs/memory_system/design/focus_and_memory_reach.md`。
 
+- `config.py` 漏了 `import os`，密钥文件用 `os.replace` 做原子写时会 `NameError`：首次启动、`data/.secrets` 还不存在时后端直接起不来。补上导入，并新增 `test_secret_bootstrap.py` 里的 `Settings` 集成用例——单测只覆盖纯函数，这类只有真跑才会炸的路径要靠它兜住。
+
 ### 🔧 变更
 
 - **评论通知只在需要动手时报**：一次回十条评论时，十条「公开成功」对 AI 没有任何增量信息，
@@ -752,7 +563,7 @@
   评论直接说清「是谁的」并给出改法，不再让模型对着一句 `-403 访问权限不足` 猜——2026-11-21
   它就是这么把别人（mid 409293335）的评论 rpid 当成自己的去删的。
 
-- 工具增删与改动**立即生效**，不再等 compact：实测 DeepSeek 的缓存把 `tools` 排在请求最后，改它只重算工具段（末尾追加一个工具约多 480 token 未命中，改/删中间那个从它起到工具段结束），system 前缀与对话历史不动。真正从第 0 字节断掉的是 system 里渲染的**技能目录文字**，那一段仍锁着（`ai/prefix.py` 不动），目录尾句与变更通知都改成「工具有效、目录是快照」。`capability_versioning` 删掉 `get_effective_definitions` / `keep_request_tools` / `freeze_allowed` 系列，取工具处直接用现算结果；`cap_effective_allowed` 列标注已弃用。
+- 工具增删与改动**立即生效**，不再等 compact：实测 DeepSeek 的缓存把 `tools` 排在请求最后，改它只重算工具段（末尾追加一个工具约多 480 token 未命中，改/删中间那个从它起到工具段结束），system 前缀与对话历史不动。真正从第 0 字节断掉的是 system 里渲染的**技能目录文字**，那一段仍锁着（`ai/prefix.py` 不动），目录尾句与变更通知都改成「工具有效、目录是快照」。`capability_versioning` 删掉 `get_effective_definitions` / `keep_request_tools` / `freeze_allowed` 系列，取工具处直接用现算结果。
 
 - 模型名以配置档为准：配置档里显式选中的模型不再被厂商行的模型清单覆盖（旧清单里没有它就静默换成全局默认，发到本地服务上每轮 `model not found`）；无工具通道返回的文字如实收进账本，不再为它注入「改用工具说」的提醒——工具本就不在可选范围里，那样每轮都要把整段上下文白跑一遍。
 
@@ -844,13 +655,11 @@
 
 - 管理台概览页按「第一印象」重排：①「平台现状」改成一张高级卡（`ui/TintedCard`），指标分**存量 / 近 24 小时两行**、数字 24px → 30px、两行共用 4 列网格所以上下对齐，行标在左、卡右上只留「点进去看明细」；②维护模式卡同一套顶线，**颜色即状态**（正常薄荷 / 维护提示琥珀 / 暂停服务玫瑰）；③「全部入口」**一个工作区合并成一条卡、格子之间只用发丝线分隔**（以前是一排各自带边框带投影的小卡，11 个并排时眼睛先看到 11 条边框），选中态收敛成「品牌淡紫底 + 主色文字」，不再叠彩色边框和彩线；④页脚一条安静的「反馈问题」；⑤顶部灯带渐变改为**中绿 → 品牌紫**（有事时琥珀 → 紫），并向下晕开一层 560px 的余光——同一套横向色按 96px 后开始纵向淡出，排在内容之下、只从卡片缝隙里露出来，像灯带打下的光而不是整页刷了一层紫。
 
-- **分片上传通道升为平台级**：`/imports/uploads` 更名为 `/uploads`（旧路径保留为兼容别名，下一个版本周期删除），并补上「小文件一次到齐」的 `POST /uploads/direct`（≤8MB 不发分片）与聚合后的 `sha256` 存档。前端 `utils/upload.ts` 统一出口 `uploadBlob()` 按大小自动挑路——导入的单篇会话通常几 MB，不再一律切四段；直传若被 413 拒会自动退回分片。后端 `complete` 增加两道校验（每片不超**开单时**的 `chunk_size`、聚合后的实际写入长度等于声明值），并修掉「运维中途调 `CHUNK_SIZE` 会让进行中的上传片数对不上」的隐患。通道仍然不认识业务：`purpose` 只是标记，complete 之后由业务方凭 `upload_id` 取走。契约与失败面见 `docs/dev/upload_chunks.md`。
+- **分片上传通道升为平台级**：`/imports/uploads` 更名为 `/uploads`（旧路径保留为兼容别名，见「弃用」），并补上「小文件一次到齐」的 `POST /uploads/direct`（≤8MB 不发分片）与聚合后的 `sha256` 存档。前端 `utils/upload.ts` 统一出口 `uploadBlob()` 按大小自动挑路——导入的单篇会话通常几 MB，不再一律切四段；直传若被 413 拒会自动退回分片。后端 `complete` 增加两道校验（每片不超**开单时**的 `chunk_size`、聚合后的实际写入长度等于声明值），并修掉「运维中途调 `CHUNK_SIZE` 会让进行中的上传片数对不上」的隐患。通道仍然不认识业务：`purpose` 只是标记，complete 之后由业务方凭 `upload_id` 取走。契约与失败面见 `docs/dev/upload_chunks.md`。
 
-- **聊天页的大文件也走切片**：附件与「我的文件」超过 8MB 时不再整块塞进一个 multipart，改为先走分片通道、再由 `POST /fs/claim-attachment` / `POST /fs/claim-upload` 认领落盘。**上限检测没有被绕过**：前端仍先按 `upload_max_size_mb` 拦一次，后端认领时按同一配置再校验一次——被拒时连临时聚合文件一起删掉。小文件路径一行未改。
+- **上传的上限与切法只有一个出口**：`services/upload_policy.py` 是「能传多大、怎么切」的唯一来源。附件上限与导入上限仍是两个业务口径（压小附件不影响导入），但**通道上限不再单配**——它由两者派生且不低于 16MiB 下限，「管理员调大上限而通道没跟上」这类出错配置算不出来；`chunk_upload_max_size_mb` 更名 `import_max_size_mb` 并进入管理台，片大小与直传阈值经 `GET /user/config/upload-limits` 下发，前端不再写死副本。同批把聊天页的大文件也接进来：附件与「我的文件」超过 8MB 时改走分片通道、再由 `/fs/claim-attachment` / `/fs/claim-upload` 认领落盘，小文件路径未改；**上限检测没有被绕过**——前端拦一次、后端认领时按同一配置再校验一次，被拒时连临时聚合文件一起删掉。导入也补上了此前缺的业务校验（`resolve-upload` 只看通道上限，压小导入上限形同虚设）。契约见 [分片上传](docs/dev/upload_chunks.md)。
 
-- **上传策略收敛成一个派生函数**：`services/upload_policy.py` 是「能传多大、怎么切」的唯一出口。附件上限与导入上限仍是两个业务口径（压小附件不影响导入），但**通道上限不再单配**——它由两者派生且不低于 16MiB 下限，所以「管理员调大上限而通道没跟上」这类出错配置算不出来。`chunk_upload_max_size_mb` 更名为 `import_max_size_mb` 并进入管理台（通用设置 › 系统设置），与附件上限并排；片大小与直传阈值仍是部署契约，但改为经 `GET /user/config/upload-limits` 下发，前端不再写死副本（缓存 5 分钟，413 降级仍在）。顺手补上导入一直缺的业务校验：`resolve-upload` 此前只看通道上限，压小导入上限形同虚设。
-
-- **聊天会话列表的形态收敛成一个纯函数**：`utils/chatSidebarMode.ts` 的 `resolveSidebarMode({ listPage, resident, roomy, visibility, expand, open })` 决定五种形态（hidden / rail / overlay / push / full），配 20 条矩阵自测。三个判断分开——**这一页是列表页还是对话页**（`/chat` 没有选中会话且 `<1024` 时是 `full`：整页铺满，收不收起、浮不浮层、「总是隐藏」都不适用）、**宽度只决定有没有第二栏**（门槛 768px——平板竖屏正好放得下一条 52px 头像列，再窄就只有抽屉开 / 关）、**有第二栏后怎么展开只看用户偏好**（`auto` 时 ≥1024 推挤、更窄浮层；选了 `overlay` / `push` 则无视宽度）。桌面的列表页保持「列表 320 + 右侧空态」两栏不动。窄屏与列表页都没有「收起成头像列」这个动作。断点从四处（`ChatArea` 的 `window.innerWidth`、`ChatSidebar` 根容器的 `md:flex`、收起按钮的 `hidden md:inline-flex`、`ChatHeader` 的 `md:hidden`）收到 `useResidentSidebar()` / `useRoomySidebar()`（`matchMedia`）；非桌面（`<1024`）的对话页给返回按钮，浮层展开时选中别的会话会先收起。设置 › 聊天样式新增「会话列表」卡：显示（跟随自动宽度 / 总是显示 / 总是隐藏）与展开方式（跟随自动宽度 / 浮层覆盖 / 推挤挤压），存 `chat_sidebar_visibility` / `chat_sidebar_expand`，收起状态桌面与平板分两个键存，改完立即生效。口径见 `docs/dev/chat_sidebar.md`。
+- **聊天会话列表的形态收敛成一个纯函数**：`utils/chatSidebarMode.ts` 的 `resolveSidebarMode()` 决定五种形态（hidden / rail / overlay / push / full），配 20 条矩阵自测。三个判断分开——**这一页是列表页还是对话页**（`/chat` 没有选中会话且 `<1024` 时整页铺满，收不收起、浮不浮层、「总是隐藏」都不适用）、**宽度只决定有没有第二栏**（门槛 768px）、**有第二栏后怎么展开只看用户偏好**（`auto` 时 ≥1024 推挤、更窄浮层）。断点从四处手写的 `window.innerWidth` / `md:` 收到 `useResidentSidebar()` / `useRoomySidebar()`（`matchMedia`）。设置 › 聊天样式新增「会话列表」卡（显示 + 展开方式），收起状态桌面与平板分键存。口径见 [聊天侧栏](docs/dev/chat_sidebar.md)。
 
 - 语音波形条数从三档改为**随时长连续变化**：`条数 = clamp(16 + 4.5 × log2(秒), 16, 48)`——1 秒 16 条（下限）、4 秒 25 条、16 秒 34 条、2 分钟 47 条、约 138 秒触顶 48 条。原先 3~120 秒共用 32 条，4 秒和 2 分钟的波形一样长；现在长度真的反映时长，且没有档位跳变。斜率取 4.5 是因为触顶点 = 2^(32/斜率)：+8 会在 16 秒顶住、+5 是 84 秒，要求触顶落在 100~140 秒。条宽仍固定（inline 4.3125px、large 9.375px），`barStepOf` 仍是宽度的唯一算法，行波按秒、响度环形队列按帧均未改。
 
@@ -858,7 +667,7 @@
 
 ### ⚡ 性能
 
-- 管理台概览的灯带余光原本挂在滚动内容里，520px 高的全宽遮罩层随滚动反复重新栅格化，低内存机器上滚起来是一顿一顿的。改为 `sticky` 常驻背景（顶边粘在内容区顶部、向上出血盖住容器内边距），滚动时不再参与重排与重栅格，只作一次初始绘制；横向由滚动容器裁边，不再糊到左侧页面列表上。
+- 管理台概览的灯带余光原本挂在滚动内容里，520px 高的全宽遮罩层随滚动反复重新栅格化，低内存机器上滚动明显掉帧。改为 `sticky` 常驻背景（顶边粘在内容区顶部、向上出血盖住容器内边距），滚动时不再参与重排与重栅格，只作一次初始绘制；横向由滚动容器裁边，不再糊到左侧页面列表上。
 
 ### ♻️ 重构
 
@@ -866,7 +675,7 @@
 
 - `file_service` 里知识库索引进出的三个 try/except 收敛成唯一入口 `_kb_sync(db, agent_id, action, stored, …)`：写/移/删三条路径都只调它一次，动作名对应 `knowledge_service.sync_on_write/move/delete`，失败只警告（正文已经写成功了，索引没跟上不该让文件操作失败）。
 
-- 高级卡提成平台标准样式 `index.css` 的 **.card-tinted**（+ `ui/TintedCard` 外壳）：4px 顶线 + 线下方**同一条**半透明品牌渐变，"透"的观感由渐变盖在内容之上得来。形状统一、**浓度分两档**（默认淡档给宽卡；`.tint-deep` 给窄小焦点卡），投影抬档另拆成 `.card-elevated`——否则角色卡只因为"改用统一样式"就悄悄变高。AI 详情页角色卡已改用该平台类，**改造前后逐像素一致**（`compare -metric AE` = 0，用静态头像的 D 老师卡对比；动态头像会因 GIF 帧不同产生假差异）。
+- 高级卡提成平台标准样式 `index.css` 的 **.card-tinted**（+ `ui/TintedCard` 外壳）：4px 顶线 + 线下方**同一条**半透明品牌渐变，"透"的观感由渐变盖在内容之上得来。形状统一、**浓度分两档**（默认淡档给宽卡；`.tint-deep` 给窄小焦点卡），投影抬档另拆成 `.card-elevated`——否则角色卡只因为"改用统一样式"就悄悄变高。AI 详情页角色卡已改用该平台类，**改造前后逐像素一致**（`compare -metric AE` = 0，用静态头像的角色卡对比；动态头像会因 GIF 帧不同产生假差异）。
 
 - **创建助手的会话改成账本**：以前每轮把整段对话存成快照（`ai_conversation_logs`），现在照抄群视界机器人的做法，新表 `agent_creation_messages` 一行一条。上下文 = 恒定 system + 摘要 + 压缩边界之后的**全部**历史 + 本轮消息 + 末尾的「当前状态」块——不用「最近 N 条」窗口，前缀只增不减，prompt 缓存跨轮命中；表单快照这种每轮都变的东西放末尾，不碰前缀。压缩复用 `services/chat_compact.py`（与群世界同一份），用户退出创建页时用 `keepalive` 触发，距上轮超过 6 小时也会在下一轮开始时补一次。工具消息**进**上下文并配对重放（群世界是丢掉的）——它查的是人设资料，原文就是要用的材料。迁移 `0141` 把每个旧草稿的最新快照拆进新表（幂等、旧日志保留作回滚），旧对话一条不丢。口径见 `docs/dev/creator_session.md`。
 
@@ -874,20 +683,14 @@
 
 - `app/chat/outbound.py` 改名为 `app/chat/sinks.py`：它管的是「消息落库之后谁还要知道」（世界感知、QQ 通道、撤回的出口注册与分发），与新增的 `app/chat/send/`（消息**怎么发出去**：受理 → 投递）方向相反，两个都叫 outbound 会让后来者分不清该改哪个。同步改了 7 个源文件（`gm` / `dm` / `revoke` / 两个 QQ 插件 / 5 个测试文件）、测试文件改名 `test_sinks_registry.py`、4 篇文档，两个模块头都写清了分工与时序。`CHANGELOG` 历史条目与 `data/agents/*/knowledge` 的运行时快照保持原样（它们记录的是当时的事实）。
 
+### ⚠️ 弃用
+
+- **`/imports/uploads` 旧路径**：改用 `POST /uploads/*`，旧路径在下一个版本周期删除。
+- **`cap_effective_allowed` 列**：工具名单改为每轮现算，这一列只留作历史数据、不再读写。
+
 ### 🗑 移除
 
-- **协议端控制台不再由平台代管**：撤掉整条控制台反代链路（`/channels/<plugin>/panel/<instance>/…`）
-  与「直连地址」两代实现，平台只保留后端需要的那一样东西——通道设置里的「协议端 WebUI 地址」，
-  扫码登录、登录状态、一键拉起都走它。为什么不做：① 反代一个把路由基路径写死在构建产物里的前端
-  （NapCat WebUI 的 `basename="/webui/"`）在子路径下只能白屏，绕过它的两条路——改上游那份 JS 常量、
-  或给每个实例子域——前者是给别人的产物打补丁（上游一换打包方式就静默失效），后者要求部署方有泛域名
-  与泛证书、还要多占一个端口，都不能当成开源项目的前提；② 让平台保管并代用控制台 token，等于把一把
-  能改协议端一切的钥匙交出去；③ 真正需要它的场合（换号、装插件）本来就是运维动作，协议端自己已有入口。
-  边界改成一句话：**控制台归协议端，平台只确保后端连得上它**；要暴露到公网是部署层的事（宿主反代 +
-  HTTPS + 来源限制），仓库零改动，也不需要回通道设置里补任何配置。
-  随之删掉：`app/routers/channel_panel.py`、`plugins/qq-napcat/panel.py`（里面还有一段给上游页面注入
-  fetch/XHR/EventSource shim 的运行时补丁）、`browser_paths.CHANNEL_PANEL` 与 vite 的 `/channels` 转发、
-  五个 `panel_*` 插件钩子、配置项 `webui_public_url`、以及通道卡片与「我的」页上的两个「打开控制台」按钮。
+- **协议端控制台不再由平台代管**：撤掉整条控制台反代链路（`/channels/<plugin>/panel/<instance>/…`）与「直连地址」两代实现，平台只保留后端需要的那一样东西——通道设置里的「协议端 WebUI 地址」，扫码登录、登录状态、一键拉起都走它。为什么不做：① 反代一个把路由基路径写死在构建产物里的前端（NapCat WebUI 的 `basename="/webui/"`）在子路径下只能白屏，绕过它的两条路——改上游那份 JS 常量、或给每个实例子域——前者是给别人的产物打补丁（上游一换打包方式就静默失效），后者要求部署方有泛域名与泛证书，都不能当开源项目的前提；② 让平台保管并代用控制台 token，等于交出一把能改协议端一切的钥匙；③ 真正需要它的场合（换号、装插件）本来就是运维动作，协议端自己已有入口。边界改成一句话：**控制台归协议端，平台只确保后端连得上它**；要暴露到公网是部署层的事（宿主反代 + HTTPS + 来源限制）。随之删掉 `routers/channel_panel.py`、`plugins/qq-napcat/panel.py`（含给上游页面注入 fetch/XHR shim 的运行时补丁）、`browser_paths.CHANNEL_PANEL`、vite 的 `/channels` 转发、五个 `panel_*` 钩子、配置项 `webui_public_url` 与两个「打开控制台」按钮。
 
 ### 🎨 界面与交互
 
@@ -979,12 +782,6 @@
 
 - **进入平台的过场重做**：登录成功后不再是一次硬切——画布色底幕瞬间盖住全场，紫点从提交按钮位置等比放大到满屏，接着九块透视楔形按「一点透视」从屏幕边缘长出来（延长线全部交于 Copree 图标中心，灭点由品牌区实测坐标算出、不写死百分比），文案锚在按钮原位依次换成「验证中 → 验证成功！正在载入…… → 祝您使用愉快！」，最后整层淡出。配色跟主题走：日间淡紫底 + 深紫字，夜间深紫底 + 白字，切换点卡在紫圆铺满那一刻，避免与登录页交接时颜色跳变。撤幕改成等真加载完：文案读完、主界面首帧画好、首屏数据（`GET /groups`）回来三件事同时满足才放行，慢网时紫幕会把半成品挡住（8s / 4s 两档兜底）。竖屏下横向尺寸改按短边算，并把最长那条钳在灭点之前——越过灭点会让形状翻转，看起来像两块连在一起。设计口径与被否掉的两版生长方式记在 `docs/dev/enter_transition.md`。
 
-- **语音波形条造型定稿，并绑定到尺寸档**：每根条的造型固定为「顶部半圆、左边竖直、底部左半圆、
-  右下尖角、右边外斜」，圆角半径由条宽派生（`r = wTop / 2`），不再用一个与宽度无关的固定值——
-  尺寸档怎么变，形状比例都不走样。`large`（预览弹窗）用锥形：底宽比顶宽多 16%（`taper = 0.16`），
-  撑得开时才看得出笔锋；`inline`（聊天）`taper = 0`，退化为规整圆角胶囊。规则落在
-  `docs/dev/ui_system.md` 的语音条目里，以后只调 `taper` 一个常量。
-
 - API 配置的「系统消息位置」多了「自动识别」，旁边多了「重新识别」：自己填的本地 / 中转地址在保存后点一下就能拿到精确结论，不必手动猜该给 `leading` 还是 `anywhere`。
 
 - API 页签的「实际使用」由四个等宽卡片改成一行结论胶囊：命中项描边提亮，跳过项压暗成小字，窄屏自然换行；不再靠大色块撑层级，也不再竖排占半屏。
@@ -995,13 +792,13 @@
 
 - AI 详情页角色卡的**名字优先在空格处断行**：此前「Deepseek 大肥鱼」在 172px 的身份栏里被逐字断成「Deepseek 大 / 肥鱼」（中文默认逐字可断）。改用 `word-break: keep-all`（中文整词不断）+ `overflow-wrap: anywhere`（单词本身比这一栏还宽时才兜底硬断），现在断成「Deepseek / 大肥鱼」。
 
-- 语音波形改为**条宽固定、画布长度随时长变**：以 32 条时的步长为基准（聊天 138/32、预览弹窗 300/32），16 条整条短一点、48 条长一点，不再靠「画布定宽、按条数分格」把条挤细或挤粗；32 条的像素与改动前完全一致，行波相位（按秒推进）与响度环形队列（按帧推进）未动。
+- **语音波形的造型与画布几何定稿**：每根条的造型固定为「顶部半圆、左边竖直、底部左半圆、右下尖角、右边外斜」，圆角半径由条宽派生（`r = wTop / 2`），尺寸档怎么变比例都不走样；`large`（预览弹窗）用锥形、底宽比顶宽多 16%，`inline`（聊天）退化为规整圆角胶囊。画布长度随时长等比伸缩（以 32 条时的步长为基准），不再按「画布定宽、按条数分格」把条挤细或挤粗；条宽固定，32 条的像素与改造前一致。规则见 [UI 体系](docs/dev/ui_system.md) 的语音条目。
 
 - AI 详情页不再在头像下挂「通用 / 半通用」：那一格只留状态徽章（`active` 等），AI 类型挪到「模型配置」参数清单里，与「配置档位」「AI 身份」并列。挂牌是整页最显眼的位置，内部档位挂在那里最容易跟着整页截图漏给外人；参数清单里照常可查，共振档也一并列出。
 
 ### 🔒 安全
 
-- 前端生产入口从 `yarn dev` 换成 nginx 托管构建产物（`frontend/nginx.conf` 反代 `/api`、`/ws`、`/world`、`/federation`）：生产容器里不再有 Node、源码和 node_modules——dev server 的 `/@id/__vite-browser-external` 加 `import.meta.glob` 选项注入能在容器里执行任意命令，2026-12-01 17:40 被利用，在 `frontend/public/Nx_35783.html` 落了 RCE shell（已删，日志与样本留在 `/tmp/aischat-incident-20261201/`）。`vite.config.ts` 的 `allowedHosts` 从 `true` 收紧到自家域名，代理表只服务开发机。
+- 前端生产入口从 `yarn dev` 换成 nginx 托管构建产物（`frontend/nginx.conf` 反代 `/api`、`/ws`、`/world`、`/federation`）：生产容器里不再有 Node、源码和 node_modules——dev server 的 `/@id/__vite-browser-external` 加 `import.meta.glob` 选项注入能在容器里执行任意命令，2026-12-01 17:40 被利用，在 `frontend/public/` 落了一个 RCE shell（已删）。`vite.config.ts` 的 `allowedHosts` 从 `true` 收紧到自家域名，代理表只服务开发机。
 
 - `vite 6.4.3 → 6.4.6`（CVE-2026-140097 的修复版）：该漏洞允许经 dev server 的 `__vite-browser-external` 虚拟模块执行任意命令；生产已不再跑 dev server，这一步补的是开发机与构建链。产物 hash 与升级前一致，行为无变化。
 
@@ -1039,11 +836,6 @@
   顺序固定「竖线 → 名字 → 缩略图 → 文字」，深/浅两种配色与行数上限（气泡 2 行、输入框 1 行）是参数，
   两处都只调这一个组件。顺带把两边的 `EmojiText` / `fileDownloadUrl` 重复引入清掉。
 
-- **关键词搜聊天记录**：新工具 `search_messages`——按 `query` 搜**AI 自己在的**群与私信，
-  可带 `group_id` / `sender_id` / `days` / `limit`，回会话、消息 id、时间与命中片段（±24 字）。
-  此前只有"按会话读最近 N 条"（`read_conversation`）与"按 id 展开"（`expand_message`），
-  关键词检索是空的——用户说"你搜一下"时 AI 根本没有可调的工具。
-
 - 新增 [通道标识与多实例身份](docs/dev/channel_identity.md)：外部标识按实例隔离、`message_channel_refs` 模型、
   合并锁键、@ 解析的三条事实来源、影子账号自愈与不变量清单；[通道插件开发](docs/plugin-dev/channel-plugins.md)
   与[撤回](docs/dev/message_revoke.md)同步改写。决策层的 verify 回执、未命中样例与驱动口径写进
@@ -1072,19 +864,17 @@
 
 - 新增 `backend/scripts/selfcheck_local_llm.py`：用本地小模型真跑一遍「system 布局探测 + 一轮对话」，改 LLM 相关代码后一条命令验收（单元测试里的 client 都是替身，证明不了 Qwen 的 Jinja 会不会 500）；顺带把 Docker 的 `host.docker.internal` / `gateway.docker.internal` 认成本机地址，容器里的 Copree 指向宿主模型时不再被判成公网
 
-- **llama.cpp 的两种模板实测**（docs/dev/chat_template_compat.md）：同一个 llama-server 换不同 GGUF，「中间 system」可以一个 200、一个 400——宽松模板（本机 Qwen3-4B）把 system 静默降级成 user 并返回 200，严格 ChatML 直接 400，且新版 llama.cpp 的报错发生在 AOT parser 生成阶段（`Unable to generate parser ... Jinja Exception: System message must be at the beginning.`），不是旧版的聊天时 500。本机 11 个 GGUF 的模板都不含这句 raise，所以 0.4.16 那条「本地 llama 必 500」拿自带模板复现不出来，必须 `--chat-template-file` 换严格模板。探测对两种模板分别判 anywhere / leading（真机验证）。用户手册新增「接自己的本地模型（ollama / llama.cpp）」一节。
-
-- **更正上一版「思考把正文吃空」的结论**：那是 256 / 800 token 的探针预算（思考与正文共用一个输出上限，探针预算太小必然截断），产品本身的默认上限是 64000、世界对话 32000，正文不会被吃空。真机补测四档（qwen3:4b，`num_predict=1024`）：`think=false` 515 token / 758 字正文 / 84 秒；`low` 1024 token 满额截断；`medium` 529 token / 676 字思考 + 114 字正文 / 68 秒；`high` 522 token / 670 字思考 + 105 字正文 / 67 秒——**medium 与 high 几乎逐字重合，Qwen3 只认开/关、不认强度档**（档位是给 gpt-oss 那种模型用的）。用户手册里「深度推理是 DeepSeek 专有功能」同步改成三条通道各自的方言与上限口径。
-
-- **实测更正：llama.cpp 也认 `reasoning_effort: "none"`**。上一轮以为它会被忽略、只能靠模型自己结束思考，真机复核（qwen3-4b，同一提示）四次：关两次均 `reasoning=0`、4.9~5.7s 答完；开 35.9s、思考 420 字；不表态 17.3s、思考 146 字。用户手册里那句「llama.cpp 会忽略它」改成两个引擎都有效，vLLM 才是忽略不报错的那个。
+- **本地通道的三条实测结论，以及它们更正的旧说法**：① 同一个 llama-server 换不同的 GGUF，「中间 system」可以一个 200、一个 400——宽松模板把 system 静默降级成 user，严格 ChatML 直接 400，且新版 llama.cpp 的报错发生在 AOT parser 生成阶段而非聊天时 500；多数 GGUF 自带模板里没有这句 raise，要换严格模板才能复现。② 「思考会把正文吃空」的结论不成立：那是探针预算太小（思考与正文共用一个上限），产品默认上限是 64000、世界对话 32000。③ `reasoning_effort: "none"` 在 ollama 与 llama.cpp 上都有效，`vLLM` 是忽略且不报错的那个；Qwen3 只认开/关、不认强度档，强度档是给 gpt-oss 那类模型准备的。三条都写进 [按对端 chat 模板适配消息结构](docs/dev/chat_template_compat.md)，用户手册同步成各通道自己的方言与上限口径。
 
 - 发版文档补「预览期：日常更新不是发版」一节：版本号在正式发布前恒为 `-preview`、日常 pull 不动版本号、`/health` 的 `version`/`build`/`migration` 三个指纹的用途与三种部署形态的来源，以及 `APP_VERSION` 环境变量覆盖 `config.py` 的坑；同一份规则同步进 `.dsh/skills/release`。
 
 - 订正图片进上下文的缓存口径：当轮注入真实图片、进账本即渲染成 `[图片]` 并从此固定；「真图 → 标记」的变化只发生在还没进账本的尾部动态段，**不构成前缀缓存断点**（此前 `conversation_history.md` §7 把这条写成「现状是 bug」，是错的，已删）。同步订正 `llm._attach_attachments_to_message`、`file_fetch` 工具描述、世界侧 `world_chat_service` 的注释（「护 prompt cache」不是理由，省 vision token 才是），并补 §7.4「历史里只有标记、回看旧图拿不到指定那张」的已知缺口。
 
-- 测试策略文档的用例总数从 844 更新到 1751，并记上 2026-12-01 的 pytest 实测耗时；旧的 `run_without_pytest.py` 口径与历史耗时保留在括号里，两套计量方式不再混在同一句话里。
+- 测试策略文档的用例总数从 844 更新到 1758，并记上 2026-12-01 的 pytest 实测耗时；旧的 `run_without_pytest.py` 口径与历史耗时保留在括号里，两套计量方式不再混在同一句话里。
 
 - 新增 `docs/dev/configuration.md`（密钥来源顺序、谁写哪个文件、升级路径）；`AGENTS.md` 与 `安全与权限模型.md` 同步；三语 README 的快速开始改为「不用编辑」。
+
+- 《管理与开发者手册》同步新部署形态：快速开始改成「放配置骨架即可、不用编辑」；新增 1.5 说明前端是 nginx 托管构建产物、改前端必须 `docker compose build frontend`；数据目录补 `data/.secrets/`（备份要一起带走）。
 
 ### 📦 依赖更新
 
@@ -1270,8 +1060,6 @@
 ### 📝 文档与工程
 
 - 色牌积木的引擎规则测试（27 条）与页面交互自检脚本（假 DOM，大厅→入座→出牌→回大厅）随积木入库。
-
-### 🔧 开发工具与测试
 
 - **发版从"一串靠记忆的命令"收成三步**：`scripts/release.py`（check / archive / tag / verify）。
   版本号唯一出处定为 `backend/app/config.py::app_version`，预检一次列全判据：tag 未被占用、
@@ -3053,8 +2841,6 @@
 - 仓库与示例文案去地址化；不能入库的资料统一目录；新增《安全与权限模型》。
 - 群视界 API 文档索引补齐；文档面向国内/国际读者各给一套命令。
 
-### 🔧 开发工具与测试
-
 - 覆盖率增量门禁、CI 前端类型检查门禁、授权边界静态守卫、测试不写生产数据目录。
 - 演示截图流水线一键产出脱敏图。
 
@@ -3174,8 +2960,6 @@
 - **README**：添加安装程序下载链接
 - **CHANGELOG**：完整记录 v0.3.14 → v0.4.0 所有改动
 - **安装指南**：详细的安装和卸载步骤
-
-### 🔧 开发工具与测试
 
 - **.gitignore**：更新（`.venv*`、`data/`、`*.log`、`__pycache__/`、`frontend/dist/`）
 
@@ -3337,8 +3121,6 @@
 - **自习室文档**：白噪音/云端/布局/部署/未解决问题
 - **插件系统文档**：统一插件系统文档更新
 - **前端规范**：统一按钮规范、语义色系统、移动端适配
-
-### 🔧 开发工具与测试
 
 - **异步检查**：`scripts/scan_async_full.py` 检查 `async/await` 遗漏
 - **Repository 检查**：`scripts/scan_db_issues.py` 检查转换遗漏

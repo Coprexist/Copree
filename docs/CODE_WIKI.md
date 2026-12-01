@@ -406,7 +406,7 @@ async def lifespan(app: FastAPI):
 
 **关键方法**：
 - `get_model_options()` - 返回可用模型列表（按 API 提供商自适应）
-- `is_thinking_supported_for(base_url)` - 检查是否支持 thinking 模式
+- `is_thinking_supported_for(base_url)` - 检查是否支持 thinking 模式（转发到 `app.utils.pure.llm_endpoint.thinking_supported_for`，判据只在那一处）
 - `get_runtime_setting() / set_runtime_setting()` - 运行时动态配置覆盖
 
 **文件布局**: [app/paths.py](../backend/app/paths.py) —— 数据根下的子目录、实体目录
