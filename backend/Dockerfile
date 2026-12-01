@@ -35,7 +35,11 @@ ENV OPENCLI_CDP_ENDPOINT=http://127.0.0.1:9222
 
 # 安装 Python 依赖
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+# pip 与上面的 apt / npm 一致走国内镜像。不配的话每次重建都要跟 files.pythonhosted.org
+# 的网络博弈：2026-12-02 一次重建就因为 ReadTimeout 直接失败（apt 与 npm 早已换源，只剩 pip）。
+# 超时与重试同时放大：默认 15s 读超时在跨境链路上不够。
+RUN pip config set global.index-url https://pypi.tuna.tsinghua.edu.cn/simple \
+    && pip install --no-cache-dir --timeout 120 --retries 5 -r requirements.txt
 
 # 创建数据目录
 RUN mkdir -p /app/data/agents /app/data/groups /app/data/attachments /app/uploads

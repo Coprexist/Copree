@@ -555,6 +555,8 @@
 
 - `config.py` 漏了 `import os`，密钥文件用 `os.replace` 做原子写时会 `NameError`：首次启动、`data/.secrets` 还不存在时后端直接起不来。补上导入，并新增 `test_secret_bootstrap.py` 里的 `Settings` 集成用例——单测只覆盖纯函数，这类只有真跑才会炸的路径要靠它兜住。
 
+- **密钥自举后端到端没打通：容器起不来**：`prestart.py` 原先自己解析容器环境里的 `DATABASE_URL`，而 compose 传给后端的连接串已不含口令（由 `data/.secrets/db_password` 自举），于是启动时抛「无法解析数据库 URL」、容器直接 unhealthy。现在连接串统一取 `settings.database_url`（口令由 config 补齐），口令来源只有一处。同批给 backend 镜像的 pip 配了国内源与更长的读超时：apt 与 npm 早已换源，只剩 pip 直连 pypi，跨境链路上默认 15 秒读超时会让重建随机失败。
+
 ### 🔧 变更
 
 - **评论通知只在需要动手时报**：一次回十条评论时，十条「公开成功」对 AI 没有任何增量信息，

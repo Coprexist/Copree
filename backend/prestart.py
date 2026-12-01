@@ -34,14 +34,20 @@ def _say(message: str, *, error: bool = False) -> None:
     print(line, file=sys.stderr if error else sys.stdout, flush=True)
 
 
-async def _probe(url: str) -> tuple[bool, str]:
-    """(有没有 alembic_version 表, 当前版本号)"""
+async def _probe() -> tuple[bool, str]:
+    """(有没有 alembic_version 表, 当前版本号)
+
+    连接串取 settings.database_url 而不是环境变量里的原始值：口令由 config 的密钥
+    自举补齐（data/.secrets/db_password），compose 传给容器的 DATABASE_URL 可以不含
+    口令。在这里自己解析原始 DSN 会漏掉自举这一步，容器直接起不来。
+    """
     import asyncpg
 
+    from app.config import settings
     from app.db_migrate import has_alembic_version_async
     from scripts._shared import parse_db_url
 
-    cfg = parse_db_url(url)
+    cfg = parse_db_url(settings.database_url)
     conn = await asyncpg.connect(**cfg)
     try:
         if not await has_alembic_version_async(conn):
@@ -91,7 +97,7 @@ def run() -> None:
 
     backend_dir = Path(__file__).resolve().parent
 
-    has_version, current = asyncio.run(_probe(url))
+    has_version, current = asyncio.run(_probe())
     if not has_version:
         _say("全新数据库，跳过 Alembic（由 bootstrap.py 处理）")
         return
