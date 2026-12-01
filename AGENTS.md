@@ -30,6 +30,12 @@ node scripts/check-i18n.mjs && node scripts/check-i18n-keys.mjs && node scripts/
 （例如把反引号写成「反斜杠+反引号」；Python 3.12 起会从 DeprecationWarning 升成 SyntaxWarning，
 将来是错误）与 UTF-8 BOM。单跑它只要几秒，写完新文件可以先跑一遍，别等 CI 红了再回来找。
 
+另有一条**文档卫生守卫**（`tests/test_markdown_hygiene.py`），同样随全量测试自动跑：扫两个
+「程序会读」的 markdown 根——`app/services/world/api_docs/`（喂给世界 AI 的接口文档）与
+`docs/`（AI 经 `services/docs/library` 查的手册），拦三件事：反引号被写成「反斜杠+反引号」
+（行内代码变裸文本、围栏代码块不成块，整段排版跟着塌）、代码围栏没配平（少一个闭合会把后面
+整篇吞进代码块）、UTF-8 BOM。根目录用各自的解析函数取，挂载位置变了守卫跟着变。
+
 前端另有一条 **i18n 三语对齐闸**（`frontend/scripts/check-i18n-parity.mjs`，随 `npm run i18n:check` 跑）：
 另外两条只看「源码里用了哪个 key → 字典里有没有」，看不见「三语字典互相之间对不对得上」——
 en 少一个键、ja 少一个 `{count}` 都不会崩、不会报错，只在某一种语言的界面上静默变形。

@@ -72,5 +72,6 @@ for r in app.routes:
 |------|------|
 | pandoc 安装 | 管理页插件管理一键装（apt-get 后台），`/kb/status` 返回 `docx_available/installing/install_error` |
 | 文档更新 | 改 `services/world/api_docs/sections/` 即时生效，无需重启 |
+| 文档卫生 | 反引号不写成「反斜杠+反引号」、代码围栏配对、无 BOM——`tests/test_markdown_hygiene.py` 守着 |
 | 路由/代码更新 | force-recreate backend |
 | 排查 | `troubleshooting.md` 第九章（422 local_kw）、第十章节（错误码速查） |
