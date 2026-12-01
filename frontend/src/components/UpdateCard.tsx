@@ -10,15 +10,17 @@
  * utils/pure/version.py 一处，前端重复实现一次就是两套规则。
  */
 import { useState } from 'react'
-import { Check, Copy, Download, ExternalLink, RefreshCw } from 'lucide-react'
+import { Check, Copy, Download, ExternalLink, FileText, History, RefreshCw } from 'lucide-react'
 import Card from './ui/Card'
-import { Disclosure } from './ui'
 import Button from './ui/Button'
 import Badge from './ui/Badge'
+import ReleaseNotesDialog from './ReleaseNotesDialog'
 import { useT, useLang } from '../i18n/I18nContext'
 import { getLangMeta } from '../i18n/languages'
 import { useRuntimeInfo } from '../hooks/useAppVersion'
 import { useUpdateStatus } from '../hooks/useUpdateStatus'
+import { useReleaseNotes } from '../hooks/useReleaseNotes'
+import { useAuth } from '../context/AuthContext'
 import { copyText } from '../utils/clipboard'
 import { formatRelativeTime, parseServerDate } from '../utils/time'
 
@@ -84,6 +86,27 @@ export default function UpdateCard({ className = '' }: { className?: string }) {
   const { status, loading, failed, refresh } = useUpdateStatus(true)
 
   const current = status?.current || version
+
+  // 「更新说明」的数据与管理台外壳共用同一份模块级缓存，这里只读；弹窗本身也只负责展示
+  const { user } = useAuth()
+  const { data: releaseNotes, loading: notesLoading, failed: notesFailed } = useReleaseNotes(user?.role === 'admin')
+  const [notesOpen, setNotesOpen] = useState(false)
+  const [notesMode, setNotesMode] = useState<'current' | 'history'>('current')
+  const notesVersion = releaseNotes?.current || current
+  const hasCurrentNotes = !!releaseNotes?.entries.some((entry) => entry.version === notesVersion)
+  const hasAnyNotes = !!releaseNotes && releaseNotes.entries.length > 0
+  // 空态：没有内容时按钮置灰并说明原因，而不是点了弹出一个空窗。
+  // 分两档说：整个实例还没有任何说明 / 只有这一版没写——两者的下一步动作不同
+  let notesHint = ''
+  if (!releaseNotes) {
+    if (notesLoading) notesHint = t('releaseNotes:loading')
+    else if (notesFailed) notesHint = t('releaseNotes:unavailable')
+  } else if (!hasAnyNotes) {
+    notesHint = t('releaseNotes:noHistory')
+  } else if (!hasCurrentNotes) {
+    notesHint = t('releaseNotes:noNotes')
+  }
+
   const hasUpdate = !!status?.has_update
   const disabled = !!status && !status.enabled
   const unreachable = !!status && !status.ok && !disabled
@@ -169,6 +192,27 @@ export default function UpdateCard({ className = '' }: { className?: string }) {
         >
           {t('update:viewRelease')}
         </Button>
+        {/* 「更新说明」看这一版能做什么；「更新历史」直接摊开历次说明。两者共用同一个弹窗，
+            区别只是打开时定位到哪一版——列表里仍然可以切回去 */}
+        <Button
+          size="sm"
+          variant="ghost"
+          icon={<FileText size={14} />}
+          disabled={!hasCurrentNotes}
+          onClick={() => { setNotesMode('current'); setNotesOpen(true) }}
+        >
+          {t('releaseNotes:viewNotes')}
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          icon={<History size={14} />}
+          disabled={!hasAnyNotes}
+          onClick={() => { setNotesMode('history'); setNotesOpen(true) }}
+        >
+          {t('releaseNotes:viewHistory')}
+        </Button>
+        {notesHint && <p className="w-full text-3xs text-textMuted">{notesHint}</p>}
       </div>
 
       {hasUpdate && (
@@ -190,13 +234,15 @@ export default function UpdateCard({ className = '' }: { className?: string }) {
         </div>
       )}
 
-      {status?.notes && (
-        <Disclosure title={t('update:releaseNotes')} titleClassName="text-xs text-textMuted" className="">
-          <pre className="mt-2 max-h-52 overflow-auto whitespace-pre-wrap break-words rounded-control bg-elevated p-3 font-sans text-xs text-textSecondary">
-            {status.notes}
-          </pre>
-        </Disclosure>
-      )}
+      {/* 上游 GitHub Release 的 notes 不再单独展示：同一份内容现在由仓库里的 release notes
+          文件提供（不依赖上游可达性，也能带上「升级前要知道」）。status.notes 字段保留只为接口兼容。 */}
+
+      <ReleaseNotesDialog
+        open={notesOpen}
+        data={releaseNotes}
+        onClose={() => setNotesOpen(false)}
+        initialMode={notesMode}
+      />
     </Card>
   )
 }

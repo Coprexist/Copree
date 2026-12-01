@@ -194,6 +194,29 @@ async def _startup_db() -> None:
         logger.warning(f"[WARN] 重置在线用户活跃时间失败: {e}", exc_info=True)
 
 
+async def _record_boot_version() -> None:
+    """记录本次启动的版本，并推导「待看更新说明」的起点（失败只 WARN）。
+
+    必须紧跟在数据库就绪之后：升级后 last_boot_version 会立刻被改成当前版本，旧值
+    只有这一刻读得到，而更新说明的弹窗要靠它算 from。等待执行而不是 spawn_task：
+    接口在 lifespan 结束后才开始服务，若记账还没写完，管理员升级后立刻刷新会看到
+    pending=null，弹窗要等下一次刷新才出现。
+    """
+    from app.services.infrastructure import release_notes
+
+    try:
+        async with async_session() as db:
+            state = await release_notes.record_boot_version(db)
+            await db.commit()
+        if state["pending_from"]:
+            logger.info("[OK] 更新说明待看：%s → %s", state["pending_from"], state["current"])
+        else:
+            logger.info("[OK] 启动版本 %s（上次 %s）", state["current"],
+                        state["previous"] or "无")
+    except Exception as e:  # noqa: BLE001 —— 记账失败不影响服务，最坏是这次不弹窗
+        logger.warning("[WARN] 记录启动版本失败（不影响启动）: %s", e, exc_info=True)
+
+
 async def _startup_plugins() -> None:
     """统一插件：磁盘扫描同步 + 技能插件注册 + 平台能力版本化"""
     try:
@@ -595,6 +618,8 @@ async def lifespan(app: FastAPI):
     maintenance.set_auto()
 
     await _startup_db()
+    # 更新说明的启动记账：赶在开始服务之前（见 _record_boot_version 的说明）
+    await _record_boot_version()
     # 自检不挡启动：跑完自己打日志
     spawn_task(_embedding_dimension_selfcheck, "_embedding_dimension_selfcheck")
     spawn_task(_api_config_selfcheck, "_api_config_selfcheck")

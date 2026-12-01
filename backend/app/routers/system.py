@@ -5,16 +5,27 @@ import asyncio
 import json
 import logging
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.database import check_db_connection, get_db
+from app.models.system_settings import SystemSettings
+from app.models.user import User
 from app.services.infrastructure.maintenance import maintenance
+from app.utils.auth import require_admin
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
+
+
+class SeenVersionRequest(BaseModel):
+    """把某个版本标记为已看。只接受真实存在的说明文件版本（见接口说明）。"""
+
+    version: str = Field(..., max_length=32)
 
 
 @router.get("/")
@@ -65,6 +76,74 @@ async def update_status(force: bool = False):
     from app.services.infrastructure.update_check import get_update_status
 
     return await get_update_status(force=force)
+
+
+@router.get("/system/release-notes")
+async def get_release_notes(
+    current_user: dict = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """管理员视角的更新说明：当前版本、自己看过哪版、该不该弹、全部历史。
+
+    弹窗条件全部在这里算完（判据见 services/infrastructure/release_notes.py）：
+    前端只认 pending 是否为 null。让前端也做一次版本比较的话，两处判据迟早对不上，
+    而这里还有 pending_from、seen 两个服务端状态，本来就只有后端看得全。
+    """
+    from app.services.infrastructure import release_notes
+
+    entries = release_notes.load_entries()
+    state = await release_notes.load_state(db)
+    seen = (await db.execute(
+        select(User.release_notes_seen_version).where(
+            User.id == int(current_user["user_id"]))
+    )).scalar_one_or_none()
+    current = settings.app_version
+
+    pending = release_notes.compute_pending(
+        current=current,
+        seen=seen,
+        pending_from=state["pending_from"],
+        # 没有说明文件就没有可展示的内容：待看起点可能还留着（例如该版忘写说明），
+        # 但既然没东西可弹，就按「不弹」处理，历史列表也不会有这一版。
+        has_notes=any(entry["version"] == current for entry in entries),
+    )
+    return {"current": current, "seen": seen, "pending": pending, "entries": entries}
+
+
+@router.post("/system/release-notes/seen")
+async def mark_release_notes_seen(
+    req: SeenVersionRequest,
+    current_user: dict = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """记下「这个管理员看过哪一版」。
+
+    只接受说明文件里真实存在的版本：前端回传一个不存在的版本会让 seen == current
+    永远不成立，弹窗再也消不掉，所以这里直接 400，而不是先写进去再说。
+    """
+    from app.services.infrastructure import release_notes
+
+    if req.version not in release_notes.known_versions():
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                            detail="未知的版本号")
+
+    user = (await db.execute(
+        select(User).where(User.id == int(current_user["user_id"]))
+    )).scalars().first()
+    if user is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="用户不存在")
+
+    user.release_notes_seen_version = req.version
+    if req.version == settings.app_version:
+        # 看完当前版本这一轮就结束了，顺手清掉待看起点：不清的话下次升级会拿更早的
+        # 起点当 from，弹窗里写「从 0.4.16 升到 1.0.1」而中间那几版其实已经看过。
+        row = (await db.execute(
+            select(SystemSettings).where(SystemSettings.id == 1)
+        )).scalars().first()
+        if row is not None:
+            row.release_notes_pending_from = None
+    await db.commit()
+    return {"seen": req.version}
 
 
 @router.post("/system/debug-wave")

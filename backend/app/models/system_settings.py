@@ -65,5 +65,14 @@ class SystemSettings(Base):
 
     last_cleanup_stats = Column(json_column(), nullable=True, comment="上次清理统计：{cleaned_files, cleaned_refs, orphan_cleaned, run_at}")
 
+    # 更新说明（release notes）的两枚版本记，只在启动时写。
+    # last_boot_version 记「这次启动跑的是哪一版」，与旧值比较即知是否刚升级；
+    # pending_from 是升级那一刻的旧版本，必须落库而不是只放内存——管理员可能连续重启
+    # 几次才打开管理台，只靠内存会在第二次重启时把起点改成当前版本，弹窗就永远不出来了。
+    last_boot_version = Column(String(32), nullable=True, comment="这台实例上次启动时的 app_version")
+    release_notes_pending_from = Column(
+        String(32), nullable=True,
+        comment="待管理员查看的更新说明起点版本（NULL=无待看）")
+
     updated_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"))
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())

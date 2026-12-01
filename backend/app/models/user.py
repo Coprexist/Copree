@@ -84,5 +84,10 @@ class User(Base):
     # 初始化设置向导是否完成
     setup_completed = Column(Boolean, default=False)
 
+    # 更新说明：该管理员最后看过哪一版。放在用户上而不是全局，因为已读是用户级的——
+    # 多个管理员各自弹一次，先看的人不该替别人消掉弹窗。
+    release_notes_seen_version = Column(
+        String(32), nullable=True, comment="管理员看过的最后一个更新说明版本")
+
     created_at = Column(DateTime, server_default=func.now())
     last_active_at = Column(DateTime(timezone=True), nullable=True, comment="最近在线时间，NULL=当前在线")

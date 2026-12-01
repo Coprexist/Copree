@@ -37,12 +37,15 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG = ROOT / "backend" / "app" / "config.py"
 CHANGELOG = ROOT / "CHANGELOG.md"
+# 更新说明（面向管理员，与 CHANGELOG 分工见 docs/dev/release_notes.md）：文件名 = app_version
+RELEASE_NOTES = ROOT / "backend" / "app" / "resources" / "release_notes"
 RELEASE_WORKFLOW = ROOT / ".github" / "workflows" / "release.yml"
 RELEASE_REPO = "Coprexist/Copree-Releases"
 # 发版关键文件：这些文件带着未提交改动就打 tag，等于把"你以为的内容"和 tag 里的内容分开
 CRITICAL_PATHS = (
     "backend/app/config.py",
     "CHANGELOG.md",
+    "backend/app/resources/release_notes/",
     ".github/workflows/release.yml",
     "scripts/release.py",
     "frontend/package.json",
@@ -130,6 +133,13 @@ def cmd_check(args: argparse.Namespace) -> int:
     else:
         problems.append(f"CHANGELOG 没有 ## [v{version}] 段：先 archive 归档 [未发布]")
         print(f"{_BAD} CHANGELOG 缺少 v{version} 段")
+
+    note = RELEASE_NOTES / f"{version}.md"
+    if note.is_file() and note.stat().st_size > 0:
+        print(f"{_OK} 更新说明 {note.relative_to(ROOT)} 存在")
+    else:
+        problems.append(f"缺少更新说明 {note.relative_to(ROOT)}：管理员升级后靠它知道这版能做什么")
+        print(f"{_BAD} 缺少更新说明 {note.relative_to(ROOT)}")
 
     dirty = dirty_critical_paths()
     if not dirty:
