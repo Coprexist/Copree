@@ -15,6 +15,18 @@ import 'katex/dist/katex.min.css'
 // 与 katex 一起走 vite 预构建（optimizeDeps.include）保证单实例
 import 'katex/dist/contrib/mhchem.mjs'
 
+// 发版后旧页面引用的 chunk 已被替换：Vite 在动态导入失败时派发这个事件。
+// 整页刷新一次即可拿到新的 index.html 与资源映射；10 秒内只自愈一次，
+// 避免「静态资源真的只上了一半」时无限刷新把用户锁死在刷新循环里。
+const CHUNK_RELOAD_AT = 'copree:chunk-reload-at'
+window.addEventListener('vite:preloadError', (event) => {
+  event.preventDefault()
+  const last = Number(sessionStorage.getItem(CHUNK_RELOAD_AT) || 0)
+  if (Date.now() - last < 10_000) return
+  sessionStorage.setItem(CHUNK_RELOAD_AT, String(Date.now()))
+  window.location.reload()
+})
+
 const isDemo = window.location.pathname.includes('/Copree/') || window.location.hostname === 'coprexist.github.io'
 
 if (isDemo) {

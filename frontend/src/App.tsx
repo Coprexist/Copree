@@ -2,6 +2,7 @@ import { createBrowserRouter, Navigate, useLocation } from 'react-router-dom'
 import { lazy } from 'react'
 import { useAuth } from './context/AuthContext'
 import Layout from './components/Layout'
+import RouteErrorPage from './components/RouteErrorPage'
 import { getPublicRoutes, getProtectedRoutes } from './utils/pageRegistry'
 import { initEmbedBridge, setEmbedNavigator, isEmbedded } from './embed/bridge'
 
@@ -47,13 +48,20 @@ function AdminGuard({ children }: { children: React.ReactNode }) {
 }
 
 const _routes = [
-  ...getPublicRoutes(),
   {
-    path: '/',
-    element: <ProtectedLayout />,
-    children: getProtectedRoutes(AdminGuard),
+    // 兜底错误页挂在根上：错误会冒泡到最近一个有 errorElement 的路由，
+    // 挂这里能覆盖公开页与受保护页，包括懒加载的页面组件
+    errorElement: <RouteErrorPage />,
+    children: [
+      ...getPublicRoutes(),
+      {
+        path: '/',
+        element: <ProtectedLayout />,
+        children: getProtectedRoutes(AdminGuard),
+      },
+      { path: '*', element: <NotFoundPage /> },
+    ],
   },
-  { path: '*', element: <NotFoundPage /> },
 ]
 
 export const routes = _routes

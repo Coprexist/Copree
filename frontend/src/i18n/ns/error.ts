@@ -8,6 +8,11 @@
 import type { TranslationDict } from '../types'
 
 export const errorZh: TranslationDict = {
+  'staleChunkTitle': '页面已经更新',
+  'staleChunkHint': '你打开的还是上一版页面，它引用的文件已随新版替换。刷新一次即可回到最新版本。',
+  'pageErrorTitle': '这个页面出错了',
+  'pageErrorHint': '刷新通常能恢复；如果一直出现，请把这段提示和当时在做什么反馈给我们。',
+  'reloadPage': '刷新页面',
 
   // ======================== 错误信息 / Errors ========================
   'unauthorized': '未授权',
@@ -29,6 +34,11 @@ export const errorZh: TranslationDict = {
 }
 
 export const errorEn: TranslationDict = {
+  'staleChunkTitle': 'The page has been updated',
+  'staleChunkHint': 'You are still on the previous version, whose files were replaced by the update. Refresh once to get the latest.',
+  'pageErrorTitle': 'This page ran into an error',
+  'pageErrorHint': 'Refreshing usually fixes it. If it keeps happening, tell us what you were doing.',
+  'reloadPage': 'Refresh page',
   'unauthorized': 'Unauthorized',
   'requestFailed': 'Request failed ({status})',
   'uploadFailed': 'Upload failed ({status})',
@@ -48,6 +58,11 @@ export const errorEn: TranslationDict = {
 }
 
 export const errorJa: TranslationDict = {
+  'staleChunkTitle': 'ページが更新されました',
+  'staleChunkHint': '表示中のページは更新前のもので、参照しているファイルは新しい版に置き換わっています。再読み込みすると最新版になります。',
+  'pageErrorTitle': 'このページでエラーが発生しました',
+  'pageErrorHint': '再読み込みで直ることがほとんどです。繰り返す場合は、そのときの操作とあわせてお知らせください。',
+  'reloadPage': '再読み込み',
   'unauthorized': '認証エラー',
   'requestFailed': 'リクエスト失敗 ({status})',
   'uploadFailed': 'アップロード失敗 ({status})',

@@ -557,6 +557,8 @@
 
 - **密钥自举后端到端没打通：容器起不来**：`prestart.py` 原先自己解析容器环境里的 `DATABASE_URL`，而 compose 传给后端的连接串已不含口令（由 `data/.secrets/db_password` 自举），于是启动时抛「无法解析数据库 URL」、容器直接 unhealthy。现在连接串统一取 `settings.database_url`（口令由 config 补齐），口令来源只有一处。同批给 backend 镜像的 pip 配了国内源与更长的读超时：apt 与 npm 早已换源，只剩 pip 直连 pypi，跨境链路上默认 15 秒读超时会让重建随机失败。
 
+- **发版后旧页面点进别的页面会白屏**：新镜像一换，旧页面引用的 chunk 文件名已不存在，懒加载 404，用户看到的是 React Router 默认那页英文「Unexpected Application Error!」。现在两层兜底：`vite:preloadError` 触发时整页刷新一次（10 秒内只自愈一次，避免静态资源真缺一半时把用户锁在刷新循环里），路由树的根上挂 `RouteErrorPage`——刷新也救不回来时，页面上写清「页面已经更新，刷新一次」并给按钮，不再是一整页英文。
+
 ### 🔧 变更
 
 - **评论通知只在需要动手时报**：一次回十条评论时，十条「公开成功」对 AI 没有任何增量信息，
