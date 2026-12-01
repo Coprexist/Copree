@@ -34,14 +34,19 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version: 22
-          cache: 'npm'
-          cache-dependency-path: frontend/package-lock.json
+          # 缓存跟 yarn.lock 走：这个项目用 yarn（Dockerfile 与本地都跑 yarn），
+          # package-lock.json 是历史残留，两套锁文件只会漂移（vite 升到 6.4.6 时 npm 那份没跟）
+          cache: 'yarn'
+          cache-dependency-path: frontend/yarn.lock
+
+      - name: Enable yarn
+        run: npm install -g yarn@1.22.22
 
       - name: Install dependencies
-        run: npm ci
+        run: yarn install --frozen-lockfile
 
       - name: Build demo
-        run: npm run build:demo
+        run: yarn build:demo
         env:
           BASE_URL: /${{ github.event.repository.name }}/
           # __IS_DEMO__ 常量由 vite.config.ts 的 define 注入（基于 BASE_URL 是否存在）

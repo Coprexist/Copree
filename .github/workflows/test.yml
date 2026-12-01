@@ -88,11 +88,16 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
-          cache: 'npm'
-          cache-dependency-path: frontend/package-lock.json
+          # 缓存跟 yarn.lock 走：这个项目用 yarn（Dockerfile 与本地都跑 yarn），
+          # package-lock.json 是历史残留，两套锁文件只会漂移（vite 升到 6.4.6 时 npm 那份没跟）
+          cache: 'yarn'
+          cache-dependency-path: frontend/yarn.lock
+
+      - name: Enable yarn
+        run: npm install -g yarn@1.22.22
 
       - name: Install dependencies
-        run: npm ci
+        run: yarn install --frozen-lockfile
 
       # 必须走 node_modules 里的 tsc：npx 在缺包时会去装一个同名的假 tsc@2.0.3
       - name: Typecheck
@@ -103,15 +108,15 @@ jobs:
       # 只在某一种语言的界面上静默变形，没有调用点可循，只能三语互比），
       # 以及反方向：用户可见文案压根没走 t()（存量在 frontend/i18n-hardcoded-baseline.json，只减不增）
       - name: i18n keys
-        run: npm run i18n:check
+        run: yarn i18n:check
 
       # UI 标准棘轮：手写按钮 / 输入框只减不增（基线见 frontend/ui-baseline.json）。
-      # 迁完一批跑 npm run ui:check:update 下调基线；新代码多写一个手写控件就红。
+      # 迁完一批跑 yarn ui:check:update 下调基线；新代码多写一个手写控件就红。
       - name: UI standards
-        run: npm run ui:check
+        run: yarn ui:check
 
       # proxy 前缀对账：后端「浏览器直接访问的挂根路径」（browser_paths.py）必须与服务端
       # 转发规则一一对应。少一条，浏览器就落进 SPA fallback 看到自制的 404——协议端控制台
       # 从 /qq-napcat 改成 /channels 之后就是这么坏的（vite 还留着旧键，新键没人转发）。
       - name: Proxy prefixes
-        run: npm run proxy:check
+        run: yarn proxy:check
