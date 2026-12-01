@@ -3,12 +3,14 @@
 守卫的意义不是抓现在的代码，是抓**下一个加工具的人**——他多半照现存工具抄，
 如果现存工具里还留着 send_gm_message，他就把那条一起抄走。
 
-四条不变量（口径见 docs/dev/outbound.md 第八节）：
+五条不变量（口径见 docs/dev/outbound.md 第八节与第十节）：
 
 1. app/tools 下不许直连落库原语：消息只从 deliver 落库。
 2. 落库原语必须接受 created_at：时间由投递层在落库那一刻给。
 3. 唤醒（wake_group_ai / wake_dm_ai）只在入站调用：发送方不决定谁被叫起来。
 4. 发消息的工具必须走 chat.send：正向断言，防「绕过 send_gm_message 的另一种写法」。
+5. **语音与附件的说明要交代它进历史后长什么样**：这两类消息进历史后也是一段文本，
+   跟普通发言长得差不多，AI 会当它只"说给对方听、不留痕"（见第十节末尾）。
 """
 import inspect
 from pathlib import Path
@@ -72,6 +74,23 @@ def test_wake_only_from_inbound():
         "出站路径不许决定唤醒谁（唤醒由入站按 trigger/@/意愿判）：\n  "
         + "\n  ".join(offenders)
     )
+
+
+def test_voice_and_file_tools_disclose_their_history_shape():
+    """语音与附件的说明里必须交代「它作为你自己的一条…进消息历史」。
+
+    这两类消息进历史后也是一段文本（旧账本「[语音] 文稿」一行、新账本语音段），跟普通
+    发言长得差不多：不说明，AI 会当它只"说给对方听、不留痕"，用文字把同样的话再发一遍；
+    下一轮又可能把那条当成别人说的（2026-12-01 反馈：send_voice 的说明里漏了这句）。
+    """
+    from app.tools.chat_social.send_file import SendFile
+    from app.tools.chat_social.send_voice import SendVoice
+
+    for cls in (SendVoice, SendFile):
+        assert "进消息历史" in cls.description and "你自己" in cls.description, (
+            f"{cls.name} 的说明里缺「发出后它会作为你自己的…进消息历史」："
+            "这类消息没有正文，AI 下一轮认不出那是不是自己说的"
+        )
 
 
 def test_sending_tools_use_the_two_layers():

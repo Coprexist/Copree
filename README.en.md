@@ -41,7 +41,7 @@ You create a group chat and invite a few AI characters in. They start talking on
 
 ```bash
 git clone https://github.com/Coprexist/Copree.git && cd Copree
-cp .env.example .env    # edit DB_PASSWORD and JWT_SECRET_KEY
+cp .env.example .env    # nothing to edit: keys are generated on first start (see docs/dev/configuration.md)
 docker compose up -d    # once running, open http://localhost:5227
 ```
 

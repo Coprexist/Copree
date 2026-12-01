@@ -41,7 +41,7 @@
 
 ```bash
 git clone https://github.com/Coprexist/Copree.git && cd Copree
-cp .env.example .env    # DB_PASSWORD と JWT_SECRET_KEY を編集
+cp .env.example .env    # 編集不要：鍵は初回起動時に自動生成されます（docs/dev/configuration.md）
 docker compose up -d    # 起動後 http://localhost:5227 にアクセス
 ```
 

@@ -999,6 +999,14 @@
 
 - AI 详情页不再在头像下挂「通用 / 半通用」：那一格只留状态徽章（`active` 等），AI 类型挪到「模型配置」参数清单里，与「配置档位」「AI 身份」并列。挂牌是整页最显眼的位置，内部档位挂在那里最容易跟着整页截图漏给外人；参数清单里照常可查，共振档也一并列出。
 
+### 🔒 安全
+
+- 前端生产入口从 `yarn dev` 换成 nginx 托管构建产物（`frontend/nginx.conf` 反代 `/api`、`/ws`、`/world`、`/federation`）：生产容器里不再有 Node、源码和 node_modules——dev server 的 `/@id/__vite-browser-external` 加 `import.meta.glob` 选项注入能在容器里执行任意命令，2026-12-01 17:40 被利用，在 `frontend/public/Nx_35783.html` 落了 RCE shell（已删，日志与样本留在 `/tmp/aischat-incident-20261201/`）。`vite.config.ts` 的 `allowedHosts` 从 `true` 收紧到自家域名，代理表只服务开发机。
+
+- `vite 6.4.3 → 6.4.6`（CVE-2026-140097 的修复版）：该漏洞允许经 dev server 的 `__vite-browser-external` 虚拟模块执行任意命令；生产已不再跑 dev server，这一步补的是开发机与构建链。产物 hash 与升级前一致，行为无变化。
+
+- 密钥改为**自举**：仓库里不再留可用的默认口令（`.env.example` 的 `DB_PASSWORD` / `JWT_SECRET_KEY` 留空），首次启动由 `init` 容器与后端生成到 `data/.secrets/`（0600），显式环境变量仍可覆盖；命中仓库公开过的默认值直接拒绝启动并打印改法。postgres 的 `5432` 同时改为只绑 `127.0.0.1`。设计见 `docs/dev/configuration.md`。
+
 ### 🧹 清理
 
 - 前端清掉 19 处未使用声明（含随输入框抽成 `ChatInput` 后失效的旧 @提及实现），并打开 `noUnusedLocals` / `noUnusedParameters` 编译门禁——以后新增死代码会在 `tsc` 阶段直接失败
@@ -1075,6 +1083,8 @@
 - 订正图片进上下文的缓存口径：当轮注入真实图片、进账本即渲染成 `[图片]` 并从此固定；「真图 → 标记」的变化只发生在还没进账本的尾部动态段，**不构成前缀缓存断点**（此前 `conversation_history.md` §7 把这条写成「现状是 bug」，是错的，已删）。同步订正 `llm._attach_attachments_to_message`、`file_fetch` 工具描述、世界侧 `world_chat_service` 的注释（「护 prompt cache」不是理由，省 vision token 才是），并补 §7.4「历史里只有标记、回看旧图拿不到指定那张」的已知缺口。
 
 - 测试策略文档的用例总数从 844 更新到 1751，并记上 2026-12-01 的 pytest 实测耗时；旧的 `run_without_pytest.py` 口径与历史耗时保留在括号里，两套计量方式不再混在同一句话里。
+
+- 新增 `docs/dev/configuration.md`（密钥来源顺序、谁写哪个文件、升级路径）；`AGENTS.md` 与 `安全与权限模型.md` 同步；三语 README 的快速开始改为「不用编辑」。
 
 ### 📦 依赖更新
 

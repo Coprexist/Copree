@@ -1,4 +1,34 @@
 services:
+  # 一次性初始化：只在 .secrets 里还没有口令时生成一个，然后退出。
+  # 为什么要单独一个容器：postgres 的 initdb 在第一次启动时就必须拿到口令，backend 起得更晚，
+  # 而 compose 没有"启动前钩子"这一层，只能用一个一次性服务补上。
+  #
+  # 兼容升级：旧部署的 .env 里有 DB_PASSWORD，这里会把它**固化成文件**（不是另造一个口令），
+  # 所以升级后 postgres 用旧口令初始化过的数据卷与 backend 读到的文件仍然一致。
+  init:
+    image: alpine
+    container_name: ai_group_init
+    restart: "no"
+    volumes:
+      - ${DATA_DIR:-./data}/.secrets:/secrets
+    environment:
+      DB_PASSWORD: ${DB_PASSWORD:-}
+    command:
+      - sh
+      - -c
+      - |
+        set -e
+        mkdir -p /secrets
+        if [ -s /secrets/db_password ]; then exit 0; fi
+        if [ -n "$$DB_PASSWORD" ]; then
+          printf '%s' "$$DB_PASSWORD" > /secrets/db_password
+        else
+          # alpine 基础镜像不含 openssl，随机数用 busybox 的 od 生成
+          head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/db_password
+          echo "[init] 已生成数据库口令：data/.secrets/db_password（不需要你知道它）"
+        fi
+        chmod 600 /secrets/db_password
+
   postgres:
     image: pgvector/pgvector:pg17
     container_name: ai_group_postgres
@@ -9,13 +39,19 @@ services:
       - .env
     environment:
       POSTGRES_USER: ai_chat
-      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      # 官方镜像原生支持从文件读口令：与 backend 读的是同一个文件，不靠环境变量传明文
+      POSTGRES_PASSWORD_FILE: /secrets/db_password
       POSTGRES_DB: ai_group_chat
     ports:
-      - "5432:5432"
+      # 只绑回环：宿主机本地开发（psql/迁移）照常可用，局域网与公网连不进来
+      - "127.0.0.1:5432:5432"
     volumes:
       - ${DATA_DIR:-./data}/postgres:/var/lib/postgresql/data
+      - ${DATA_DIR:-./data}/.secrets:/secrets:ro
       - ./backend/init-db.sql:/docker-entrypoint-initdb.d/init-db.sql
+    depends_on:
+      init:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ai_chat -d ai_group_chat"]
       interval: 10s
@@ -31,8 +67,9 @@ services:
     env_file:
       - .env
     environment:
-      DATABASE_URL: postgresql+asyncpg://ai_chat:${DB_PASSWORD}@postgres:5432/ai_group_chat
-      DATABASE_URL_SYNC: postgresql://ai_chat:${DB_PASSWORD}@postgres:5432/ai_group_chat
+      # 口令不写进连接串：backend 从同一个 data/.secrets/db_password 读（见 config.py 的自举）
+      DATABASE_URL: postgresql+asyncpg://ai_chat@postgres:5432/ai_group_chat
+      DATABASE_URL_SYNC: postgresql://ai_chat@postgres:5432/ai_group_chat
       JWT_SECRET_KEY: ${JWT_SECRET_KEY}
       # 应用眼里的数据根目录 = 容器内的挂载点。.env 里的 DATA_DIR 是宿主机视角（compose 用它
       # 做挂载源），不在这里钉死的话它会随 env_file 漏进容器，插件与世界的文件就会写进容器
@@ -97,15 +134,22 @@ services:
     container_name: ai_group_frontend
     restart: unless-stopped
     ports:
-      - "5227:3000"
+      - "5227:80"
     volumes:
-      - ./frontend:/app
-      - /app/node_modules
-      - ./docs:/app/public/docs
+      # 手册随仓库走：只读挂进 nginx 的静态目录，改了文件刷新即生效
+      - ./docs:/usr/share/nginx/html/docs:ro
     depends_on:
       backend:
         condition: service_healthy
-    command: yarn dev -- --host 0.0.0.0
+    # 生产是 nginx + 构建产物（见 frontend/Dockerfile / nginx.conf）。
+    # 不挂源码、不跑 Node：前端改动要 docker compose build frontend 才会生效——
+    # vite dev server 只该在开发机上开（2026-12-01 它的 RCE 入口被人打过）。
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1/ || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
 
   # 平台自带的协议端（可选，默认不启动）：
   #   docker compose --profile napcat up -d

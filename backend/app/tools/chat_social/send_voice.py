@@ -6,6 +6,11 @@
 为什么不在工具里转 silk：QQ 实测 mp3 直发能播（2026-11-14），转码只在某些端才需要，
 那是通道的事（qq-channel 自己会降级），平台只负责给出 mp3。
 
+说明里为什么要点明「它会作为你自己的语音消息进历史」：语音进历史后也是一段**文本**
+（旧账本写作「[语音] 文稿」一行，新账本是「- 语音 4"：文稿」一个段），跟一条普通发言
+长得差不多。不先说明，AI 会当它只是"说给对方听、不留痕"，于是用文字把同样的话再发一遍；
+下一轮又可能把那条当成别人说的（2026-12-01 反馈）。说话人由渲染契约定，写作「你（名字）」。
+
 只有在"配了语音 API 且检测通过"时这个工具才会出现在工具表里（见
 response_worker 里的门控）；没配的 AI 根本不知道有这功能。
 """
@@ -15,6 +20,7 @@ from datetime import datetime
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.tools.base import ToolPlugin, ToolRegistry
+from app.utils.text import sent_history_hint
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +35,7 @@ class SendVoice(ToolPlugin):
         "text 是要说的内容（口语，别写成文章）；style 是怎么说，例如"
         "「轻快、好奇，尾音带一点笑」——支持它的供应商会照着念，不支持的会被忽略。"
         "不给 goal 参数，发给当前会话即可。"
+        + sent_history_hint("语音消息")
     )
     segment = "chat_social"
     parameters = {

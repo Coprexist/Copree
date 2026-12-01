@@ -45,6 +45,37 @@ def mask_dsn(url: str) -> str:
     return re.sub(r"(://[^:/@]+:).*@", r"\1***@", url or "")
 
 
+def _read_secret_file(path: Path) -> str:
+    """读密钥文件。读失败按"还没有"处理（随后会生成并覆盖），但要留痕：
+    权限或损坏导致的静默重生成会换掉口令/密钥，事后没有日志就无从解释。"""
+    try:
+        return path.read_text(encoding="utf-8").strip()
+    except OSError as exc:
+        logger.warning("[SECRETS] 读 %s 失败（%s），按未初始化处理", path, exc)
+        return ""
+
+
+def _write_secret_file(path: Path, value: str) -> None:
+    """写密钥文件：目录 0700、文件 0600、原子替换。
+
+    - 原子：先写同目录临时文件再 os.replace，进程被杀不会留下半截口令；
+    - 权限位在 Windows / 某些卷上设不了时忽略：优先保证可启动，权限位属于加固而非前置条件。
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _chmod_quietly(path.parent, 0o700)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(value + "\n", encoding="utf-8")
+    _chmod_quietly(tmp, 0o600)
+    os.replace(tmp, path)
+
+
+def _chmod_quietly(path: Path, mode: int) -> None:
+    try:
+        path.chmod(mode)
+    except OSError:
+        pass
+
+
 class Settings(BaseSettings):
     """全局应用配置 — 所有字段由 pydantic-settings 自动从环境变量读取"""
 
@@ -63,8 +94,15 @@ class Settings(BaseSettings):
     # ── 数据库 ──
     db_backend: str = "postgres"
     sqlite_db_path: str = "./data/copree.db"
-    database_url: str = "postgresql+asyncpg://ai_chat:change_me@localhost:5432/ai_group_chat"
-    database_url_sync: str = "postgresql://ai_chat:change_me@localhost:5432/ai_group_chat"
+    # 连接串里**不写口令**：口令由下面的自举逻辑填进去（见 _bootstrap_secrets 与
+    # docs/dev/configuration.md）。进阶用户仍可直接给带口令的 DATABASE_URL 指向外部库，
+    # 那就完全按他给的原样使用。
+    database_url: str = "postgresql+asyncpg://ai_chat@localhost:5432/ai_group_chat"
+    database_url_sync: str = "postgresql://ai_chat@localhost:5432/ai_group_chat"
+    # 口令来源（仅在 DATABASE_URL 不含口令时使用）：
+    #   DB_PASSWORD 显式值 > DB_PASSWORD_FILE 指定的文件 > data/.secrets/db_password > 自动生成
+    db_password: str = ""
+    db_password_file: str = ""
 
     # ── 容量准入（见 docs/dev/capacity.md）──
     # 本进程同时运行的 AI 回合上限。0 = 跟随连接池容量（pool_size + max_overflow）：
@@ -84,7 +122,8 @@ class Settings(BaseSettings):
     ai_pressure_queue_ratio: float = 0.8
 
     # ── JWT ──
-    jwt_secret_key: str = "dev-secret-change-me"
+    # 空表示交给自举：JWT_SECRET_KEY > data/.secrets/jwt_secret > 自动生成
+    jwt_secret_key: str = ""
     jwt_algorithm: str = "HS256"
     jwt_expire_days: int = 7
 
@@ -364,6 +403,61 @@ class Settings(BaseSettings):
         """维护标记落在数据目录下：与数据卷同生共死，且任何平台都可写"""
         if not self.maintenance_dir:
             self.maintenance_dir = str(Path(self.data_dir) / "maintenance")
+        return self
+
+    @model_validator(mode="after")
+    def _bootstrap_secrets(self):
+        """按固定顺序解析数据库口令与 JWT 密钥：显式环境变量 > 持久化文件 > 自动生成。
+
+        - 显式值（DB_PASSWORD / JWT_SECRET_KEY，或带口令的 DATABASE_URL）优先，升级后行为不变；
+        - 都没给就生成随机值写进 data/.secrets/（0600），用户不需要懂 .env 也能启动；
+        - 命中仓库里公开过的默认值直接拒绝启动（utils/pure/secret_bootstrap.py 的文案）。
+
+        为什么不做成"每次随机"：换掉 JWT 密钥会让所有人登出，换掉数据库口令会让现有数据卷
+        连不上——所以生成只发生在"还没有"的时候，之后一律读盘。
+        """
+        from sqlalchemy.engine import make_url
+
+        from app.utils.pure.secret_bootstrap import resolve_secret
+
+        secrets_dir = Path(self.data_dir) / ".secrets"
+
+        # 解析 + 记一行来源日志：排查"为什么连不上库/为什么所有人都被登出"时先看这行
+        def take(name: str, env_value: str, generate, file_path: Path | None = None) -> str:
+            resolved = resolve_secret(
+                name=name,
+                env_value=env_value,
+                secrets_dir=secrets_dir,
+                file_path=file_path,
+                read_text=_read_secret_file,
+                write_text=_write_secret_file,
+                generate=generate,
+            )
+            logger.info("[SECRETS] %s 来源：%s", name, resolved.source)
+            return resolved.value
+
+        # 数据库口令：URL 里已经有口令就尊重原样（进阶用户指向外部库的场景）
+        async_url = make_url(self.database_url)
+        if not async_url.password:
+            password = take(
+                "db_password",
+                self.db_password,
+                lambda: secrets.token_hex(16),
+                file_path=Path(self.db_password_file) if self.db_password_file else None,
+            )
+            self.db_password = password
+            self.database_url = async_url.set(password=password).render_as_string(hide_password=False)
+            sync_url = make_url(self.database_url_sync)
+            if not sync_url.password:
+                self.database_url_sync = sync_url.set(password=password).render_as_string(
+                    hide_password=False
+                )
+
+        self.jwt_secret_key = take(
+            "jwt_secret_key",
+            self.jwt_secret_key,
+            lambda: secrets.token_hex(32),
+        )
         return self
 
     @model_validator(mode="after")

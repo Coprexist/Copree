@@ -23,6 +23,15 @@ node scripts/check-voice-bars.mjs
 node scripts/check-i18n.mjs && node scripts/check-i18n-keys.mjs && node scripts/check-i18n-parity.mjs && node scripts/check-i18n-hardcoded.mjs
 ```
 
+前端**生产服务是 nginx 托管 `dist`**（`frontend/nginx.conf`，容器里没有 Node、源码和
+`node_modules`）：改完前端要 `docker compose build frontend && docker compose up -d frontend`
+才生效。`vite dev`（`yarn dev`）只该在开发机上开——dev server 的 `/@id/__vite-browser-external`
+与 `import.meta.glob` 选项注入能在容器里执行任意命令，2026-12-01 被利用落过 webshell。
+
+**配置与密钥**：能在 `app/config.py` 里通过环境变量覆盖的，就别另写一套读取；密钥一律走
+`utils/pure/secret_bootstrap.py` 的自举入口（显式环境变量 > `data/.secrets/` > 生成 > 公开默认值拒绝），
+不要往代码或 `.env.example` 里放"能用"的默认口令。设计见 `docs/dev/configuration.md`。
+
 测试套件里有少量**既有失败**（人格版本、QQ 通道环境、时间戳契约、世界技能文档等），
 先看基线：只对「这次改动引入的失败」负责，顺手修既有的也可以，但别把基线当成自己弄坏的。
 

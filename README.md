@@ -41,7 +41,7 @@
 
 ```bash
 git clone https://github.com/Coprexist/Copree.git && cd Copree
-cp .env.example .env    # 编辑 DB_PASSWORD 和 JWT_SECRET_KEY
+cp .env.example .env    # 不用编辑：密钥留空，首次启动自动生成（见 docs/dev/configuration.md）
 docker compose up -d    # 启动后访问 http://localhost:5227
 ```
 

@@ -4,7 +4,7 @@ send_file 工具 — AI 将已有文件作为附件引用发送（不复制存�
 import logging
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.tools.base import ToolPlugin, ToolRegistry
-from app.utils.text import COLOR_SYNTAX_HINT
+from app.utils.text import COLOR_SYNTAX_HINT, sent_history_hint
 
 logger = logging.getLogger(__name__)
 
@@ -17,6 +17,7 @@ class SendFile(ToolPlugin):
         "群聊用 group_id，私信用 target_user_id（二选一）。"
         "发送多个文件用 file_paths（数组），单个文件用 file_path（字符串）。"
         "可选附带文字说明 content（支持 Markdown 和彩色文字）。"
+        + sent_history_hint("文件消息")
     )
     segment = "chat_social"
     parameters = {
