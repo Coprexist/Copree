@@ -10,16 +10,16 @@
 app（exe、任务栏、dmg）与 installer（Windows 安装器界面）目前共用一张，
 哪天要分开，只改 branding.json 里 installer.master 指向另一张图，不必动代码。
 
-为什么下采样要逐级：资源管理器、任务栏、Alt-Tab 实际取的是 16/24/32/48 这几档，从 512
-一次 LANCZOS 缩到 16 是 32 倍下采样，滤波核的负瓣会在圆环边缘振铃、在渐变上留下条纹——
-2026-12-02 用户反馈「快捷方式图标看不清」，根因就是 48px 帧上一道道竖条。每次只缩一半，
-每一级都做一次低通，振铃叠加不起来。
+母图通常是矢量 SVG：每个尺寸都按目标尺寸直接渲染，不下采样、不进位图，也就没有
+banding 可谈。也支持位图母图作回落——那种情况下必须**逐级二分之一下采样**：从 2048 一次
+缩到 16 是 128 倍下采样，滤波核的负瓣会在圆环边缘振铃、在渐变上留下条纹。
 
-为什么不再锐化：上一版对小尺寸加 UnsharpMask 想补描边，实际把源图渐变的每一级台阶都
-加强了，条纹更明显。逐级下采样后边缘已经够干净；16px 的清楚程度是物理极限，锐化只会
-变成毛刺。所有产物仍然**逐档**写进 ICO，不让 Pillow 从 256 再缩一遍。
+两条都不能做：一次缩到底（振铃），给小尺寸补锐化（UnsharpMask 会把渐变的每一级台阶都
+加强，条纹更明显；2026-12-02 用户反馈的「大图上还有线」就是位图母图的 banding 加上
+一次缩到底）。所有产物仍然**逐档**写进 ICO，不让 Pillow 从 256 再缩一遍。
 
-Pillow 已在 backend/requirements.txt 里，构建流水线直接复用，不用额外依赖。
+依赖：位图母图只用 Pillow；矢量母图需要 cairosvg（python -m pip install cairosvg），
+只有重新生成图标时要用，构建流水线不跑这个脚本。
 """
 import io
 import json
@@ -66,33 +66,56 @@ def _branding() -> dict:
         raise SystemExit(f"{BRANDING_FILE} 不是合法 JSON：{exc}") from exc
 
 
-def _load_master(path: Path) -> Image.Image:
+def _load_source(path: Path):
+    """母图可以是 SVG（矢量，最精确）或位图（PNG）。
+
+    返回 (kind, data)：kind 为 "svg" 时 data 是路径，为 "raster" 时 data 是 Image。
+    """
     if not path.is_file():
         raise SystemExit(f"缺少品牌主图：{path}")
-    return Image.open(path).convert("RGBA")
+    if path.suffix.lower() == ".svg":
+        return "svg", path
+    return "raster", Image.open(path).convert("RGBA")
 
 
-def _frame(master: Image.Image, size: int) -> Image.Image:
-    """一档尺寸的成品图：逐级二分之一下采样到目标尺寸。所有输出都走它，口径只有一处。
+def _render_svg(svg_path: Path, size: int) -> Image.Image:
+    """矢量渲染到目标尺寸：每个像素都由矢量重算，没有「先缩到底再放大」这回事。"""
+    try:
+        import cairosvg
+    except ImportError as exc:
+        raise SystemExit(
+            "渲染 SVG 主图需要 cairosvg：python -m pip install cairosvg\n"
+            "（只有重新生成图标时需要；产物已提交，构建流水线不跑这个脚本）"
+        ) from exc
+    png = cairosvg.svg2png(url=str(svg_path), output_width=size, output_height=size)
+    return Image.open(io.BytesIO(png)).convert("RGBA")
 
-    逐级而不是一次到位，见模块说明：一次 32 倍下采样的振铃就是图标"看不清"的来源。
+
+def _frame(source, size: int) -> Image.Image:
+    """一档尺寸的成品图。所有输出都走它，口径只有一处。
+
+    SVG 源：直接按目标尺寸矢量渲染，每个像素都是精确算出来的。
+    位图源：逐级二分之一下采样——一次缩到底的振铃就是图标「看不清」的来源。
     """
-    out = master
+    kind, data = source
+    if kind == "svg":
+        return _render_svg(data, size)
+    out = data
     while out.width // 2 > size * 2:
         out = out.resize((out.width // 2, out.height // 2), Image.LANCZOS)
     return out.resize((size, size), Image.LANCZOS)
 
 
-def write_pngs(master: Image.Image, out_dir: Path, stem: str) -> list[Path]:
+def write_pngs(source, out_dir: Path, stem: str) -> list[Path]:
     written = []
     for size in PNG_SIZES:
         path = out_dir / f"{stem}-{size}.png"
-        _frame(master, size).save(path, format="PNG", optimize=True)
+        _frame(source, size).save(path, format="PNG", optimize=True)
         written.append(path)
     return written
 
 
-def write_ico(master: Image.Image, out_dir: Path, stem: str) -> Path:
+def write_ico(source, out_dir: Path, stem: str) -> Path:
     """逐档写 ICO（每帧都是自己生成的 PNG）。
 
     不用 Image.save(format="ICO", sizes=...)：那样 Pillow 只留一份主图，读的时候按尺寸现缩，
@@ -101,7 +124,7 @@ def write_ico(master: Image.Image, out_dir: Path, stem: str) -> Path:
     frames = []
     for size in ICO_SIZES:
         buf = io.BytesIO()
-        _frame(master, size).save(buf, format="PNG", optimize=True)
+        _frame(source, size).save(buf, format="PNG", optimize=True)
         frames.append((size, buf.getvalue()))
 
     header = struct.pack("<HHH", 0, 1, len(frames))
@@ -117,11 +140,11 @@ def write_ico(master: Image.Image, out_dir: Path, stem: str) -> Path:
     return path
 
 
-def write_icns(master: Image.Image, out_dir: Path, stem: str) -> Path:
+def write_icns(source, out_dir: Path, stem: str) -> Path:
     chunks = []
     for type_code, size in ICNS_ENTRIES:
         buf = io.BytesIO()
-        _frame(master, size).save(buf, format="PNG")
+        _frame(source, size).save(buf, format="PNG")
         payload = buf.getvalue()
         chunks.append(type_code + struct.pack(">I", len(payload) + 8) + payload)
     body = b"".join(chunks)
@@ -148,12 +171,12 @@ def main() -> None:
         out_dir = master_path.parent
         stem = spec.get("stem") or master_path.stem.replace("-512", "")
         targets = spec.get("targets") or ["png", "ico", "icns"]
-        master = _load_master(master_path)
+        source = _load_source(master_path)
         for target in targets:
             writer = WRITERS.get(target)
             if writer is None:
                 raise SystemExit(f"图标集 {name} 指定了不认识的产物类型：{target}")
-            produced = writer(master, out_dir, stem)
+            produced = writer(source, out_dir, stem)
             written.extend(produced if isinstance(produced, list) else [produced])
 
     for path in written:

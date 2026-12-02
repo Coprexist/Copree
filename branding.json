@@ -4,14 +4,14 @@
   "product_tagline": "Copree 桌面启动器",
   "icons": {
     "site": {
-      "master": "frontend/public/brand/coprexist-icon-2048.png",
+      "master": "frontend/public/brand/coprexist-icon.svg",
       "stem": "coprexist-icon",
       "targets": [
         "png"
       ]
     },
     "app": {
-      "master": "frontend/public/brand/coprexist-icon-2048.png",
+      "master": "frontend/public/brand/coprexist-icon.svg",
       "stem": "coprexist-app",
       "targets": [
         "ico",
@@ -19,7 +19,7 @@
       ]
     },
     "installer": {
-      "master": "frontend/public/brand/coprexist-icon-2048.png",
+      "master": "frontend/public/brand/coprexist-icon.svg",
       "stem": "coprexist-installer",
       "targets": [
         "ico"
