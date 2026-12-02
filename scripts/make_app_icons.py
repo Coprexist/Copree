@@ -10,10 +10,14 @@
 app（exe、任务栏、dmg）与 installer（Windows 安装器界面）目前共用一张，
 哪天要分开，只改 branding.json 里 installer.master 指向另一张图，不必动代码。
 
-为什么小尺寸要单独处理：资源管理器、任务栏、Alt-Tab 实际取的是 16/24/32/48 这几档，
-而主图上的双环描边只有 2.5/32。直接把 512 用 LANCZOS 缩到 16px，环会糊成一圈灰边——
-用户看到的就是"图标低清"。所以小尺寸缩放后补一次锐化，并且**逐档**写进 ICO，
-不让 Pillow 从 256 再缩一遍（那等于把锐化成果抹掉）。
+为什么下采样要逐级：资源管理器、任务栏、Alt-Tab 实际取的是 16/24/32/48 这几档，从 512
+一次 LANCZOS 缩到 16 是 32 倍下采样，滤波核的负瓣会在圆环边缘振铃、在渐变上留下条纹——
+2026-12-02 用户反馈「快捷方式图标看不清」，根因就是 48px 帧上一道道竖条。每次只缩一半，
+每一级都做一次低通，振铃叠加不起来。
+
+为什么不再锐化：上一版对小尺寸加 UnsharpMask 想补描边，实际把源图渐变的每一级台阶都
+加强了，条纹更明显。逐级下采样后边缘已经够干净；16px 的清楚程度是物理极限，锐化只会
+变成毛刺。所有产物仍然**逐档**写进 ICO，不让 Pillow 从 256 再缩一遍。
 
 Pillow 已在 backend/requirements.txt 里，构建流水线直接复用，不用额外依赖。
 """
@@ -29,7 +33,7 @@ if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
-from PIL import Image, ImageFilter
+from PIL import Image
 
 ROOT = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent
 BRANDING_FILE = ROOT / "branding.json"
@@ -39,14 +43,6 @@ PNG_SIZES = (32, 180, 192, 288)
 # Windows 会按显示场景自己挑档：16（列表）、20/24（Explorer 中图标）、32（桌面/任务栏）、
 # 48（大图标）、64/128/256（属性页、超高 DPI）。缺哪档它就自己缩放，糊得更多。
 ICO_SIZES = (16, 20, 24, 32, 40, 48, 64, 128, 256)
-
-# 小尺寸补锐化的强度：环的描边在这个尺寸下只有 1~2px，不补会糊；补过头会出青色描边光晕
-# （16px 上用 percent=140 实测就是这样）。所以强度按尺寸分档，越大越敢补。
-_SHARPEN_STEPS = (
-    (20, 0.5, 70, 1),
-    (32, 0.6, 80, 1),
-    (48, 0.8, 100, 2),
-)
 
 # macOS 图标包里每种尺寸都有自己的类型码，全部内嵌 PNG。
 ICNS_ENTRIES = (
@@ -74,22 +70,15 @@ def _load_master(path: Path) -> Image.Image:
     return Image.open(path).convert("RGBA")
 
 
-def _sharpen(size: int) -> tuple[float, int, int] | None:
-    """这一档该用多强的锐化：(radius, percent, threshold)；大尺寸不锐化，返回 None。"""
-    for limit, radius, percent, threshold in _SHARPEN_STEPS:
-        if size <= limit:
-            return radius, percent, threshold
-    return None
-
-
 def _frame(master: Image.Image, size: int) -> Image.Image:
-    """一档尺寸的成品图：缩到该尺寸，小档按档补锐化。所有输出都走它，口径只有一处。"""
-    out = master.resize((size, size), Image.LANCZOS)
-    params = _sharpen(size)
-    if params is not None:
-        out = out.filter(ImageFilter.UnsharpMask(radius=params[0], percent=params[1],
-                                                 threshold=params[2]))
-    return out
+    """一档尺寸的成品图：逐级二分之一下采样到目标尺寸。所有输出都走它，口径只有一处。
+
+    逐级而不是一次到位，见模块说明：一次 32 倍下采样的振铃就是图标"看不清"的来源。
+    """
+    out = master
+    while out.width // 2 > size * 2:
+        out = out.resize((out.width // 2, out.height // 2), Image.LANCZOS)
+    return out.resize((size, size), Image.LANCZOS)
 
 
 def write_pngs(master: Image.Image, out_dir: Path, stem: str) -> list[Path]:

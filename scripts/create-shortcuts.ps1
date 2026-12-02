@@ -41,8 +41,17 @@ foreach ($lnkPath in $targets) {
   Write-Host "  [OK] $lnkPath"
 }
 
-# 让资源管理器立刻重读图标缓存（不刷的话新图标要等下次登录才生效）
-if (Test-Path "$env:SystemRoot\System32\ie4uinit.exe") { & "$env:SystemRoot\System32\ie4uinit.exe" -show }
+# 让资源管理器立刻重读图标：ie4uinit -show 重建 shell 的图标缓存视图，SHChangeNotify
+# 再广播「关联变了」。只做 -show 时，升级覆盖 exe 之后仍可能沿用缓存里的旧图标——
+# 用户看到的就是「换了图标，桌面还是糊的老样子」。
+if (Test-Path "$env:SystemRoot\System32\ie4uinit.exe") {
+  try { & "$env:SystemRoot\System32\ie4uinit.exe" -show } catch { }
+}
+try {
+  Add-Type -Namespace Win32 -Name Shell -MemberDefinition '[DllImport("shell32.dll", CharSet = CharSet.Auto, SetLastError = true)] public static extern void SHChangeNotify(int eventId, uint flags, IntPtr item1, IntPtr item2);'
+  # SHCNE_ASSOCCHANGED(0x08000000) + SHCNF_IDLIST(0)：广播给所有 shell 监听者
+  [Win32.Shell]::SHChangeNotify(0x08000000, 0x0000, [IntPtr]::Zero, [IntPtr]::Zero)
+} catch { Write-Host "  [skip] shell 图标通知失败（不影响快捷方式）" }
 Write-Host "  快捷方式已创建：$($targets.Count) 个"
 
 # ── 清掉以前编码写坏的那批快捷方式 ─────────────────────────────
