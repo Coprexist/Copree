@@ -43,10 +43,19 @@ function backendPrefixes(source) {
     })
 }
 
-/** 取 proxy: { ... } 块里的键（按花括号配对找出块的结尾） */
+/**
+ * 取 proxy 表的键（按花括号配对找出块的结尾）。
+ *
+ * 锚点认两种写法：内联在 server 里的 `proxy: {`，以及提成模块级常量的 `const proxy = {`
+ * ——dev 与 preview 要共用一份代理表，后者迟早会出现。只认前者的话，配置一重构这条闸
+ * 就变成「找不到 proxy 配置」直接 throw，看着像脚本坏了、实际是校验对象搬了家
+ * （2026-12-01 把代理表提成常量时正是如此，CI 连红四次才定位到）。
+ */
 function proxyKeys(source) {
-  const start = source.indexOf('proxy: {')
-  if (start < 0) throw new Error(`${VITE} 里找不到 proxy 配置`)
+  const anchors = ['const proxy = {', 'proxy: {']
+  const found = anchors.map((a) => source.indexOf(a)).filter((i) => i >= 0)
+  const start = found.length > 0 ? Math.min(...found) : -1
+  if (start < 0) throw new Error(`${VITE} 里找不到 proxy 表：既没有 const proxy = {，也没有 proxy: {`)
   let depth = 0
   let end = -1
   for (let i = source.indexOf('{', start); i < source.length; i += 1) {
