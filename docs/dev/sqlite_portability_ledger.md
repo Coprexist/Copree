@@ -8,10 +8,25 @@
 | 部署形态 | 数据库 | SQLite 版本 | schema 来源 |
 |---|---|---|---|
 | docker compose / 源码 | PostgreSQL 17 | — | Alembic 迁移 |
-| 安装包（exe / dmg / tar.gz） | SQLite | 由 CPython 3.11 自带（CI 上实测 3.46.1） | `Base.metadata.create_all` |
+| 安装包（exe / dmg / tar.gz） | SQLite | 由 CPython 3.11 自带（CI 上实测 3.46.1） | `Base.metadata.create_all` + 启动时补齐缺列 |
 
 关键推论：**迁移文件只服务 PG**，SQLite 的表结构完全来自模型定义。因此
 「模型里能用、迁移里写 PG 语法」是允许的；反过来「模型里写了 PG 专属类型/默认值」会直接炸。
+
+## 结构演进：新列怎么进老库
+
+PG 的升级路径是 `prestart.py` → `alembic upgrade head`；桌面版没有 prestart，老库也从没
+写过 `alembic_version`，迁移链不知道该从哪一处起算——硬塞一个基线只会重复执行 ALTER。
+所以桌面版走**结构自愈**：`app/db_migrate.py::sync_sqlite_columns` 在启动时拿
+`Base.metadata` 对比 `PRAGMA table_info`，把缺的列用 `ALTER TABLE ... ADD COLUMN` 补上。
+
+一条边界必须记住：`ADD COLUMN` 只接受**可空列**或**带默认值的列**。模型里新增一条
+「NOT NULL 且没有 `server_default`」的列时 SQLite 补不了，启动日志会打出
+`[schema] SQLite 无法自动补这 N 列`——这类列要么在模型里给默认值，要么写一段显式的
+SQLite 迁移。2026-12-02 首次发预览版就踩在这里：0.4.x 用户升级上来后
+`system_settings.memory_daily_target_mb` 不存在，`/api/system/settings` 直接 500，首页白屏。
+
+守卫：`backend/tests/test_sqlite_schema_heal.py` 造一个缺列的老库，验证补列、并验证幂等。
 
 ## 已修（本次，提交 8f880288）
 

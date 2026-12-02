@@ -1,10 +1,14 @@
-"""从品牌主图重新生成站点与桌面端需要的图标文件。
+"""从品牌主图重新生成站点与桌面端需要的图标。
 
-主图只有一张：frontend/public/brand/coprexist-icon-512.png。ICO（Windows）、
-ICNS（macOS）与各档 PNG 都由它派生，改图只需替换主图再跑一次：
+品牌是数据，不是散落在脚本里的字面量：产品名、图标主图、派生出来的文件名、发布资产名
+全部写在仓库根的 branding.json 里。这个脚本只认那份定义，不认文件名。
 
     python scripts/make_app_icons.py            # 在仓库根目录跑
     python scripts/make_app_icons.py <root>     # 指定仓库根（打包流水线用）
+
+一张主图派生一整套产物（PNG / ICO / ICNS），而且**同类产物可以各用各的主图**：
+app（exe、任务栏、dmg）与 installer（Windows 安装器界面）目前共用一张，
+哪天要分开，只改 branding.json 里 installer.master 指向另一张图，不必动代码。
 
 为什么小尺寸要单独处理：资源管理器、任务栏、Alt-Tab 实际取的是 16/24/32/48 这几档，
 而主图上的双环描边只有 2.5/32。直接把 512 用 LANCZOS 缩到 16px，环会糊成一圈灰边——
@@ -13,15 +17,16 @@ ICNS（macOS）与各档 PNG 都由它派生，改图只需替换主图再跑一
 
 Pillow 已在 backend/requirements.txt 里，构建流水线直接复用，不用额外依赖。
 """
-from pathlib import Path
+import io
+import json
 import struct
 import sys
+from pathlib import Path
 
 from PIL import Image, ImageFilter
 
 ROOT = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent
-BRAND = ROOT / "frontend" / "public" / "brand"
-MASTER = BRAND / "coprexist-icon-512.png"
+BRANDING_FILE = ROOT / "branding.json"
 
 PNG_SIZES = (32, 180, 192, 288)
 
@@ -48,10 +53,19 @@ ICNS_ENTRIES = (
 )
 
 
-def _load_master() -> Image.Image:
-    if not MASTER.is_file():
-        raise SystemExit(f"缺少品牌主图：{MASTER}")
-    return Image.open(MASTER).convert("RGBA")
+def _branding() -> dict:
+    if not BRANDING_FILE.is_file():
+        raise SystemExit(f"缺少品牌定义：{BRANDING_FILE}")
+    try:
+        return json.loads(BRANDING_FILE.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise SystemExit(f"{BRANDING_FILE} 不是合法 JSON：{exc}") from exc
+
+
+def _load_master(path: Path) -> Image.Image:
+    if not path.is_file():
+        raise SystemExit(f"缺少品牌主图：{path}")
+    return Image.open(path).convert("RGBA")
 
 
 def _sharpen(size: int) -> tuple[float, int, int] | None:
@@ -72,23 +86,21 @@ def _frame(master: Image.Image, size: int) -> Image.Image:
     return out
 
 
-def write_pngs(master: Image.Image) -> list[Path]:
+def write_pngs(master: Image.Image, out_dir: Path, stem: str) -> list[Path]:
     written = []
     for size in PNG_SIZES:
-        path = BRAND / f"coprexist-icon-{size}.png"
+        path = out_dir / f"{stem}-{size}.png"
         _frame(master, size).save(path, format="PNG", optimize=True)
         written.append(path)
     return written
 
 
-def write_ico(master: Image.Image) -> Path:
+def write_ico(master: Image.Image, out_dir: Path, stem: str) -> Path:
     """逐档写 ICO（每帧都是自己生成的 PNG）。
 
     不用 Image.save(format="ICO", sizes=...)：那样 Pillow 只留一份主图，读的时候按尺寸现缩，
     我们为小档做的锐化会全部丢掉——这正是一个图标"看着糊"却查不出原因的地方。
     """
-    import io
-
     frames = []
     for size in ICO_SIZES:
         buf = io.BytesIO()
@@ -103,14 +115,12 @@ def write_ico(master: Image.Image) -> Path:
         entries += struct.pack("<BBBBHHII", dim, dim, 0, 0, 1, 32, len(payload), offset)
         offset += len(payload)
         blobs += payload
-    path = BRAND / "coprexist-icon.ico"
+    path = out_dir / f"{stem}.ico"
     path.write_bytes(header + entries + blobs)
     return path
 
 
-def write_icns(master: Image.Image) -> Path:
-    import io
-
+def write_icns(master: Image.Image, out_dir: Path, stem: str) -> Path:
     chunks = []
     for type_code, size in ICNS_ENTRIES:
         buf = io.BytesIO()
@@ -119,15 +129,37 @@ def write_icns(master: Image.Image) -> Path:
         chunks.append(type_code + struct.pack(">I", len(payload) + 8) + payload)
     body = b"".join(chunks)
     data = b"icns" + struct.pack(">I", len(body) + 8) + body
-    path = BRAND / "coprexist-icon.icns"
+    path = out_dir / f"{stem}.icns"
     path.write_bytes(data)
     return path
 
 
+WRITERS = {"png": write_pngs, "ico": write_ico, "icns": write_icns}
+
+
+def _icon_sets(branding: dict) -> dict:
+    sets = branding.get("icons") or {}
+    if not sets:
+        raise SystemExit(f"{BRANDING_FILE} 里没有 icons 定义（至少要有一个 app 图标集）")
+    return sets
+
+
 def main() -> None:
-    master = _load_master()
-    paths = write_pngs(master) + [write_ico(master), write_icns(master)]
-    for path in paths:
+    written = []
+    for name, spec in _icon_sets(_branding()).items():
+        master_path = ROOT / spec["master"]
+        out_dir = master_path.parent
+        stem = spec.get("stem") or master_path.stem.replace("-512", "")
+        targets = spec.get("targets") or ["png", "ico", "icns"]
+        master = _load_master(master_path)
+        for target in targets:
+            writer = WRITERS.get(target)
+            if writer is None:
+                raise SystemExit(f"图标集 {name} 指定了不认识的产物类型：{target}")
+            produced = writer(master, out_dir, stem)
+            written.extend(produced if isinstance(produced, list) else [produced])
+
+    for path in written:
         print(f"{path.relative_to(ROOT)} {path.stat().st_size} B")
 
 

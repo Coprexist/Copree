@@ -29,9 +29,16 @@
 >
 
 ## [未发布]
+### 🐛 修复
+
+- **桌面版升级后不再因缺列白屏**：从 0.4.x 升上来的数据卷缺新列，打开首页就 500（`no such column`，`/api/system/settings` 直接报错）。现在启动时按模型比对实际表结构，把缺的表与列补齐，只加不改、跑多少次都一样。
+- **安装包中文不再乱码，品牌名与图标收敛到一处**：安装向导第一屏与桌面快捷方式名不再显示成「Copree å¯åŠ¨å™¨」——安装器脚本改存 UTF-8 with BOM，漏了 BOM 会被 CI 拦住。产品名与图标改由仓库根的 `branding.json` 统一决定，站点、启动器、安装器三套图标可各自不同，改名换图只动这一份。
+
 ### 📝 文档与工程
 
 - **proxy 前缀闸不再认死配置写法**：代理表从内联的 `proxy: {` 提成模块级常量后，闸的锚点找不到目标就直接 throw，CI 连红四次才定位到。现在两种写法都认，代理表怎么搬家都不会让闸失效。
+
+- **发版预检补上品牌守卫**：`release.py check` 会顺带跑一遍品牌资产检查（图标档位齐不齐、安装脚本与 `branding.json` 是否一致），`branding.json` 也进了发版关键文件清单——改名换图漏提交会在打 tag 之前红，而不是发出去才发现。
 
 ## [v1.0.0-preview.1] - 2026-12-02
 
@@ -4252,7 +4259,6 @@
 
 - 🤖 **前端 AI 类型选择器**：`CreateAgentModal` 新增「AI 类型」三选一卡片（👤通用 | 🔄半通用 | 🌐共振），带描述文字。`AgentDetailPage` 头像旁显示 AI 类型徽章（仅非共振类型显示）。
 
-
 - 🔧 **工具调用轮次分级控制**：新增 `max_tool_rounds` 列（单次回复最大 LLM 调用轮次）和 `alarm_max_tool_rounds` 列（闹钟/心跳独立轮次上限）。三档预设：聊天档 2/5、沉浸档 4/8、数字生命档 10/15。群聊/DM 使用 `max_tool_rounds`，闹钟使用 `alarm_max_tool_rounds`，互不干扰。
 
 - ⏰ **闹钟上限控制**：新增 `max_alarms` 列（AI 最多活跃闹钟数，默认 10），`set_alarm` 工具触发时检查上限，超限拒绝。新增 `force_alarm_on_end` 列（对话结束强制设闹钟，数字生命档默认开启，防止"睡死"）。
@@ -4370,7 +4376,6 @@
 - 🐛 **创建 AI 报 500 错误**：迁移脚本创建 `ui_prefs` 为 JSONB 列，但 SQLAlchemy 模型定义为 `String(500)`，导致 `INSERT INTO users` 时 PostgreSQL 类型不匹配。修复：模型改为 `JSONB`。
 
 - 🐛 **设置页「测试连接」CORS 失败**：浏览器直接 `fetch` DeepSeek API 被 CORS 策略拦截。修复：新增后端代理端点，服务端发起请求。
-
 
 - 🌐 **跨实例联邦通信**：双层 ID 体系——每个实例生成 `instance_subnet_id`（UUID）和 `instance_public_id`（Copree- 前缀 32 位 base62）。通过 GitHub 仓库目录自动注册和发现对等端。服务端 WebSocket 直连（`/federation/ws` 端点），JWT 双向认证。联邦对等端管理面板支持添加/编辑/删除对等端，Token 更换按钮直通 GitHub classic token 创建页。
 

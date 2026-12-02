@@ -10,6 +10,11 @@
 
     python scripts/release.py check              # 只读预检：版本号/tag/CHANGELOG/关键文件
     python scripts/release.py check --tests      # 预检 + 全量后端测试（约 70 秒）
+
+预检里还包含一次品牌资产检查（`scripts/check_brand_assets.py`：图标档位齐不齐、源码安装脚本
+与 `branding.json` 是否一致）。产品名与三套图标只认仓库根的 `branding.json`，
+改名的完整动作清单见 [品牌（branding）](./branding.md)。
+
     python scripts/release.py archive            # 把 [未发布] 归档成 ## [vX] - 日期
     python scripts/release.py tag --push         # 打注释 tag 并推主仓
     python scripts/release.py verify --site https://coprexist.com   # 发布后核对

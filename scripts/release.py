@@ -43,6 +43,7 @@ RELEASE_WORKFLOW = ROOT / ".github" / "workflows" / "release.yml"
 RELEASE_REPO = "Coprexist/Copree-Releases"
 # 发版关键文件：这些文件带着未提交改动就打 tag，等于把"你以为的内容"和 tag 里的内容分开
 CRITICAL_PATHS = (
+    "branding.json",
     "backend/app/config.py",
     "CHANGELOG.md",
     "backend/app/resources/release_notes/",
@@ -150,6 +151,14 @@ def cmd_check(args: argparse.Namespace) -> int:
         problems.append("发版关键文件有未提交改动：" + "、".join(dirty)
                         + "（确认它们不在本次发布里可加 --allow-dirty）")
         print(f"{_BAD} 关键文件有未提交改动：{'、'.join(dirty)}")
+
+    brand = _run(sys.executable, "scripts/check_brand_assets.py")
+    if brand.returncode == 0:
+        print(f"{_OK} 品牌资产与安装脚本一致")
+    else:
+        problems.append("品牌资产检查未通过：python scripts/check_brand_assets.py")
+        print(f"{_BAD} 品牌资产检查未通过")
+        print(brand.stdout.rstrip())
 
     others = [line for line in _run("git", "status", "--porcelain").stdout.splitlines() if line]
     if len(others) > len(dirty):

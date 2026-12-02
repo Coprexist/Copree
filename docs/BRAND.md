@@ -38,6 +38,9 @@ Copree 的尾巴 `e` 接上去，恰好拼回 **exist**。它不是缩写，而�
 前端存储键（`copree-theme`）、通知 tag、postMessage 源（`copree-embed`）、插件包名与目录、
 打包产物名（`Copree.spec` / `Copree.exe`）、备份前缀（`copree_*`）、联邦公网 ID（`Copree-<ULID>`）、文档。
 
+> 工程实现上，产品名与三套图标（站点 / 启动器 / 安装器）统一由仓库根的 `branding.json` 决定，
+> 改名的动作清单、换图流程与两条守卫见 [品牌（branding）](./dev/branding.md)。
+
 ### 刻意留着 / 新名为主 + 旧名兼容
 
 | 位置 | 处理 |
