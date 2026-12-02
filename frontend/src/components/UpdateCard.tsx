@@ -83,7 +83,7 @@ export default function UpdateCard({ className = '' }: { className?: string }) {
   const t = useT()
   const lang = useLang()
   const { version, build, migration, distribution } = useRuntimeInfo()
-  const { status, loading, failed, refresh } = useUpdateStatus(true)
+  const { status, loading, failed, refresh, setChannel } = useUpdateStatus(true)
 
   const current = status?.current || version
 
@@ -139,6 +139,54 @@ export default function UpdateCard({ className = '' }: { className?: string }) {
         <span className="ml-1">{badge}</span>
       </div>
 
+      {/* 更新渠道：三态。auto 跟随当前版本，另外两个是显式锁定——内网想钉死在正式线时用。
+          切换即时落库并立刻用返回的新状态覆盖，不用等下一次轮询。 */}
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-xs text-textSecondary">{t('update:channelTitle')}</span>
+        {([
+          { value: 'auto', label: t('update:channelAuto') },
+          { value: 'stable', label: t('update:channelStable') },
+          { value: 'beta', label: t('update:channelPreview') },
+        ] as const).map((item) => (
+          <Button
+            key={item.value}
+            size="sm"
+            variant={status?.channel === item.value ? 'primary' : 'outline'}
+            disabled={loading}
+            onClick={() => void setChannel(item.value)}
+          >
+            {item.label}
+          </Button>
+        ))}
+        <span className="text-3xs text-textMuted">
+          {status?.channel === 'auto'
+            ? t('update:channelAutoHint')
+            : status?.effective_channel === 'beta'
+              ? t('update:channelEffectiveBeta')
+              : t('update:channelEffectiveStable')}
+        </span>
+      </div>
+
+      {/* 另一条线上的更新：正式版用户可能想上预览，预览版用户也可能想回正式版。
+          这里只提示、不替他决定，链接指向那条线的发布页。 */}
+      {status?.alternate && (
+        <div className="flex flex-wrap items-center gap-2 rounded-control border border-border bg-surface/60 px-3 py-2 text-xs">
+          <span className="text-textSecondary">
+            {t(
+              status.alternate.channel === 'beta' ? 'update:alternatePreview' : 'update:alternateStable',
+              { version: 'v' + status.alternate.version },
+            )}
+          </span>
+          <button
+            type="button"
+            className="text-primary-400 hover:underline"
+            onClick={() => openExternal(status.alternate?.url || RELEASES_PAGE)}
+          >
+            {t('update:alternateView')}
+          </button>
+        </div>
+      )}
+
       {/* 构建标识：反馈定位用。版本号说明「哪一代」，这两项说明「哪一刻、库在哪一步」，
           三者合起来才能把一次反馈对到具体快照（只有版本号分不出两天的 preview）。 */}
       {(build || migration) && (
@@ -156,7 +204,6 @@ export default function UpdateCard({ className = '' }: { className?: string }) {
         {status?.checked_at && (
           <div>{t('update:checkedAt', { time: formatRelativeTime(status.checked_at, lang) })}</div>
         )}
-        {status?.channel === 'beta' && <div>{t('update:channelBeta')}</div>}
         {status?.stale && <div className="text-accent-400">{t('update:staleHint')}</div>}
         {unreachable && <div>{errorText(status.error, t)}</div>}
         {disabled && <div>{t('update:disabledHint')}</div>}

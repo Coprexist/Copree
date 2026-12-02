@@ -74,5 +74,11 @@ class SystemSettings(Base):
         String(32), nullable=True,
         comment="待管理员查看的更新说明起点版本（NULL=无待看）")
 
+    # 更新渠道的管理面板覆盖值（auto/stable/beta）。空 = 跟部署配置走，部署配置的空 = auto。
+    # 放这里而不是只读环境变量：用户要求界面上能切，切完要重启才生效的开关等于没做。
+    update_check_channel = Column(
+        String(8), nullable=True,
+        comment="版本更新渠道覆盖（auto/stable/beta；NULL=跟部署配置）")
+
     updated_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"))
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())

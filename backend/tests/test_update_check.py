@@ -128,7 +128,7 @@ async def test_disabled_short_circuits_without_network():
     original = uc._fetch
     uc.reset()
     with _patched_settings(update_check_enabled=False):
-        uc._fetch = _fake_fetch((uc.parse_release(_github_payload()), ""), calls)
+        uc._fetch = _fake_fetch(((uc.parse_release(_github_payload()),), ""), calls)
         try:
             status = await uc.get_update_status()
         finally:
@@ -143,7 +143,7 @@ async def test_ttl_cache_avoids_second_request():
     calls: list = []
     original = uc._fetch
     uc.reset()
-    uc._fetch = _fake_fetch((uc.parse_release(_github_payload()), ""), calls)
+    uc._fetch = _fake_fetch(((uc.parse_release(_github_payload()),), ""), calls)
     try:
         first = await uc.get_update_status()
         second = await uc.get_update_status()
@@ -163,7 +163,7 @@ async def test_concurrent_misses_single_flight():
     async def slow_fetch(url: str, timeout: float):
         calls.append(url)
         await asyncio.sleep(0.02)
-        return uc.parse_release(_github_payload()), ""
+        return (uc.parse_release(_github_payload()),), ""
 
     original = uc._fetch
     uc.reset()
@@ -181,7 +181,7 @@ async def test_force_is_throttled_inside_the_window():
     calls: list = []
     original = uc._fetch
     uc.reset()
-    uc._fetch = _fake_fetch((uc.parse_release(_github_payload()), ""), calls)
+    uc._fetch = _fake_fetch(((uc.parse_release(_github_payload()),), ""), calls)
     try:
         await uc.get_update_status()
         forced = await uc.get_update_status(force=True)     # 刚检查过，节流窗口还没过
@@ -197,7 +197,7 @@ async def test_force_after_window_hits_upstream_again():
     calls: list = []
     original = uc._fetch
     uc.reset()
-    uc._fetch = _fake_fetch((uc.parse_release(_github_payload()), ""), calls)
+    uc._fetch = _fake_fetch(((uc.parse_release(_github_payload()),), ""), calls)
     try:
         await uc.get_update_status()
         uc._cache.attempted_at = time.monotonic() - uc.MIN_FORCE_INTERVAL - 1
@@ -249,7 +249,7 @@ def test_payload_download_url_only_for_desktop():
     uc.reset()
     try:
         release = uc.parse_release(_github_payload())
-        uc._cache.release = release
+        uc._cache.candidates = (release,)
         uc._cache.fetched_at = time.monotonic()
         with _patched_settings(app_distribution="docker"):
             dock = uc._payload(cached=True)
@@ -267,14 +267,14 @@ def test_payload_flags_update_and_current():
     try:
         here = settings.app_version
         with _patched_settings(app_version=here):
-            uc._cache.release = uc.parse_release(_github_payload(f"v{here}"))
+            uc._cache.candidates = (uc.parse_release(_github_payload(f"v{here}")),)
             uc._cache.fetched_at = time.monotonic()
             same = uc._payload(cached=True)
             assert same["has_update"] is False and same["latest"] == here
-            uc._cache.release = uc.parse_release(_github_payload(f"v{LATEST}"))
+            uc._cache.candidates = (uc.parse_release(_github_payload(f"v{LATEST}")),)
             newer = uc._payload(cached=True)
             assert newer["has_update"] is True
-        uc._cache.release = uc.parse_release(_github_payload("v0.0.1"))
+        uc._cache.candidates = (uc.parse_release(_github_payload("v0.0.1")),)
         uc._cache.fetched_at = time.monotonic()
         older = uc._payload(cached=True)
         assert older["has_update"] is False, "本站版本比上游 tag 新时（手动构建）不该提示升级"
@@ -314,8 +314,47 @@ def test_payload_reports_channel():
     uc.reset()
     try:
         with _patched_settings(update_check_channel="beta"):
-            uc._cache.release = uc.parse_release(_github_payload())
+            uc._cache.candidates = (uc.parse_release(_github_payload()),)
             uc._cache.fetched_at = time.monotonic()
-            assert uc._payload(cached=True)["channel"] == "beta"
+            assert uc._payload(cached=True, configured_channel="beta")["channel"] == "beta"
     finally:
         uc.reset()
+
+
+def test_resolve_channel_auto_follows_current_version():
+    assert uc.resolve_channel("auto", "1.0.0") == "stable"
+    assert uc.resolve_channel("auto", "1.0.0-preview.2") == "beta"
+    assert uc.resolve_channel("", "1.0.0-preview.2") == "beta"
+    assert uc.resolve_channel("stable", "1.0.0-preview.2") == "stable"
+    assert uc.resolve_channel("beta", "1.0.0") == "beta"
+
+
+def test_alternate_reports_the_other_line():
+    preview = uc.parse_release(_github_payload("v1.0.0-preview.2"))
+    stable = uc.parse_release(_github_payload("v0.4.16"))
+    candidates = (preview, stable)
+
+    # 正式版视角：主结果是 0.4.16，另一条线上有更新的预览版
+    alternate = uc._alternate(candidates, "stable", "0.4.16")
+    assert alternate is not None and alternate["version"] == "1.0.0-preview.2"
+    assert alternate["channel"] == "beta"
+
+    # 预览版视角：另一条线（正式版）没有比当前更新的版本
+    assert uc._alternate(candidates, "beta", "1.0.0-preview.2") is None
+
+
+def test_payload_uses_auto_channel_for_preview_build():
+    """auto：当前是预览版，就该看到预览线的最新版本。"""
+    uc.reset()
+    try:
+        with _patched_settings(app_version="1.0.0-preview.1", update_check_channel="auto"):
+            uc._cache.candidates = (uc.parse_release(_github_payload("v1.0.0-preview.2")),
+                                    uc.parse_release(_github_payload("v0.4.16")))
+            uc._cache.fetched_at = time.monotonic()
+            payload = uc._payload(cached=True)
+    finally:
+        uc.reset()
+    assert payload["channel"] == "auto"
+    assert payload["effective_channel"] == "beta"
+    assert payload["latest"] == "1.0.0-preview.2"
+    assert payload["has_update"] is True

@@ -108,20 +108,37 @@ stateDiagram-v2
 | `ok:false`（首次就失败） | 无法检查 + 分类原因 | 不出现（安静） |
 | `ok:true, stale:true` | 上次成功的结果 + 一行「上游暂时不可达」 | 出现 |
 
-## 渠道：stable 与 beta
+## 渠道：auto / stable / beta（三态）
 
-默认的 `stable` **不只看 GitHub 的 `prerelease` 标记**，还要看版本号自己有没有预发布后缀。
+**默认 `auto`：装的是什么版本就看什么版本。** 预览版实例看预览通道（能看见下一个
+`preview.x`），正式版实例只看正式版。频道不再是一个「记得去配」的部署参数——忘记配正是
+2026-12-02 那个 bug 的成因：预览版实例把 0.4.16 当「最新」，永远显示「已是最新」。
+
+| 渠道 | 收录 | 用途 |
+|---|---|---|
+| `auto`（默认） | 当前版本带预发布后缀 → 按 `beta`；否则按 `stable` | 所有部署（推荐） |
+| `stable` | 正式版；跳过 `draft`、跳过 `prerelease:true`、跳过版本号带后缀的 | 想钉死在正式线 |
+| `beta` | 正式版 + 预发布，取**版本号最高**的那条 | 内测机、发版前摸底 |
+
+预发布的判定**不只看 GitHub 的 `prerelease` 标记**，还要看版本号自己有没有预发布后缀。
 理由是发布流水线（发布仓 `.github/workflows/build.yml`）建 Release 时只写 `draft: false`，
 **不打 prerelease 标记**——如果哪天有人打了 `v0.5.0-beta.1`，只按标记过滤的话，
 这个 beta 会被 `releases/latest` 当成正式版返回，于是所有人被提示「升级到 beta」。
 
-| 渠道 | 收录 | 用途 |
-|---|---|---|
-| `stable`（默认） | 正式版；跳过 `draft`、跳过 `prerelease:true`、跳过版本号带后缀的 | 绝大多数部署 |
-| `beta` | 正式版 + 预发布，取**版本号最高**的那条 | 内测机、发版前摸底 |
+选择用 `select_from()` / `select_release()`：**按版本号取最高**，不按发布日期取——热修可能
+后建、版本却更低，「最新创建的」不等于「最新的」。
 
-选择用 `select_release()`：**按版本号取最高**，不按发布日期取——热修可能后建、版本却更低，
-「最新创建的」不等于「最新的」。
+### 渠道优先级与界面
+
+`system_settings.update_check_channel`（管理面板「版本与更新」卡片上切换）> 部署配置
+`UPDATE_CHECK_CHANNEL` > `auto`。落库而不是只读环境变量，是因为切完要**立即**生效；
+改环境变量得重启整站，等于没做这个开关。
+
+### 另一条线
+
+响应里的 `alternate` 是「另一条线上比当前更新的版本」（正式版视角看到新预览、预览版视角
+看到新正式版），卡片底部给一行提示。只提示、不替用户决定；与主结果同一版本时不重复显示。
+缓存里存的是**全部候选**，所以切渠道或算另一条线都不需要重新打上游。
 
 ## 上游形状
 
@@ -160,7 +177,7 @@ stateDiagram-v2
 |---|---|---|
 | `UPDATE_CHECK_ENABLED` | `true` | 关掉后接口返回 `error:"disabled"`，界面显示「已关闭更新检查」，不报错 |
 | `UPDATE_CHECK_URL` | GitHub Releases API | 任意返回 JSON 的地址（自建镜像） |
-| `UPDATE_CHECK_CHANNEL` | `stable` | `stable` 只认正式版，`beta` 连预发布一起认；写错退回 stable |
+| `UPDATE_CHECK_CHANNEL` | `auto` | `auto` 跟随当前版本、`stable` 只看正式版、`beta` 连预览版一起看；写错退回 auto（对预览实例仍能看到预览更新） |
 | `UPDATE_CHECK_TTL_SECONDS` | `3600` | 缓存窗口；小于 60 按 60 算 |
 | `UPDATE_CHECK_TIMEOUT_SECONDS` | `6.0` | 单次出站超时 |
 | `APP_DISTRIBUTION` | `source` | `source` / `docker` / `desktop`；docker 由 compose 注入，desktop 由启动器注入 |
@@ -173,7 +190,7 @@ stateDiagram-v2
 |---|---|
 | `app/utils/pure/version.py` | 版本号解析与比较（纯函数）：`parse_version` / `compare_versions` / `is_newer` |
 | `app/services/infrastructure/update_check.py` | 出站、缓存、单飞、节流、降级、`parse_release` / `select_release` / `pick_download` |
-| `app/routers/system.py` | `GET /system/update-status`（公开）、`/health` 里带 `distribution` |
+| `app/routers/system.py` | `GET /system/update-status`（公开）、`PUT /system/update-channel`（管理员，切渠道并落库）、`/health` 里带 `distribution` |
 | `frontend/src/hooks/useUpdateStatus.ts` | 前端唯一取数入口（模块缓存 + 共享在飞请求） |
 | `frontend/src/components/UpdateCard.tsx` | 管理面板卡片 |
 | `frontend/src/components/UpdateBanner.tsx` | 桌面端提示条 |
@@ -194,7 +211,8 @@ stateDiagram-v2
 7. **手动检查节流 120 秒**：`force` 只在窗口外才真的出网。
 8. **stable 必须同时过滤「标记」和「版本号后缀」**：发布流水线不打 prerelease 标记，
    只按标记过滤等于没过滤（见「渠道」一节）。
-9. **渠道写错一律退回 stable**：把测试版推给所有人是最坏的失败方式。
+9. **渠道写错一律退回 auto**：退回 stable 会把预览线实例按死在正式版上（看不见自己的
+   下一个 preview），而 auto 不会把预发布推给正式版实例——两头都安全。
 
 ## 怎么验证
 

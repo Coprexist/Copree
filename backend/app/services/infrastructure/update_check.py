@@ -39,7 +39,22 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_URL = "https://api.github.com/repos/Coprexist/Copree-Releases/releases?per_page=20"
 # 渠道：stable 只认正式版，beta 连预发布一起认
-CHANNELS = ("stable", "beta")
+CHANNELS = ("auto", "stable", "beta")
+_EFFECTIVE_CHANNELS = ("stable", "beta")
+
+
+def resolve_channel(configured: str, current_version: str) -> str:
+    """配置值 → 实际生效的频道（auto 按当前版本推）。
+
+    auto 是默认值，也是唯一「不需要人记得配」的选择：装的是预发布版就看预发布通道，
+    正式版只看正式版。预览期的实例本来就该看到下一个 preview，不该因为部署时忘了设
+    环境变量而永远停在「已是最新」。
+    """
+    channel = (configured or "auto").strip().lower()
+    if channel in _EFFECTIVE_CHANNELS:
+        return channel
+    parsed = parse_version(current_version)
+    return "beta" if (parsed is not None and parsed.pre) else "stable"
 # 「立即检查」的节流窗口：正常路径由 TTL 兜住，这个只管手动刷新，
 # 免得 20 个人同时点、或者有人拿脚本刷，把未认证额度打光。
 MIN_FORCE_INTERVAL = 120.0
@@ -64,9 +79,13 @@ class Release:
 
 @dataclass
 class _Cache:
-    """一半是数据、一半是最近一次尝试的结果——失败只覆盖后一半。"""
+    """一半是数据、一半是最近一次尝试的结果——失败只覆盖后一半。
 
-    release: Release | None = None
+    数据存**全部候选**而不是「当前频道选中的那一条」：界面上切 auto/stable/beta 不该
+    重新打上游，另一条线上有没有更新的版本也要从同一批里算出来。
+    """
+
+    candidates: tuple[Release, ...] = ()
     fetched_at: float = 0.0     # monotonic，成功时刻
     fetched_wall: float = 0.0   # epoch，回给前端的 checked_at
     attempted_at: float = 0.0   # monotonic，最近一次尝试（成功或失败）
@@ -80,7 +99,7 @@ _inflight: asyncio.Future | None = None
 def reset() -> None:
     """清空进程内缓存（测试用；生产代码没有任何调用点）。"""
     global _inflight
-    _cache.release = None
+    _cache.candidates = ()
     _cache.fetched_at = 0.0
     _cache.fetched_wall = 0.0
     _cache.attempted_at = 0.0
@@ -164,25 +183,37 @@ def _release_candidates(payload: object) -> list[dict]:
     return []
 
 
-def select_release(payload: object, channel: str = "stable") -> Release | None:
-    """从上游响应里挑出本渠道该用的那一条：跳过草稿，stable 跳过预发布，其余取**版本最高**的。
+def candidates_from_payload(payload: object) -> tuple[Release, ...]:
+    """上游响应 → 全部候选（跳过草稿与认不出的条目）。"""
+    out: list[Release] = []
+    for item in _release_candidates(payload):
+        if item.get("draft") is True:
+            continue
+        parsed = parse_release(item)
+        if parsed is not None:
+            out.append(parsed)
+    return tuple(out)
+
+
+def select_from(candidates: tuple[Release, ...], channel: str) -> Release | None:
+    """从候选里挑出该频道最新的一条：stable 跳过预发布，其余取**版本最高**的。
 
     为什么按版本取而不是按发布日期取：热修分支可能后建却版本更低（0.4.15 的补丁在
     0.5.0 预览之后才发布），"最新创建的"不等于"最新的"，只有版本号能回答用户真正想问的。
     """
     want_pre = channel == "beta"
     best: Release | None = None
-    for item in _release_candidates(payload):
-        if item.get("draft") is True:
+    for rel in candidates:
+        if not want_pre and rel.prerelease:
             continue
-        parsed = parse_release(item)
-        if parsed is None:
-            continue
-        if not want_pre and parsed.prerelease:
-            continue
-        if best is None or compare_versions(parsed.version, best.version) > 0:
-            best = parsed
+        if best is None or compare_versions(rel.version, best.version) > 0:
+            best = rel
     return best
+
+
+def select_release(payload: object, channel: str = "stable") -> Release | None:
+    """payload 形状的入口（自建镜像与测试用）；主流程走 select_from，避免重复解析。"""
+    return select_from(candidates_from_payload(payload), channel)
 
 
 def pick_download(assets: tuple[dict, ...], platform: str = "") -> str:
@@ -198,8 +229,12 @@ def pick_download(assets: tuple[dict, ...], platform: str = "") -> str:
 
 # ── 网络部分 ──
 
-async def _fetch(url: str, timeout: float) -> tuple[Release | None, str]:
-    """取一次上游。返回 (Release|None, 错误码)；错误码是给界面分类用的，不是给人读的长句。"""
+async def _fetch(url: str, timeout: float) -> tuple[tuple[Release, ...], str]:
+    """取一次上游，返回 (全部候选, 错误码)。错误码给界面分类用，不是给人读的长句。
+
+    候选一次拿全：频道选择放在本地做，界面上切换频道不必重新打上游，另一条线上有没有
+    更新的版本也能从同一批里算出来。
+    """
     headers = {
         "Accept": "application/vnd.github+json",
         "User-Agent": f"copree/{settings.app_version}",
@@ -208,43 +243,43 @@ async def _fetch(url: str, timeout: float) -> tuple[Release | None, str]:
         async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
             resp = await client.get(url, headers=headers)
     except httpx.TimeoutException:
-        return None, "timeout"
+        return (), "timeout"
     except Exception as exc:                      # 网络栈的异常类型太多，一律归为「不通」
         logger.debug("更新检查请求失败: %s", exc)
-        return None, "unreachable"
+        return (), "unreachable"
 
     if resp.status_code == 404:
-        return None, "not_found"
+        return (), "not_found"
     if resp.status_code in (403, 429):
-        return None, "rate_limited"
+        return (), "rate_limited"
     if resp.status_code >= 400:
-        return None, f"http_{resp.status_code}"
+        return (), f"http_{resp.status_code}"
     try:
         payload = resp.json()
     except Exception:
-        return None, "bad_response"
-    if not _release_candidates(payload):
-        return None, "bad_response"
-    release = select_release(payload, settings.update_check_channel)
-    if release is None:
-        # 上游通了、但没有本渠道可用的发布（比如 stable 渠道只看到预发布）
-        return None, "no_release"
-    return release, ""
+        return (), "bad_response"
+    candidates = candidates_from_payload(payload)
+    if not candidates:
+        return (), "bad_response"
+    return candidates, ""
 
 
 async def _refresh() -> None:
     """打一次上游并更新缓存。成功才覆盖「数据」，失败只覆盖「最近一次尝试」。"""
-    release, error = await _fetch(settings.update_check_url or DEFAULT_URL,
+    fetched, error = await _fetch(settings.update_check_url or DEFAULT_URL,
                                   float(settings.update_check_timeout_seconds))
+    # 契约是「候选集合」，但允许实现只给一条（自建镜像 / 单版本上游）：这里归一化，
+    # 免得每个调用方各记两种形状。
+    candidates = fetched if isinstance(fetched, tuple) else ((fetched,) if fetched else ())
     now = time.monotonic()
     # 失败也把 attempted_at 推到当下：否则离线实例每个请求都会再打一次上游
     _cache.attempted_at = now
     _cache.error = error
-    if release is not None:
-        _cache.release = release
+    if candidates:
+        _cache.candidates = candidates
         _cache.fetched_at = now
         _cache.fetched_wall = time.time()
-        logger.info("更新检查：上游最新版本 %s（当前 %s）", release.version, settings.app_version)
+        logger.info("更新检查：上游 %d 条候选（当前 %s）", len(candidates), settings.app_version)
     else:
         logger.warning("更新检查失败：%s", error)
 
@@ -255,16 +290,42 @@ def _iso(epoch: float) -> str:
     return datetime.fromtimestamp(epoch, tz=timezone.utc).isoformat().replace("+00:00", "Z")
 
 
-def _payload(*, cached: bool, throttled: bool = False) -> dict:
+def _alternate(candidates: tuple[Release, ...], effective: str, current: str) -> dict | None:
+    """另一条线上的更新：正式版看到新预览、预览版看到新正式版。
+
+    只在「确实比当前新」时返回，避免界面上出现两条一模一样的版本号。这是给用户的第二种
+    选择——不是所有人都想跳到预览线，也不是所有预览线用户都不想升正式版。
+    """
+    other_channel = "stable" if effective == "beta" else "beta"
+    other = select_from(candidates, other_channel)
+    if other is None or compare_versions(other.version, current) <= 0:
+        return None
+    return {
+        "channel": other_channel,
+        "version": other.version,
+        "url": other.url,
+        "published_at": other.published_at,
+        "prerelease": other.prerelease,
+    }
+
+
+def _payload(*, cached: bool, configured_channel: str = "auto", throttled: bool = False) -> dict:
     """当前缓存 → 接口响应。纯读，不改缓存。"""
-    release = _cache.release
     current = normalize_version(settings.app_version)
-    stale = release is not None and (_cache.error != "" or
-                                     time.monotonic() - _cache.fetched_at > settings.update_check_ttl_seconds)
+    configured = configured_channel or "auto"
+    effective = resolve_channel(configured, current)
+    release = select_from(_cache.candidates, effective)
+    stale = bool(_cache.candidates) and (_cache.error != "" or
+                                         time.monotonic() - _cache.fetched_at > settings.update_check_ttl_seconds)
+    error = _cache.error
+    if not error and _cache.candidates and release is None:
+        # 上游通了、但这个频道没有任何可用发布（比如 stable 渠道只看到预发布）
+        error = "no_release"
     payload = {
         "current": current,
         "distribution": settings.app_distribution,
-        "channel": settings.update_check_channel,
+        "channel": configured,
+        "effective_channel": effective,
         "enabled": settings.update_check_enabled,
         "ok": release is not None,
         "latest": release.version if release else "",
@@ -274,37 +335,41 @@ def _payload(*, cached: bool, throttled: bool = False) -> dict:
         "published_at": release.published_at if release else "",
         "notes": release.notes if release else "",
         "assets": [dict(a) for a in release.assets] if release else [],
+        "alternate": _alternate(_cache.candidates, effective, current),
         "checked_at": _iso(_cache.fetched_wall),
         "cached": cached,
         "stale": stale,
         "throttled": throttled,
-        "error": _cache.error,
+        "error": error,
     }
     return payload
 
 
-async def get_update_status(*, force: bool = False) -> dict:
+async def get_update_status(*, force: bool = False, configured_channel: str | None = None) -> dict:
     """接口的唯一入口：能答就答缓存，答不了就去问一次上游，问不到也照样答。
 
     force=True 是用户点「立即检查」：受 MIN_FORCE_INTERVAL 节流，窗口内直接回缓存并标 throttled。
+    configured_channel 由路由从系统设置读进来（界面上可改）；None 时用部署配置。
     """
     current = normalize_version(settings.app_version)
+    configured = configured_channel if configured_channel is not None else settings.update_check_channel
     if not settings.update_check_enabled:
         return {
             "current": current,
             "distribution": settings.app_distribution,
-            "channel": settings.update_check_channel,
+            "channel": configured or "auto",
+            "effective_channel": resolve_channel(configured, current),
             "enabled": False,
             "ok": False,
             "latest": "", "has_update": False, "release_url": "", "download_url": "",
-            "published_at": "", "notes": "", "assets": [],
+            "published_at": "", "notes": "", "assets": [], "alternate": None,
             "checked_at": "", "cached": False, "stale": False, "throttled": False,
             "error": "disabled",
         }
 
     now = time.monotonic()
     ttl = max(60.0, float(settings.update_check_ttl_seconds))
-    fresh = _cache.release is not None and (now - _cache.fetched_at) < ttl
+    fresh = bool(_cache.candidates) and (now - _cache.fetched_at) < ttl
     # 失败也挡一个 ttl：离线实例上每个请求都去试一次上游，等于把「检查更新」变成
     # 一个每次超时 6 秒的轮询器。要立刻重试就只有手动检查（force）这一条路。
     backing_off = bool(_cache.error) and bool(_cache.attempted_at) and (now - _cache.attempted_at) < ttl
@@ -325,4 +390,4 @@ async def get_update_status(*, force: bool = False) -> dict:
             raise
         except Exception:                     # _refresh 自己吞异常；这里只是不让展示功能拖垮请求
             logger.exception("更新检查异常")
-    return _payload(cached=not need, throttled=throttled)
+    return _payload(cached=not need, configured_channel=configured, throttled=throttled)

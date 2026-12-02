@@ -313,9 +313,12 @@ class Settings(BaseSettings):
     update_check_url: str = "https://api.github.com/repos/Coprexist/Copree-Releases/releases?per_page=20"
     update_check_ttl_seconds: int = 3600     # 缓存窗口：上游最多每小时被打一次
     update_check_timeout_seconds: float = 6.0
-    # 更新渠道：stable 只认正式版，beta 连预发布一起认（给内测用户用）。
-    # 见 services/infrastructure/update_check.py 的 select_release。
-    update_check_channel: str = "stable"
+    # 更新渠道（三态，可在管理面板「版本与更新」里改）：
+    #   auto   跟随当前版本——装的是预览版就看预览通道，正式版只看正式版（默认）
+    #   stable 只看正式版
+    #   beta   连预览版一起看
+    # 见 services/infrastructure/update_check.py 的 resolve_channel / select_from。
+    update_check_channel: str = "auto"
 
     @field_validator("app_distribution", mode="before")
     @classmethod
@@ -327,9 +330,13 @@ class Settings(BaseSettings):
     @field_validator("update_check_channel", mode="before")
     @classmethod
     def _known_channel(cls, v: str) -> str:
-        """只认 stable / beta；写错退回 stable —— 渠道写错把测试版推给所有人是最坏的失败方式。"""
+        """只认 auto / stable / beta；写错退回 auto。
+
+        退 auto 而不是 stable：auto 对预览版实例仍然能看见预览更新，写错配置不至于让
+        预览期的人永远停在「已是最新」；而 stable 会把预览线用户按死在正式版上。
+        """
         value = str(v or "").strip().lower()
-        return value if value in ("stable", "beta") else "stable"
+        return value if value in ("auto", "stable", "beta") else "auto"
 
     # ── 运行环境（development / production） ──
     environment: str = "development"

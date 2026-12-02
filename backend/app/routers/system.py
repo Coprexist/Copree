@@ -22,6 +22,18 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
+async def _channel_override(db: AsyncSession) -> str:
+    """管理面板选过的更新渠道；没选过返回空串（跟部署配置走）。"""
+    row = (await db.execute(select(SystemSettings).limit(1))).scalars().first()
+    return (row.update_check_channel or "") if row else ""
+
+
+class UpdateChannelRequest(BaseModel):
+    """更新渠道：auto 跟随当前版本、stable 只看正式版、beta 连预览版一起看。"""
+
+    channel: str = Field(..., pattern="^(auto|stable|beta)$")
+
+
 class SeenVersionRequest(BaseModel):
     """把某个版本标记为已看。只接受真实存在的说明文件版本（见接口说明）。"""
 
@@ -66,7 +78,7 @@ async def public_system_settings(db: AsyncSession = Depends(get_db)):
 
 
 @router.get("/system/update-status")
-async def update_status(force: bool = False):
+async def update_status(force: bool = False, db: AsyncSession = Depends(get_db)):
     """版本与更新检查（公开，无需登录）。
 
     为什么公开：桌面启动器在用户登录**之前**就要能显示「有新版本」，而它只能问本机后端；
@@ -75,7 +87,28 @@ async def update_status(force: bool = False):
     """
     from app.services.infrastructure.update_check import get_update_status
 
-    return await get_update_status(force=force)
+    return await get_update_status(force=force, configured_channel=await _channel_override(db))
+
+
+@router.put("/system/update-channel")
+async def set_update_channel(
+    payload: UpdateChannelRequest,
+    db: AsyncSession = Depends(get_db),
+    _admin: User = Depends(require_admin),
+):
+    """切换更新渠道（仅管理员），返回切换后的状态。
+
+    落库而不是只读环境变量：切完要立即生效，改环境变量得重启整站。部署配置仍是默认值，
+    这里非空时优先。
+    """
+    from app.services.infrastructure.update_check import get_update_status
+
+    row = (await db.execute(select(SystemSettings).limit(1))).scalars().first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="系统设置不存在")
+    row.update_check_channel = payload.channel
+    await db.commit()
+    return await get_update_status(configured_channel=payload.channel)
 
 
 @router.get("/system/release-notes")

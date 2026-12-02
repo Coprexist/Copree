@@ -9,15 +9,29 @@
  * \`enabled=false\` 时一个请求都不发（网页版不需要顶部提示条，就不该为它出网）。
  */
 import { useCallback, useEffect, useState } from 'react'
-import { getApiBaseUrl } from '../api/client'
+import { api, getApiBaseUrl } from '../api/client'
+
+export interface AlternateRelease {
+  /** 另一条线的频道：stable 或 beta */
+  channel: string
+  version: string
+  url: string
+  published_at: string
+  /** 是不是预发布（界面上给「预览版」标签用） */
+  prerelease: boolean
+}
 
 export interface UpdateStatus {
   /** 本站版本 */
   current: string
   /** source | docker | desktop */
   distribution: string
-  /** stable | beta（beta 会把预发布一起算进来） */
+  /** 管理面板选的渠道：auto | stable | beta */
   channel: string
+  /** 实际生效的渠道（auto 已按当前版本推导出来）：stable | beta */
+  effective_channel: string
+  /** 另一条线上比当前更新的版本；没有就是 null */
+  alternate: AlternateRelease | null
   /** 部署方是否开启了更新检查 */
   enabled: boolean
   /** 是否拿到了一个可用的上游结论 */
@@ -102,5 +116,20 @@ export function useUpdateStatus(enabled = true) {
     return s
   }, [])
 
-  return { status, loading, failed, refresh }
+  /** 切换渠道（管理员）。写库后立即用返回的新状态覆盖本地缓存，不用等下一次轮询。 */
+  const setChannel = useCallback(async (channel: string) => {
+    setLoading(true)
+    try {
+      const next = await api.put<UpdateStatus>('/system/update-channel', { channel })
+      if (next) {
+        state = next
+        emit()
+      }
+      return next
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  return { status, loading, failed, refresh, setChannel }
 }
