@@ -20,13 +20,25 @@ PG 的升级路径是 `prestart.py` → `alembic upgrade head`；桌面版没有
 所以桌面版走**结构自愈**：`app/db_migrate.py::sync_sqlite_columns` 在启动时拿
 `Base.metadata` 对比 `PRAGMA table_info`，把缺的列用 `ALTER TABLE ... ADD COLUMN` 补上。
 
-一条边界必须记住：`ADD COLUMN` 只接受**可空列**或**带默认值的列**。模型里新增一条
-「NOT NULL 且没有 `server_default`」的列时 SQLite 补不了，启动日志会打出
-`[schema] SQLite 无法自动补这 N 列`——这类列要么在模型里给默认值，要么写一段显式的
-SQLite 迁移。2026-12-02 首次发预览版就踩在这里：0.4.x 用户升级上来后
-`system_settings.memory_daily_target_mb` 不存在，`/api/system/settings` 直接 500，首页白屏。
+三条边界必须记住：
 
-守卫：`backend/tests/test_sqlite_schema_heal.py` 造一个缺列的老库，验证补列、并验证幂等。
+1. `ADD COLUMN` 只接受**可空列**或**带常量默认值的列**。模型里新增一条「NOT NULL 且没有
+   `server_default`」的列时 SQLite 补不了，日志会打出 `[schema] 这 N 列 SQLite 补不了`
+   ——这类列要么在模型里给默认值，要么写一段显式的 SQLite 迁移。2026-12-02 首次发预览版
+   就踩在这里：0.4.x 用户升级上来后 `system_settings.memory_daily_target_mb` 不存在，
+   `/api/system/settings` 直接 500，首页白屏。
+2. 默认值的 SQL **只由 SQLAlchemy 渲染**（`CreateColumn`），绝不手拼。`server_default="all"`
+   渲染出来是 `DEFAULT 'all'`，自己拼 `"DEFAULT " + arg` 就成了裸 `all`。2026-12-02 的
+   preview.3 因此让 `agents.tool_scope`、`channel_token_policy.reset_period`、
+   `channel_token_policy.reset_anchor` 三列整列没补上——启动照样「服务已就绪」，代价是
+   升级后一读这几张表就 `no such column`。
+3. 非常量默认值（`CURRENT_TIMESTAMP`）进不了 `ADD COLUMN`，先补可空列再 `UPDATE` 回填。
+   收不收由 `_CONSTANT_DEFAULT` 判定——它写的是 SQLite 的常量白名单，不是我们的猜测。
+   主定义被拒时再降级为可空列：**列存在优先于约束完整**，少一个 NOT NULL 只是约束弱一点，
+   缺列的代价是整张表一查就 500。
+
+守卫：`backend/tests/test_sqlite_schema_heal.py` 把**全模型每一列带默认值的列**放进真
+SQLite 执行一遍 `ADD COLUMN` 与回填（SQLite 说接受才算过），另造缺列老库验证补列与幂等。
 
 ## 已修（本次，提交 8f880288）
 

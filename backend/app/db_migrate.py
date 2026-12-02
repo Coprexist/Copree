@@ -5,20 +5,41 @@ prestart.py（asyncpg）: has_alembic_version_async / has_alembic_version_sync
 bootstrap.py（SQLAlchemy AsyncEngine）: prepare_database
 桌面版（SQLite）: sync_sqlite_columns
 
-SQLite 自愈的三条边界，都是踩出来的，别随手放宽：
+SQLite 自愈的四条边界，都是踩出来的，别随手放宽：
 
 1. 只补结构，不改结构：只做 ADD COLUMN 与建缺表。改类型、删列、加约束这些 SQLite 的
    ALTER 表达能力有限，真需要就写显式迁移脚本。
-2. 表达式默认值要两步：CURRENT_TIMESTAMP 这类非恒定默认值进不了 ADD COLUMN
-   （Cannot add a column with non-constant default），所以先补可空列、再 UPDATE 回填。
-3. 单列失败不许打断启动：2026-12-02 的 preview.2 就是因为一列（file_metadata
+2. 默认值只由 SQLAlchemy 渲染，不手拼：CreateColumn 把 server_default="all" 渲染成
+   DEFAULT 'all'，自己拼 "DEFAULT " + "all" 就成了裸 all —— 2026-12-02 的 preview.3
+   正是这样让 agents.tool_scope 等三列补不上（SQLite 报 near "all": syntax error）。
+3. 非常量默认值要两步：SQLite 的 ADD COLUMN 只收常量默认值，CURRENT_TIMESTAMP 会被
+   拒绝（Cannot add a column with non-constant default），只能先补可空列再回填。
+4. 单列失败不许打断启动：2026-12-02 的 preview.2 就是因为一列（file_metadata
    .last_referenced_at）被 SQLite 拒绝，整个桌面版起不来。补结构是兜底，不是前置条件——
-   哪一列补不了就跳过并记下来，能起的先起来。
+   哪一列补不了就退到可空列，再不行才跳过并记下来，能起的先起来。
 """
 import logging
+import re
 from dataclasses import dataclass
 
+from sqlalchemy.schema import CreateColumn
+
 logger = logging.getLogger("app.db_migrate")
+
+
+# SQLite 的 ADD COLUMN 只接受「常量」默认值：字面量、数字、NULL、TRUE/FALSE、X'..' blob。
+# CURRENT_TIMESTAMP 这类时间关键字虽然能写在 DEFAULT 里，却不在 ADD COLUMN 的白名单中
+# （实测报 non-constant default），所以这条正则刻意不放过它——放过它就是把「看起来能行」
+# 当成「确实能行」，而那正是 preview.3 的翻车方式。
+_CONSTANT_DEFAULT = re.compile(
+    r"""^(?:
+        NULL | TRUE | FALSE
+      | X'[0-9A-Fa-f]*'
+      | '(?:[^']|'')*'
+      | [-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?
+    )$""",
+    re.VERBOSE | re.IGNORECASE,
+)
 
 
 async def has_alembic_version_async(conn) -> bool:
@@ -52,48 +73,92 @@ def has_alembic_version_sync(conn) -> bool:
 
 @dataclass(frozen=True)
 class ColumnPatch:
-    """补一列的计划：ADD COLUMN 的列定义 + 需要回填的表达式默认值（None 表示不用回填）。"""
+    """补一列的计划。
+
+    definition：直接进 ADD COLUMN 的列定义（常量默认值与 NOT NULL 都在里面时一步到位）。
+    default：这一列默认值的 SQL 片段；None 表示没有默认值。
+    two_step：默认值进不了 ADD COLUMN，必须先补可空列再回填。
+    """
 
     definition: str
-    backfill: str | None = None
+    default: str | None = None
+    two_step: bool = False
+
+
+def _column_ddl(column, dialect) -> str:
+    """一列的完整定义，交给 SQLAlchemy 渲染——引号、类型、默认值一次对齐。"""
+    return str(CreateColumn(column).compile(dialect=dialect))
+
+
+def _relaxed_ddl(column, dialect) -> str:
+    """最朴素的可空列定义：SQLite 对 ADD COLUMN 能接受的最低要求。"""
+    return f'"{column.name}" {column.type.compile(dialect=dialect)}'
+
+
+_DDL_DEFAULT = re.compile(r"\bDEFAULT\s+(.+?)(?:\s+NOT\s+NULL)?$", re.DOTALL)
+
+
+def _default_from_ddl(definition: str) -> str | None:
+    """从列定义里取出默认值那一段。
+
+    为什么不自己判断「这是值还是表达式」：server_default 传字符串时既可能是值
+    （"all" → DEFAULT 'all'），也可能是一段 SQL 文本，规则本来就在 SQLAlchemy 里；
+    照抄一份判定逻辑，早晚和它漂。CreateColumn 已经把两种情况渲染成同一段合法 SQL，
+    这里只负责把那段取出来——渲染只有一处来源，就不会再出现「手拼漏引号」。
+    """
+    match = _DDL_DEFAULT.search(definition)
+    return match.group(1) if match else None
 
 
 def _plan_column_patch(column, dialect) -> ColumnPatch:
     """把一列翻译成 SQLite 的补列计划。
 
-    server_default 有两种形状：常量（字符串，如 "0"、"pending"）与 SQL 表达式
-    （func.now() 这类，arg 不是 str）。常量能直接进 ADD COLUMN；表达式不能，只能先补
-    可空列再回填——否则整条 ALTER 会被 SQLite 拒绝。
+    常量默认值连 NOT NULL 一起进 ADD COLUMN，一步到位；非常量默认值只能补可空列再
+    UPDATE 回填。SQLite 收不收，按 _CONSTANT_DEFAULT 判定——它写的是 SQLite 的规则，
+    不是我们的猜测。
     """
-    arg = column.server_default.arg if column.server_default is not None else None
-    constant = arg if isinstance(arg, str) else None
-    # 表达式要按目标方言编译：func.now() 在 PostgreSQL 上是 now()，在 SQLite 上才是
-    # CURRENT_TIMESTAMP——直接 str() 会拿到默认方言的结果，回填时 SQLite 报「no such function」。
-    expression = (
-        str(arg.compile(dialect=dialect, compile_kwargs={"literal_binds": True}))
-        if (arg is not None and not isinstance(arg, str))
-        else None
-    )
-
-    parts = [f'"{column.name}"', column.type.compile(dialect=dialect)]
-    if constant is not None:
-        parts.append("DEFAULT " + constant)
-        if not column.nullable:
-            parts.append("NOT NULL")
-    return ColumnPatch(definition=" ".join(parts), backfill=expression)
+    definition = _column_ddl(column, dialect)
+    default = _default_from_ddl(definition)
+    if default is None or _CONSTANT_DEFAULT.match(default):
+        return ColumnPatch(definition=definition, default=default)
+    return ColumnPatch(definition=_relaxed_ddl(column, dialect), default=default, two_step=True)
 
 
-def _heal_one_column(sync_conn, table: str, column, dialect) -> bool:
-    """补一列；需要回填时把 NULL 补成表达式默认值。返回是否做了回填。"""
-    patch = _plan_column_patch(column, dialect)
-    sync_conn.exec_driver_sql(f'ALTER TABLE "{table}" ADD COLUMN {patch.definition}')
-    if not patch.backfill:
-        return False
+def _backfill(sync_conn, table: str, column, value_sql: str) -> None:
+    """把已有行的 NULL 填成默认值：老数据不能带着空值进新代码的校验。"""
     sync_conn.exec_driver_sql(
-        f'UPDATE "{table}" SET "{column.name}" = {patch.backfill} '
+        f'UPDATE "{table}" SET "{column.name}" = {value_sql} '
         f'WHERE "{column.name}" IS NULL'
     )
-    return True
+
+
+def _heal_one_column(sync_conn, table: str, column, dialect) -> str:
+    """补一列，保证列最终存在。返回 patched / backfilled / degraded。
+
+    主定义被 SQLite 拒绝时退到最朴素的可空列：列存在永远优先于约束完整——缺列的代价
+    是这张表一查就 500（no such column），少一个 NOT NULL 只是约束弱一点。
+    """
+    patch = _plan_column_patch(column, dialect)
+    try:
+        sync_conn.exec_driver_sql(f'ALTER TABLE "{table}" ADD COLUMN {patch.definition}')
+    except Exception:
+        # 任何拒绝都降级重试一次：这里不区分错误类型，是因为「列加上」比「弄清为什么」
+        # 更紧急；具体原因由调用方通过 degraded 日志暴露出来。
+        sync_conn.exec_driver_sql(
+            f'ALTER TABLE "{table}" ADD COLUMN {_relaxed_ddl(column, dialect)}'
+        )
+        if patch.default:
+            _backfill(sync_conn, table, column, patch.default)
+        logger.warning(
+            "[schema] %s.%s 的默认值/非空约束被 SQLite 拒绝，已降级为可空列：%s",
+            table, column.name, patch.definition,
+        )
+        return "degraded"
+
+    if not patch.two_step:
+        return "patched"
+    _backfill(sync_conn, table, column, patch.default)
+    return "backfilled"
 
 
 def sync_sqlite_columns(sync_conn) -> None:
@@ -107,8 +172,7 @@ def sync_sqlite_columns(sync_conn) -> None:
     import app.models  # noqa: F401 —— 让 Base.metadata 收齐全部表
 
     dialect = sync_conn.dialect
-    patched: list[str] = []
-    backfilled: list[str] = []
+    healed: dict[str, list[str]] = {"patched": [], "backfilled": [], "degraded": []}
     skipped: list[str] = []
     failed: list[str] = []
 
@@ -121,26 +185,39 @@ def sync_sqlite_columns(sync_conn) -> None:
             if column.name in existing:
                 continue
             label = f"{table.name}.{column.name}"
+            if column.primary_key:
+                # ADD COLUMN 带不了 primary key；主键缺失是整表损坏，交给显式迁移
+                skipped.append(f"{label}（主键）")
+                continue
             if not column.nullable and column.server_default is None:
                 # NOT NULL 又没默认值：已有行没有值可填，SQLite 也不接受这种 ADD COLUMN
-                skipped.append(label)
+                skipped.append(f"{label}（NOT NULL 无默认值）")
                 continue
             try:
-                if _heal_one_column(sync_conn, table.name, column, dialect):
-                    backfilled.append(label)
-                else:
-                    patched.append(label)
-            except Exception as exc:  # 单列失败不阻断启动，见模块说明第 3 条
+                healed[_heal_one_column(sync_conn, table.name, column, dialect)].append(label)
+            except Exception as exc:  # 单列失败不阻断启动，见模块说明第 4 条
                 failed.append(f"{label}（{exc.__class__.__name__}）")
                 logger.warning("[schema] 补列失败，跳过 %s：%s", label, exc)
 
-    if patched:
-        logger.info("[schema] SQLite 补列 %d 个：%s", len(patched), "、".join(patched))
-    if backfilled:
-        logger.info("[schema] SQLite 补列并回填 %d 个：%s", len(backfilled), "、".join(backfilled))
+    if healed["patched"]:
+        logger.info(
+            "[schema] SQLite 补列 %d 个：%s",
+            len(healed["patched"]), "、".join(healed["patched"]),
+        )
+    if healed["backfilled"]:
+        logger.info(
+            "[schema] SQLite 补列并回填 %d 个：%s",
+            len(healed["backfilled"]), "、".join(healed["backfilled"]),
+        )
+    if healed["degraded"]:
+        logger.warning(
+            "[schema] 这 %d 列已补上但降级为可空（SQLite 不接受原默认值或非空约束，功能可用、"
+            "约束变弱）：%s",
+            len(healed["degraded"]), "、".join(healed["degraded"]),
+        )
     if skipped:
         logger.warning(
-            "[schema] 这 %d 列是 NOT NULL 且无默认值，SQLite 补不了，需要显式迁移：%s",
+            "[schema] 这 %d 列 SQLite 补不了，需要显式迁移：%s",
             len(skipped), "、".join(skipped),
         )
     if failed:
