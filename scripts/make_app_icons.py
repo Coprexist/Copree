@@ -38,7 +38,9 @@ from PIL import Image
 ROOT = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent
 BRANDING_FILE = ROOT / "branding.json"
 
-PNG_SIZES = (32, 180, 192, 288)
+# 512 也在里面：母图是 2048，站点的 512 和桌面用的各档一样，都从母图派生——
+# 母图与产物分开，才不会出现「512 是手放的、其它尺寸是算出来的」这种两套来源。
+PNG_SIZES = (32, 180, 192, 288, 512)
 
 # Windows 会按显示场景自己挑档：16（列表）、20/24（Explorer 中图标）、32（桌面/任务栏）、
 # 48（大图标）、64/128/256（属性页、超高 DPI）。缺哪档它就自己缩放，糊得更多。
