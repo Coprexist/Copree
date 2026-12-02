@@ -23,6 +23,12 @@ import struct
 import sys
 from pathlib import Path
 
+# Windows 的控制台代码页是 cp1252/cp936，直接 print 中文会 UnicodeEncodeError——
+# 在 CI 里表现为「脚本跑一半 traceback」，看起来像逻辑坏了。统一把标准流转成 UTF-8。
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
 from PIL import Image, ImageFilter
 
 ROOT = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent
