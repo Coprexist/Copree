@@ -348,6 +348,38 @@ def cmd_verify(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_resume(args: argparse.Namespace) -> int:
+    """对当前版本重新发起一次发布仓构建。
+
+    为什么要有它：推 tag 之后主仓的 Release Tag Gate 会用 RELEASE_DISPATCH_TOKEN 通知
+    发布仓。那个 secret 只能写不能读，过期或轮换之后**没有任何地方会报错**——tag 推上去了，
+    构建请求没发出去，Actions 里只有一条红。重跑那条 workflow 只会再失败一次（token 没变），
+    所以最短的补救路径就是这条命令：直接调发布仓的 repository_dispatch，不必记 API 与
+    payload 的结构。
+
+    发布仓还有一条定时轮询做兜底，但它依赖 GitHub 的 schedule 调度——实测可能长时间不触发
+    （2026-12-02 连续多个 cron 点都没跑），所以不能把它当成发版的唯一保障。
+    """
+    version = args.version or read_version()
+    tag = f"v{version}"
+    if not tag_exists_remote(version):
+        print(f"{_BAD} 远程没有 tag {tag}：先 python scripts/release.py tag --push")
+        return 1
+    payload = json.dumps({"event_type": args.event, "client_payload": {"tag": tag}})
+    result = subprocess.run(
+        ["gh", "api", f"repos/{args.repo}/dispatches", "-X", "POST", "--input", "-"],
+        input=payload, text=True, capture_output=True,
+    )
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout).strip().splitlines()
+        print(f"{_BAD} 通知发布仓失败：{detail[-1] if detail else '未知错误'}")
+        print("  本机 gh 未登录或没有该仓库权限时也会这样：gh auth status / gh auth login")
+        return 1
+    print(f"{_OK} 已通知 {args.repo} 构建 {tag}")
+    print(f"  跟踪：gh run list --repo {args.repo} --limit 3")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="Copree 发版三步（check / archive / tag / verify）；version 只打印 app_version",
@@ -380,6 +412,11 @@ def main() -> int:
     verify.add_argument("--repo", default=RELEASE_REPO, help=f"发布仓（默认 {RELEASE_REPO}）")
     verify.add_argument("--site", help="站点地址，如 https://coprexist.com（可选）")
     verify.set_defaults(func=cmd_verify)
+
+    resume = sub.add_parser("resume", parents=[common], help="对当前版本重新发起发布仓构建（补发用）")
+    resume.add_argument("--repo", default=RELEASE_REPO, help=f"发布仓（默认 {RELEASE_REPO}）")
+    resume.add_argument("--event", default="release", help="repository_dispatch 的 event_type")
+    resume.set_defaults(func=cmd_resume)
 
     args = parser.parse_args()
     return args.func(args)

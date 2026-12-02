@@ -18,6 +18,7 @@
     python scripts/release.py archive            # 把 [未发布] 归档成 ## [vX] - 日期
     python scripts/release.py tag --push         # 打注释 tag 并推主仓
     python scripts/release.py verify --site https://coprexist.com   # 发布后核对
+    python scripts/release.py resume             # dispatch 失败时补发一次发布仓构建
     python scripts/release.py version            # 只打印 app_version（CI 与脚本取用）
 
 预检把所有判据一次列全（`✔ / ✘ / ·`），不用逐条试。**它只读，不动 git**；打 tag 是单独一步。
@@ -90,6 +91,14 @@ Secret 只能写不能读：过期或轮换之后**没有任何地方会报错**
 没发出去，只能靠人发现（2026 年就漏过一回）。所以发布仓 `build.yml` 里有个 `detect` job，
 每 15 分钟（`schedule`）自己问一句：
 
+**实测（2026-12-02）**：`detect` 的逻辑本身验证过（`v1.0.0-preview.3` 已有 Release → 跳过，
+不存在的 tag → 构建），但 GitHub 侧**没有按时调度**——`*/15` 的四个 cron 点全部落空；改成
+避开整点的 `7,22,37,52` 之后仍然不触发，`gh run list` 里这个 workflow 从来没有过
+`schedule` 事件。所以它只能算「多一层希望」，**发版时不要依赖它**：dispatch 失败就走
+`release.py resume`。
+
+下面这段是它本来的设计：
+
 1. `git ls-remote` 取主仓最新的 `v*` tag；
 2. `gh release view <tag> --repo Coprexist/Copree-Releases` 看它有没有 Release。注意查的是
    **发布仓自己**——主仓只剩 v0.3.x 那批老 Release，查错仓库不会报错，只会「永远查不到」，
@@ -128,7 +137,7 @@ GitHub 会自动停掉 `schedule`，需要去 Actions 页重新启用。
 | 发布仓构建红在 `UnicodeEncodeError` | Windows 控制台是 cp1252，print 中文炸 | 打包脚本已给 stdout/stderr 套 UTF-8；新增 print 别绕过那一层 |
 | 产物 0 字节或缺平台 | 某平台打包步骤失败但 Release 仍创建 | 看那个 job 的 failed step，修好后删 Release 重发 |
 | `latest` 没换 | Release 还是 draft/prerelease，或发布失败 | 确认已 publish；stable 渠道会跳过 prerelease |
-| 打了 tag 但没有构建 | dispatch token 失效，或 `detect` 查错了 Release 仓库 | 看发布仓 Actions 的 `detect` job 日志；兜底轮询 15 分钟内会自己补上 |
+| 打了 tag 但没有构建 | dispatch token 失效（Tag Gate 红在 `curl: 401`） | `python scripts/release.py resume`；不要等兜底轮询（见上文实测） |
 | 站点仍报旧版本 | 服务端 1 小时 TTL 缓存 | 等，或「管理面板 → 通用 → 立即检查」（有 120 秒节流） |
 
 ## 不要做的事
