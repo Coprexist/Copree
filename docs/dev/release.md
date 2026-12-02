@@ -84,6 +84,28 @@
 
 需要仓库 Secret `RELEASE_DISPATCH_TOKEN`（能对发布仓发起 `repository_dispatch` 的 PAT）。缺了会直接红并说明。
 
+### 兜底：发布仓自己轮询，不依赖任何 secret
+
+Secret 只能写不能读：过期或轮换之后**没有任何地方会报错**——主仓 tag 打了，构建请求却
+没发出去，只能靠人发现（2026 年就漏过一回）。所以发布仓 `build.yml` 里有个 `detect` job，
+每 15 分钟（`schedule`）自己问一句：
+
+1. `git ls-remote` 取主仓最新的 `v*` tag；
+2. `gh release view <tag> --repo Coprexist/Copree-Releases` 看它有没有 Release。注意查的是
+   **发布仓自己**——主仓只剩 v0.3.x 那批老 Release，查错仓库不会报错，只会「永远查不到」，
+   于是每 15 分钟重建同一个 tag；
+3. 已有 Release 就什么都不做（这也是重试机制：上次构建失败，下一轮会再来），没有才把 tag
+   交给后面的构建。
+
+四种触发（tag push、`repository_dispatch`、手动 `workflow_dispatch`、定时）都收敛到
+`detect.outputs.tag` 这一个值，三个平台的 `Determine tag` 只读它，不再各写一份判断。
+定时任务受两条外部限制：只跑**默认分支**上的这份 workflow；公共仓连续 60 天无活动时
+GitHub 会自动停掉 `schedule`，需要去 Actions 页重新启用。
+
+版本排序也有个坑：GNU `sort -V` 认为 `1.0.0` 是 `1.0.0-preview.3` 的前缀，短的排前面，
+于是预发布永远压着正式版——`1.0.0` 那天轮询仍旧只看见 preview。GNU 版本排序里 `~` 比任何
+字符都小（Debian 对预发布就是这么定义的），所以脚本先把 `-` 换成 `~` 再排，排完换回来。
+
 **不再在发布仓手工打同名 tag**：那是同一个动作做两遍，忘一处就是"构建没触发"或"构建了一个不存在的 tag"。
 
 客户端（`Copree-Client`）的 Android 包由它自己的 `android.yml` 在 push `v*` 时出，
@@ -106,6 +128,7 @@
 | 发布仓构建红在 `UnicodeEncodeError` | Windows 控制台是 cp1252，print 中文炸 | 打包脚本已给 stdout/stderr 套 UTF-8；新增 print 别绕过那一层 |
 | 产物 0 字节或缺平台 | 某平台打包步骤失败但 Release 仍创建 | 看那个 job 的 failed step，修好后删 Release 重发 |
 | `latest` 没换 | Release 还是 draft/prerelease，或发布失败 | 确认已 publish；stable 渠道会跳过 prerelease |
+| 打了 tag 但没有构建 | dispatch token 失效，或 `detect` 查错了 Release 仓库 | 看发布仓 Actions 的 `detect` job 日志；兜底轮询 15 分钟内会自己补上 |
 | 站点仍报旧版本 | 服务端 1 小时 TTL 缓存 | 等，或「管理面板 → 通用 → 立即检查」（有 120 秒节流） |
 
 ## 不要做的事
