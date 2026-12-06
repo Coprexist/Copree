@@ -103,6 +103,14 @@ async def get_current_user(
         )
     payload = payload_result.ok
 
+    # 确认票据（typ=confirm）不是登录态：它没有 user_id，正常也会在下面被挡，
+    # 但那样报的是「令牌数据不完整」，会把人往错误方向带。显式拒绝，说清是什么。
+    if payload.get("typ") == "confirm":
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="这是确认票据，不是登录态；请用登录令牌调用",
+        )
+
     user_id = payload.get("user_id")
     username = payload.get("username")
     role = payload.get("role", "user")
@@ -117,7 +125,9 @@ async def get_current_user(
     from app.services.infrastructure.online_tracker import record_activity
     record_activity(int(user_id))
 
-    return {"user_id": int(user_id), "username": username, "role": role}
+    # auth_type 说明「这次是怎么进来的」：登录态与个人令牌（cpt_）共用同一个依赖，
+    # 但管理接口只认登录态（见 require_admin 的短路），审计也要靠它区分操作者身份。
+    return {"user_id": int(user_id), "username": username, "role": role, "auth_type": "login"}
 
 
 async def load_user_role(db: AsyncSession, user_id: int) -> str | None:
@@ -135,7 +145,17 @@ async def require_admin(
     current_user: dict = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    """FastAPI 依赖：要求管理员权限（角色以 DB 为准）"""
+    """FastAPI 依赖：要求管理员权限（角色以 DB 为准）
+
+    个人令牌一律不放行：下面的 load_user_role 查的是「这个人在库里是什么角色」，
+    与用什么凭据进来无关——不短路的话，一个 admin 用户的个人令牌就能调管理接口，
+    等于把管理权限复制进一把可能被泄进 CI 日志的字符串里。
+    """
+    if current_user.get("auth_type") == "token":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="个人令牌不能访问管理接口",
+        )
     if await load_user_role(db, current_user["user_id"]) != "admin":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

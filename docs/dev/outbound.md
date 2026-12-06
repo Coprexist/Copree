@@ -212,7 +212,14 @@ deliver(envelopes, *, manager=None, commit=True) -> list[Delivered]
   ├─ 幂等：按 origin 过滤已投递的
   ├─ 落库：created_at = 此刻（utc_now()），显式传给原语，不依赖列的 server_default
   ├─ 提交：commit=True 时由本层提交（投递的终点就是"消息已经在库里"）
-  └─ 广播：提交之后逐条广播（广播失败只记日志，不回滚消息）
+  └─ 广播：提交之后逐条广播；manager 不传时取全局 ChatApi（default_manager），
+           要换出口才显式传。广播失败只记日志，不回滚消息
+```
+
+**广播是投递的一部分，不是调用方的可选装饰。** 早先 `manager=None` 被解释成「不广播」，
+于是每个调用方都要记得传——外驻（agent endpoint）的工具上下文是另一处手写的，漏了这个
+字段，它发出的消息就要刷新前端才出现（2026-12-04 用户实测）。现在默认走全局出口，
+`manager` 只在要覆盖时才有意义。
 ```
 
 关于"分组/按会话合并一次 flush"：这是**多目标批投**的优化，第 1-4 步没有触发它的场景

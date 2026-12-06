@@ -3,6 +3,7 @@ run_script 工具 — AI 在自己的文件空间里运行 Python（沙箱语义
 """
 import logging
 from sqlalchemy.ext.asyncio import AsyncSession
+from app.services.sandbox.runner import capabilities as sandbox_capabilities
 from app.tools.base import ToolPlugin, ToolRegistry
 
 logger = logging.getLogger(__name__)
@@ -44,4 +45,9 @@ class RunScript(ToolPlugin):
             return {"error": True, "message": f"执行失败：{e}"}
 
 
-ToolRegistry.register(RunScript)
+# 宿主起不了脚本时（如桌面打包版没有独立解释器）不注册：AI 不该反复撞一个注定失败的工具，
+# 启动日志里也会留一行原因，排障时先看它而不是等调用时报错。
+if sandbox_capabilities().available:
+    ToolRegistry.register(RunScript)
+else:
+    logger.warning("run_script 未注册：%s", sandbox_capabilities().summary())

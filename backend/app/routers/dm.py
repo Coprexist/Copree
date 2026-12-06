@@ -8,6 +8,7 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_db
 from app.repositories.export_repo import ExportRepository
+from app.services.inbound.event import InboundEvent
 from app.routers.deps import get_export_repo
 from app.utils.auth import get_current_user
 from app.chat.dm import (
@@ -579,16 +580,15 @@ async def _maybe_trigger_dm_ai_reply(
         from app.ai.response_worker import message_queue
         import asyncio
         try:
-            message_queue.put_nowait({
-                "conversation_type": "dm",
-                "session_id": session_id,
-                "message_id": msg["id"],
-                "content": msg["content"],
-                "sender_type": "ai" if sender_is_ai else "human",
-                "sender_id": sender_id,
-                "chain_depth": 0,
-                "force_own_key": force_own_key,  # v0.1.8
-            })
+            message_queue.put_nowait(InboundEvent.dm(
+                session_id=session_id,
+                message_id=msg["id"],
+                content=msg["content"],
+                sender_type="ai" if sender_is_ai else "human",
+                sender_id=sender_id,
+                force_own_key=force_own_key,  # v0.1.8
+                attachments=msg.get("attachments"),
+            ))
         except asyncio.QueueFull:
             logger.warning("AI 回复队列已满，丢弃 DM 事件")
 

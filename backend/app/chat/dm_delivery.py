@@ -14,6 +14,8 @@ from __future__ import annotations
 import asyncio
 import logging
 
+from app.services.inbound.event import InboundEvent
+
 logger = logging.getLogger(__name__)
 
 
@@ -37,15 +39,14 @@ def wake_dm_ai(
     from app.ai.response_worker import message_queue
 
     try:
-        message_queue.put_nowait({
-            "conversation_type": "dm",
-            "session_id": session_id,
-            "message_id": msg.get("id"),
-            "content": msg.get("content") or "",
-            "sender_type": sender_type,
-            "sender_id": sender_id,
-            "chain_depth": 0,
-        })
+        message_queue.put_nowait(InboundEvent.dm(
+            session_id=session_id,
+            message_id=msg.get("id"),
+            content=msg.get("content") or "",
+            sender_type=sender_type,
+            sender_id=sender_id,
+            attachments=msg.get("attachments"),
+        ))
         return True
     except asyncio.QueueFull:
         logger.warning("AI 回复队列已满，丢弃 DM 事件")

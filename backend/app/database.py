@@ -2,6 +2,7 @@
 数据库连接管理模块
 使用 SQLAlchemy 2.0 异步引擎，存储后端由 DB_BACKEND 选择（postgres | sqlite）。
 """
+import inspect
 import logging
 
 from sqlalchemy import text
@@ -50,6 +51,34 @@ class Base(DeclarativeBase):
     pass
 
 
+# 会话上「提交成功之后再执行」的回调，键只在本模块内用
+_COMMIT_HOOKS = "_after_commit_hooks"
+
+
+def on_commit(session: AsyncSession, hook) -> None:
+    """登记一个「本事务提交成功后执行」的回调（函数或协程函数都可以）。
+
+    为什么需要它：有些副作用不能放进事务里——发一帧响铃、投一条通知，都不是数据库能回滚
+    的东西；但它们必须发生在数据落库**之后**。提前发，对端来取时可能还看不见，而且没有
+    第二次机会；写在这里，提交成功才算数、回滚就一起没。
+
+    回调里抛出的异常不回滚事务（已经提交了），只记日志：通知失败不该把已经落库的工作
+    判成失败。
+    """
+    session.info.setdefault(_COMMIT_HOOKS, []).append(hook)
+
+
+async def _run_commit_hooks(session: AsyncSession) -> None:
+    hooks = session.info.pop(_COMMIT_HOOKS, None)
+    for hook in hooks or ():
+        try:
+            result = hook()
+            if inspect.isawaitable(result):
+                await result
+        except Exception as e:          # 提交已经成功，副作用失败只告警
+            logger.warning(f"提交后回调失败（已忽略）: {e}")
+
+
 @asynccontextmanager
 async def work_session():
     """一段工作的会话：出块即提交，抛错回滚。HTTP（get_db）与后台轮次共用这一份。
@@ -65,8 +94,10 @@ async def work_session():
         try:
             yield session
             await session.commit()
+            await _run_commit_hooks(session)
         except Exception:
             await session.rollback()
+            session.info.pop(_COMMIT_HOOKS, None)   # 回滚：登记的回调一次都不该跑
             raise
 
 

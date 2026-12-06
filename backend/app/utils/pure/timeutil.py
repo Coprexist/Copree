@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import logging
+from calendar import timegm
 from datetime import datetime, timedelta, timezone, tzinfo
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -85,6 +86,21 @@ def to_iso(dt: datetime | None) -> str | None:
 def to_db(dt: datetime | None = None) -> datetime:
     """落库用的值：无时区 UTC。不传则取当下。"""
     return utc_now() if dt is None else as_utc(dt).replace(tzinfo=None)
+
+
+def to_epoch(dt: datetime | None) -> int | None:
+    """时刻 → Unix 秒（UTC 基准）——签名、比较，凡是要一个整数的地方都走这里。
+
+    为什么不用 dt.timestamp()：它对**无时区** datetime 按本地时区解释。库里存的
+    是无时区 UTC，进程 TZ 一旦不是 UTC，同一个时刻就会算出不同的整数——而且不报错，
+    只是签名对不上。更麻烦的是本仓库跑在 TZ=UTC 的容器里，这种错在测试里永远
+    是绿的，换一台机器才炸。
+
+    timegm 明确按 UTC 解释，与进程时区无关。这也是「运算前一律 as_utc()」的延续：
+    先把值规范成 UTC，再取秒数。
+    """
+    moment = as_utc(dt)
+    return None if moment is None else timegm(moment.utctimetuple())
 
 
 _WEEKDAYS = ("周一", "周二", "周三", "周四", "周五", "周六", "周日")

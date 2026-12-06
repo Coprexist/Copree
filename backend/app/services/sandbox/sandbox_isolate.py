@@ -12,6 +12,7 @@ import errno
 import logging
 import os
 import platform
+import sys
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -206,6 +207,11 @@ def apply_isolate(*, work_dir: str | None = None, read_dirs: list[str] | None = 
       群聊写 API——由 API token 的只读前缀在服务端封堵，见 world_proxy._authorize_world_api）
     返回 {"landlock": bool, "seccomp": bool} 各层是否生效（仅记录用）。
     """
+    # Landlock 与 seccomp 是 Linux 内核特性。别的平台上没有可施加的东西，
+    # 直接报「未生效」比拿 ctypes 去猜系统调用号靠谱——Windows 上 CDLL(None) 直接抛。
+    if not sys.platform.startswith("linux"):
+        return {"landlock": False, "seccomp": False}
+
     read_dirs = list(read_dirs or [])
     write_dirs = [] if readonly else ([work_dir] if work_dir else [])
     if work_dir:

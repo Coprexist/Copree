@@ -32,6 +32,19 @@ def reset_seen() -> None:
     _seen.clear()
 
 
+def default_manager():
+    """默认广播口：聊天服务的全局 ChatApi 单例（`routers/ws.py` 启动时注入连接管理器）。
+
+    为什么默认广播、而不是默认静默：广播是投递的一部分，不是调用方的可选装饰。
+    靠每个调用方记得传 manager 的写法漏过一次——外驻（agent endpoint）的工具上下文
+    是另一处手写的，没有这个字段，于是它发的消息要刷新才出现（2026-12-04 用户实测）。
+    单一口径放在这里：谁投递都广播，要换出口才显式传。
+    """
+    from app.chat import chat_api
+
+    return chat_api
+
+
 async def deliver(
     db: AsyncSession,
     envelopes,
@@ -41,10 +54,14 @@ async def deliver(
 ) -> list[Delivered]:
     """落库 + 广播。空列表直接返回，不碰数据库。
 
-    manager：ChatApi（WebSocket 广播口）。为 None 时只落库不广播（后台任务、脚本、
-    以及「这一步不该让前端立刻看到」的场景）；广播失败只记日志，不回滚消息。
+    manager：广播出口，默认取 `default_manager()`（全局 ChatApi）。传别的是覆盖——
+    测试替身、或明确要走另一条出口的场景。**不传不会静默丢掉实时性**，这是刻意的：
+    漏传一次就是「消息在、前端看不见」，比多广播一次难以发现得多。
+    广播失败只记日志，不回滚消息。
     commit：默认由本层提交——投递的终点就是「消息已经在库里了」，调用方不必再管事务。
     """
+    if manager is None:
+        manager = default_manager()
     pending = [e for e in envelopes if e.request.origin not in _seen]
     if not pending:
         return []

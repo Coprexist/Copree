@@ -10,6 +10,7 @@ import logging
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import async_session, get_db
+from app.services.inbound.event import InboundEvent
 from app.services.federation.federation_service import (
     get_peer_by_public_id,
     get_decrypted_secret,
@@ -303,16 +304,13 @@ async def _handle_forwarded_message(from_public_id: str, data: dict) -> None:
                 if msg.get("sender_type") == "human":
                     from app.ai.response_worker import message_queue
                     try:
-                        message_queue.put_nowait({
-                            "conversation_type": "group",
-                            "group_id": group_id,
-                            "message_id": message.id,
-                            "content": msg.get("content", ""),
-                            "sender_type": "human",
-                            "sender_id": 0,
-                            "chain_depth": 0,
-                            "source_public_id": source_public_id,
-                        })
+                        message_queue.put_nowait(InboundEvent.message(
+                            group_id=group_id,
+                            message_id=message.id,
+                            content=msg.get("content", ""),
+                            sender_id=0,
+                            source_public_id=source_public_id,
+                        ))
                     except Exception:
                         pass
         except Exception as e:

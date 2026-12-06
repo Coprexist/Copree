@@ -9,6 +9,8 @@ time 触发器没有事件驱动，需要周期性扫描到期触发器并 fire�
 import asyncio
 import logging
 
+from app.services.inbound.event import InboundEvent
+
 logger = logging.getLogger(__name__)
 
 SCAN_INTERVAL = 30  # 秒
@@ -49,12 +51,11 @@ async def sweep_due_time_triggers() -> None:
                 # 驱动 AI 执行任务（与闹钟同机制：入队 → 唤醒 AI）
                 from app.ai.response_worker import message_queue
                 try:
-                    message_queue.put_nowait({
-                        "type": "trigger",
-                        "agent_id": trigger["agent_id"],
-                        "trigger_id": trigger["id"],
-                        "task": trigger["task"],
-                    })
+                    message_queue.put_nowait(InboundEvent.trigger(
+                        agent_id=trigger["agent_id"],
+                        trigger_id=trigger["id"],
+                        task=trigger["task"],
+                    ))
                 except asyncio.QueueFull:
                     logger.warning(f"⏰ 消息队列已满，触发器 #{trigger['id']} 无法推入")
             except Exception as e:

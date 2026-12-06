@@ -20,6 +20,7 @@ import AgentSettingsModal from '../components/AgentSettingsModal'
 import AgentProfileDialog from '../components/AgentProfileDialog'
 import AvatarEditor from '../components/AvatarEditor'
 import AgentApiPanel from '../components/AgentApiPanel'
+import AgentEndpointPanel from '../components/AgentEndpointPanel'
 import { Button, ContentColumn, Dialog, EditableText, EmptyState, IconButton, Select, UnderlineTabs } from '../components/ui'
 import TintedCard from '../components/ui/TintedCard'
 import FilePreviewModal from '../components/FilePreviewModal'
@@ -51,8 +52,6 @@ function getMimeType(file: { name: string; mime_type?: string }): string {
   return EXT_MIME_MAP[ext] || ''
 }
 
-/** 左身份区宽度：提示词区的渐变要与它对齐，所以两边都读这一个常量。 */
-const CARD_LEFT_MIN = 172
 /** 角色卡切竖排的宽度：卡片实测宽 < 648 就竖排（手机上必须竖排，宽屏才左右两栏）。 */
 const CARD_TWO_COLUMN_MIN = 648
 
@@ -296,7 +295,9 @@ function StructuredMemoryView({ agentId }: { agentId: number }) {
 
 // 「api」= 这个 AI 用哪家 LLM + 哪家语音（凭据不属于"这 AI 是谁"，单开一页；
 // 原来的「语音」页签已并进这里，旧 ?tab=voice 会就地切过来）
-const TABS = ['info', 'channels', 'emoji', 'api', 'memories', 'knowledge', 'storage', 'workspace', 'logs', 'collaborators'] as const
+// 「endpoint」= 外驻：这只 AI 的本体驻到用户自己的运行时上（与「通道」方向相反：
+// 通道把外面的消息接进来，外驻把这只 AI 送出去）
+const TABS = ['info', 'channels', 'emoji', 'api', 'endpoint', 'memories', 'knowledge', 'storage', 'workspace', 'logs', 'collaborators'] as const
 type Tab = (typeof TABS)[number]
 
 export default function AgentDetailPage() {
@@ -317,12 +318,8 @@ export default function AgentDetailPage() {
   // 触屏只在"还没量到宽度"时兜底（手机浏览器可能报 ~980px 的视口，宽度会骗人）。
   const isTouch = typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)').matches
   const [cardRef, cardWidth] = useElementWidth()
-  // 角色卡渐变"实"的一端：日间用淡紫、夜间用深紫（同一变量名在两套主题下各有一套值）
-  const cardTint = isDark ? '--tw-primary-800' : '--tw-primary-50'
-  // 日间再往白里压一档：色阶已经是最浅的 50，只剩降低叠加浓度
-  const cardTintAlpha = isDark ? 0.5 : 0.8
-  // 竖排时指标简介与提示词两段共用一条渐变：右块降到 mid、提示词区从 mid 接回透明
-  const cardTintMid = cardTintAlpha * 0.35
+  // 角色卡的品牌色与其浓度不在这里：已收进 .card-tinted 的 --card-tint / -a / -mid
+  // （见 index.css 的「层级契约」注释），组件只决定「横排还是竖排」。
   const stacked = cardWidth > 0 ? cardWidth < CARD_TWO_COLUMN_MIN : isTouch
   // 页签写在 URL 上（?tab=channels）：刷新、收藏、后退都回到原来那一步，
   // 也才看得出这个链接指向的是通道还是对话日志
@@ -352,6 +349,7 @@ export default function AgentDetailPage() {
     channels: t('agentDetail:tabChannels'),
     emoji: t('agentDetail:tabEmoji'),
     api: t('agentDetail:tabApi'),
+    endpoint: t('agentEndpoint:tab'),
     memories: t('agentDetail:tabMemories'),
     knowledge: t('agentDetail:tabKnowledge'),
     storage: t('agentDetail:tabStorage'),
@@ -768,12 +766,11 @@ export default function AgentDetailPage() {
             <TintedCard tone="primary" deep rootRef={cardRef}>
               <div className={stacked ? 'flex flex-col' : 'flex items-stretch'}>
                 {/* 身份区：点头像打开「编辑资料」（与「我的 → 编辑资料」同构） */}
-                <div className={`relative flex shrink-0 flex-col items-center justify-center overflow-hidden ${
+                <div className={`relative flex shrink-0 flex-col items-center justify-center overflow-hidden card-tint-surface ${
                   stacked
                     ? 'w-full border-b border-primary-500/20 px-5 pt-6 pb-5 dark:border-primary-400/25'
                     : 'w-[172px] border-r border-primary-500/20 px-4 py-6 dark:border-primary-400/25'
                 }`}
-                  style={{ backgroundImage: `linear-gradient(to bottom, transparent, rgb(var(${cardTint}) / ${cardTintAlpha}))` }}
                 >
 
                   <button
@@ -832,13 +829,10 @@ export default function AgentDetailPage() {
                 {/* 信息区：三个指标格 + 简介 */}
                 <div className={`relative min-w-0 flex-1 ${stacked ? 'px-5 pb-5 pt-4' : 'p-5'}`}>
                   {/* 右区底色从最右端向左淡出：最右边不铺 surface，露出底下渐变的收尾 */}
-                  {/* 右区："实"的一侧同样用品牌淡紫（和头像块、提示词区同一个 cardTint） */}
+                  {/* 右区："实"的一侧同样用品牌淡紫 —— 与头像块、提示词区共用 .card-tinted 的 --card-tint */}
                   <div
                     aria-hidden
-                    className="pointer-events-none absolute inset-0"
-                    style={{ backgroundImage: stacked
-                      ? `linear-gradient(to bottom, rgb(var(${cardTint}) / ${cardTintAlpha}), rgb(var(${cardTint}) / ${cardTintMid}))`
-                      : `linear-gradient(to left, transparent, rgb(var(${cardTint}) / ${cardTintAlpha}))` }}
+                    className={`pointer-events-none absolute inset-0 ${stacked ? 'card-tint-body-stacked' : 'card-tint-body-row'}`}
                   />
                   <div className="relative">
                   <div className="grid grid-cols-3 gap-2">
@@ -881,16 +875,11 @@ export default function AgentDetailPage() {
               </div>
 
               {/* 系统提示词：收成内嵌的浅底块，标题与「简介」用同一套小标签，
-                  与上方靠底色差分开，不再用一条硬线横切整卡 */}
+                  与上方靠底色差分开，不再用一条硬线横切整卡。
+                  左侧与头像块同宽（172px）保持满色，过了这一段再向右淡到全透 ——
+                  与身份区「顶透明、底满色」的竖直渐变在交界处接上。 */}
               <div
-                className="relative px-5 py-4 text-left"
-                style={{
-                  // 左侧与头像块同宽保持 50%，过了这一段再向右淡到全透——
-                  // 与头像块"顶透明、底 50%"的竖直渐变在交界处接上
-                  backgroundImage: stacked
-                    ? `linear-gradient(to bottom, rgb(var(${cardTint}) / ${cardTintMid}), transparent)`
-                    : `linear-gradient(to right, rgb(var(${cardTint}) / ${cardTintAlpha}) 0, rgb(var(${cardTint}) / ${cardTintAlpha}) ${CARD_LEFT_MIN}px, transparent 100%)`,
-                }}
+                className={`relative px-5 py-4 text-left ${stacked ? 'card-tint-foot-stacked' : 'card-tint-foot-row'}`}
               >
                 <div className="mb-1.5 text-3xs font-medium uppercase tracking-wider text-textMuted">
                   {t('agentDetail:systemPrompt')}
@@ -1186,6 +1175,11 @@ export default function AgentDetailPage() {
         {/* API：这个 AI 用哪家 LLM、哪家语音（凭据不塞进「AI 本体设置」里） */}
         {activeTab === 'api' && (
           <AgentApiPanel agentId={agent.id} />
+        )}
+
+        {/* 外驻：不是加一个聊天通道，而是把这台 AI 的本体接到用户自己的运行时 */}
+        {activeTab === 'endpoint' && (
+          <AgentEndpointPanel agentId={agent.id} />
         )}
 
         {activeTab === 'knowledge' && (

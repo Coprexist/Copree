@@ -6,7 +6,7 @@ skill 沙箱宿主侧 — 起隔离子进程执行 skill，ctx 请求协议转�
   + Landlock（文件系统锁死在世界目录）+ seccomp（禁网络/进程/危险调用）
 - ctx 能力全部协议转发回宿主：文件/世界/数据/群消息操作在宿主侧做路径校验与权限检查，
   子进程零宿主引用——内省逃逸拿不到任何东西，IO 必须走受控协议
-- 超时 killpg 强杀整个进程组
+- 超时终止整棵进程树（具体手段由 sandbox/host.py 按平台实现）
 """
 from __future__ import annotations
 
@@ -14,12 +14,11 @@ import asyncio
 import json
 import logging
 import os
-import resource
-import signal
-import sys
 from pathlib import Path
 
 from app.paths import AI_SKILLS_DIR, world_dir
+from app.services.sandbox import host as sandbox_host
+from app.services.sandbox.policy import Policy
 from app.repositories.world_repo import SQLAlchemyWorldRepository
 from sqlalchemy.ext.asyncio import AsyncSession
 logger = logging.getLogger(__name__)
@@ -34,39 +33,29 @@ def _ensure_repo(db_or_repo):
 SKILL_RUNNER_PATH = Path(__file__).parent / "skill_runner.py"
 
 SKILL_TIMEOUT = 30            # 单次执行墙钟超时（秒）
-SKILL_MEMORY_MB = 64          # 内存配额（RLIMIT_AS 虚拟内存口径）
+SKILL_MEMORY_MB = 64          # 内存配额（虚拟内存口径）
 SKILL_CPU_SECONDS = 10.0      # CPU 时间上限
-MAX_FSIZE_BYTES = 4 * 1024 * 1024
-MAX_NPROC = 16
 MAX_REPLY_CHARS = 20000       # 单次 ctx 返回数据截断（防子进程拖垮宿主）
+
+# 配额怎么落到系统上由宿主能力层决定（POSIX rlimit / Windows Job Object），
+# 这里只声明「这次执行要多少」——与 runner 共用同一套口径，不再各写一份 rlimit。
+_SKILL_POLICY = Policy(timeout_seconds=SKILL_TIMEOUT, memory_mb=SKILL_MEMORY_MB,
+                       cpu_seconds=SKILL_CPU_SECONDS)
+_SKILL_HOST = sandbox_host.detect()
 
 
 def _skill_env() -> dict:
     """纯净 env：不泄漏 DATABASE_URL/JWT 等后端密钥；只给最小运行所需。
 
-    SANDBOX_LIB_DIR：隔离库目录（沙箱子进程 -I 模式下靠它 import sandbox_isolate）。
+    基座直接用 runner.base_env()，与 AI 脚本走同一份白名单 —— 否则 Windows 上会缺
+    SystemRoot 起不来、HOME 也会漏回宿主真实用户目录（技能子进程同样是子进程）。
     """
-    from app.services.sandbox.runner import lib_dir
+    from app.services.sandbox.runner import base_env
     return {
-        "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
-        "LANG": os.environ.get("LANG", "C.UTF-8"),
+        **base_env(),
         "PYTHONIOENCODING": "utf-8",
         "TZ": os.environ.get("TZ", "UTC"),
-        "SANDBOX_LIB_DIR": lib_dir(),
     }
-
-
-def _apply_rlimits() -> None:
-    mem = SKILL_MEMORY_MB * 1024 * 1024
-    resource.setrlimit(resource.RLIMIT_AS, (mem, mem))
-    cpu = int(SKILL_CPU_SECONDS)  # setrlimit 只收 int
-    resource.setrlimit(resource.RLIMIT_CPU, (cpu, cpu + 1))
-    resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_FSIZE_BYTES, MAX_FSIZE_BYTES))
-    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-    try:
-        resource.setrlimit(resource.RLIMIT_NPROC, (MAX_NPROC, MAX_NPROC))
-    except (ValueError, OSError):
-        pass
 
 
 def _truncate(obj, limit: int = MAX_REPLY_CHARS):
@@ -179,15 +168,19 @@ async def run_skill_in_sandbox(db, world, skill, args: dict, caller: dict | None
     meta["forbidden_imports"] = sorted(wsr.FORBIDDEN_IMPORTS)
     meta["forbidden_builtins"] = sorted(wsr.FORBIDDEN_BUILTINS)
 
+    python = _SKILL_HOST.python()
+    if python is None:
+        return {"success": False,
+                "error": "本构建不含独立的 Python 解释器，技能沙箱不可用"}
     proc = await asyncio.create_subprocess_exec(
-        sys.executable, "-I", "-u", "-X", "utf8", str(SKILL_RUNNER_PATH),
+        python, "-I", "-u", "-X", "utf8", str(SKILL_RUNNER_PATH),
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
-        start_new_session=True,
         env=_skill_env(),
-        preexec_fn=_apply_rlimits,
+        **_SKILL_HOST.spawn_kwargs(_SKILL_POLICY),
     )
+    handle = await _SKILL_HOST.adopt(proc, _SKILL_POLICY)
     stderr_chunks: list[bytes] = []
 
     async def _drain_stderr():
@@ -231,10 +224,7 @@ async def run_skill_in_sandbox(db, world, skill, args: dict, caller: dict | None
                     break
         except asyncio.TimeoutError:
             timed_out = True
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+            await _SKILL_HOST.kill_tree(proc, handle)
 
         duration_ms = int((asyncio.get_event_loop().time() - t0) * 1000)
         if timed_out:
@@ -247,11 +237,9 @@ async def run_skill_in_sandbox(db, world, skill, args: dict, caller: dict | None
     finally:
         stderr_task.cancel()
         if proc.returncode is None:
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except (ProcessLookupError, ProcessLookupError):
-                pass
+            await _SKILL_HOST.kill_tree(proc, handle)
             try:
                 await asyncio.wait_for(proc.wait(), timeout=3)
             except Exception:  # noqa: BLE001
                 pass
+        await _SKILL_HOST.release(proc, handle)

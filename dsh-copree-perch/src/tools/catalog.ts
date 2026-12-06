@@ -1,0 +1,206 @@
+// SPDX-License-Identifier: MIT
+/**
+ * 工具面：把 Copree 的平台工具注册成 DSH 工具 `copree_<rawName>`。
+ *
+ * 三条边界：
+ * - 注册在**该会话的 agent ctx** 上（scope-local）：只有这条会话看得到，
+ *   agent 释放时注册自动回收；
+ * - `fetch_events` 不注册：取事件是栖木的职责，不是模型的动作；
+ * - 不碰宿主全局工具：不 restrict、不注销别人的注册表。
+ *
+ * 记忆归属为 `local` 时裁掉平台记忆与结算工具（设计文档 §6.1）：记忆留在本地，
+ * 就不该再把写平台的动作交给模型。
+ */
+import type { McpToolInfo, McpToolResult } from '../platform/mcp.ts'
+import type { MemoryMode } from '../types.ts'
+import {
+  WAKE_FRAME_DESCRIPTION, WAKE_FRAME_PARAMETERS, WAKE_FRAME_TOOL, parseWakeFrameArgs,
+} from './wake-frame.ts'
+
+/** 模型侧工具名前缀。 */
+export const TOOL_PREFIX = 'copree_'
+
+/** 平台侧不交给模型的工具。 */
+export const INTERNAL_TOOLS = new Set(['fetch_events'])
+
+/** `local` 记忆模式下裁掉的平台工具：记忆与轮末结算全部由本地承担。 */
+export const LOCAL_MEMORY_TOOLS = new Set([
+  'store_memory',
+  'recall_memory',
+  'forget_memory',
+  'manage_records',
+  'expand_context',
+  'note_experience',
+  'end_turn',
+])
+
+/** 调 Copree 工具的最小接口（由 loop 注入，便于单测）。 */
+export interface ToolCaller {
+  callTool(name: string, args: unknown, signal?: AbortSignal): Promise<McpToolResult>
+}
+
+interface Installed {
+  name: string
+  dispose: () => void
+}
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+type ToolDefinitionLike = Record<string, any>
+type ToolHostCtx = { tools?: { register?: (definition: ToolDefinitionLike) => () => void } }
+
+export interface InstallOptions {
+  /** 该会话的 sessionId；执行时用 `exec.agent.session.id` 交叉核对。 */
+  sessionId: string
+  /** 所属外驻的标识（日志用）。 */
+  endpointLabel: string
+  caller: ToolCaller
+  memory: MemoryMode
+  log: (message: string) => void
+  /** `copree_wake_frame` 的执行回调；不提供则不注册该工具（single 落点）。 */
+  wakeFrame?: (args: unknown) => Promise<string>
+}
+
+/** 工具名映射：`send_message` → `copree_send_message`。 */
+export function dshToolName(rawName: string): string {
+  return `${TOOL_PREFIX}${rawName}`
+}
+
+/** 这条工具在当前记忆模式下是否可见。 */
+export function toolVisible(name: string, memory: MemoryMode): boolean {
+  if (INTERNAL_TOOLS.has(name)) return false
+  if (memory === 'local' && LOCAL_MEMORY_TOOLS.has(name)) return false
+  return true
+}
+
+/** 清单指纹：名字 + 描述 + schema 都算，任一变化就重装。 */
+export function catalogSignature(tools: readonly McpToolInfo[]): string {
+  return JSON.stringify(tools.map((tool) => [tool.name, tool.description ?? '', tool.inputSchema ?? null]))
+}
+
+/** 把一条 MCP 工具定义翻成 DSH ToolDefinition（普通对象，不用 schema DSL）。 */
+export function toToolDefinition(tool: McpToolInfo, options: InstallOptions): ToolDefinitionLike {
+  const schema = tool.inputSchema
+  const parameters = (typeof schema === 'object' && schema !== null)
+    ? schema
+    : { type: 'object', properties: {} }
+  return {
+    name: dshToolName(tool.name),
+    description: tool.description ?? `Copree 平台工具 ${tool.name}`,
+    parameters,
+    output: {
+      // 输出不约束形状：Copree 的 structuredContent 各异，模型读的是渲染后的文本。
+      schema: {},
+      render: (_args: unknown, value: unknown) => [{
+        type: 'text',
+        text: typeof value === 'string' ? value : JSON.stringify(value, null, 2),
+      }],
+    },
+    async execute(args: unknown, exec: { agent?: { session?: { id?: string } }; signal: AbortSignal }): Promise<unknown> {
+      const sessionId = exec.agent?.session?.id
+      if (sessionId !== undefined && sessionId !== options.sessionId) {
+        throw new Error(
+          `Copree 工具 ${tool.name} 被不属于外驻 ${options.endpointLabel} 的会话调用（${sessionId}）；拒绝执行。`,
+        )
+      }
+      const result = await options.caller.callTool(tool.name, args ?? {}, exec.signal)
+      if (result.isError) {
+        // 业务失败回填模型（不是协议错误，不重试）。
+        throw new Error(result.text.length > 0 ? result.text : `Copree 工具 ${tool.name} 返回失败`)
+      }
+      return result.text
+    },
+  }
+}
+
+/** 栖木自己的跨帧工具（不经过平台工具清单）。 */
+export function wakeFrameDefinition(options: InstallOptions): ToolDefinitionLike {
+  return {
+    name: WAKE_FRAME_TOOL,
+    description: WAKE_FRAME_DESCRIPTION,
+    parameters: WAKE_FRAME_PARAMETERS,
+    output: {
+      schema: {},
+      render: (_args: unknown, value: unknown) => [{
+        type: 'text',
+        text: typeof value === 'string' ? value : JSON.stringify(value, null, 2),
+      }],
+    },
+    async execute(args: unknown): Promise<unknown> {
+      const parsed = parseWakeFrameArgs(args)
+      if (options.wakeFrame === undefined) {
+        throw new Error('当前落点模式不支持跨帧唤醒')
+      }
+      return options.wakeFrame(parsed)
+    },
+  }
+}
+
+/** 一条会话上的工具注册集合：可重装、可整体释放。 */
+export class ToolInstaller {
+  private installed: Installed[] = []
+  private signature = ''
+  private visible = 0
+
+  constructor(private readonly options: InstallOptions) {}
+
+  get currentSignature(): string {
+    return this.signature
+  }
+
+  get size(): number {
+    return this.installed.length
+  }
+
+  /** 全量重装（先释放旧注册，再注册新的）。 */
+  install(agentCtx: ToolHostCtx, catalog: readonly McpToolInfo[]): void {
+    this.dispose()
+    const tools = agentCtx.tools
+    if (tools?.register === undefined) {
+      throw new Error('agent 的 ctx 上没有 tools.register，无法注册 Copree 工具')
+    }
+    // 必须保留方法调用形态（不要解构成裸函数）：register 内部读 this，
+    // 解构会把 this 丢掉，注册时抛 "Cannot read properties of undefined"。
+    const register = (definition: ToolDefinitionLike) => tools.register!(definition)
+    for (const tool of catalog) {
+      if (!toolVisible(tool.name, this.options.memory)) continue
+      this.registerOne(register, toToolDefinition(tool, this.options))
+    }
+    if (this.options.wakeFrame !== undefined) {
+      this.registerOne(register, wakeFrameDefinition(this.options))
+    }
+    this.signature = catalogSignature(catalog)
+    this.options.log(
+      `已注册 ${this.installed.length} 个工具（记忆模式 ${this.options.memory}，fetch_events 不交给模型）`,
+    )
+  }
+
+  dispose(): void {
+    for (const entry of this.installed) {
+      try {
+        entry.dispose()
+      } catch (error) {
+        this.options.log(`释放工具 ${entry.name} 失败：${String(error)}`)
+      }
+    }
+    this.installed = []
+    this.signature = ''
+    this.visible = 0
+  }
+
+  names(): string[] {
+    return this.installed.map((entry) => entry.name)
+  }
+
+  private registerOne(
+    register: (definition: ToolDefinitionLike) => () => void,
+    definition: ToolDefinitionLike,
+  ): void {
+    try {
+      const dispose = register(definition)
+      this.installed.push({ name: String(definition.name), dispose })
+      this.visible += 1
+    } catch (error) {
+      this.options.log(`注册工具 ${String(definition.name)} 失败，跳过：${String(error)}`)
+    }
+  }
+}

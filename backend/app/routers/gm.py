@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.chat.gm import get_gm_messages, gm_message_to_dict, send_gm_message
 from app.database import get_db
 from app.routers.deps import require_group_member
+from app.services.inbound.event import InboundEvent
 from app.utils.auth import get_current_user
 
 router = APIRouter(tags=["群聊消息"])
@@ -151,15 +152,13 @@ async def send_gm(
     # 触发 AI 回复
     try:
         from app.ai.response_worker import message_queue
-        message_queue.put_nowait({
-            "conversation_type": "group",
-            "group_id": group_id,
-            "message_id": message.id,
-            "content": content,
-            "sender_type": "human",
-            "sender_id": current_user["user_id"],
-            "chain_depth": 0,
-        })
+        message_queue.put_nowait(InboundEvent.message(
+            group_id=group_id,
+            message_id=message.id,
+            content=content,
+            sender_id=current_user["user_id"],
+            attachments=message.attachments,
+        ))
     except asyncio.QueueFull:
         pass
 

@@ -17,6 +17,13 @@ from PyInstaller.utils.hooks import collect_submodules
 
 block_cipher = None
 
+# 随包 Python 运行时：由 scripts/python_runtime.py fetch 产出，frozen 后脚本沙箱靠它起子进程。
+# 目录不存在时跳过 —— 本地不跑脚本沙箱也能打包，只是产物里没有 run_script。
+_RUNTIME_DATAS = []
+_runtime_dir = Path('runtime/python')
+if _runtime_dir.is_dir():
+    _RUNTIME_DATAS.append((_runtime_dir.as_posix(), 'python'))
+
 a = Analysis(
     ['run_packaged.py'],
     pathex=[],
@@ -25,7 +32,7 @@ a = Analysis(
         ('backend/app', 'app'),
         ('frontend/dist', 'frontend/dist'),
         (_APP_ICON, _APP_ICON_DIR),
-    ] + collect_data_files('customtkinter')
+    ] + _RUNTIME_DATAS + collect_data_files('customtkinter')
       # tzdata 只有数据文件没有模块逻辑：Windows 上没有系统时区库，
       # zoneinfo 全靠它，漏了就是 ZoneInfoNotFoundError（私信触发回复时直接崩）
       + collect_data_files('tzdata'),

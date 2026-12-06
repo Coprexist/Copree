@@ -154,6 +154,25 @@ import { Slider, SliderField } from '../components/ui'
 前景色也归 `.card`：卡片是一块独立的内容面，字色不该由外部环境决定。裸文字（没写
 `text-textPrimary` / `text-textSecondary`）会继承到这里，日/夜主题各自取对应的 `--tw-text-*`。
 
+#### 高级卡（`.card-tinted`）的层级契约
+
+`TintedCard` 在 `.card` 之上补两层：4px 顶线（`.card-tint-line`）与盖住整卡的 wash（`.card-tint-wash`）。
+wash 与顶线**同一条渐变、同一个浓度**，所以「线下面的颜色必须和线一样」是自动成立的，不用两处手抄对齐。
+
+关键在层级：wash 是 `z-index: 0` 的一层，**内容壳统一 `z-index: 1`**
+（`.card-tinted > :not(.card-tint-line):not(.card-tint-wash)`）。于是卡面基本是白的，品牌色只在
+**顶线与区块之间的缝隙**处透出来 —— 顶上那道「线」其实就是透出的 wash，不是画上去的。
+
+这条契约以前靠「每个区块自己带 `position: relative`」隐式成立：谁在重构时清理掉一个 `relative`，
+渐变就会翻到内容上面，而且没有任何测试会红（2026-12-05 在栖木面板上踩过一次）。现在由容器
+`isolation: isolate` + 上面那条规则显式兜住，区块自己带不带定位都不影响。
+
+**色值不写在组件里**：品牌色与其浓度由 `.card-tinted` 的变量管 —— `--card-tint` / `--card-tint-a` /
+`--card-tint-mid`（日间 `primary-50` / .8 / .28，夜间 `primary-800` / .5 / .175）。组件只决定
+「横排还是竖排」，用五条语义类：`card-tint-surface`、`card-tint-body-stacked` / `-body-row`、
+`card-tint-foot-stacked` / `-foot-row`。别再在 TSX 里拼 `rgb(var(...) / alpha)`。
+
+
 ### 折叠
 
 全站只有一种折叠形态：`components/ui/Disclosure`（箭头在左、展开时 `ChevronDown` 转 180°、

@@ -7,6 +7,8 @@
 import pytest
 from sqlalchemy import text
 
+from app.services.inbound.event import InboundEvent
+
 pytestmark = pytest.mark.anyio
 
 
@@ -32,13 +34,10 @@ async def _seed(db, *, ai_user_ids=(110,)):
 
 
 def _event(content="<@!110> 在吗", message_id=2147, only=None):
-    event = {
-        "conversation_type": "group", "group_id": 69, "message_id": message_id,
-        "content": content, "sender_type": "human", "sender_id": 113, "chain_depth": 0,
-    }
-    if only is not None:
-        event["only_ai_ids"] = only
-    return event
+    return InboundEvent.message(
+        group_id=69, message_id=message_id, content=content,
+        sender_id=113, only_ai_ids=only,
+    )
 
 
 def test_group_concurrency_limit_follows_the_setting():
@@ -95,8 +94,8 @@ async def test_leftover_message_gets_its_own_turn_after_the_run(migrated_db):
 
         assert message_queue.qsize() == 1
         event = message_queue.get_nowait()
-        assert event["only_ai_ids"] == [110] and event["message_id"] == 2149, event
-        assert event["content"] == "收尾轮之后到的"
+        assert event.only_ai_ids == (110,) and event.message_id == 2149, event
+        assert event.content == "收尾轮之后到的"
         assert await drain_pending_interrupts(47) == [], "重排过的消息不能还在缓冲里（否则会投两遍）"
 
 

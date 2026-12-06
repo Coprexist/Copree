@@ -1357,8 +1357,23 @@ textarea.field.field-noresize { resize: none; }
 .card-tinted {
   position: relative;
   overflow: hidden;
+  /* 层级契约（显式，不再靠 DOM 顺序）：
+     wash 是 z-index 0 的一层，内容壳一律 z-index 1（见下方两条规则）。
+     于是「卡面基本是白的、只在顶线与区块缝隙透出品牌色」不依赖「每个区块自己带 relative」——
+     谁给区块去掉定位，都不会把渐变翻到内容上面。 */
+  isolation: isolate;
+  /* 品牌色唯一来源：日/夜两套在这里切换，组件只挑「横排还是竖排」（card-tint-* 五条类）。
+     日间 alpha .8、竖排接缝用 mid=.28（.8×.35）；夜间换深紫并压到 .5 / .175。 */
+  --card-tint: var(--tw-primary-50);
+  --card-tint-a: .8;
+  --card-tint-mid: .28;
   /* 淡档：宽卡用。品牌紫 → 点缀金 → 淡出，节奏与角色卡一致，只是浓度低 */
   --tint-line: rgb(var(--tw-primary-500) / .26), rgb(var(--tw-accent-400) / .15), rgb(var(--tw-primary-500) / .05);
+}
+.dark .card-tinted {
+  --card-tint: var(--tw-primary-800);
+  --card-tint-a: .5;
+  --card-tint-mid: .175;
 }
 /* 抬档（.card-elevated）：投影比 .card 再高一层，给"页面焦点"的卡用。
    单独成类而不是塞进 .card-tinted —— 否则角色卡只因为"改用统一样式"就悄悄变高了 */
@@ -1381,6 +1396,15 @@ textarea.field.field-noresize { resize: none; }
   pointer-events: none;
   background-image: linear-gradient(to right, var(--tint-line));
 }
+/* 层级契约的落地：内容壳（.card-tint-body，由 TintedCard 固定挂上）抬到 wash 之上，
+   线与面留在 0 层 —— 两者同色，谁在上都不改变观感。
+   用显式类而不是 :not(...) 兜所有子元素：将来卡片里加角标之类的辅助层，不会被误抬到内容层。 */
+.card-tinted > .card-tint-body {
+  position: relative;
+  z-index: 1;
+}
+.card-tinted > .card-tint-line { position: relative; z-index: 0; }
+.card-tinted > .card-tint-wash { z-index: 0; }
 /* 可点的抬档卡：指针上去再抬一档并轻微上浮 1px —— 一级比一级高，层级才读得出来 */
 .card-interactive.card-elevated:hover {
   transform: translateY(-1px);
@@ -1403,6 +1427,31 @@ textarea.field.field-noresize { resize: none; }
 }
 .card-tinted.tint-rose {
   --tint-line: rgb(var(--tw-rose-500) / .26), rgb(var(--tw-rose-400) / .15), rgb(var(--tw-rose-500) / .05);
+}
+
+/* 三段底色渐变（角色卡用）：组件只按 stacked 挑类，色值与主题全在 --card-tint* 里。
+   之前这三段是组件里用模板字符串各拼一遍（rgb(var(--card-tint) / alpha) 那种写法），
+   颜色逻辑散在 TSX、主题判断也带进组件；现在收口到这一处。 */
+/* 身份区：上透明、下品牌色（横竖同一条） */
+.card-tint-surface {
+  background-image: linear-gradient(to bottom, transparent, rgb(var(--card-tint) / var(--card-tint-a)));
+}
+/* 信息区：竖排从实到 mid（好让底段从 mid 接回透明）；横排从右往左铺，最右端不铺 */
+.card-tint-body-stacked {
+  background-image: linear-gradient(to bottom, rgb(var(--card-tint) / var(--card-tint-a)), rgb(var(--card-tint) / var(--card-tint-mid)));
+}
+.card-tint-body-row {
+  background-image: linear-gradient(to left, transparent, rgb(var(--card-tint) / var(--card-tint-a)));
+}
+/* 底段：竖排从 mid 淡回透明；横排从左侧卡到 CARD_LEFT_MIN(172px) 再淡出 */
+.card-tint-foot-stacked {
+  background-image: linear-gradient(to bottom, rgb(var(--card-tint) / var(--card-tint-mid)), transparent);
+}
+.card-tint-foot-row {
+  background-image: linear-gradient(to right,
+    rgb(var(--card-tint) / var(--card-tint-a)) 0,
+    rgb(var(--card-tint) / var(--card-tint-a)) 172px,
+    transparent 100%);
 }
 
 

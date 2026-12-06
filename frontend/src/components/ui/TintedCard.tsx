@@ -53,12 +53,13 @@ export default function TintedCard({
   children,
 }: TintedCardProps) {
   const cls = `card card-tinted ${TONE_CLASS[tone]} ${deep ? 'tint-deep' : ''} ${elevated ? 'card-elevated' : ''} ${onClick ? 'card-interactive w-full text-left' : ''} ${className}`
-  // 内容壳一律不带定位：位置层（渐变）才能盖在内容之上，与手写版一致
+  // 内容壳带 card-tint-body：index.css 里用它把内容壳抬到 wash 之上（z-index 1），
+  // 这样「卡面只在缝隙透色」是写死的契约，不靠每个区块自己带 position: relative。
   const inner = (
     <>
       <div className="card-tint-line" aria-hidden />
       <div className="card-tint-wash" aria-hidden />
-      <div className={bodyClassName}>{children}</div>
+      <div className={`card-tint-body ${bodyClassName}`}>{children}</div>
     </>
   )
   // 内容里有按钮的卡不能套 button：那种地方不传 onClick

@@ -1,0 +1,1319 @@
+// src/paths.ts
+function normalizeBaseUrl(baseUrl) {
+  return baseUrl.replace(/\/+$/, "");
+}
+function expandHome(dir, home) {
+  if (dir === "~") return home;
+  if (dir.startsWith("~/")) return `${home}/${dir.slice(2)}`;
+  return dir;
+}
+function resolveConfig(config, home) {
+  const dataDir = config.dataDir.trim();
+  const workspaceRoot = config.workspaceRoot.trim();
+  const defaultDataDir = `${home}/.dsh/${(config.pluginKey ?? "").trim() || "copree-perch"}`;
+  return {
+    ...config,
+    dataDir: dataDir === "" ? defaultDataDir : expandHome(dataDir, home),
+    workspaceRoot: workspaceRoot === "" ? `${home}/Copree` : expandHome(workspaceRoot, home),
+    defaultCwd: (config.defaultCwd ?? "").trim() === "" ? home : expandHome(config.defaultCwd.trim(), home),
+    baseUrl: normalizeBaseUrl(config.baseUrl)
+  };
+}
+
+// src/core/store.ts
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+
+// src/types.ts
+function isFrameRef(value) {
+  return /^(group|dm):.+$/.test(value);
+}
+var SINGLE_FRAME_KEY = "*";
+var AI_FRAME_KEY = "@ai";
+function emptyAgentState(landing, memory) {
+  return { version: 2, cursor: 0, landing, memory };
+}
+function emptyFrameState() {
+  return { version: 2, frames: {} };
+}
+
+// src/core/store.ts
+function groupChips(value) {
+  return value.filter((item) => typeof item === "object" && item !== null && typeof item.id === "number" && typeof item.name === "string").map((item) => ({ id: item.id, name: item.name }));
+}
+var StateStore = class {
+  constructor(dir) {
+    this.dir = dir;
+    this.agentPath = join(dir, "agent.json");
+    this.framesPath = join(dir, "frames.json");
+  }
+  agentPath;
+  framesPath;
+  /**
+   * 读 AI 级状态。**配置是 landing/memory 的权威**：状态里的旧值只在配置缺失时
+   * 兜底，避免「改了配置但旧状态把新配置盖回去」。
+   */
+  async loadAgent(landing, memory, log) {
+    const raw = await this.readJson(this.agentPath, log);
+    const base = emptyAgentState(landing, memory);
+    if (raw === void 0) return base;
+    return {
+      ...base,
+      cursor: numberOr(raw.cursor, 0),
+      landing,
+      memory,
+      ...numberOrNull(raw.endpointId) === void 0 ? {} : { endpointId: numberOrNull(raw.endpointId) },
+      ...numberOrNull(raw.agentId) === void 0 ? {} : { agentId: numberOrNull(raw.agentId) },
+      ...typeof raw.agentName === "string" ? { agentName: raw.agentName } : {},
+      ...typeof raw.agentAvatarUrl === "string" ? { agentAvatarUrl: raw.agentAvatarUrl } : {},
+      ...typeof raw.avatarEtag === "string" ? { avatarEtag: raw.avatarEtag } : {},
+      ...typeof raw.agentState === "string" ? { agentState: raw.agentState } : {},
+      ...numberOrNull(raw.agentUserId) === void 0 ? {} : { agentUserId: numberOrNull(raw.agentUserId) },
+      ...Array.isArray(raw.agentGroups) ? { agentGroups: groupChips(raw.agentGroups) } : {},
+      ...isWorkspace(raw.workspace) ? { workspace: raw.workspace } : {},
+      // 与 landing/memory 相反：这一项以状态为准（配置里没有它，见 types.ts）
+      ...typeof raw.sessionId === "string" ? { sessionId: raw.sessionId } : {},
+      ...typeof raw.updatedAt === "string" ? { updatedAt: raw.updatedAt } : {}
+    };
+  }
+  /** 是否已有 AI 级状态——没有就是这只 AI 的第一次启动（决定要不要跳过历史事件）。 */
+  async agentExists() {
+    try {
+      await readFile(this.agentPath, "utf8");
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  async saveAgent(state) {
+    await this.writeJson(this.agentPath, { ...state, version: 2, updatedAt: (/* @__PURE__ */ new Date()).toISOString() });
+  }
+  async loadFrames(log) {
+    const raw = await this.readJson(this.framesPath, log);
+    if (raw === void 0 || typeof raw.frames !== "object" || raw.frames === null) return emptyFrameState();
+    const frames = {};
+    for (const [ref, value] of Object.entries(raw.frames)) {
+      const record = sanitizeFrame(value);
+      if (record !== void 0) frames[ref] = record;
+    }
+    return { version: 2, frames };
+  }
+  async saveFrames(state) {
+    await this.writeJson(this.framesPath, { version: 2, frames: state.frames });
+  }
+  async readJson(file, log) {
+    let raw;
+    try {
+      raw = await readFile(file, "utf8");
+    } catch (error) {
+      if (error.code !== "ENOENT") {
+        log?.(`\u8BFB\u53D6 ${file} \u5931\u8D25\uFF08\u6309\u7A7A\u72B6\u6001\u5904\u7406\uFF09\uFF1A${String(error)}`);
+      }
+      return void 0;
+    }
+    try {
+      const parsed = JSON.parse(raw);
+      return typeof parsed === "object" && parsed !== null ? parsed : void 0;
+    } catch (error) {
+      log?.(`${file} \u4E0D\u662F\u5408\u6CD5 JSON\uFF08\u6309\u7A7A\u72B6\u6001\u5904\u7406\uFF09\uFF1A${String(error)}`);
+      return void 0;
+    }
+  }
+  async writeJson(file, value) {
+    await mkdir(this.dir, { recursive: true });
+    const temp = `${file}.${process.pid}.${Date.now()}.tmp`;
+    await writeFile(temp, `${JSON.stringify(value, null, 2)}
+`, "utf8");
+    await rename(temp, file);
+  }
+};
+function numberOr(value, fallback) {
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+}
+function numberOrNull(value) {
+  return typeof value === "number" && Number.isFinite(value) ? value : void 0;
+}
+function isWorkspace(value) {
+  if (typeof value !== "object" || value === null) return false;
+  const candidate = value;
+  return typeof candidate.id === "string" && typeof candidate.path === "string";
+}
+function sanitizeFrame(value) {
+  if (typeof value !== "object" || value === null) return void 0;
+  const candidate = value;
+  if (typeof candidate.sessionId !== "string" || candidate.sessionId.length === 0) return void 0;
+  const frameType = candidate.frameType === "group" || candidate.frameType === "dm" || candidate.frameType === "ai" ? candidate.frameType : "ai";
+  const status = candidate.status === "running" || candidate.status === "error" ? candidate.status : "idle";
+  return {
+    sessionId: candidate.sessionId,
+    frameType,
+    status,
+    createdAt: typeof candidate.createdAt === "string" ? candidate.createdAt : (/* @__PURE__ */ new Date()).toISOString(),
+    updatedAt: typeof candidate.updatedAt === "string" ? candidate.updatedAt : (/* @__PURE__ */ new Date()).toISOString(),
+    ...typeof candidate.lastSeq === "number" ? { lastSeq: candidate.lastSeq } : {},
+    ...typeof candidate.error === "string" ? { error: candidate.error } : {}
+  };
+}
+
+// src/core/landing.ts
+import { mkdir as mkdir2 } from "node:fs/promises";
+import { join as join2 } from "node:path";
+var Landings = class {
+  constructor(options) {
+    this.options = options;
+  }
+  state;
+  frames;
+  workspace;
+  firstRun = false;
+  get agentState() {
+    return this.state;
+  }
+  /** 这只 AI 的第一次启动：没有 AI 级状态。 */
+  get isFirstRun() {
+    return this.firstRun;
+  }
+  /**
+   * 换落点：改「之后怎么分帧」，不动已有帧的会话映射（`single` 指定会话时，
+   * 下一次 ensure 会直接用新会话覆盖那一条记录）。
+   *
+   * 落点是本进程的运行时状态，改完立即生效——不需要重启，也不需要动
+   * cordis.patch.yml（那份清单只决定装哪几只 AI）。
+   */
+  async reconfigure(change) {
+    if (change.mode !== void 0) this.options.mode = change.mode;
+    if (change.sessionId !== void 0) this.options.sessionId = change.sessionId;
+    this.state = {
+      ...this.state,
+      landing: this.options.mode,
+      sessionId: this.options.sessionId
+    };
+    await this.options.store.saveAgent(this.state);
+  }
+  async load() {
+    this.firstRun = !await this.options.store.agentExists();
+    this.state = await this.options.store.loadAgent(
+      this.options.mode,
+      this.options.memory,
+      this.options.log
+    );
+    this.frames = await this.options.store.loadFrames(this.options.log);
+    if (this.state.sessionId !== void 0) this.options.sessionId = this.state.sessionId;
+  }
+  /** 当前生效的单会话落点会话（空 = 新建）；面板与台账都读它。 */
+  get sessionId() {
+    return this.options.sessionId;
+  }
+  /** 事件归属的落点键。`single` 模式一律收敛到一个键。 */
+  keyFor(frameRef) {
+    if (this.options.mode === "single") return SINGLE_FRAME_KEY;
+    return frameRef ?? AI_FRAME_KEY;
+  }
+  /** 取或建会话。已存在的记录直接返回，不碰宿主。 */
+  async ensure(key, frameType) {
+    const existing = this.frames.frames[key];
+    if (existing !== void 0) return existing;
+    if (this.options.mode === "single" && this.options.sessionId.trim() !== "") {
+      const now2 = (/* @__PURE__ */ new Date()).toISOString();
+      const record2 = {
+        sessionId: this.options.sessionId.trim(),
+        frameType: "ai",
+        status: "idle",
+        createdAt: now2,
+        updatedAt: now2
+      };
+      this.frames.frames[key] = record2;
+      await this.options.store.saveFrames(this.frames);
+      this.options.log(`single \u843D\u70B9\u4F7F\u7528\u5DF2\u6709\u4F1A\u8BDD ${record2.sessionId}`);
+      return record2;
+    }
+    const workspace = await this.ensureWorkspace();
+    const created = await this.options.sessions.create({
+      cwd: workspace.path,
+      agentPreset: this.options.presetId
+    });
+    try {
+      await workspace.attachSession(created.sessionId);
+    } catch (error) {
+      this.options.log(`\u4F1A\u8BDD ${created.sessionId} \u672A\u80FD\u6302\u8FDB\u5DE5\u4F5C\u533A\uFF1A${String(error)}`);
+    }
+    const now = (/* @__PURE__ */ new Date()).toISOString();
+    const record = {
+      sessionId: created.sessionId,
+      frameType,
+      status: "idle",
+      createdAt: now,
+      updatedAt: now
+    };
+    this.frames.frames[key] = record;
+    await this.options.store.saveFrames(this.frames);
+    this.options.log(
+      `\u65B0\u5EFA\u4F1A\u8BDD ${created.sessionId}\uFF08\u843D\u70B9 ${key}\uFF0Cpreset=${created.agentPreset ?? this.options.presetId}\uFF09`
+    );
+    return record;
+  }
+  /** 会话失效：删记录，等下一次 ensure 重建。 */
+  async invalidate(key, reason) {
+    const record = this.frames.frames[key];
+    if (record === void 0) return;
+    delete this.frames.frames[key];
+    await this.options.store.saveFrames(this.frames);
+    this.options.log(`\u843D\u70B9 ${key} \u7684\u4F1A\u8BDD ${record.sessionId} \u5DF2\u5931\u6548\uFF08${reason}\uFF09\uFF0C\u5C06\u91CD\u5EFA`);
+  }
+  /** 记一条已投递的事件（诊断用，不参与路由）。 */
+  async touch(key, seq, status) {
+    const record = this.frames.frames[key];
+    if (record === void 0) return;
+    record.lastSeq = seq;
+    record.status = status;
+    record.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
+    delete record.error;
+    await this.options.store.saveFrames(this.frames);
+  }
+  /** 记一次失败，不改变落点映射。 */
+  async markError(key, message) {
+    const record = this.frames.frames[key];
+    if (record === void 0) return;
+    record.status = "error";
+    record.error = message.slice(0, 500);
+    record.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
+    await this.options.store.saveFrames(this.frames);
+  }
+  get(key) {
+    return this.frames.frames[key];
+  }
+  snapshot() {
+    return Object.entries(this.frames.frames).map(([ref, record]) => ({
+      ref,
+      frameType: record.frameType,
+      sessionId: record.sessionId,
+      status: record.status,
+      ...record.lastSeq === void 0 ? {} : { lastSeq: record.lastSeq },
+      ...record.error === void 0 ? {} : { error: record.error },
+      updatedAt: record.updatedAt
+    })).sort((a, b) => a.ref.localeCompare(b.ref));
+  }
+  /** 工作区：首次用到时创建并持久化。 */
+  async ensureWorkspace() {
+    if (this.workspace !== void 0) return this.workspace;
+    if (this.options.workspaceMode === "default") {
+      const cwd = this.options.defaultCwd;
+      const resolve = this.options.registry.resolveByPath;
+      const existing = resolve === void 0 ? void 0 : await resolve(cwd).catch(() => void 0);
+      if (existing !== void 0) {
+        this.workspace = existing;
+        this.options.log(`\u590D\u7528\u5DF2\u6709\u5DE5\u4F5C\u533A\uFF1A${existing.title}\uFF08${existing.path}\uFF09`);
+        return existing;
+      }
+      await mkdir2(cwd, { recursive: true }).catch(() => void 0);
+      const created = await this.options.registry.create(
+        cwd,
+        this.options.workspaceTitle.trim() || void 0
+      );
+      this.workspace = created;
+      this.options.log(`\u6309\u76EE\u5F55\u5EFA\u7ACB\u5DE5\u4F5C\u533A\uFF1A${created.title}\uFF08${created.path}\uFF09`);
+      return created;
+    }
+    if (this.state.workspace !== void 0) {
+      await mkdir2(this.state.workspace.path, { recursive: true }).catch(() => void 0);
+      this.workspace = await this.options.registry.create(
+        this.state.workspace.path,
+        this.options.workspaceTitle
+      );
+      return this.workspace;
+    }
+    const dir = join2(this.options.workspaceRoot, this.workspaceDirName());
+    await mkdir2(dir, { recursive: true });
+    const workspace = await this.options.registry.create(dir, this.options.workspaceTitle);
+    this.workspace = workspace;
+    this.state.workspace = { id: workspace.id, path: workspace.path };
+    await this.options.store.saveAgent(this.state);
+    this.options.log(`\u5DE5\u4F5C\u533A\u5C31\u7EEA\uFF1A${workspace.title}\uFF08${workspace.path}\uFF09`);
+    return workspace;
+  }
+  workspaceDirName() {
+    const label = this.options.workspaceTitle.trim();
+    if (label.length > 0) return safeSegment(label);
+    const agentId = this.state.agentId;
+    return agentId === void 0 ? "copree-ai" : `copree-ai-${agentId}`;
+  }
+  /** 身份变化后刷新 AI 级状态（游标/身份由 loop 维护，这里只落盘）。 */
+  async saveAgent(state) {
+    this.state = state;
+    await this.options.store.saveAgent(state);
+  }
+};
+function safeSegment(label) {
+  const cleaned = label.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "-").replace(/\s+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
+  return cleaned.length === 0 ? "copree-ai" : cleaned.slice(0, 60);
+}
+
+// src/core/delivery.ts
+var SessionGone = class extends Error {
+  constructor(sessionId, message) {
+    super(message);
+    this.sessionId = sessionId;
+    this.name = "SessionGone";
+  }
+};
+var Deliverer = class {
+  constructor(host, log) {
+    this.host = host;
+    this.log = log;
+  }
+  cache = /* @__PURE__ */ new Map();
+  async resolve(sessionId) {
+    const cached = this.cache.get(sessionId);
+    if (cached !== void 0) return cached;
+    const live = this.host.agents.get(sessionId);
+    if (live !== void 0) {
+      this.cache.set(sessionId, live);
+      return live;
+    }
+    const found = await this.host.sessionController.resolveAgent(sessionId);
+    if ("agent" in found) {
+      this.cache.set(sessionId, found.agent);
+      this.log(`\u7EED\u4E0A\u4F1A\u8BDD ${sessionId}`);
+      return found.agent;
+    }
+    throw new SessionGone(sessionId, `\u4F1A\u8BDD ${sessionId} \u4E0D\u53EF\u7528\uFF08${found.error.code}\uFF09\uFF1A${found.error.message}`);
+  }
+  /**
+   * 投递一条消息。成功即完成；宿主拒绝（例如 agent 正在关闭）抛错，由调用方
+   * 决定是否重试——投递失败与「模型答得不好」不是一回事。
+   */
+  deliver(agent, message) {
+    if (typeof agent.steer === "function") {
+      agent.steer(message);
+      return;
+    }
+    if (typeof agent.followup === "function") {
+      this.log("\u5BBF\u4E3B\u672A\u63D0\u4F9B steer\uFF0C\u9000\u56DE followup \u6295\u9012\uFF08\u4E8B\u4EF6\u4F1A\u72EC\u7ACB\u6210\u8F6E\uFF09");
+      agent.followup(message);
+      return;
+    }
+    throw new Error(`\u4F1A\u8BDD ${agent.id} \u65E2\u6CA1\u6709 steer \u4E5F\u6CA1\u6709 followup\uFF0C\u65E0\u6CD5\u6295\u9012`);
+  }
+  /** 撤销/卸载时取消该会话正在跑的工作；inbox 保留（消息还在，下次唤醒继续）。 */
+  cancel(agent) {
+    try {
+      agent.cancel({ kind: "user" }, { keepInbox: true });
+    } catch (error) {
+      this.log(`\u53D6\u6D88\u4F1A\u8BDD ${agent.id} \u5931\u8D25\uFF1A${String(error)}`);
+    }
+  }
+  forget(sessionId) {
+    this.cache.delete(sessionId);
+  }
+  clear() {
+    this.cache.clear();
+  }
+};
+
+// src/core/presence.ts
+var HEARTBEAT_MS = 1e4;
+var REQUEST_TIMEOUT_MS = 5e3;
+var Presence = class {
+  constructor(options) {
+    this.options = options;
+  }
+  /** 正在处理的帧（值就是 frame.ref，平台按它决定状态画在哪个会话）。 */
+  active = /* @__PURE__ */ new Set();
+  timer;
+  stopped = false;
+  /** 开始处理这一帧。重复调用幂等（多帧落同一会话、连续多条事件都会撞到这里）。 */
+  begin(frameRef) {
+    if (this.stopped) return;
+    if (this.active.has(frameRef)) return;
+    this.active.add(frameRef);
+    void this.report(frameRef, "thinking");
+    this.ensureHeartbeat();
+  }
+  /** 这一帧处理完了。没 begin 过就不发，避免无中生有一条结束。 */
+  end(frameRef) {
+    if (!this.active.delete(frameRef)) return;
+    void this.report(frameRef, "idle");
+    if (this.active.size === 0) this.stopHeartbeat();
+  }
+  /** 正在处理的帧（诊断用）。 */
+  get pending() {
+    return [...this.active];
+  }
+  /** 卸载/停止：停心跳并清空。不再发请求——进程都要停了，状态自然会过期。 */
+  stop() {
+    this.stopped = true;
+    this.stopHeartbeat();
+    this.active.clear();
+  }
+  ensureHeartbeat() {
+    if (this.timer !== void 0) return;
+    this.timer = setInterval(() => {
+      for (const ref of this.active) void this.report(ref, "thinking");
+    }, HEARTBEAT_MS);
+    this.timer.unref?.();
+  }
+  stopHeartbeat() {
+    if (this.timer === void 0) return;
+    clearInterval(this.timer);
+    this.timer = void 0;
+  }
+  async report(frameRef, state) {
+    const url = `${this.options.baseUrl}/agent-endpoint/activity`;
+    try {
+      const response = await fetch(url, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${this.options.token}`
+        },
+        body: JSON.stringify({ frame_ref: frameRef, state }),
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+      });
+      if (!response.ok) {
+        this.options.log.warn(`\u72B6\u6001\u56DE\u4F20\u672A\u6210\u529F\uFF08${state} ${frameRef}\uFF09\uFF1AHTTP ${response.status}`);
+      }
+    } catch (error) {
+      this.options.log.warn(`\u72B6\u6001\u56DE\u4F20\u5931\u8D25\uFF08${state} ${frameRef}\uFF09\uFF1A${String(error)}`);
+    }
+  }
+};
+
+// src/prompt/message.ts
+import { randomUUID } from "node:crypto";
+function buildCopreeEventMessage(event, text2, options = {}) {
+  return {
+    id: options.id ?? randomUUID(),
+    role: "user",
+    content: [{ type: "text", text: text2 }],
+    source: {
+      kind: "copree",
+      ...options.endpointId === void 0 ? {} : { endpointId: options.endpointId },
+      ...options.agentId === void 0 ? {} : { agentId: options.agentId },
+      seq: event.seq,
+      eventKind: event.kind,
+      ...options.frameRef === void 0 ? {} : { frameRef: options.frameRef },
+      form: "relay"
+    }
+  };
+}
+
+// src/prompt/render.ts
+function text(value) {
+  return typeof value === "string" && value.length > 0 ? value : void 0;
+}
+function num(value) {
+  return typeof value === "number" && Number.isFinite(value) ? value : void 0;
+}
+function field(label, value) {
+  return value === void 0 ? void 0 : `${label}\uFF1A${value}`;
+}
+function eventFrame(event) {
+  const frame = event.frame;
+  if (typeof frame !== "object" || frame === null) return void 0;
+  const ref = frame.ref;
+  const type = frame.type;
+  if (typeof ref !== "string" || !isFrameRef(ref)) return void 0;
+  if (type !== "group" && type !== "dm") return void 0;
+  return frame;
+}
+function frameLabel(frame) {
+  if (frame === void 0) return void 0;
+  if (frame.type === "group") {
+    return frame.group_id === void 0 ? frame.ref : `\u7FA4\u804A ${frame.group_id}`;
+  }
+  return frame.session_id === void 0 ? frame.ref : `\u79C1\u804A ${frame.session_id}`;
+}
+function senderLine(sender) {
+  if (typeof sender !== "object" || sender === null) return void 0;
+  const { type, id, name } = sender;
+  const kind = text(type);
+  const who = num(id);
+  const display = text(name);
+  if (kind === void 0 && who === void 0 && display === void 0) return void 0;
+  const head = display ?? (kind === void 0 ? "\u672A\u77E5" : kind);
+  return `\u53D1\u9001\u8005\uFF1A${head}${who === void 0 ? "" : `\uFF08id=${who}\uFF09`}`;
+}
+function attachmentKind(mime) {
+  if (mime === void 0) return "\u6587\u4EF6";
+  if (mime.startsWith("image/")) return "\u56FE\u7247";
+  if (mime.startsWith("audio/")) return "\u8BED\u97F3";
+  if (mime.startsWith("video/")) return "\u89C6\u9891";
+  return "\u6587\u4EF6";
+}
+function sizeText(bytes) {
+  if (bytes === void 0 || bytes <= 0) return void 0;
+  if (bytes < 1024) return String(bytes) + " B";
+  if (bytes < 1024 * 1024) return Math.round(bytes / 1024) + " KB";
+  return (bytes / 1024 / 1024).toFixed(1) + " MB";
+}
+function attachmentLine(item) {
+  if (typeof item !== "object" || item === null) return void 0;
+  const raw = item;
+  const name = text(raw.name) ?? "\u672A\u547D\u540D\u6587\u4EF6";
+  const fileId = num(raw.file_id);
+  const facts = [
+    sizeText(num(raw.size)),
+    fileId === void 0 ? void 0 : "file_id=" + String(fileId)
+  ].filter((fact) => fact !== void 0);
+  const detail = facts.length === 0 ? "" : "\uFF08" + facts.join("\uFF0C") + "\uFF09";
+  return "[" + attachmentKind(text(raw.mime_type)) + "] " + name + detail;
+}
+function attachmentLines(event) {
+  const raw = event.attachments;
+  if (!Array.isArray(raw)) return [];
+  const rows = raw.map(attachmentLine).filter((row) => row !== void 0);
+  return rows.length === 0 ? [] : ["\u9644\u4EF6\uFF1A", ...rows.map((row) => "  " + row)];
+}
+function messageBodyLines(event) {
+  const attachments = attachmentLines(event);
+  const body = text(event.content);
+  const empty = attachments.length > 0 ? "\uFF08\u65E0\u6B63\u6587\uFF0C\u89C1\u9644\u4EF6\uFF09" : "\uFF08\u4E8B\u4EF6\u91CC\u6CA1\u6709 content \u5B57\u6BB5\uFF09";
+  return ["\u5185\u5BB9\uFF1A", body ?? empty, ...attachments];
+}
+function eventLabel(kind) {
+  switch (kind) {
+    case "message":
+      return "\u7FA4\u6D88\u606F";
+    case "dm":
+      return "\u79C1\u4FE1";
+    case "alarm":
+      return "\u95F9\u949F\u5230\u70B9";
+    case "trigger":
+      return "\u65F6\u95F4\u89E6\u53D1\u5668\u5230\u70B9";
+    case "world_event":
+      return "\u4E16\u754C\u4E8B\u4EF6";
+    case "friend_request":
+      return "\u597D\u53CB\u7533\u8BF7";
+    default:
+      return `\u672A\u77E5\u4E8B\u4EF6\uFF08${kind}\uFF09`;
+  }
+}
+function eventTitle(event) {
+  return `\u3010Copree \u4E8B\u4EF6 #${event.seq} \xB7 ${eventLabel(event.kind)}\u3011`;
+}
+function renderEventPrompt(event, options = {}) {
+  const lines = [eventTitle(event)];
+  const at = text(event.at);
+  if (at !== void 0) lines.push(`\u5E73\u53F0\u65F6\u95F4\uFF1A${at}`);
+  const frame = eventFrame(event);
+  const where = frameLabel(frame);
+  if (where !== void 0) lines.push(`\u6240\u5728\u4F1A\u8BDD\uFF1A${where}`);
+  switch (event.kind) {
+    case "message":
+    case "dm": {
+      lines.push(
+        field("\u6D88\u606F ID", num(event.message_id)) ?? "",
+        senderLine(event.sender) ?? "",
+        ...messageBodyLines(event)
+      );
+      break;
+    }
+    case "alarm": {
+      lines.push(
+        field("\u95F9\u949F ID", num(event.alarm_id)) ?? "",
+        field("\u4EFB\u52A1", text(event.task)) ?? ""
+      );
+      break;
+    }
+    case "trigger": {
+      lines.push(
+        field("\u89E6\u53D1\u5668 ID", num(event.trigger_id)) ?? "",
+        field("\u4EFB\u52A1", text(event.task)) ?? ""
+      );
+      break;
+    }
+    case "world_event": {
+      lines.push(
+        field("\u4E8B\u4EF6\u540D", text(event.name)) ?? "",
+        field("\u6807\u9898", text(event.title)) ?? "",
+        text(event.note) === void 0 ? "" : `\u8BF4\u660E\uFF1A
+${text(event.note)}`,
+        event.payload === void 0 ? "" : `\u8F7D\u8377\uFF1A
+${JSON.stringify(event.payload, null, 2)}`
+      );
+      break;
+    }
+    case "friend_request": {
+      const requester = event.requester;
+      const who = typeof requester === "object" && requester !== null ? senderLine({ ...requester, type: "human" }) : void 0;
+      lines.push(
+        who ?? "\u6709\u4EBA\u7533\u8BF7\u52A0\u4F60\u4E3A\u597D\u53CB",
+        "\u7559\u8A00\uFF1A",
+        text(event.message) ?? "\uFF08\u65E0\u7559\u8A00\uFF09"
+      );
+      break;
+    }
+    default: {
+      lines.push("\u8F7D\u8377\uFF1A", JSON.stringify(sanitize(event), null, 2));
+      break;
+    }
+  }
+  lines.push(
+    "",
+    "\u8FD9\u662F\u5E73\u53F0\u66FF\u4F60\u6536\u4E0B\u7684\u4E00\u6761\u65B0\u4E8B\u4EF6\u3002\u9700\u8981\u884C\u52A8\u5C31\u7528 copree_ \u5DE5\u5177\uFF1B\u7EC6\u8282\u7528\u5DE5\u5177\u67E5\uFF0C\u4E0D\u8981\u51ED\u8BB0\u5FC6\u7F16\u9020\u3002",
+    "\u5904\u7406\u5B8C\u8FD9\u4E00\u6761\u5C31\u6B63\u5E38\u7ED3\u675F\u672C\u8F6E\uFF1A\u505C\u6B62\u8C03\u7528\u5DE5\u5177\u5373\u53EF\uFF0C\u4E0D\u9700\u8981\u8C03\u5DE5\u5177\u53BB\u7ED3\u675F\u3002"
+  );
+  if (options.memory === "local") {
+    lines.push("\u8BB0\u5FC6\u7531\u672C\u5730\u6301\u6709\uFF1A\u5E73\u53F0\u7684\u8BB0\u5FC6\u4E0E\u7ED3\u7B97\u5DE5\u5177\u4E0D\u5728\u672C\u4F1A\u8BDD\uFF0C\u9700\u8981\u8BB0\u5F55\u5C31\u81EA\u5DF1\u5199\u8FDB\u4E0A\u4E0B\u6587\u3002");
+  }
+  if (options.presetId !== void 0 && options.presetId.length > 0) {
+    lines.push(`\uFF08preset: ${options.presetId}\uFF09`);
+  }
+  return lines.filter((line) => line !== "").join("\n");
+}
+function sanitize(event) {
+  const { seq: _seq, kind: _kind, ...rest } = event;
+  return rest;
+}
+function summarizeEvent(event) {
+  const bits = [`#${event.seq}`, event.kind];
+  const frame = eventFrame(event);
+  if (frame !== void 0) bits.push(frame.ref);
+  const messageId = num(event.message_id);
+  if (messageId !== void 0) bits.push(`message=${messageId}`);
+  return bits.join(" ");
+}
+
+// src/tools/wake-frame.ts
+var WAKE_FRAME_TOOL = "copree_wake_frame";
+var WAKE_FRAME_DESCRIPTION = [
+  "\u5411\u53E6\u4E00\u4E2A\u4F1A\u8BDD\uFF08\u5E27\uFF09\u6295\u4E00\u6761\u6D88\u606F\uFF0C\u8BA9\u90A3\u8FB9\u7684\u4F60\u63A5\u7740\u5904\u7406\u3002",
+  "target \u7528\u5E27\u6807\u8BC6\uFF1A\u7FA4\u804A group:<\u7FA4 id>\uFF0C\u79C1\u804A dm:<\u79C1\u804A\u4F1A\u8BDD id>\u3002",
+  "\u7528\u4E8E\u4E00\u4EF6\u5728\u672C\u8F6E\u91CC\u505A\u4E0D\u5B8C\u3001\u9700\u8981\u53E6\u4E00\u4E2A\u7FA4\u6216\u79C1\u804A\u63A5\u7740\u63A8\u8FDB\u7684\u4E8B\u3002",
+  "\u6295\u9012\u662F\u6392\u961F\u5B8C\u6210\u7684\uFF1A\u76EE\u6807\u4F1A\u8BDD\u5728\u8DD1\u65F6\u6D88\u606F\u8FDB\u5B83\u7684\u6536\u4EF6\u7BB1\uFF0C\u8DD1\u5B8C\u63A5\u7740\u8DD1\u3002"
+].join("");
+var WAKE_FRAME_PARAMETERS = {
+  type: "object",
+  properties: {
+    target: {
+      type: "string",
+      description: "\u76EE\u6807\u5E27\u6807\u8BC6\uFF0C\u5F62\u5982 group:91 \u6216 dm:9\u3002"
+    },
+    message: {
+      type: "string",
+      description: "\u8981\u6295\u7ED9\u76EE\u6807\u5E27\u7684\u5185\u5BB9\uFF1A\u8BF4\u660E\u53D1\u751F\u4E86\u4EC0\u4E48\u3001\u9700\u8981\u90A3\u8FB9\u505A\u4EC0\u4E48\u3002"
+    }
+  },
+  required: ["target", "message"],
+  additionalProperties: false
+};
+function parseWakeFrameArgs(raw) {
+  if (typeof raw !== "object" || raw === null) {
+    throw new Error("copree_wake_frame \u9700\u8981\u5BF9\u8C61\u5165\u53C2\uFF1A{target, message}");
+  }
+  const { target, message } = raw;
+  if (typeof target !== "string" || target.trim().length === 0) {
+    throw new Error("copree_wake_frame \u7F3A\u5C11 target\uFF08\u5E27\u6807\u8BC6\uFF0C\u5F62\u5982 group:91\uFF09");
+  }
+  if (typeof message !== "string" || message.trim().length === 0) {
+    throw new Error("copree_wake_frame \u7F3A\u5C11 message\uFF08\u8981\u6295\u7ED9\u76EE\u6807\u5E27\u7684\u5185\u5BB9\uFF09");
+  }
+  return { target: target.trim(), message: message.trim() };
+}
+
+// src/tools/catalog.ts
+var TOOL_PREFIX = "copree_";
+var INTERNAL_TOOLS = /* @__PURE__ */ new Set(["fetch_events"]);
+var LOCAL_MEMORY_TOOLS = /* @__PURE__ */ new Set([
+  "store_memory",
+  "recall_memory",
+  "forget_memory",
+  "manage_records",
+  "expand_context",
+  "note_experience",
+  "end_turn"
+]);
+function dshToolName(rawName) {
+  return `${TOOL_PREFIX}${rawName}`;
+}
+function toolVisible(name, memory) {
+  if (INTERNAL_TOOLS.has(name)) return false;
+  if (memory === "local" && LOCAL_MEMORY_TOOLS.has(name)) return false;
+  return true;
+}
+function catalogSignature(tools) {
+  return JSON.stringify(tools.map((tool) => [tool.name, tool.description ?? "", tool.inputSchema ?? null]));
+}
+function toToolDefinition(tool, options) {
+  const schema = tool.inputSchema;
+  const parameters = typeof schema === "object" && schema !== null ? schema : { type: "object", properties: {} };
+  return {
+    name: dshToolName(tool.name),
+    description: tool.description ?? `Copree \u5E73\u53F0\u5DE5\u5177 ${tool.name}`,
+    parameters,
+    output: {
+      // 输出不约束形状：Copree 的 structuredContent 各异，模型读的是渲染后的文本。
+      schema: {},
+      render: (_args, value) => [{
+        type: "text",
+        text: typeof value === "string" ? value : JSON.stringify(value, null, 2)
+      }]
+    },
+    async execute(args, exec) {
+      const sessionId = exec.agent?.session?.id;
+      if (sessionId !== void 0 && sessionId !== options.sessionId) {
+        throw new Error(
+          `Copree \u5DE5\u5177 ${tool.name} \u88AB\u4E0D\u5C5E\u4E8E\u5916\u9A7B ${options.endpointLabel} \u7684\u4F1A\u8BDD\u8C03\u7528\uFF08${sessionId}\uFF09\uFF1B\u62D2\u7EDD\u6267\u884C\u3002`
+        );
+      }
+      const result = await options.caller.callTool(tool.name, args ?? {}, exec.signal);
+      if (result.isError) {
+        throw new Error(result.text.length > 0 ? result.text : `Copree \u5DE5\u5177 ${tool.name} \u8FD4\u56DE\u5931\u8D25`);
+      }
+      return result.text;
+    }
+  };
+}
+function wakeFrameDefinition(options) {
+  return {
+    name: WAKE_FRAME_TOOL,
+    description: WAKE_FRAME_DESCRIPTION,
+    parameters: WAKE_FRAME_PARAMETERS,
+    output: {
+      schema: {},
+      render: (_args, value) => [{
+        type: "text",
+        text: typeof value === "string" ? value : JSON.stringify(value, null, 2)
+      }]
+    },
+    async execute(args) {
+      const parsed = parseWakeFrameArgs(args);
+      if (options.wakeFrame === void 0) {
+        throw new Error("\u5F53\u524D\u843D\u70B9\u6A21\u5F0F\u4E0D\u652F\u6301\u8DE8\u5E27\u5524\u9192");
+      }
+      return options.wakeFrame(parsed);
+    }
+  };
+}
+var ToolInstaller = class {
+  constructor(options) {
+    this.options = options;
+  }
+  installed = [];
+  signature = "";
+  visible = 0;
+  get currentSignature() {
+    return this.signature;
+  }
+  get size() {
+    return this.installed.length;
+  }
+  /** 全量重装（先释放旧注册，再注册新的）。 */
+  install(agentCtx, catalog) {
+    this.dispose();
+    const tools = agentCtx.tools;
+    if (tools?.register === void 0) {
+      throw new Error("agent \u7684 ctx \u4E0A\u6CA1\u6709 tools.register\uFF0C\u65E0\u6CD5\u6CE8\u518C Copree \u5DE5\u5177");
+    }
+    const register = (definition) => tools.register(definition);
+    for (const tool of catalog) {
+      if (!toolVisible(tool.name, this.options.memory)) continue;
+      this.registerOne(register, toToolDefinition(tool, this.options));
+    }
+    if (this.options.wakeFrame !== void 0) {
+      this.registerOne(register, wakeFrameDefinition(this.options));
+    }
+    this.signature = catalogSignature(catalog);
+    this.options.log(
+      `\u5DF2\u6CE8\u518C ${this.installed.length} \u4E2A\u5DE5\u5177\uFF08\u8BB0\u5FC6\u6A21\u5F0F ${this.options.memory}\uFF0Cfetch_events \u4E0D\u4EA4\u7ED9\u6A21\u578B\uFF09`
+    );
+  }
+  dispose() {
+    for (const entry of this.installed) {
+      try {
+        entry.dispose();
+      } catch (error) {
+        this.options.log(`\u91CA\u653E\u5DE5\u5177 ${entry.name} \u5931\u8D25\uFF1A${String(error)}`);
+      }
+    }
+    this.installed = [];
+    this.signature = "";
+    this.visible = 0;
+  }
+  names() {
+    return this.installed.map((entry) => entry.name);
+  }
+  registerOne(register, definition) {
+    try {
+      const dispose = register(definition);
+      this.installed.push({ name: String(definition.name), dispose });
+      this.visible += 1;
+    } catch (error) {
+      this.options.log(`\u6CE8\u518C\u5DE5\u5177 ${String(definition.name)} \u5931\u8D25\uFF0C\u8DF3\u8FC7\uFF1A${String(error)}`);
+    }
+  }
+};
+
+// src/platform/mcp.ts
+var McpProtocolError = class extends Error {
+  code;
+  data;
+  constructor(method, code, message, data) {
+    super(`MCP \u534F\u8BAE\u9519\u8BEF\uFF08${method} ${code}\uFF09\uFF1A${message}`);
+    this.name = "McpProtocolError";
+    this.code = code;
+    this.data = data;
+  }
+};
+var McpHttpError = class extends Error {
+  status;
+  constructor(message, status) {
+    super(message);
+    this.name = "McpHttpError";
+    this.status = status;
+  }
+};
+var PROTOCOL_VERSION = "2025-11-25";
+var CLIENT_INFO = { name: "dsh-copree-perch", version: "0.2.0" };
+var McpClient = class {
+  constructor(options) {
+    this.options = options;
+  }
+  nextId = 1;
+  ready = false;
+  endpoint() {
+    return `${this.options.baseUrl}/agent-endpoint/mcp`;
+  }
+  /** 建连（initialize + initialized 宣告）。重复调用只做一次。 */
+  async initialize() {
+    if (this.ready) return;
+    const result = await this.request("initialize", {
+      protocolVersion: PROTOCOL_VERSION,
+      capabilities: { tools: {} },
+      clientInfo: CLIENT_INFO
+    });
+    const negotiated = typeof result?.protocolVersion === "string" ? result.protocolVersion : "unknown";
+    this.options.log?.(`MCP initialize \u5B8C\u6210\uFF0C\u534F\u5546\u7248\u672C ${negotiated}`);
+    await this.notify("notifications/initialized", {}).catch(() => void 0);
+    this.ready = true;
+  }
+  /** 工具清单（第一项固定 fetch_events，由 runtime 自己处理，不交给模型）。 */
+  async listTools() {
+    await this.initialize();
+    const result = await this.request("tools/list", {});
+    const tools = Array.isArray(result?.tools) ? result.tools : [];
+    return tools.filter((tool) => typeof tool === "object" && tool !== null && typeof tool.name === "string").map((tool) => ({
+      name: tool.name,
+      ...typeof tool.description === "string" ? { description: tool.description } : {},
+      ...typeof tool.inputSchema === "object" && tool.inputSchema !== null ? { inputSchema: tool.inputSchema } : {}
+    }));
+  }
+  /** 调一个工具；`isError` 是业务失败，原样返回给调用方。 */
+  async callTool(name, args, signal) {
+    await this.initialize();
+    const result = await this.request("tools/call", { name, arguments: args ?? {} }, signal);
+    const content = Array.isArray(result?.content) ? result.content : [];
+    const text2 = content.filter((block) => block?.type === "text" && typeof block.text === "string").map((block) => block.text).join("\n");
+    const structured = result?.structuredContent;
+    return {
+      isError: result?.isError === true,
+      text: text2.length > 0 ? text2 : JSON.stringify(structured ?? result ?? null),
+      ...structured === void 0 ? {} : { structured }
+    };
+  }
+  /** 取事件；返回平台给的 `events` 与 `next_cursor`（游标由 runtime 保存）。 */
+  async fetchEvents(after, limit = 50, signal) {
+    const result = await this.callTool("fetch_events", { after, limit }, signal);
+    if (result.isError) {
+      throw new McpHttpError(`fetch_events \u8FD4\u56DE\u4E1A\u52A1\u5931\u8D25\uFF1A${result.text}`);
+    }
+    const structured = result.structured ?? {};
+    const rawEvents = Array.isArray(structured.events) ? structured.events : [];
+    const events = rawEvents.filter((event) => {
+      if (typeof event !== "object" || event === null) return false;
+      const candidate = event;
+      return typeof candidate.seq === "number" && typeof candidate.kind === "string";
+    }).sort((a, b) => a.seq - b.seq);
+    const nextCursor = typeof structured.next_cursor === "number" ? structured.next_cursor : events.reduce((max, event) => Math.max(max, event.seq), after);
+    return { events, nextCursor };
+  }
+  async notify(method, params) {
+    await this.post({ jsonrpc: "2.0", method, params }, void 0);
+  }
+  /**
+   * 底层 JSON-RPC 调用。正常情况下由 initialize/listTools/callTool 使用；
+   * 公开出来是为了让联调探针能构造一个**坏请求**，验证协议错误分类。
+   */
+  async request(method, params, signal) {
+    const id = this.nextId++;
+    const body = { jsonrpc: "2.0", id, method, params };
+    const payload = await this.post(body, signal);
+    const envelope = payload;
+    if (envelope.error !== void 0) {
+      throw new McpProtocolError(
+        method,
+        typeof envelope.error.code === "number" ? envelope.error.code : -32e3,
+        typeof envelope.error.message === "string" ? envelope.error.message : "\u672A\u77E5\u9519\u8BEF",
+        envelope.error.data
+      );
+    }
+    return envelope.result;
+  }
+  /** 发一次 HTTP；兼容 `application/json` 与 `text/event-stream` 两种响应。 */
+  async post(body, signal) {
+    const timeout = AbortSignal.timeout(this.options.timeoutMs ?? 3e4);
+    const composed = signal === void 0 ? timeout : AbortSignal.any([signal, timeout]);
+    let response;
+    try {
+      response = await fetch(this.endpoint(), {
+        method: "POST",
+        headers: {
+          "Authorization": `Bearer ${this.options.token}`,
+          "Content-Type": "application/json",
+          "Accept": "application/json, text/event-stream"
+        },
+        body: JSON.stringify(body),
+        signal: composed
+      });
+    } catch (error) {
+      throw new McpHttpError(`\u8BF7\u6C42 ${this.endpoint()} \u5931\u8D25\uFF1A${error instanceof Error ? error.message : String(error)}`);
+    }
+    if (!response.ok) {
+      const detail = await response.text().catch(() => "");
+      const hint = response.status === 401 ? "\u5916\u9A7B\u4EE4\u724C\u65E0\u6548\u6216\u5DF2\u64A4\u9500" : response.status === 403 ? "\u51ED\u636E\u65E0\u6743\u8BBF\u95EE\u8BE5\u5916\u9A7B" : "HTTP \u8BF7\u6C42\u5931\u8D25";
+      throw new McpHttpError(`${hint}\uFF08HTTP ${response.status}\uFF09${detail.slice(0, 200)}`, response.status);
+    }
+    const contentType = response.headers.get("content-type") ?? "";
+    const text2 = await response.text();
+    if (text2.trim() === "") return void 0;
+    if (contentType.includes("text/event-stream")) return parseSseBody(text2, body["id"]);
+    try {
+      return JSON.parse(text2);
+    } catch {
+      throw new McpHttpError(`\u54CD\u5E94\u4E0D\u662F JSON\uFF1A${text2.slice(0, 200)}`);
+    }
+  }
+};
+function parseSseBody(text2, id) {
+  let fallback;
+  for (const line of text2.split(/\r?\n/)) {
+    if (!line.startsWith("data:")) continue;
+    const data = line.slice("data:".length).trim();
+    if (data === "" || data === "[DONE]") continue;
+    let parsed;
+    try {
+      parsed = JSON.parse(data);
+    } catch {
+      continue;
+    }
+    if (typeof parsed === "object" && parsed !== null && "id" in parsed) {
+      const candidate = parsed;
+      if (candidate.id === id) return parsed;
+      fallback = parsed;
+    }
+  }
+  if (fallback !== void 0) return fallback;
+  throw new McpHttpError("SSE \u54CD\u5E94\u91CC\u6CA1\u6709 JSON-RPC \u6D88\u606F");
+}
+
+// src/platform/ring.ts
+var INITIAL_BACKOFF_MS = 1e3;
+var MAX_BACKOFF_MS = 3e4;
+var INVALID_TOKEN_BACKOFF_MS = 6e4;
+var RingClient = class {
+  constructor(options) {
+    this.options = options;
+  }
+  socket;
+  stopped = true;
+  backoffMs = INITIAL_BACKOFF_MS;
+  reconnectTimer;
+  state = "off";
+  lastFrameAt;
+  lastError;
+  get status() {
+    return this.state;
+  }
+  get lastFrameAtIso() {
+    return this.lastFrameAt;
+  }
+  get lastErrorText() {
+    return this.lastError;
+  }
+  start() {
+    if (!this.stopped) return;
+    this.stopped = false;
+    void this.connect();
+  }
+  stop() {
+    this.stopped = true;
+    this.state = "off";
+    if (this.reconnectTimer !== void 0) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = void 0;
+    }
+    this.closeSocket();
+  }
+  closeSocket() {
+    const socket = this.socket;
+    this.socket = void 0;
+    if (socket === void 0) return;
+    try {
+      socket.close();
+    } catch {
+    }
+  }
+  scheduleReconnect(delayMs) {
+    if (this.stopped) return;
+    this.state = "reconnecting";
+    if (this.reconnectTimer !== void 0) clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = void 0;
+      void this.connect();
+    }, delayMs);
+  }
+  async connect() {
+    if (this.stopped) return;
+    this.state = this.state === "open" ? "reconnecting" : this.state === "off" ? "connecting" : this.state;
+    this.state = this.socket === void 0 && this.state !== "invalid-token" ? "connecting" : this.state;
+    let url;
+    try {
+      url = await this.mintTicket();
+    } catch (error) {
+      this.lastError = error instanceof Error ? error.message : String(error);
+      const invalid = error instanceof RingTicketError && error.status === 403;
+      this.state = invalid ? "invalid-token" : "reconnecting";
+      this.options.log(`\u54CD\u94C3\u6362\u7968\u5931\u8D25\uFF1A${this.lastError}`);
+      this.scheduleReconnect(invalid ? INVALID_TOKEN_BACKOFF_MS : this.backoffMs);
+      this.backoffMs = Math.min(this.backoffMs * 2, MAX_BACKOFF_MS);
+      return;
+    }
+    const factory = this.options.webSocketFactory ?? ((target) => new WebSocket(target));
+    let socket;
+    try {
+      socket = factory(url);
+    } catch (error) {
+      this.lastError = error instanceof Error ? error.message : String(error);
+      this.scheduleReconnect(this.backoffMs);
+      this.backoffMs = Math.min(this.backoffMs * 2, MAX_BACKOFF_MS);
+      return;
+    }
+    this.socket = socket;
+    this.state = "connecting";
+    socket.addEventListener("open", () => {
+      if (this.socket !== socket) return;
+      this.state = "open";
+      this.backoffMs = INITIAL_BACKOFF_MS;
+      this.lastError = void 0;
+      this.options.log("\u54CD\u94C3\u5DF2\u8FDE\u4E0A\uFF08\u6536\u5230\u5E27\u53EA\u89E6\u53D1\u53D6\u6570\uFF0C\u4E0D\u8BFB\u5185\u5BB9\uFF09");
+    });
+    socket.addEventListener("message", (event) => {
+      if (this.socket !== socket) return;
+      this.handleMessage(event.data);
+    });
+    socket.addEventListener("close", (event) => {
+      if (this.socket !== socket) return;
+      this.socket = void 0;
+      const invalid = event.code === 4401;
+      this.state = invalid ? "invalid-token" : "reconnecting";
+      this.lastError = `WebSocket \u5173\u95ED code=${event.code}${invalid ? "\uFF08\u7968\u636E\u65E0\u6548/\u8FC7\u671F/\u5DF2\u7528\uFF1B\u5148\u67E5\u4EE4\u724C\uFF09" : ""}`;
+      this.options.log(this.lastError);
+      this.scheduleReconnect(invalid ? INVALID_TOKEN_BACKOFF_MS : this.backoffMs);
+      this.backoffMs = Math.min(this.backoffMs * 2, MAX_BACKOFF_MS);
+    });
+    socket.addEventListener("error", () => {
+      this.lastError = "WebSocket \u9519\u8BEF\uFF08\u7B49\u5F85 close \u4E8B\u4EF6\uFF09";
+    });
+  }
+  handleMessage(data) {
+    const frame = parseRingFrame(data);
+    if (frame === void 0) {
+      this.options.log("\u6536\u5230\u65E0\u6CD5\u8BC6\u522B\u7684\u54CD\u94C3\u6D88\u606F\uFF08\u4E0D\u662F ring \u5E27\u6216\u7F3A\u5C11\u6307\u9488\u5B57\u6BB5\uFF09\uFF0C\u5FFD\u7565");
+      return;
+    }
+    this.lastFrameAt = (/* @__PURE__ */ new Date()).toISOString();
+    this.options.onRing(frame);
+  }
+  async mintTicket() {
+    let response;
+    try {
+      response = await fetch(`${this.options.baseUrl}/agent-endpoint/connect-token`, {
+        method: "POST",
+        headers: {
+          "Authorization": `Bearer ${this.options.token}`,
+          "Content-Type": "application/json"
+        },
+        body: "{}",
+        signal: AbortSignal.timeout(15e3)
+      });
+    } catch (error) {
+      throw new RingTicketError(`\u6362\u7968\u8BF7\u6C42\u5931\u8D25\uFF1A${error instanceof Error ? error.message : String(error)}`);
+    }
+    if (!response.ok) {
+      const detail = await response.text().catch(() => "");
+      throw new RingTicketError(
+        `\u6362\u7968\u88AB\u62D2\uFF08HTTP ${response.status}\uFF09${detail.slice(0, 200)}`,
+        response.status
+      );
+    }
+    const body = await response.json();
+    if (typeof body.url !== "string" || body.url.length === 0) {
+      throw new RingTicketError("\u6362\u7968\u54CD\u5E94\u91CC\u6CA1\u6709 url");
+    }
+    return body.url;
+  }
+};
+function parseRingFrame(data) {
+  if (typeof data !== "string") return void 0;
+  let parsed;
+  try {
+    parsed = JSON.parse(data);
+  } catch {
+    return void 0;
+  }
+  if (typeof parsed !== "object" || parsed === null) return void 0;
+  const frame = parsed;
+  if (frame.kind !== "ring") return void 0;
+  if (typeof frame.endpoint_id !== "number" || typeof frame.agent_id !== "number") return void 0;
+  return {
+    kind: "ring",
+    endpoint_id: frame.endpoint_id,
+    agent_id: frame.agent_id,
+    reason: typeof frame.reason === "string" ? frame.reason : "unknown",
+    next_seq: typeof frame.next_seq === "number" ? frame.next_seq : 0
+  };
+}
+var RingTicketError = class extends Error {
+  constructor(message, status) {
+    super(message);
+    this.status = status;
+    this.name = "RingTicketError";
+  }
+};
+
+// src/panel.ts
+function statusPayload(plugin, snapshot, extras) {
+  return {
+    plugin,
+    tokenConfigured: extras.tokenConfigured,
+    presetId: extras.presetId,
+    landing: snapshot.landing,
+    memory: snapshot.memory,
+    snapshot
+  };
+}
+function escapeHtml(value) {
+  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+function escapeOrDash(value) {
+  return value === void 0 ? "\u2014" : escapeHtml(value);
+}
+function renderPanelHtml(snapshot) {
+  const rows = snapshot.frames.map((frame) => [
+    "      <tr>",
+    "        <td><code>" + escapeHtml(frame.ref) + "</code></td>",
+    "        <td>" + escapeHtml(frame.frameType) + "</td>",
+    "        <td>" + escapeHtml(frame.status) + "</td>",
+    "        <td>" + (frame.lastSeq ?? "\u2014") + "</td>",
+    "        <td>" + escapeOrDash(frame.error) + "</td>",
+    "      </tr>"
+  ].join("\n")).join("\n");
+  const frameRows = rows.length === 0 ? '      <tr><td colspan="5">\u8FD8\u6CA1\u6709\u5E27\u4F1A\u8BDD\uFF08\u7B49\u7B2C\u4E00\u6761\u4E8B\u4EF6\uFF09</td></tr>' : rows;
+  const identity = snapshot.endpointId === void 0 ? "\u672A\u77E5\uFF08\u7B49\u7B2C\u4E00\u5E27\u54CD\u94C3\uFF09" : "endpoint_id=" + snapshot.endpointId + " \xB7 agent_id=" + (snapshot.agentId ?? "?");
+  const status = snapshot.starting ? "\u542F\u52A8\u4E2D" : "\u8FD0\u884C\u4E2D";
+  const error = snapshot.lastError ?? snapshot.startError;
+  return [
+    "<!doctype html>",
+    '<html lang="zh-CN">',
+    "<head>",
+    '<meta charset="utf-8">',
+    "<title>\u6816\u6728 \xB7 Copree \u9A7B\u5916</title>",
+    "<style>",
+    "  body { font: 14px/1.6 system-ui, sans-serif; margin: 2rem auto; max-width: 960px; padding: 0 1rem; color: #222; }",
+    "  h1 { font-size: 1.3rem; margin-bottom: .25rem; }",
+    "  h2 { font-size: 1.05rem; margin-top: 2rem; }",
+    "  .muted { color: #666; }",
+    "  table { border-collapse: collapse; width: 100%; margin: 1rem 0; }",
+    "  th, td { text-align: left; padding: .4rem .6rem; border-bottom: 1px solid #e5e5e5; vertical-align: top; }",
+    "  th { font-weight: 600; color: #444; }",
+    "  .error { color: #b00020; }",
+    "  code { background: #f5f5f5; padding: .1rem .3rem; border-radius: 3px; }",
+    "</style>",
+    "</head>",
+    "<body>",
+    "<h1>\u6816\u6728 \xB7 Copree \u9A7B\u5916</h1>",
+    '<p class="muted">' + escapeHtml(identity) + "</p>",
+    "<table>",
+    "  <tbody>",
+    "    <tr><th>\u72B6\u6001</th><td>" + status + "</td></tr>",
+    "    <tr><th>\u843D\u70B9</th><td>" + escapeHtml(snapshot.landing) + "</td></tr>",
+    "    <tr><th>\u8BB0\u5FC6</th><td>" + escapeHtml(snapshot.memory) + "</td></tr>",
+    "    <tr><th>\u6E38\u6807</th><td>" + snapshot.cursor + "</td></tr>",
+    "    <tr><th>\u5DE5\u4F5C\u533A</th><td><code>" + escapeOrDash(snapshot.workspacePath) + "</code></td></tr>",
+    "    <tr><th>\u54CD\u94C3</th><td>" + escapeHtml(snapshot.ring) + "</td></tr>",
+    "    <tr><th>\u5DF2\u5904\u7406</th><td>" + snapshot.eventsProcessed + "</td></tr>",
+    "    <tr><th>\u6700\u8FD1\u4E8B\u4EF6</th><td>" + escapeOrDash(snapshot.lastEvent) + "</td></tr>",
+    '    <tr><th>\u9519\u8BEF</th><td class="error">' + escapeOrDash(error) + "</td></tr>",
+    "  </tbody>",
+    "</table>",
+    "<h2>\u5E27</h2>",
+    "<table>",
+    "  <thead><tr><th>\u5E27</th><th>\u7C7B\u578B</th><th>\u72B6\u6001</th><th>\u6700\u8FD1\u4E8B\u4EF6</th><th>\u9519\u8BEF</th></tr></thead>",
+    "  <tbody>",
+    frameRows,
+    "  </tbody>",
+    "</table>",
+    "</body>",
+    "</html>"
+  ].join("\n");
+}
+
+// src/sessions.ts
+function summaryOfSession(item) {
+  if (item === null || typeof item !== "object") return void 0;
+  const record = item;
+  const sessionId = typeof record.sessionId === "string" ? record.sessionId.trim() : "";
+  if (sessionId === "") return void 0;
+  const projections = record.projections;
+  const projected = projections !== null && typeof projections === "object" ? projections.values?.title : void 0;
+  const title = typeof projected === "string" && projected.trim() !== "" ? projected : typeof record.title === "string" ? record.title : "";
+  return {
+    sessionId,
+    title,
+    cwd: typeof record.cwd === "string" ? record.cwd : "",
+    updatedAt: typeof record.updatedAt === "number" && Number.isFinite(record.updatedAt) ? record.updatedAt : 0,
+    running: record.running === true
+  };
+}
+export {
+  AI_FRAME_KEY,
+  Deliverer,
+  LOCAL_MEMORY_TOOLS,
+  Landings,
+  McpClient,
+  McpHttpError,
+  McpProtocolError,
+  Presence,
+  RingClient,
+  RingTicketError,
+  SINGLE_FRAME_KEY,
+  SessionGone,
+  StateStore,
+  TOOL_PREFIX,
+  ToolInstaller,
+  WAKE_FRAME_TOOL,
+  buildCopreeEventMessage,
+  catalogSignature,
+  dshToolName,
+  emptyAgentState,
+  emptyFrameState,
+  eventFrame,
+  eventLabel,
+  expandHome,
+  frameLabel,
+  isFrameRef,
+  normalizeBaseUrl,
+  parseRingFrame,
+  parseWakeFrameArgs,
+  renderEventPrompt,
+  renderPanelHtml,
+  resolveConfig,
+  safeSegment,
+  statusPayload,
+  summarizeEvent,
+  summaryOfSession,
+  toToolDefinition,
+  toolVisible,
+  wakeFrameDefinition
+};
+//# sourceMappingURL=internal.js.map

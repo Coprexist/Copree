@@ -3,6 +3,7 @@ send_file 工具 — AI 将已有文件作为附件引用发送（不复制存�
 """
 import logging
 from sqlalchemy.ext.asyncio import AsyncSession
+from app.services.inbound.event import InboundEvent
 from app.tools.base import ToolPlugin, ToolRegistry
 from app.utils.text import COLOR_SYNTAX_HINT, sent_history_hint
 
@@ -176,14 +177,14 @@ class SendFile(ToolPlugin):
         import asyncio
         next_depth = context.get("chain_depth", 0) + 1
         try:
-            message_queue.put_nowait({
-                "group_id": int(target_group),
-                "message_id": delivered[0].message_id,
-                "content": caption,
-                "sender_type": "ai",
-                "sender_id": envelope.sender_id,
-                "chain_depth": next_depth,
-            })
+            message_queue.put_nowait(InboundEvent.message(
+                group_id=int(target_group),
+                message_id=delivered[0].message_id,
+                content=caption,
+                sender_type="ai",
+                sender_id=envelope.sender_id,
+                chain_depth=next_depth,
+            ))
         except asyncio.QueueFull:
             pass
 

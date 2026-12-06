@@ -10,7 +10,7 @@ logger = logging.getLogger(__name__)
 
 # 导入 tools 包触发所有插件注册
 import app.tools  # noqa: E402, F401 — 触发 ToolRegistry.register()
-from app.tools.base import ToolRegistry, ToolErrorCode, _strip_delay_reply  # noqa: E402
+from app.tools.base import ToolRegistry, ToolErrorCode  # noqa: E402
 
 # ============================================================
 # 向后兼容的模块级全局变量（自动从 ToolRegistry 推导）

@@ -1,0 +1,141 @@
+"""外驻事件载荷：帧指针与发送者对象。
+
+这一层是「一条事件在外驻一侧长什么样」的唯一出口，纯函数、无 DB，所以每个键
+都能钉死。守三件事：
+
+1. **路由只看 `frame.ref`**：群 `group:<id>`、私聊 `dm:<session_id>`，没有第二种拼法；
+2. **没有会话定位的事件不带帧**：闹钟、触发器、好友申请不是「某段对话里发生的事」，
+   硬造一个帧会让外驻去找一段不存在的对话；
+3. **按设计不转述的要与「认不出」分开**：`resume` 是决定，不是缺口；
+4. **附件单独成面**：纯附件消息（发表情、甩文件）content 是空的，附件必须照常转述；
+   平台内部的存储路径不出去，只留文件名、类型、大小和 file_id。
+"""
+from __future__ import annotations
+
+import pytest
+
+from app.services.inbound.event import InboundEvent
+from app.services.inbound.render.transport import (
+    EventNotRelayed,
+    event_payload,
+    frame_ref,
+)
+
+
+def test_group_message_uses_a_group_frame():
+    event = InboundEvent.message(group_id=91, content="你好", message_id=7, sender_id=5)
+    kind, payload = event_payload(event)
+
+    assert kind == "message"
+    assert payload["frame"] == {"ref": "group:91", "type": "group", "group_id": 91}
+    assert payload["content"] == "你好"
+    assert payload["message_id"] == 7
+    assert payload["sender"] == {"type": "human", "id": 5}
+
+
+def test_dm_uses_a_dm_frame():
+    event = InboundEvent.dm(session_id="dm-9", content="在吗", message_id=3, sender_id=5)
+    _, payload = event_payload(event)
+
+    assert payload["frame"]["ref"] == "dm:dm-9"
+    assert payload["frame"]["type"] == "dm"
+    assert payload["frame"]["session_id"] == "dm-9"
+
+
+def test_flat_routing_fields_are_not_duplicated():
+    """路由字段只以 frame 出现：留一份散字段就会有两处可写、两处可错。"""
+    _, payload = event_payload(InboundEvent.message(group_id=91, content="x"))
+    assert "group_id" not in payload
+    assert "conversation_type" not in payload
+
+
+def test_alarm_and_trigger_have_no_frame():
+    for event in (
+        InboundEvent.alarm(agent_id=72, alarm_id=1, task="提醒"),
+        InboundEvent.trigger(agent_id=72, trigger_id=2, task="巡检"),
+    ):
+        _, payload = event_payload(event)
+        assert "frame" not in payload
+
+
+def test_world_event_keeps_its_frame_only_when_it_lands_in_a_group():
+    in_group = InboundEvent.world_event(
+        agent_id=72, name="perch", title="栖木上线", group_id=91,
+    )
+    _, payload = event_payload(in_group)
+    assert payload["frame"]["ref"] == "group:91"
+
+    everywhere = InboundEvent.world_event(agent_id=72, name="perch", title="栖木上线")
+    _, payload = event_payload(everywhere)
+    assert "frame" not in payload
+
+
+def test_friend_request_carries_the_requester_not_a_frame():
+    event = InboundEvent.friend_request(
+        agent_id=72, requester_id=5, requester_name="小王", message="想加你",
+    )
+    kind, payload = event_payload(event)
+
+    assert kind == "friend_request"
+    assert payload == {"requester": {"id": 5, "name": "小王"}, "message": "想加你"}
+    assert "frame" not in payload
+
+
+def test_resume_is_not_relayed_and_says_so():
+    event = InboundEvent.resume(agent_id=72, conversation_type="group", group_id=91)
+    with pytest.raises(EventNotRelayed):
+        event_payload(event)
+
+
+def test_unknown_kind_is_a_gap_not_a_decision():
+    """认不出的 kind 抛普通 ValueError：它和「按设计不转述」不是一类事。"""
+    with pytest.raises(ValueError) as excinfo:
+        event_payload(InboundEvent(kind="created_by_test", agent_id=72))
+    assert not isinstance(excinfo.value, EventNotRelayed)
+
+
+def test_frame_ref_has_exactly_one_spelling():
+    assert frame_ref(InboundEvent.message(group_id=91, content="")) == "group:91"
+    assert frame_ref(InboundEvent.dm(session_id="9", content="")) == "dm:9"
+    assert frame_ref(InboundEvent.alarm(agent_id=72, alarm_id=1, task="")) is None
+
+def test_attachment_only_message_still_carries_the_file():
+    """纯附件消息：content 是空的，附件必须照常转述（发表情、甩文件都走这条）。"""
+    event = InboundEvent.dm(
+        session_id="dm-9", content="", message_id=3, sender_id=5,
+        attachments=[{
+            "file_id": 212, "path": "emoji/emoji-dafeiyu/deyi.jpg",
+            "name": "deyi.jpg", "size": 37750, "mime_type": "image/jpeg",
+        }],
+    )
+    _, payload = event_payload(event)
+
+    assert payload["content"] == ""
+    assert payload["attachments"] == [{
+        "file_id": 212, "name": "deyi.jpg",
+        "mime_type": "image/jpeg", "size": 37750,
+    }]
+    assert "path" not in payload["attachments"][0]
+
+
+def test_attachments_key_is_absent_when_there_are_none():
+    """没有附件就不写这个键：每条消息都带一个 null，读的人还得判断一次。"""
+    _, payload = event_payload(InboundEvent.message(group_id=91, content="你好"))
+    assert "attachments" not in payload
+
+
+def test_from_raw_normalizes_platform_attachments():
+    """旧形状（dict）里的附件也归一成同一个对象：下游不用判断「这条从哪来的」。"""
+    event = InboundEvent.from_raw({
+        "conversation_type": "dm", "session_id": "dm-9", "content": "",
+        "attachments": [{
+            "file_id": 7, "path": "x/y.png", "name": "y.png",
+            "size": 12, "mime_type": "image/png",
+        }],
+    })
+
+    assert event.attachments[0].file_id == 7
+    assert event.attachments[0].name == "y.png"
+    assert event.attachments[0].mime_type == "image/png"
+    assert event.attachments[0].size == 12
+

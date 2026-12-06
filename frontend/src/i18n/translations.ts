@@ -39,6 +39,8 @@ import { profileCardZh, profileCardEn, profileCardJa } from './ns/profileCard'
 import { avatarCropZh, avatarCropEn, avatarCropJa } from './ns/avatarCrop'
 import { configFallbackZh, configFallbackEn, configFallbackJa } from './ns/configFallback'
 import { releaseNotesZh, releaseNotesEn, releaseNotesJa } from './ns/releaseNotes'
+import { agentEndpointZh, agentEndpointEn, agentEndpointJa } from './ns/agentEndpoint'
+import { tokensZh, tokensEn, tokensJa } from './ns/tokens'
 import { modalZh, modalEn, modalJa } from './ns/modal'
 import { presetZh, presetEn, presetJa } from './ns/preset'
 import { aiTypeZh, aiTypeEn, aiTypeJa } from './ns/aiType'
@@ -70,6 +72,7 @@ export const translations: Record<Lang, NamespacedDict> = {
     desktop: desktopZh, tool: toolZh, adminConfig: adminConfigZh, logs: logsZh,
     outline: outlineZh, update: updateZh, apiConfig: apiConfigZh,
     configFallback: configFallbackZh, releaseNotes: releaseNotesZh,
+    agentEndpoint: agentEndpointZh, tokens: tokensZh,
   },
   en: {
     common: commonEn, nav: navEn, sidebar: sidebarEn, notFound: notFoundEn,
@@ -84,6 +87,7 @@ export const translations: Record<Lang, NamespacedDict> = {
     desktop: desktopEn, tool: toolEn, adminConfig: adminConfigEn, logs: logsEn,
     outline: outlineEn, update: updateEn, apiConfig: apiConfigEn,
     configFallback: configFallbackEn, releaseNotes: releaseNotesEn,
+    agentEndpoint: agentEndpointEn, tokens: tokensEn,
   },
   ja: {
     common: commonJa, nav: navJa, sidebar: sidebarJa, notFound: notFoundJa,
@@ -98,6 +102,7 @@ export const translations: Record<Lang, NamespacedDict> = {
     desktop: desktopJa, tool: toolJa, adminConfig: adminConfigJa, logs: logsJa,
     outline: outlineJa, update: updateJa, apiConfig: apiConfigJa,
     configFallback: configFallbackJa, releaseNotes: releaseNotesJa,
+    agentEndpoint: agentEndpointJa, tokens: tokensJa,
   },
 }
 

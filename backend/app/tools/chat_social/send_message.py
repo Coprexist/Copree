@@ -4,6 +4,7 @@ send_gm（群聊消息）工具 — AI 在群聊中发送消息
 import asyncio
 import logging
 from sqlalchemy.ext.asyncio import AsyncSession
+from app.services.inbound.event import InboundEvent
 from app.tools.base import ToolPlugin, ToolRegistry
 from app.utils.text import COLOR_SYNTAX_HINT
 
@@ -58,14 +59,14 @@ class SendGm(ToolPlugin):
         from app.ai.response_worker import message_queue
         next_depth = context.get("chain_depth", 0) + 1
         try:
-            message_queue.put_nowait({
-                "group_id": target_group,
-                "message_id": message_id,
-                "content": content,
-                "sender_type": "ai",
-                "sender_id": envelope.sender_id,  # v2.0.0: 统一用 user_id
-                "chain_depth": next_depth,
-            })
+            message_queue.put_nowait(InboundEvent.message(
+                group_id=target_group,
+                message_id=message_id,
+                content=content,
+                sender_type="ai",
+                sender_id=envelope.sender_id,  # v2.0.0: 统一用 user_id
+                chain_depth=next_depth,
+            ))
         except asyncio.QueueFull:
             logger.warning("AI 回复队列已满，无法触发其他 AI 回复")
 

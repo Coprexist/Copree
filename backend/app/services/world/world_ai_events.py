@@ -12,6 +12,8 @@ import time
 
 from sqlalchemy import select
 
+from app.services.inbound.event import InboundEvent
+
 logger = logging.getLogger(__name__)
 
 MAX_NAME_CHARS = 40
@@ -141,16 +143,15 @@ def _enqueue_wake(target: dict, world, event: dict, note: str = "") -> None:
     """未命中规则 → 投唤醒队列（叫醒由 AI 回复 worker 处理，与闹钟/好友申请同一条路）"""
     from app.ai.response_worker import message_queue
     try:
-        message_queue.put_nowait({
-            "type": "world_event",
-            "agent_id": target["agent_id"],
-            "group_id": target["group_id"],
-            "world_id": world.id,
-            "name": event["name"],
-            "title": event["title"],
-            "payload": event.get("payload") or {},
-            "note": note,
-        })
+        message_queue.put_nowait(InboundEvent.world_event(
+            agent_id=target["agent_id"],
+            group_id=target["group_id"],
+            world_id=world.id,
+            name=event["name"],
+            title=event["title"],
+            payload=event.get("payload") or {},
+            note=note,
+        ))
     except Exception as e:  # noqa: BLE001 —— 队列满/未启动都不该让世界侧失败
         logger.warning(f"🌐 世界 #{world.id} 事件唤醒入队失败: {e}")
 

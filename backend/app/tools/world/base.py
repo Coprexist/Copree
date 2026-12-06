@@ -12,6 +12,8 @@ import logging
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable
 
+from app.utils.pure.tool_spec import ToolSpec, openai_definition
+
 logger = logging.getLogger(__name__)
 
 # 工具分组：管理面板 / 卡片归类用，纯展示，不参与执行
@@ -95,21 +97,20 @@ class WorldToolPlugin:
             WorldToolRegistry.register(cls)
 
     @classmethod
+    def tool_spec(cls) -> ToolSpec:
+        """这个工具对外的语义描述（与编码无关，见 utils/pure/tool_spec.py）。"""
+        return ToolSpec(
+            name=cls.name,
+            description=cls.description,
+            parameters=cls.parameters,
+            required=cls.required,
+            segment=cls.segment,
+        )
+
+    @classmethod
     def to_definition(cls) -> dict:
         """OpenAI Function Calling 定义"""
-        return {
-            "type": "function",
-            "segment": cls.segment,
-            "function": {
-                "name": cls.name,
-                "description": cls.description,
-                "parameters": {
-                    "type": "object",
-                    "properties": cls.parameters,
-                    "required": cls.required,
-                },
-            },
-        }
+        return openai_definition(cls.tool_spec())
 
     async def execute(self, ctx: WorldToolContext) -> dict:
         raise NotImplementedError(f"{self.name}.execute() 未实现")

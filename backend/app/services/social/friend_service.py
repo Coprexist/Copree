@@ -378,9 +378,10 @@ async def trigger_ai_auto_respond(
 ) -> None:
     """触发 AI 自动响应好友申请（由路由调用，封装 alarm 层的 db 访问）"""
     from app.ai.alarm import _process_friend_request_event
-    await _process_friend_request_event(friend_repo.session, {
-        "agent_id": agent.id,
-        "requester_id": requester_id,
-        "requester_name": requester_name,
-        "message": message,
-    })
+    from app.services.inbound.event import InboundEvent
+    await _process_friend_request_event(friend_repo.session, InboundEvent.friend_request(
+        agent_id=agent.id,
+        requester_id=requester_id,
+        requester_name=requester_name,
+        message=message,
+    ))

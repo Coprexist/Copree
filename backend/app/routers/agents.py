@@ -941,59 +941,20 @@ async def upload_agent_avatar(
     db: AsyncSession = Depends(get_db),
 ):
     """上传 AI 头像（统一存 uploads/avatars/，大小受全局限制）"""
-    import os
-    import uuid
-    from app.config import settings
-
     agent = await _require_agent_access(agent_id, current_user, db)
 
     # 类型 / 大小 / 真伪一起校验（用户 / AI / 群聊三处头像共用，见 utils/avatar_upload）；
     # 上限取「运行时生效值」，与 /user/config/upload-limits 告诉前端的那份保持一致
     from app.config import get_effective_avatar_max_size_mb
     from app.utils.avatar_upload import read_avatar
+
     content = await read_avatar(file, get_effective_avatar_max_size_mb())
 
-    # 压缩头像（≤2MB，保持透明通道）
-    from app.utils.image_compress import compress_avatar
-    content = compress_avatar(content)
-    ext = "png" if content[:4] == b'\x89PNG' else "jpg"
+    # 落盘 / 缩略图 / 删旧文件 / 联邦入队都在 services/agent/avatar ——
+    # 协议侧的头像上传走同一份实现，两条入口不会各飘各的
+    from app.services.agent.avatar import save_agent_avatar
 
-    # 头像存储目录
-    upload_dir = settings.avatars_dir
-    os.makedirs(upload_dir, exist_ok=True)
-
-    # 清理旧头像文件
-    if agent.avatar_url:
-        old_name = agent.avatar_url.rsplit('/', 1)[-1]
-        for fname in (old_name, f"thumb_{old_name}"):
-            old_path = os.path.join(upload_dir, fname)
-            if os.path.isfile(old_path):
-                os.remove(old_path)
-
-    # 保存到统一头像目录
-    filename = f"agent_{agent_id}_{uuid.uuid4().hex[:8]}.{ext}"
-    filepath = os.path.join(upload_dir, filename)
-    with open(filepath, "wb") as f:
-        f.write(content)
-
-    # 生成缩略图
-    from app.utils.image_compress import make_avatar_thumbnail
-    thumb = make_avatar_thumbnail(content)
-    thumb_name = f"thumb_{filename}"
-    with open(os.path.join(upload_dir, thumb_name), "wb") as f:
-        f.write(thumb)
-
-    avatar_url = f"/api/fs/download-avatar/{filename}"
-    agent.avatar_url = avatar_url
-    await db.flush()
-
-    # 入队联邦 profile 同步
-    try:
-        from app.services.federation.federation_service import enqueue_profile_update
-        await enqueue_profile_update(db, "agent", agent_id, "avatar_url", avatar_url)
-    except Exception:
-        pass
-
+    avatar_url = await save_agent_avatar(db, agent, content)
     return {"agent_id": agent_id, "avatar_url": avatar_url}
 
 

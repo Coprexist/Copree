@@ -14,7 +14,14 @@ from sqlalchemy import select, and_, func
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import async_session
 from app.models.alarm import AgentAlarm
-from app.utils.pure.timeutil import as_utc, local_time_text, utc_now
+from app.utils.pure.timeutil import local_time_text, utc_now
+from app.services.inbound.event import InboundEvent
+from app.services.inbound.render.platform import (
+    ALARM_SESSION_BLOCK,
+    wake_message,
+    world_event_wake,
+    written_at_text,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -312,12 +319,9 @@ async def _check_and_fire_alarms(db):
     for alarm in due_alarms:
         await fire_alarm(db, alarm)
         try:
-            message_queue.put_nowait({
-                "type": "alarm",
-                "agent_id": alarm.agent_id,
-                "alarm_id": alarm.id,
-                "task": alarm.task,
-            })
+            message_queue.put_nowait(InboundEvent.alarm(
+                agent_id=alarm.agent_id, alarm_id=alarm.id, task=alarm.task,
+            ))
             logger.info(f"⏰ 闹钟 #{alarm.id} 已推入队列: AI({alarm.agent_id}) — 「{alarm.task[:60]}」")
         except asyncio.QueueFull:
             logger.warning(f"⏰ 消息队列已满，闹钟 #{alarm.id} 无法推入")
@@ -325,53 +329,15 @@ async def _check_and_fire_alarms(db):
     await db.commit()
 
 
-def wake_message(alarm_id: int, task: str, now_text: str, written_at_text: str = "") -> str:
-    """闹钟唤醒的那条 user 消息（唯一出处）。
+async def _process_alarm_event(db, event: InboundEvent):
+    """闹钟到点：唤醒 AI 执行预设任务。
 
-    必须带「现在」：任务文本是当初写的，里面可能有「夜里/明早/今晚」这类相对说法。提示词里没有钟的
-    时候，模型只能拿账本里历史消息的时间戳当"现在"的线索——凌晨给自己排的「夜里的心跳」在第二天
-    下午 14:51 触发，它就会照着"夜里"两个字写回复。所以这里把两件事一起给：现在的时刻、这条计划
-    是什么时候写的，并明确「以现在为准」。
+    闹钟是 AI 自己的意志——即使它处于 offline/dnd 也会触发，只有 blocked 不唤醒。
+    触发器（KIND_TRIGGER）走同一条链路，由分发口先转成 KIND_ALARM 再进来。
     """
-    written = ""
-    if written_at_text:
-        written = (f"**这条计划是 {written_at_text} 写的**——任务里「夜里/明早/今晚」这类说法"
-                   f"以**现在**为准，别照着字面演。\n\n")
-    return (
-        f"⏰ **你被闹钟 #{alarm_id} 唤醒了。**\n\n"
-        f"**现在：** {now_text}\n\n"
-        f"{written}"
-        f"**你当初写的是：** {task}\n\n"
-        "请现在就开始执行这个任务。如果需要发消息、查记忆、执行命令等，直接调用相应的工具。\n\n"
-        "⚠️ **重要**：\n"
-        "- 如果任务已完成 → 干净利落地停止，不要为了「多说一句」而额外发言\n"
-        "- 如果情况已经变化、原任务不再合适 → 根据当前实际情况调整行动，做正确的事，而不是机械执行过期指令\n"
-        "- 如果你发现做完这个任务后有新的、更重要的事需要做 → 可以接着规划并执行\n"
-        "- 不要反复检查已完成的事情，不要为了确认而额外调用工具"
-    )
-
-
-def written_at_text(created_at, tz_name: str) -> str:
-    """这条计划是什么时候写的（本地时刻 + 大约多久之前）。读不到时间就返回空串。"""
-    if created_at is None:
-        return ""
-    created = as_utc(created_at)
-    if created is None:
-        return ""
-    hours = (datetime.now(timezone.utc) - created).total_seconds() / 3600
-    text = local_time_text(tz_name, created)
-    return f"{text}，约 {hours:.1f} 小时前" if 0 <= hours < 240 else text
-
-async def _process_alarm_event(db, event: dict):
-    """
-    处理闹钟事件：唤醒 AI 并让它执行预设任务。
-
-    闹钟是 AI 自己的意志——即使 AI 处于 offline/dnd 状态也会触发。
-    只有 blocked 状态的 AI 不会被唤醒。
-    """
-    agent_id = event["agent_id"]
-    alarm_id = event["alarm_id"]
-    task = event["task"]
+    agent_id = event.agent_id
+    alarm_id = event.alarm_id
+    task = event.task or ""
 
     from app.models.agent import Agent as AgentModel
     from app.ai.decider import decide_action, ActionContext, ActionType
@@ -472,14 +438,7 @@ async def _process_alarm_event(db, event: dict):
     except Exception as e:
         logger.warning(f"闹钟唤醒记忆注入失败（非致命）: {e}")
 
-    system_prompt += (
-        "\n\n## 当前会话\n"
-        "- 这是你的 **闹钟唤醒** —— 你之前给自己设了闹钟，现在是时候了\n"
-        "- 你没有在群聊或私信中，这是一个独立的「自我唤醒」\n"
-        "- 请根据下面的任务描述，调用相应的工具来执行\n"
-        "- 如果需要发消息到群里，请使用正确的 group_id\n"
-        "- 如果需要私信某人，请使用 send_dm\n"
-    )
+    system_prompt += ALARM_SESSION_BLOCK
 
     from app.services.agent.agent_service import get_effective_config as _get_eff_cfg2
     effective_cfg = await _get_eff_cfg2(db, agent.id, user_id=None)
@@ -621,16 +580,26 @@ async def _standalone_agent_turn(db, agent, *, session_block: str, user_content:
     await db.commit()
 
 
-async def _process_friend_request_event(db, event: dict):
-    """处理好友申请事件：触发 AI（auto_respond 开启时）自主决定是否通过。
+async def _process_friend_request_event(db, event: InboundEvent):
+    """好友申请：触发 AI（auto_respond 开启时）自主决定是否通过。
 
-    不创建 DM 会话——只是告诉 AI「有人现在加你」，通不通过由 AI 自己判断
+    不创建 DM 会话——只是告诉 AI「有人现在加你」，通不通过由它自己判断
     （通过后自然成为好友，可随后私信）。
+
+    这条**不走消息队列**：申请是同步来的，没有「等 worker 空闲」的语义。
+    入参仍然是 InboundEvent——形状统一是这一层的事，走不走队列是调用方的事。
     """
-    agent_id = event["agent_id"]
-    requester_id = event.get("requester_id")
-    requester_name = event.get("requester_name") or f"用户{requester_id}"
-    message = event.get("message") or ""
+    agent_id = event.agent_id
+    requester_id = event.requester_id
+    requester_name = event.actor_name or f"用户{requester_id}"
+    message = event.content
+
+    # 已外驻：记账即退场。判断权跟着执行位置走——AI 在别处跑，这一轮就该由
+    # 那一侧做，平台不能同时再判一次（会变成两个地方各答一次）。
+    from app.services.agent_endpoint.events import handoff_wake
+    if await handoff_wake(db, event):
+        logger.info(f"💌 好友申请事件: agent {agent_id} 已外驻，记账后由外驻处理")
+        return
 
     from app.models.agent import Agent as AgentModel
 
@@ -706,35 +675,19 @@ async def _pending_friend_request_id(db, agent_user_id: int | None, requester_id
     return None
 
 
-async def _process_world_event(db, event: dict) -> None:
+async def _process_world_event(db, event: InboundEvent) -> None:
     """世界事件唤醒：世界发来的事件没被规则处理掉时叫醒 AI 本体"""
-    import json
-
     from app.models.agent import Agent as AgentModel
 
-    agent_id = event["agent_id"]
+    agent_id = event.agent_id
     agent = await db.get(AgentModel, agent_id)
     if agent is None:
         logger.warning(f"🌐 世界事件: agent {agent_id} 不存在")
         return
 
-    name = str(event.get("name") or "")
-    title = str(event.get("title") or "")
-    payload = event.get("payload") or {}
-    note = str(event.get("note") or "")
-    session_block = (
-        "- 这是**世界事件**——你所在的世界刚发生了它认为你该知道的事\n"
-        "- 你不在群聊或私信中，这是独立的事件处理\n"
-        f"- 事件：{name}（{title}）\n"
-        "- 怎么反应由你决定：要说话用 send_gm（群）或 send_dm（私信）；觉得这类事件以后该自动\n"
-        "  处理，就用 write_decision_skill 写一条 world_event 规则，下次它直接由程序跑"
-    )
-    if note:
-        session_block += f"\n{note}"
-    body = json.dumps(payload, ensure_ascii=False, indent=2)[:1500] if payload else "（无附加内容）"
-    user_content = (f"🌐 **世界事件：{title}**\n\n{body}\n\n"
-                    f"请判断是否需要行动；不需要就干净结束。")
-    logger.info(f"🌐 世界事件「{name}」: 唤醒 AI {agent.name}({agent_id})")
+    # 提示词怎么拼由第二层决定（inbound/render/platform.py）；这里只取事件、判权限
+    session_block, user_content = world_event_wake(event)
+    logger.info(f"🌐 世界事件「{event.name}」: 唤醒 AI {agent.name}({agent_id})")
     await _standalone_agent_turn(db, agent, session_block=session_block, user_content=user_content,
                                 conversation_type="world_event", tag="🌐 世界事件")
     logger.info(f"🌐 世界事件「{name}」: AI {agent.name}({agent_id}) 处理完成")

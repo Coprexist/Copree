@@ -74,9 +74,9 @@ async def test_dm_leftover_messages_are_requeued():
         await rw._requeue_leftover_dm_interrupts(70, "1_170", 2)
 
         event = rw.message_queue.get_nowait()
-        assert event["conversation_type"] == "dm"
-        assert event["session_id"] == "1_170"
-        assert event["content"] == "第二条" and event["message_id"] == 4139
+        assert event.conversation_type == "dm"
+        assert event.session_id == "1_170"
+        assert event.content == "第二条" and event.message_id == 4139
         assert rw.message_queue.empty(), "只重排本会话的那一条"
 
         leftover = executor._pending_interrupts.get(70) or []

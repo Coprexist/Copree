@@ -43,6 +43,10 @@ from app.models.agent_attention import AgentAttention
 from app.models.group import MemberSilence
 from app.models.agent_state_stack import AgentStateStack
 from app.models.agent_state_chain import AgentStateChain, AgentStateChainNode
+from app.models.agent_connect_ticket import AgentConnectTicket
+from app.models.agent_endpoint import AgentEndpoint
+from app.models.user_token import UserToken
+from app.models.agent_event import AgentEvent
 from app.models.user_preferences import UserGroupPreference, UserDMPreference
 from app.models.user_remark import UserRemark
 from app.models.background_task import BackgroundTask

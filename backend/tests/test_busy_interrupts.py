@@ -70,8 +70,8 @@ async def test_leftover_dm_messages_are_requeued():
             queued.append(response_worker.message_queue.get_nowait())
         except Exception:
             break
-    mine = [q for q in queued if q.get("session_id") == "1_2"]
-    assert mine and mine[0]["content"] == "第二条", queued
+    mine = [q for q in queued if q.session_id == "1_2"]
+    assert mine and mine[0].content == "第二条", queued
 
 
 async def test_serialized_run_marks_the_conversation():

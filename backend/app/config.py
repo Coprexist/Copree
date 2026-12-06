@@ -86,7 +86,7 @@ class Settings(BaseSettings):
     # 反馈请一并给出「版本 + 构建标识」：版本说明是哪一代，构建标识（commit / 迁移号）说明是哪一刻，
     # 只有版本号时，两个相差几天的 preview 快照分不出来（2026-11-25 踩过：对方自称 0.4.16，
     # 实际是 11-22 的 1.0.0 预览）。
-    app_version: str = "1.0.0-preview.5"
+    app_version: str = "1.0.0-preview.6"
     # 本实例的发行方式：source | docker | desktop。
     # 只影响「怎么升级」的引导文案（git pull / compose / 下载安装包），不影响任何功能；
     # 由 docker-compose.yml 与桌面启动器注入，见 services/infrastructure/update_check.py。
@@ -100,6 +100,9 @@ class Settings(BaseSettings):
     # 那就完全按他给的原样使用。
     database_url: str = "postgresql+asyncpg://ai_chat@localhost:5432/ai_group_chat"
     database_url_sync: str = "postgresql://ai_chat@localhost:5432/ai_group_chat"
+    # 对外地址（如 https://copree.example.com）。外驻响铃要拼一条可连的 WebSocket URL：
+    # 留空就按当前请求推断——反向代理后面往往会拿到内网地址，生产应当显式配置。
+    public_base_url: str = ""
     # 口令来源（仅在 DATABASE_URL 不含口令时使用）：
     #   DB_PASSWORD 显式值 > DB_PASSWORD_FILE 指定的文件 > data/.secrets/db_password > 自动生成
     db_password: str = ""

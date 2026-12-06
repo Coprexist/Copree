@@ -24,6 +24,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.chat.delivery import delivery_decision, store_pending_message
+from app.services.inbound.event import InboundEvent
 from app.chat.gm import gm_message_to_dict
 from app.models.agent import Agent as AgentModel
 from app.models.group import GroupMember as GroupMemberModel
@@ -169,15 +170,14 @@ def wake_group_ai(group_id: int, message, content: str) -> bool:
     from app.ai.response_worker import message_queue
 
     try:
-        message_queue.put_nowait({
-            "conversation_type": "group",
-            "group_id": group_id,
-            "message_id": message.id,
-            "content": content,
-            "sender_type": message.sender_type,
-            "sender_id": message.sender_id,
-            "chain_depth": 0,
-        })
+        message_queue.put_nowait(InboundEvent.message(
+            group_id=group_id,
+            message_id=message.id,
+            content=content,
+            sender_type=message.sender_type,
+            sender_id=message.sender_id,
+            attachments=message.attachments,
+        ))
         logger.info(f"📨 消息已推入 AI 队列: group={group_id}, msg={message.id}, queue_size={message_queue.qsize()}")
         return True
     except asyncio.QueueFull:

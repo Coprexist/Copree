@@ -6,14 +6,17 @@
 """
 
 import asyncio
-import time
+import copy
 import json
 import logging
+import time
 import uuid as _uuid
+from dataclasses import replace
 from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.tools.errors import ToolError
+from app.utils.pure.tool_spec import ToolSpec, openai_definition
 
 logger = logging.getLogger(__name__)
 
@@ -203,22 +206,20 @@ class ToolPlugin:
     owner: str = ""
 
     @classmethod
+    def tool_spec(cls) -> ToolSpec:
+        """这个工具的语义描述（与编码无关，见 utils/pure/tool_spec.py）。"""
+        return ToolSpec(
+            name=cls.name,
+            description=cls.description,
+            parameters=cls.parameters,
+            required=cls.required,
+            segment=cls.segment,
+        )
+
+    @classmethod
     def to_definition(cls) -> dict:
-        """生成 OpenAI Function Calling 格式的工具定义"""
-        params = {
-            "type": "object",
-            "properties": cls.parameters,
-            "required": cls.required,
-        }
-        return {
-            "type": "function",
-            "segment": cls.segment,
-            "function": {
-                "name": cls.name,
-                "description": cls.description,
-                "parameters": params,
-            },
-        }
+        """OpenAI Function Calling 格式的工具定义"""
+        return openai_definition(cls.tool_spec())
 
     @classmethod
     def to_info(cls) -> dict:
@@ -453,13 +454,17 @@ class ToolRegistry:
         return sorted(name for name in cls._plugins if cap in cls.requires_of(name))
 
     @classmethod
-    def get_allowed_tools(
+    def get_allowed_specs(
         cls, state: str, thinking_enabled: bool | None = None,
         delay_reply_allowed: bool = True,
         tool_scope: str = "all",
         caps: frozenset[str] = frozenset(),
-    ) -> list[dict]:
-        """根据 AI 状态返回允许使用的工具定义列表
+    ) -> list[ToolSpec]:
+        """根据 AI 状态返回允许使用的工具语义列表。
+
+        准入判断（状态白名单、通道能力、档位、会话开关）只在这里做一次，
+        与「怎么编码给某个对外面」无关；OpenAI 目录、MCP 的 tools/list 都从这里取，
+        才不会出现「一个对外面收掉了、另一个还在报」的分叉。
 
         caps 是这个会话**当前确实具备**的通道能力标签（见 services/plugin/channel.py
         的 channel_caps）。缺省空集的含义是「不知道」：调用方没算过能力的场景（定时唤醒、
@@ -474,17 +479,15 @@ class ToolRegistry:
         if not allowed_names and state not in whitelist:
             allowed_names = set(whitelist.get("inactive", []))
 
-        allowed = [
-            t for t in cls.get_all_definitions()
-            if t["function"]["name"] in allowed_names
-        ]
-
         # 通道能力闸门：能力不满足的工具在**列表里就消失**。不是「给了再在执行时拒绝」——
         # 模型看见工具就会规划它，给一个注定失败的工具有两个代价：白烧 schema token，
         # 并诱导它对用户许下做不到的承诺（docs/dev/channel_capability.md §5.1）。
-        # 一行就够：空 caps 时 "要求 ⊆ 已知能力" 恰好只剩「不要求任何通道能力」的工具，
+        # 「要求 ⊆ 已知能力」这一条就够：空 caps 时恰好只剩不要求任何通道能力的工具，
         # 与「未知按没有处理」是同一件事，不需要分支。
-        allowed = [t for t in allowed if cls.requires_of(t["function"]["name"]) <= caps]
+        plugins = [
+            p for p in cls._plugins.values()
+            if p.name in allowed_names and cls.requires_of(p.name) <= caps
+        ]
 
         # 工具集范围是 **AI 设置项**（档位只是预设组合，见 agents.tool_scope）：
         # none=一个不给（纯文字对话）；minimal=只给「不说就办不成事」的那几个。
@@ -492,20 +495,37 @@ class ToolRegistry:
         if tool_scope == "none":
             return []
         if tool_scope == "minimal":
-            allowed = [t for t in allowed if t["function"]["name"] in MINIMAL_TOOL_NAMES]
+            plugins = [p for p in plugins if p.name in MINIMAL_TOOL_NAMES]
 
         # thinking_enabled=False 时隐藏 toggle_thinking
         if thinking_enabled is not None and not thinking_enabled:
-            allowed = [
-                t for t in allowed
-                if t["function"]["name"] != "toggle_thinking"
-            ]
+            plugins = [p for p in plugins if p.name != "toggle_thinking"]
 
-        # delay_reply_allowed=False 时从 manage_skills 中移除相关类型
+        specs = [p.tool_spec() for p in plugins]
+
+        # delay_reply_allowed=False 时从 manage_skills 的**语义**里移除相关类型
         if not delay_reply_allowed:
-            allowed = _strip_delay_reply(allowed)
+            specs = _strip_delay_reply(specs)
 
-        return allowed
+        return specs
+
+    @classmethod
+    def get_allowed_tools(
+        cls, state: str, thinking_enabled: bool | None = None,
+        delay_reply_allowed: bool = True,
+        tool_scope: str = "all",
+        caps: frozenset[str] = frozenset(),
+    ) -> list[dict]:
+        """根据 AI 状态返回允许使用的工具定义列表（OpenAI 编码）。
+
+        准入判断全在 get_allowed_specs 里，这里只负责编码——别的对外面走同一份语义。
+        """
+        return [
+            openai_definition(spec)
+            for spec in cls.get_allowed_specs(
+                state, thinking_enabled, delay_reply_allowed, tool_scope, caps,
+            )
+        ]
 
     # ── 工具调用分发 ──
 
@@ -892,26 +912,33 @@ def _type_compatible(value, expected: str) -> bool:
     return isinstance(value, compat)
 
 
-def _strip_delay_reply(tools: list[dict]) -> list[dict]:
-    """从 manage_skills 工具中移除 delay_reply 和 typing_indicator 选项"""
-    import copy
-    result = []
-    for tool in tools:
-        if tool["function"]["name"] == "manage_skills":
-            tool = copy.deepcopy(tool)
-            props = tool["function"]["parameters"].get("properties", {})
-            if "skill_type" in props:
-                original_enum = props["skill_type"].get("enum", [])
-                filtered = [
-                    t for t in original_enum
-                    if t not in ("delay_reply", "typing_indicator")
+def _strip_delay_reply(specs: list[ToolSpec]) -> list[ToolSpec]:
+    """禁用延迟回复时，从 manage_skills 的**语义**里收掉那两个选项。
+
+    以前这步改的是编好码的 OpenAI 壳，于是裁剪只对一种方言生效：换到另一个对外面，
+    delay_reply 照旧报给客户端，客户端照着调用、平台再拒——报错发生在最后一跳。
+    在语义上裁一次，所有编码自动一致。
+    """
+    result: list[ToolSpec] = []
+    for spec in specs:
+        if spec.name != "manage_skills":
+            result.append(spec)
+            continue
+        # 深拷贝：spec 本身 frozen，但 parameters 里的内层 dict 可变，原地改它
+        # 等于改了注册表里那份——下一个会话、另一种编码都会跟着变。
+        params = copy.deepcopy(spec.parameters)
+        field = params.get("skill_type")
+        if isinstance(field, dict):
+            enum = field.get("enum")
+            if isinstance(enum, list):
+                field["enum"] = [
+                    t for t in enum if t not in ("delay_reply", "typing_indicator")
                 ]
-                props["skill_type"]["enum"] = filtered
-                # 精简 description
-                desc = props["skill_type"].get("description", "")
-                if "delay_reply（延迟回复，回复行为技能包）" in desc:
-                    props["skill_type"]["description"] = desc.replace(
-                        "delay_reply（延迟回复，回复行为技能包）", ""
-                    ).strip()
-        result.append(tool)
+            # 精简 description
+            desc = field.get("description", "")
+            if "delay_reply（延迟回复，回复行为技能包）" in desc:
+                field["description"] = desc.replace(
+                    "delay_reply（延迟回复，回复行为技能包）", ""
+                ).strip()
+        result.append(replace(spec, parameters=params))
     return result

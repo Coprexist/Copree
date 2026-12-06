@@ -107,6 +107,11 @@ def _load_meta(upload_id: str, user_id: int) -> dict:
     return meta
 
 
+def meta(upload_id: str, user_id: int) -> dict:
+    """读这个上传的元数据（归属已校验）。认领方用它判断这份上传是不是自己开的单。"""
+    return _load_meta(upload_id, user_id)
+
+
 def _parts(directory: Path) -> list[tuple[int, Path]]:
     """现有分片，按序号排序；文件名不是整数的（含临时文件）忽略。"""
     out: list[tuple[int, Path]] = []
@@ -146,8 +151,15 @@ def _land(directory: Path, upload_id: str, data: bytes) -> tuple[Path, str]:
     return target, hashlib.sha256(data).hexdigest()
 
 
-def create(user_id: int, filename: str, size: int, purpose: str = "chat_import") -> dict:
-    """开一个上传会话。size 是客户端声明的总字节数，用来算片数并提前拦超限。"""
+def create(
+    user_id: int, filename: str, size: int, purpose: str = "chat_import",
+    extra: dict | None = None,
+) -> dict:
+    """开一个上传会话。size 是客户端声明的总字节数，用来算片数并提前拦超限。
+
+    extra 是给「认领方需要额外信息」的通道（外驻上传要记下是哪个接入点开的单，
+    认领时据此确认没被别人领走）。只许补充，不许覆盖归属与大小这些关键字段。
+    """
     # 惰性清理放在这里：这是唯一「通道开始变忙」的入口，顺手扫掉过期目录
     cleanup_stale()
 
@@ -159,7 +171,7 @@ def create(user_id: int, filename: str, size: int, purpose: str = "chat_import")
 
     upload_id = uuid.uuid4().hex
     (UPLOAD_CHUNKS_DIR / upload_id).mkdir(parents=True, exist_ok=False)
-    _save_meta(upload_id, {
+    meta = {
         "upload_id": upload_id,
         "user_id": int(user_id),
         "filename": filename or "上传文件",
@@ -168,7 +180,9 @@ def create(user_id: int, filename: str, size: int, purpose: str = "chat_import")
         "chunk_size": upload_policy.CHUNK_SIZE,
         "created_at": time.time(),
         "completed_at": None,
-    })
+    }
+    meta.update({k: v for k, v in (extra or {}).items() if k not in meta})
+    _save_meta(upload_id, meta)
     return {
         "upload_id": upload_id,
         "chunk_size": upload_policy.CHUNK_SIZE,
@@ -177,7 +191,10 @@ def create(user_id: int, filename: str, size: int, purpose: str = "chat_import")
     }
 
 
-def direct(user_id: int, filename: str, purpose: str, data: bytes) -> dict:
+def direct(
+    user_id: int, filename: str, purpose: str, data: bytes,
+    extra: dict | None = None,
+) -> dict:
     """小文件一次到齐：等价于「只有一片」的上传，落盘结构与分片完全一致。
 
     超过 upload_policy.DIRECT_MAX_BYTES 就拒（路由层映射成 413），前端据此降级到分片——
@@ -198,7 +215,7 @@ def direct(user_id: int, filename: str, purpose: str, data: bytes) -> dict:
     directory = UPLOAD_CHUNKS_DIR / upload_id
     directory.mkdir(parents=True, exist_ok=False)
     target, digest = _land(directory, upload_id, data)
-    _save_meta(upload_id, {
+    meta = {
         "upload_id": upload_id,
         "user_id": int(user_id),
         "filename": filename or "上传文件",
@@ -208,7 +225,9 @@ def direct(user_id: int, filename: str, purpose: str, data: bytes) -> dict:
         "created_at": time.time(),
         "completed_at": time.time(),
         "sha256": digest,
-    })
+    }
+    meta.update({k: v for k, v in (extra or {}).items() if k not in meta})
+    _save_meta(upload_id, meta)
     return {"upload_id": upload_id, "size": target.stat().st_size, "sha256": digest}
 
 

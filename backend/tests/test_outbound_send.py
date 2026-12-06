@@ -192,6 +192,37 @@ async def test_same_origin_delivered_once(migrated_db):
         assert await _message_count(db, seed["group"]) == 1
 
 
+async def test_deliver_broadcasts_without_an_explicit_manager(migrated_db, monkeypatch):
+    """不传 manager 也广播：默认出口是全局 ChatApi。
+
+    回归（2026-12-04）：外驻的工具上下文是另一处手写的，没有 manager 字段；
+    deliver 当时把 None 解释成「不广播」，于是通过外驻发出的消息要刷新前端才看得到。
+    广播是投递的一部分，不该靠调用方记得传。
+    """
+    from app.chat import chat_api
+    from app.chat.send import accept, deliver
+    from app.chat.send.deliver import reset_seen
+    from app.database import async_session
+
+    reset_seen()
+    calls: list[tuple] = []
+
+    async def fake_broadcast(group_id, payload, exclude_user_id=None):
+        calls.append((group_id, payload))
+
+    monkeypatch.setattr(chat_api, "broadcast_to_group", fake_broadcast)
+
+    async with async_session() as db:
+        from db_reset import clear
+        await clear(db, "agents", "users")
+        seed = await _seed(db)
+        envelope = await accept(db, _request(seed, origin="turn-10:call-10"))
+        await deliver(db, [envelope])          # 刻意不传 manager
+
+    assert calls, "默认应当广播：漏传 manager 不等于不广播"
+    assert calls[0][0] == seed["group"]
+    assert calls[0][1]["type"] == "message"
+
 async def test_deliver_empty_list_does_not_touch_db(migrated_db):
     from app.chat.send import deliver
     from app.database import async_session

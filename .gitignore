@@ -107,3 +107,7 @@ tools/**/*.zip
 
 # Cloudflare wrangler 本地缓存（只在本地跑过 pages 预览才有）
 .wrangler/
+
+# 随包 Python 运行时：构建时由 scripts/python_runtime.py 下载并校验，不进仓库
+runtime/
+.cache/python-runtime/

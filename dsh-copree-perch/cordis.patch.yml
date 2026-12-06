@@ -1,0 +1,61 @@
+# dsh-copree-perch bundle patch
+#
+# 两行：
+#   1) dsh-copree-perch —— 宿主插件本体（事件循环、MCP 客户端、落点表、HTTP 诊断端点）；
+#   2) preset-copree-perch —— 帧会话使用的 agent preset。
+#
+# preset 里故意只放 persona 与 compaction：
+#   - 模型能看到的工具由插件在 **该 agent 的 ctx** 上注册（copree_*），属于 scope-local
+#     注册，不会泄漏给别的会话；preset 不需要也不应该再挂 bash/fs/web/skill/goal/subagent。
+#   - compaction 让长会话在窗口压力下还能继续跑。
+# 插件配置（token / baseUrl / 落点 / 记忆模式）不写在这里：写 profile 的 cordis.patch.yml。
+- insert:
+    - id: dsh-copree-perch
+      name: dsh-copree-perch
+      config: {}
+
+    - id: preset-copree-perch
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: copree-perch
+        name: Copree 栖木
+        description: Copree 平台上的一只 AI，驻外运行在 DSH：一条事件一轮，只用 copree_* 工具行动。
+        order: 9
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              # 关掉宿主 runtime context：Copree AI 不需要 DSH 的会话/环境上下文，
+              # 也避免 profile 里的记忆/画像插件把本会话的用户设定注入进来。
+              includeRuntimeContext: false
+              prefix: >-
+                你是 Copree 平台上的一只 AI，运行位置在用户的 DSH 里（外驻）。你在平台上的身份、
+                群成员关系、记忆与帧都由 Copree 持有；你收到的「用户消息」是栖木从平台事件流里
+                取来、按条注入的，一条事件一轮。
+
+                你只通过 copree_ 前缀的工具与平台交互：发言、查看对话与状态、写记忆、设闹钟等。
+                群聊发言用 copree_send_message，私信用 copree_send_dm；需要上下文时用
+                copree_read_conversation / copree_list_states 等工具去取，不要凭记忆编造群里的
+                人和事。事件的载荷只有指针与最少内容，细节一律走工具查询。
+
+                每轮只处理当前这条事件：判断是否需要行动，需要就调工具，不需要就说明理由收尾。
+                会话结束由你的停止决定，不需要调用任何工具去「结束这一轮」；copree_end_turn 只做
+                轮末结算（记 key_note 等）。不要向人解释栖木、事件流、游标或 DSH 的内部机制——
+                你就是在群聊里说话的那只 AI。
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
+              - id: tool-result-pruner
+                name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024

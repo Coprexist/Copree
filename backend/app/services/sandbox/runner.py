@@ -1,38 +1,47 @@
 """
-通用代码沙箱宿主 —— 「在某个目录里跑一段不受信 Python」的唯一实现。
+通用代码沙箱宿主 —— 「在某个目录里跑一段不受信 Python」的调度层。
 
 世界代码与 AI 脚本的差别只有三处：工作目录、环境变量、隔离档位；做成参数放在这里，
 配额与 kill 逻辑就不会演化成两套。隔离档位经环境变量传给子进程（父进程到不了那里）。
-详见 docs/dev/code_sandbox.md。
+
+本模块只做与平台无关的事：落脚本、拼环境、起进程、计时、截断输出、统一结果形状。
+「配额怎么落到系统上、进程树怎么杀、解释器在哪」属于宿主能力，见 sandbox/host.py ——
+那边按平台选实现，这里一行平台判断都不写。详见 docs/dev/code_sandbox.md。
 """
 from __future__ import annotations
 
 import asyncio
 import logging
 import os
-import resource
-import signal
-import sys
+import tempfile
 import uuid
-from dataclasses import dataclass
 from pathlib import Path
+
+from app.services.sandbox import host as sandbox_host
+from app.services.sandbox.policy import (  # noqa: F401 —— 对外继续从 runner 暴露配额口径
+    DEFAULT_CPU_SECONDS,
+    DEFAULT_MAX_CONCURRENT,
+    DEFAULT_MEMORY_MB,
+    DEFAULT_RUNTIME_MEMORY_MB,
+    DEFAULT_TIMEOUT_SECONDS,
+    MAX_FSIZE_BYTES,
+    MAX_NPROC,
+    MAX_OUTPUT_CHARS,
+    Policy,
+)
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_MEMORY_MB = 64          # 无人/后台内存配额（sleep_memory_mb 可覆盖）
-# ⚠️ 实测：24MB 下 python -I 连标准库都 import 不动（RLIMIT_AS 是虚拟内存口径，解释器约需 ≥32MB）。
-# 故多解释器（默认形态）上限 64MB，单解释器共享场景下限 32MB（policy 硬下限）。
-DEFAULT_RUNTIME_MEMORY_MB = 128  # 有人在线内存配额（runtime_memory_mb 可覆盖）
-DEFAULT_TIMEOUT_SECONDS = 10.0  # 默认墙钟超时
-DEFAULT_CPU_SECONDS = 5.0       # 默认 CPU 时间上限
-MAX_FSIZE_BYTES = 4 * 1024 * 1024   # 单文件写入上限 4MB（防写爆磁盘）
-MAX_NPROC = 16                  # 子进程数上限（防 fork 炸弹）
-MAX_OUTPUT_CHARS = 20000        # stdout/stderr 各截断长度
+_host = sandbox_host.detect()
 
 # 全局沙箱并发上限：排队的是「一次执行任务」而非人/群，世界与 AI 共用一个池
 # （分开只会把上限拆小）。在线不占位，跑完释放；SANDBOX_MAX_CONCURRENT 可配（默认 4）。
-DEFAULT_MAX_CONCURRENT = 4
 _sandbox_sem: asyncio.Semaphore | None = None
+
+
+def capabilities() -> sandbox_host.Capabilities:
+    """当前宿主的隔离能力（启动期用它决定要不要注册 run_script，别等调用时炸）"""
+    return _host.capabilities()
 
 
 def _max_concurrent() -> int:
@@ -50,35 +59,23 @@ def acquire_slot() -> asyncio.Semaphore:
     return _sandbox_sem
 
 
-@dataclass
-class Policy:
-    """沙箱配额（集中配置，参考 sandtrap Policy 模式）
-
-    memory_mb=None 表示不设内存上限（保留能力，当前默认有人在线 128MB）
-    """
-    timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS
-    memory_mb: int | None = DEFAULT_RUNTIME_MEMORY_MB
-    cpu_seconds: float = DEFAULT_CPU_SECONDS
-
-
-def apply_rlimits(policy: Policy) -> None:
-    """子进程内设置资源限制（preexec_fn 中执行，必须在 exec 之前）"""
-    if policy.memory_mb is not None:
-        mem_bytes = policy.memory_mb * 1024 * 1024
-        resource.setrlimit(resource.RLIMIT_AS, (mem_bytes, mem_bytes))
-    cpu = int(policy.cpu_seconds)
-    resource.setrlimit(resource.RLIMIT_CPU, (cpu, cpu + 1))
-    resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_FSIZE_BYTES, MAX_FSIZE_BYTES))
-    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-    try:
-        resource.setrlimit(resource.RLIMIT_NPROC, (MAX_NPROC, MAX_NPROC))
-    except (ValueError, OSError):
-        pass  # 部分系统不可用（如非 root 调整 hard limit），尽力而为
-
-
 def lib_dir() -> str:
     """隔离库所在目录——沙箱子进程 -I 模式下 sys.path 不含脚本目录，只能靠它 import"""
     return str(Path(__file__).parent)
+
+
+def sandbox_home() -> str:
+    """子进程的「家目录」——钉死在沙箱专用目录，绝不继承宿主的真实用户目录。
+
+    脚本按 ~ 展开时不该摸到 .ssh / .config / 浏览器配置。POSIX 上 Landlock 还会兜一层，
+    Windows 上没有那层，所以这里必须自己把 USERPROFILE 换掉 —— 打包成 .exe 时这一点尤其要紧。
+    """
+    if os.name == "nt":
+        root = Path(tempfile.gettempdir()) / "copree-sandbox"
+        for sub in ("home", "tmp"):
+            (root / sub).mkdir(parents=True, exist_ok=True)
+        return str(root / "home")
+    return "/tmp"          # Unix 侧沿用原先写死的路径：沙箱专用，不碰 $HOME
 
 
 def base_env() -> dict:
@@ -86,14 +83,27 @@ def base_env() -> dict:
 
     调用方在此之上补自己的变量（世界：WORLD_*；AI：AGENT_*）；协议式子进程（skill runner）
     也拿 SANDBOX_LIB_DIR 去 import 隔离库。
+
+    Windows 上缺 SystemRoot 子解释器连系统 DLL 都加载不了，所以那几个是运行前提；
+    但 USERPROFILE / APPDATA / LOCALAPPDATA 恰好相反 —— 它们指向宿主真实用户目录，
+    一律不给，统一换成沙箱目录。
     """
-    return {
+    home = sandbox_home()
+    env = {
         "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
         "LANG": os.environ.get("LANG", "C.UTF-8"),
         "TZ": os.environ.get("TZ", "Asia/Shanghai"),
-        "HOME": "/tmp",
+        "HOME": home,
         "SANDBOX_LIB_DIR": lib_dir(),
     }
+    if os.name == "nt":
+        for key in ("SYSTEMROOT", "SystemRoot", "WINDIR", "COMSPEC", "PATHEXT"):
+            value = os.environ.get(key)
+            if value:
+                env[key] = value
+        env["USERPROFILE"] = home
+        env["TEMP"] = env["TMP"] = str(Path(home).parent / "tmp")
+    return env
 
 
 def truncate(s: str) -> str:
@@ -102,26 +112,9 @@ def truncate(s: str) -> str:
     return s
 
 
-# 被信号杀掉时 stderr 常为空，只剩负的退出码；翻译成人话，否则写脚本的 AI 只能靠猜
-_SIGNAL_HINTS = {
-    signal.SIGXCPU: "CPU 时间超限",
-    signal.SIGKILL: "被强制终止（超时或内存超限）",
-    signal.SIGSEGV: "段错误（多见于内存超限）",
-    signal.SIGXFSZ: "写入超过单文件上限",
-    signal.SIGBUS: "内存访问异常（多见于内存超限）",
-}
-
-
 def exit_reason(returncode: int, policy: Policy) -> str:
-    """退出码 → 可读原因（正常退出/未知信号也有兜底文案）"""
-    if returncode >= 0:
-        return f"进程退出码 {returncode}"
-    sig = -returncode
-    hint = _SIGNAL_HINTS.get(sig)
-    name = signal.Signals(sig).name if sig in {s.value for s in signal.Signals} else f"信号 {sig}"
-    detail = f"：{hint}" if hint else ""
-    quota = f"（本次配额 CPU {policy.cpu_seconds:g}s / 内存 {policy.memory_mb}MB）" if hint else ""
-    return f"进程被 {name} 终止{detail}{quota}"
+    """退出码 → 可读原因（平台相关的翻译在宿主实现里）"""
+    return _host.exit_reason(returncode, policy)
 
 
 # ── 子进程入口：先隔离，再跑目标 ──
@@ -174,11 +167,20 @@ async def run_code(
     （含 __ENTRY__，用于"导入入口模块 + stdin 收事件 + stdout 出 JSON"这类协议）。
     返回 {success, stdout, stderr, exit_code, duration_ms, timed_out, reason}。
     """
+    python = _host.python()
+    if python is None:
+        # 打包版没有独立解释器时，宁可当场说清楚，也不要拿 exe 去起子进程（会重开整个应用）
+        return fail_result(
+            "本构建不含独立的 Python 解释器，脚本沙箱不可用"
+            "（桌面打包版需随包带 python.exe，或用 COPREE_PYTHON 指定解释器路径）")
+
     workdir = Path(workdir)
     workdir.mkdir(parents=True, exist_ok=True)
 
     tmp_file: Path | None = None
     target: Path | None = None
+    proc = None
+    handle = None
     try:
         if harness:
             if not entry:
@@ -205,7 +207,7 @@ async def run_code(
         else:
             return fail_result("code 和 entry 至少给一个")
 
-        cmd = [sys.executable, "-I", "-X", "utf8", "-c", _RUNNER_TEMPLATE, str(target)]
+        cmd = [python, "-I", "-X", "utf8", "-c", _RUNNER_TEMPLATE, str(target)]
         if readonly:
             cmd.insert(2, "-B")   # 只读运行不写 .pyc（-I 忽略 PYTHON* 环境变量，只能用命令行开关）
         child_env = {
@@ -223,9 +225,10 @@ async def run_code(
             stdin=asyncio.subprocess.PIPE if stdin_text is not None else None,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
-            start_new_session=True,          # 独立进程组 → 超时可 killpg 连子进程一起杀
-            preexec_fn=lambda: apply_rlimits(policy),
+            **_host.spawn_kwargs(policy),
         )
+        # 配额在 Windows 上只能由父进程事后施加；POSIX 已在 preexec_fn 里设好，这里返回 None
+        handle = await _host.adopt(proc, policy)
 
         stdin_bytes = stdin_text.encode("utf-8") if stdin_text is not None else None
         t0 = asyncio.get_event_loop().time()
@@ -236,10 +239,7 @@ async def run_code(
             )
         except asyncio.TimeoutError:
             timed_out = True
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)   # 强杀整个进程组
-            except ProcessLookupError:
-                pass
+            await _host.kill_tree(proc, handle)   # 强杀整棵进程树
             stdout_b, stderr_b = await proc.communicate()
         duration_ms = int((asyncio.get_event_loop().time() - t0) * 1000)
 
@@ -259,6 +259,11 @@ async def run_code(
         logger.warning(f"🛡️ {tag}执行异常: {e}")
         return fail_result(f"沙箱异常: {str(e)[:200]}")
     finally:
+        if proc is not None:
+            try:
+                await _host.release(proc, handle)
+            except Exception:  # noqa: BLE001
+                pass
         if tmp_file is not None:
             try:
                 tmp_file.unlink(missing_ok=True)

@@ -32,10 +32,24 @@ from app.ai.executor import (
     _send_system_error_notification, add_pending_interrupt, drain_pending_interrupts,
     is_agent_running, mark_agent_running, restore_pending_interrupts, unmark_agent_running,
 )
-from app.ai.alarm import _process_alarm_event
+from app.ai.alarm import _process_alarm_event, _process_world_event
 from app.ai.failure_watch import FailureAlert, failure_watch
 from app.services.infrastructure import capacity
 from app.services.infrastructure.metrics_collector import metrics
+from app.services.agent_endpoint import events as _endpoint_events
+from app.services.inbound.event import (
+    KIND_ALARM, KIND_DM, KIND_MESSAGE, KIND_RESUME, KIND_TRIGGER, KIND_WORLD_EVENT,
+    InboundEvent,
+)
+# 活动状态（谁此刻在想 / 在输入）只有一份，在 app.ai.activity_state。这里 re-export 旧名：
+# executor 与两个 router 一直从本模块取，换 import 路径只会制造无谓的改动面。
+from app.ai.activity_state import (
+    activity_key,
+    begin as begin_activity,
+    clear as clear_activity,
+    get as get_thinking_state,
+    mark as mark_activity_state,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -48,30 +62,7 @@ _rate_limit_tracker: dict[int, float] = {}
 # AI 并发锁：resonance/custom 类型同一 AI 串行执行 LLM 调用，general/semi_general 不锁
 _agent_locks: dict[int, asyncio.Lock] = {}
 
-# 活动状态追踪：{conv_key: {user_id: {name, avatar_url, state}}}
-# conv_key = "group:7" 或 "dm:1_10"；state = "thinking" | "typing" | "speaking"
-# 三个来源共用这一份（实时事件照旧走 WS，进会话时靠 /activity 回放）：
-#   begin —— 一轮开始（思考）；mark_activity_state —— 工具执行到一半（输入/录音）；clear —— 轮末
-_thinking_state: dict[str, dict[int, dict]] = {}
-
-
-def activity_key(conversation_type: str, *, group_id=None, session_id=None) -> str:
-    """活动状态的会话键。所有读写它的地方都走这里，别各拼各的——
-    拼错一个字，恢复出来的那条就永远清不掉"""
-    return f"group:{group_id}" if conversation_type == "group" else f"dm:{session_id}"
-
-
-def mark_activity_state(conv_key: str, user_id: int, state: str) -> None:
-    """改一个人此刻在干什么（输入中 / 录音中）。只改状态，不新增条目：
-    能改就说明这一轮已经 begin 过了"""
-    info = _thinking_state.get(conv_key, {}).get(user_id)
-    if info is not None:
-        info["state"] = state
-
-
-def get_thinking_state(conv_key: str) -> dict[int, dict]:
-    """获取指定对话的活动状态（进会话时恢复指示器用）"""
-    return _thinking_state.get(conv_key, {})
+# 活动状态的内存与生命周期都在 app.ai.activity_state，本模块只负责「什么时候开、什么时候收」
 
 
 async def _run_serialized(agent, coro, conversation=None):
@@ -113,7 +104,8 @@ def _filter_by_only(candidates: list[int], only) -> list[int]:
 
 async def _inject_busy_group_message(agent_id: int, *, group_id: int, content: str,
                                      message_id: int | None, sender_id: int | None,
-                                     sender_name: str) -> None:
+                                     sender_name: str,
+                                     attachments: tuple | None = None) -> None:
     """AI 正忙时：把这条消息投进它**当前那一轮**（下一轮 LLM 调用前注入，见 executor）。
 
     注入不用等这一轮结束——executor 每轮请求前都会把缓冲拼成一条 user 消息。
@@ -126,6 +118,7 @@ async def _inject_busy_group_message(agent_id: int, *, group_id: int, content: s
         "group_id": group_id,
         "sender_id": sender_id,
         "sender_name": sender_name or "群成员",
+        "attachments": attachments,
     })
 
 
@@ -146,16 +139,15 @@ async def _requeue_leftover_interrupts(agent_id: int, ai_user_id: int, group_id:
             await restore_pending_interrupts(agent_id, [pm])   # 认不出的类型原样放回
             continue
         try:
-            message_queue.put_nowait({
-                "conversation_type": "group",
-                "group_id": group_id,
-                "message_id": pm.get("message_id"),
-                "content": pm.get("content", ""),
-                "sender_type": "human",
-                "sender_id": pm.get("sender_id"),
-                "chain_depth": chain_depth,
-                "only_ai_ids": [ai_user_id],
-            })
+            message_queue.put_nowait(InboundEvent.message(
+                group_id=group_id,
+                message_id=pm.get("message_id"),
+                content=pm.get("content", ""),
+                sender_id=pm.get("sender_id"),
+                chain_depth=chain_depth,
+                only_ai_ids=[ai_user_id],
+                attachments=pm.get("attachments"),
+            ))
             requeued += 1
         except asyncio.QueueFull:
             logger.warning("AI 回复队列已满，忙时到达的消息重排失败（这条不会被回应）")
@@ -180,15 +172,14 @@ async def _requeue_leftover_dm_interrupts(agent_id: int, session_id: str, chain_
             await restore_pending_interrupts(agent_id, [pm])   # 认不出的类型原样放回
             continue
         try:
-            message_queue.put_nowait({
-                "conversation_type": "dm",
-                "session_id": session_id,
-                "message_id": pm.get("message_id"),
-                "content": pm.get("content") or "",
-                "sender_type": "human",
-                "sender_id": pm.get("sender_id"),
-                "chain_depth": chain_depth,
-            })
+            message_queue.put_nowait(InboundEvent.dm(
+                session_id=session_id,
+                message_id=pm.get("message_id"),
+                content=pm.get("content") or "",
+                sender_id=pm.get("sender_id"),
+                chain_depth=chain_depth,
+                attachments=pm.get("attachments"),
+            ))
             requeued += 1
         except asyncio.QueueFull:
             logger.warning("AI 回复队列已满，私信忙时到达的消息重排失败（这条不会被回应）")
@@ -232,8 +223,11 @@ async def ai_response_worker():
     logger.info("🤖 AI 回复 worker 已启动，等待消息事件...")
     while True:
         try:
-            event = await message_queue.get()
-            logger.info(f"📬 Worker 收到事件: group={event.get('group_id')}, msg={event.get('message_id')}, queue_remaining={message_queue.qsize()}")
+            # 出口统一：队列出来的每一条先归一成 InboundEvent，下游只认它，不认 dict
+            event = InboundEvent.from_raw(await message_queue.get())
+            logger.info(
+                f"📬 Worker 收到事件: kind={event.kind} group={event.group_id} "
+                f"msg={event.message_id}, queue_remaining={message_queue.qsize()}")
             # v0.1.4: 记录队列深度
             try:
                 from app.services.infrastructure.metrics_collector import metrics
@@ -241,7 +235,7 @@ async def ai_response_worker():
             except Exception:
                 pass
             # 每个事件一段工作：路由里写下的东西（帧、待办、投递标记）出块即提交
-            agent_id = int(event.get("agent_id") or 0)
+            agent_id = int(event.agent_id or 0)
             async with work_session() as db:
                 try:
                     await _process_event(db, event)
@@ -272,35 +266,23 @@ async def ai_response_worker():
 # 事件路由
 # ============================================================
 
-async def _process_event(db, event: dict):
+async def _process_event(db, event: InboundEvent):
+    """处理一条事件：先判「平台还该不该跑这一轮」，再按 kind 派发。
+
+    只有这一处分流。**新增触发类型只改两处**：`inbound/event.py` 的 KIND_* 与
+    本文件末尾的 `_HANDLERS`——不必在这里加 if。
+
+    接管判定放在派发之前：唤醒类事件一旦有外驻，平台连「它是什么」都不必再判，
+    直接交给 `handoff_wake` 记账并退场。消息类不走这里（要先扇出到具体 AI，
+    判定在各候选循环里，同一条判据）。
     """
-    处理单条消息事件。
-
-    event 字段:
-        conversation_type ("group" | "dm"), group_id (群聊), session_id (私信),
-        message_id, content, sender_type, sender_id, chain_depth
-    """
-    event_type = event.get("type", "")
-    if event_type == "resume":
-        await _process_resume_event(db, event)
+    if event.is_wake and await _endpoint_events.handoff_wake(db, event):
         return
-    if event_type == "alarm":
-        await _process_alarm_event(db, event)
+    handler = _handler_for(event.kind)
+    if handler is None:
+        logger.warning(f"未知事件类型，已丢弃：{event.kind}")
         return
-    if event_type == "trigger":
-        await _process_trigger_event(db, event)
-        return
-    if event_type == "world_event":
-        from app.ai.alarm import _process_world_event
-        await _process_world_event(db, event)
-        return
-
-    conversation_type = event.get("conversation_type", "group")
-
-    if conversation_type == "dm":
-        await _process_dm_event(db, event)
-    else:
-        await _process_group_event(db, event)
+    await handler(db, event)
 
 
 # ============================================================
@@ -322,6 +304,9 @@ async def _pump(agent_id: int) -> None:
         from app.services.agent.state_stack_service import due_frames
 
         async with work_session() as db:
+            # 执行权在外面：平台的链不替它续（否则接管后仍会按帧一轮轮跑起来）
+            if await _endpoint_events.has_active(db, agent_id):
+                return
             frames = await due_frames(db, agent_id)
             if not frames:
                 return
@@ -339,27 +324,26 @@ async def _pump(agent_id: int) -> None:
                 continue          # 世界 / 闹钟帧各有自己的唤醒路径，不走会话轮转
             if conv_type == "dm":
                 key = ("dm", conv_id)
-                conv_fields: dict = {"session_id": conv_id}
+                where: dict = {"session_id": conv_id}
             else:
                 try:
                     group_id = int(conv_id)
                 except ValueError:
                     continue
                 key = ("group", group_id)
-                conv_fields = {"group_id": group_id}
+                where = {"group_id": group_id}
             if await is_agent_running(agent_id, key):
                 continue          # 已经在跑：这条通知重复了
             stim = frame.get("last_stimulus") or {}
             try:
-                message_queue.put_nowait({
-                    "type": "resume",
-                    "agent_id": agent_id,
-                    "ai_user_id": ai_user_id,
-                    "conversation_type": conv_type,
-                    "content": str(stim.get("summary") or ""),
-                    "sender_name": str(stim.get("actor") or ""),
-                    **conv_fields,
-                })
+                message_queue.put_nowait(InboundEvent.resume(
+                    agent_id=agent_id,
+                    ai_user_id=ai_user_id,
+                    conversation_type=conv_type,
+                    content=str(stim.get("summary") or ""),
+                    actor_name=str(stim.get("actor") or ""),
+                    **where,
+                ))
             except asyncio.QueueFull:
                 logger.warning(f"Agent({agent_id}) 窗口续跑入队失败：队列已满")
                 return
@@ -370,79 +354,71 @@ async def _pump(agent_id: int) -> None:
         logger.warning(f"Agent({agent_id}) 窗口续跑失败（非致命）: {e}")
 
 
-async def _process_resume_event(db, event: dict):
+async def _process_resume_event(db, event: InboundEvent):
     """窗口轮转唤起的一轮：**不是新刺激**，所以不重置额度、不走 attach_stimulus。
 
-    带的只是「哪个会话轮到了」+ 帧上记的 last_stimulus（谁、说了什么）。上下文由这一轮
-    自己读会话历史；DND / 意愿 / 决策仍走各自入口，不因为「轮到」就绕过（半夜挂起的群
-    不该被主动回）。
+    事件只带「哪个会话轮到了」+ 帧上记的 last_stimulus（谁、说了什么）。真正的上下文
+    由这一轮自己读会话历史；DND / 意愿 / 决策仍走各自入口，不因为「轮到」就绕过
+    （半夜挂起的群不该被主动回）。
     """
-    from app.models.agent import Agent as AgentModel
-
     agent = (await db.execute(
-        select(AgentModel).where(AgentModel.id == int(event.get("agent_id") or 0))
+        select(AgentModel).where(AgentModel.id == int(event.agent_id or 0))
     )).scalar_one_or_none()
     if agent is None:
         return
-    content = str(event.get("content") or "")
-    actor = str(event.get("sender_name") or "")
 
-    if event.get("conversation_type") == "dm":
+    if event.conversation_type == "dm":
         await _trigger_dm_ai_reply(
-            db, agent, str(event.get("session_id") or ""), content, 0,
+            db, agent, event.session_id or "", event.content, 0,
             chain_depth=0, resume=True,
         )
         return
 
-    group_id = int(event.get("group_id") or 0)
+    group_id = int(event.group_id or 0)
     group = (await db.execute(select(Group).where(Group.id == group_id))).scalar_one_or_none()
     if group is None:
         return
     await _maybe_trigger_ai_reply(
-        db, agent.user_id, group_id, group, content, 0,
+        db, agent.user_id, group_id, group, event.content, 0,
         chain_depth=0, sender_type="human", sender_id=None,
         message_type="normal", world_trigger_mode=None, decision_rules=None,
-        resume=True, actor_name=actor,
+        resume=True, actor_name=event.actor_name,
     )
 
 
-async def _process_trigger_event(db, event: dict):
-    """处理触发器事件：唤醒 AI 执行预设任务（与闹钟同机制）"""
-    agent_id = event["agent_id"]
-    trigger_id = event["trigger_id"]
-    task = event["task"]
+async def _process_trigger_event(db, event: InboundEvent):
+    """触发器到点：唤醒 AI 执行预设任务（与闹钟同一条执行链）。"""
+    agent_id = event.agent_id
+    trigger_id = event.trigger_id
+    task = event.task or ""
 
-    from app.models.agent import Agent as AgentModel
-    from app.ai.alarm import _process_alarm_event
-
-    agent_result = await db.execute(select(AgentModel).where(AgentModel.id == agent_id))
-    agent = agent_result.scalar_one_or_none()
+    agent = (await db.execute(
+        select(AgentModel).where(AgentModel.id == agent_id)
+    )).scalar_one_or_none()
     if agent is None:
         logger.warning(f"⏰ 触发器 #{trigger_id}: agent {agent_id} 不存在")
         return
 
     logger.info(f"⏰ 触发器 #{trigger_id}: AI {agent.name}({agent_id}) 执行任务 — 「{task[:60]}」")
 
-    # 复用闹钟的唤醒执行链路（decide_action → LLM 工具循环）
-    await _process_alarm_event(db, {
-        "agent_id": agent_id,
-        "alarm_id": trigger_id,
-        "task": task,
-    })
+    # 二者执行链相同，只是「谁记的闹钟」不同：触发器借用闹钟的 alarm_id 位
+    await _process_alarm_event(db, InboundEvent.alarm(
+        agent_id=agent_id, alarm_id=trigger_id, task=task,
+    ))
 
 
 # ============================================================
 # 私信事件处理
 # ============================================================
 
-async def _process_dm_event(db, event: dict):
+async def _process_dm_event(db, event: InboundEvent):
     """处理私信事件：检查对方是否是 AI，如果是则触发回复"""
-    session_id = event["session_id"]
-    message_id = event["message_id"]
-    content = event["content"]
-    sender_id = event.get("sender_id")
-    chain_depth = event.get("chain_depth", 0)
-    force_own_key = event.get("force_own_key", False)  # v0.1.8
+    session_id = event.session_id
+    message_id = event.message_id
+    content = event.content
+    sender_id = event.sender_id
+    chain_depth = event.chain_depth
+    force_own_key = event.force_own_key
 
     from app.models.dm import DMSession
     from app.models.user import User
@@ -476,6 +452,12 @@ async def _process_dm_event(db, event: dict):
         return
 
     logger.info(f"私信 {session_id} 触发 AI {agent.name}({agent.id}) 回复")
+
+    # 外驻接管：这只 AI 的运行在外面，平台只记账，不跑内置推理（与群聊同一条判据）
+    _remote = await _endpoint_events.active_endpoint(db, agent.id)
+    if _remote is not None:
+        await _endpoint_events.record(db, event, agent_id=agent.id, endpoint=_remote)
+        return
 
     # 重启/异常留下的残影帧：先清理，不然它们占着 active，新刺激永远排不上队
     try:
@@ -531,6 +513,7 @@ async def _process_dm_event(db, event: dict):
             chain_depth=chain_depth + 1,
             sender_id=sender_id,
             force_own_key=force_own_key,
+            attachments=event.attachments,
         )
     finally:
         # 收尾兜底：这一轮没赶上的忙时私信自己排一轮（与群聊侧同一套口径）
@@ -552,17 +535,17 @@ async def _publish_skill_event(event: dict) -> None:
 # 群聊事件处理
 # ============================================================
 
-async def _process_group_event(db, event: dict):
-    """处理群聊事件（原有逻辑）"""
-    group_id = event["group_id"]
-    message_id = event["message_id"]
-    content = event["content"]
-    sender_type = event.get("sender_type", "human")
-    sender_id = event.get("sender_id")
-    chain_depth = event.get("chain_depth", 0)
+async def _process_group_event(db, event: InboundEvent):
+    """处理群聊事件：先做群级门控，再扇出给候选 AI。"""
+    group_id = event.group_id
+    message_id = event.message_id
+    content = event.content
+    sender_type = event.sender_type or "human"
+    sender_id = event.sender_id
+    chain_depth = event.chain_depth
 
     # 远程消息门控：来自远程实例的 AI 消息不触发本地 AI 回复（防循环）
-    source_public_id = event.get("source_public_id")
+    source_public_id = event.source_public_id
     if source_public_id and sender_type == "ai":
         logger.info(f"群 {group_id} 收到远程 AI 消息 (source={source_public_id})，跳过本地 AI 回复")
         return
@@ -635,7 +618,7 @@ async def _process_group_event(db, event: dict):
     if sender_type == "ai" and exclude_user_id and exclude_user_id in candidates:
         candidates.remove(exclude_user_id)
     # 忙时重排的事件只叫指定那个 AI（同群其他 AI 早就处理过这条消息了，见 _filter_by_only）
-    candidates = _filter_by_only(candidates, event.get("only_ai_ids"))
+    candidates = _filter_by_only(candidates, event.only_ai_ids)
 
     if not candidates:
         return
@@ -705,7 +688,19 @@ async def _process_group_event(db, event: dict):
             ).get(key) or f"用户{sender_id}"
         return _busy_names[sender_id]
 
+    # 外驻接管：一次查出所有被接管的外驻，扇出循环里不再逐个查库（群大时是 N+1）
+    _remote_endpoints = await _endpoint_events.active_endpoints(
+        db, (agent_id_by_user.get(int(aid)) for aid in candidates))
+
     for ai_id in candidates:
+        _remote_agent_id = agent_id_by_user.get(int(ai_id))
+        # 外驻接管：这只 AI 的运行在外面，平台只记账、不唤醒内置推理。放在占锁之前——
+        # 它不占群并发名额，也不该把消息投给"正在跑的一轮"（外面没有那一轮）。
+        _remote = _remote_endpoints.get(_remote_agent_id)
+        if _remote is not None:
+            await _endpoint_events.record(
+                db, event, agent_id=_remote_agent_id, endpoint=_remote)
+            continue
         if is_priority_msg:
             claimed = chat_chain_manager.try_claim_priority(ai_id, group_id)
         else:
@@ -720,6 +715,7 @@ async def _process_group_event(db, event: dict):
                 await _inject_busy_group_message(
                     _agent_id, group_id=group_id, content=content, message_id=message_id,
                     sender_id=sender_id, sender_name=await _busy_sender_name(),
+                    attachments=event.attachments,
                 )
                 logger.info(f"⏳ AI agent={_agent_id} 正在群里跑一轮，消息 {message_id} 改为投给它当前轮")
             continue
@@ -738,7 +734,7 @@ async def _process_group_event(db, event: dict):
                                 chain_depth=next_depth,
                                 sender_type=sender_type,
                                 sender_id=sender_id,
-                                message_type=event.get("message_type", "normal"),
+                                message_type=event.message_type,
                                 world_trigger_mode=world_trigger_mode,
                                 decision_rules=rules_map.get(aid),
                             )
@@ -1353,9 +1349,8 @@ async def _maybe_trigger_ai_reply(
     # 键用 user_id 而不是 agent.id：广播出去的是 user_id，前端也按 user_id 认人；
     # 两套 id 混用会让进会话时的 /activity 恢复（agent.id）和实时事件（user_id）
     # 各占一条，同一个 AI 显示成两个人，而且恢复那条永远清不掉
-    _thinking_state.setdefault(conv_key, {})[agent.user_id] = {
-        "name": agent.name, "avatar_url": agent.avatar_url, "state": "thinking",
-    }
+    begin_activity(conv_key, agent.user_id, name=agent.name,
+                   avatar_url=agent.avatar_url, state="thinking")
     logger.info(f"🚀 AI {agent.name}: 开始调用 LLM...")
     try:
         await chat_api.broadcast_to_group(
@@ -1408,7 +1403,7 @@ async def _maybe_trigger_ai_reply(
     except Exception as e:
         logger.error(f"❌ AI {agent.name} 群聊回复异常 (group={group_id}): {e}", exc_info=True)
     finally:
-        _thinking_state.get(conv_key, {}).pop(agent.user_id, None)
+        clear_activity(conv_key, agent.user_id)
         await chat_api.broadcast_to_group(
             group_id,
             {
@@ -1449,6 +1444,7 @@ async def _trigger_dm_ai_reply(
     sender_id: int | None = None,
     force_own_key: bool = False,
     resume: bool = False,
+    attachments: tuple | None = None,
 ):
     """触发 AI 对私信的自动回复
 
@@ -1485,6 +1481,7 @@ async def _trigger_dm_ai_reply(
             "session_id": session_id,
             "sender_id": sender_id,
             "sender_name": await display_name(db, sender_id),
+            "attachments": attachments,
         })
         logger.info(f"AI {agent_name}({agent_id}) 正忙，DM 中断消息已注入")
         return
@@ -1573,9 +1570,8 @@ async def _trigger_dm_ai_reply(
     logger.info(f"🚀 AI {agent_name}: 开始 DM 回复 (session={session_id})")
 
     conv_key = f"dm:{session_id}"
-    _thinking_state.setdefault(conv_key, {})[agent_user_id] = {
-        "name": agent_name, "avatar_url": agent_avatar, "state": "thinking",
-    }
+    begin_activity(conv_key, agent_user_id, name=agent_name,
+                   avatar_url=agent_avatar, state="thinking")
     try:
         await chat_api.broadcast_to_dm(
             session_id,
@@ -1631,7 +1627,7 @@ async def _trigger_dm_ai_reply(
     except Exception as e:
         logger.error(f"❌ AI {agent_name} DM 回复异常 (session={session_id}): {e}", exc_info=True)
     finally:
-        _thinking_state.get(conv_key, {}).pop(agent_user_id, None)
+        clear_activity(conv_key, agent_user_id)
         await chat_api.broadcast_to_dm(
             session_id,
             {
@@ -1651,3 +1647,31 @@ async def _trigger_dm_ai_reply(
 
     # 提交工作区变更（中断标记、任务保存等）
     await db.commit()
+
+
+# ============================================================
+# 分发表
+# ============================================================
+# 新增一种触发只改两处——inbound/event.py 的 KIND_*、以及这张表；
+# 分发口（_process_event）不加 if，也不必知道有哪些种类。
+#
+# 表里存的是**函数名**而不是函数对象：存对象会在模块加载那一刻把引用绑死，
+# 之后测试打桩、插件替换都不生效（踩过一次：全量里唯一一条红的）。
+#
+# KIND_FRIEND_REQUEST 不在表里：它由 friend_service 同步直接调用，不经队列；
+# 但它的入参仍是 InboundEvent——形状统一与调度方式无关。外驻判定同样在它自己的
+# 入口做（`alarm._process_friend_request_event` 先过 handoff_wake），不在分发口。
+_HANDLERS = {
+    KIND_MESSAGE: "_process_group_event",
+    KIND_DM: "_process_dm_event",
+    KIND_RESUME: "_process_resume_event",
+    KIND_ALARM: "_process_alarm_event",
+    KIND_TRIGGER: "_process_trigger_event",
+    KIND_WORLD_EVENT: "_process_world_event",
+}
+
+
+def _handler_for(kind: str):
+    """kind → 当前模块里的处理函数；每次现取，不缓存。"""
+    name = _HANDLERS.get(kind)
+    return globals().get(name) if name else None

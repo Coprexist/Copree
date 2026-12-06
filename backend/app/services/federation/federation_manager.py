@@ -18,6 +18,7 @@ from sqlalchemy import select, and_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import async_session
+from app.services.inbound.event import InboundEvent
 from app.models.federation import FederatedEntity, FederationPeer
 from app.services.federation.federation_service import (
     get_peer_by_public_id,
@@ -727,16 +728,13 @@ class FederationManager:
                 if msg.get("sender_type") == "human":
                     from app.ai.response_worker import message_queue
                     try:
-                        message_queue.put_nowait({
-                            "conversation_type": "group",
-                            "group_id": gid,
-                            "message_id": message.id,
-                            "content": msg.get("content", ""),
-                            "sender_type": "human",
-                            "sender_id": 0,
-                            "chain_depth": 0,
-                            "source_public_id": source_public_id,
-                        })
+                        message_queue.put_nowait(InboundEvent.message(
+                            group_id=gid,
+                            message_id=message.id,
+                            content=msg.get("content", ""),
+                            sender_id=0,
+                            source_public_id=source_public_id,
+                        ))
                     except asyncio.QueueFull:
                         pass
 

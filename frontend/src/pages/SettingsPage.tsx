@@ -7,6 +7,7 @@ import { fmtDateTime } from '../utils/time'
 import Toggle from '../components/Toggle'
 import { Slider, UnderlineTabs } from '../components/ui'
 import ApiConfigSection from '../components/api-config/ApiConfigSection'
+import TokensSection from '../components/settings/TokensSection'
 import DefaultConfigSection from '../components/api-config/DefaultConfigSection'
 import { IN_APP_NOTIFICATION_KEY } from '../hooks/useNotificationSocket'
 import MagicVisionFilter from '../components/MagicVisionFilter.tsx'
@@ -84,6 +85,7 @@ const NAV_SECTIONS: NavSection[] = [
   { id: 'mermaid',    icon: BarChart3, labelKey: 'settings:mermaidTitle',     category: 'settings:catPrefs' },
   { id: 'appearance',  icon: Palette, labelKey: 'settings:appearance',       category: 'settings:catPrefs' },
   { id: 'notifications', icon: Bell,  labelKey: 'settings:notifications',   category: 'settings:catPrefs' },
+  { id: 'tokens',      icon: Shield,  labelKey: 'tokens:title',             category: 'settings:catAccount' },
   { id: 'strategy',    icon: Zap,     labelKey: 'settings:strategy',         category: 'settings:catPrefs' },
   ...(isDesktop() ? [
     { id: 'desktop',  icon: Monitor, labelKey: 'settings:desktopSection',     category: 'settings:catDesktop' },
@@ -794,6 +796,10 @@ export default function SettingsPage() {
           </div>
           <Toggle checked={popupNotifications} onChange={() => handlePopupNotificationToggle(!popupNotifications)} />
         </div>
+      </div>
+
+      <div id="settings-tokens" className={(activeTab === 'tokens' ? '' : 'hidden') + ' card p-3 md:p-6 scroll-mt-16'}>
+        <TokensSection />
       </div>
 
       {/* ── 桌面端设置 ── */}

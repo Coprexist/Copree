@@ -16,17 +16,31 @@ from app.utils.image_validate import IMAGE_TYPES, ImageError, ensure_image
 
 TYPE_ERROR = "仅支持 JPEG/PNG/GIF/WebP 图片"
 DECODE_ERROR = "图片无法识别，请换一张"
+EMPTY_ERROR = "图片内容为空"
 
 
-async def read_avatar(file: UploadFile, max_mb: float) -> bytes:
-    """读出头像字节：查类型、查大小、查真伪。任一项不过就抛 400，调用方不必再自己判。"""
-    if file.content_type not in IMAGE_TYPES:
+def check_avatar_bytes(
+    content: bytes, max_mb: float, *, content_type: str | None = None,
+) -> bytes:
+    """校验一段已经在手里的头像字节。
+
+    分块通道（协议侧头像上传）拿到的是聚合好的字节，没有 UploadFile 也没有可信的
+    content-type：那里只走「能不能解码」这一关 —— 谎报类型挡不住 SVG，解不开才挡得住。
+    """
+    if content_type is not None and content_type not in IMAGE_TYPES:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, TYPE_ERROR)
-    content = await file.read()
+    if not content:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, EMPTY_ERROR)
     if len(content) > max_mb * 1024 * 1024:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, f"头像不能超过 {max_mb:g}MB")
     _ensure_image(content)
     return content
+
+
+async def read_avatar(file: UploadFile, max_mb: float) -> bytes:
+    """读出头像字节：查类型、查大小、查真伪。任一项不过就抛 400，调用方不必再自己判。"""
+    return check_avatar_bytes(
+        await file.read(), max_mb, content_type=file.content_type)
 
 
 def _ensure_image(content: bytes) -> None:

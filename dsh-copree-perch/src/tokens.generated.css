@@ -1,0 +1,24 @@
+/* SPDX-License-Identifier: MIT */
+/* 由 scripts/tokens.mjs 生成 —— 不要手改。 */
+/* 来源：frontend/src/index.css 的日间 :root 段；改平台配色后重跑构建即同步。 */
+:root {
+  --pp-surface: 255 255 255;
+  --pp-elevated: 243 243 245;
+  --pp-canvas: 248 250 252;
+  --pp-border: 203 213 225;
+  --pp-text: 17 24 39;
+  --pp-text-secondary: 75 85 99;
+  --pp-text-muted: 107 114 128;
+  --pp-primary-50: 245 243 255;
+  --pp-primary-400: 109 40 217;
+  --pp-primary-500: 139 92 246;
+  --pp-primary-600: 109 40 217;
+  --pp-accent-400: 251 191 36;
+  --pp-accent-500: 180 83 9;
+  --pp-mint-400: 16 185 129;
+  --pp-mint-500: 52 211 153;
+  --pp-mint-600: 4 120 87;
+  --pp-rose-400: 201 54 79;
+  --pp-rose-500: 232 74 105;
+  --pp-r-card: 1rem;
+}

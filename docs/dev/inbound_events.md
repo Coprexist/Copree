@@ -1,0 +1,196 @@
+# 入站事件：一层归一，两层渲染
+
+**单一来源**：什么算一次「触发」、这次触发长什么样、以及它怎么变成平台提示词或外驻载荷。
+`docs/dev/agent_endpoint.md` 讲**谁在跑**（平台还是外驻），本文讲**跑什么**怎么进到对方手里。两者不重叠。
+
+---
+
+## 1 为什么分两层
+
+同一个事件要被两种消费者读：平台侧把它拼进这一轮的提示词，外驻侧把它打包发给外部运行时。
+如果两边各自从原始 dict 里取字段，同一条消息就会被**描述两遍**——一边加字段另一边不知道，
+时间一长两套形状必然漂移（真实例子：外驻载荷里有 `message_id` 而提示词从不使用，提示词要的
+说话人显示名而外驻载荷里只有一个数字 id）。
+
+所以分成两层，边界只有一句话：
+
+> **第一层说「发生了什么」，第二层说「长成什么样子」。**
+
+```mermaid
+flowchart LR
+    T1[群消息] --> E
+    T2[私信] --> E
+    T3[AI 之间接话] --> E
+    T4[闹钟] --> E
+    T5[触发器] --> E
+    T6[世界事件] --> E
+    T7[窗口续跑] --> E
+    T8[好友申请] --> E
+    E[第一层 InboundEvent<br/>纯数据 · 扁平字段 · 带 kind] --> P[第二层 platform.py<br/>渲染成提示词]
+    E --> X[第二层 transport.py<br/>渲染成协议载荷]
+    P --> R1[平台内置推理]
+    X --> R2[外驻运行时]
+```
+
+第二层的两个渲染器**互不引用**，唯一的共同输入是 `InboundEvent`。
+
+---
+
+## 2 第一层：`InboundEvent`
+
+`backend/app/services/inbound/event.py`。一个 frozen dataclass，**扁平字段表**，没有按来源分叉的嵌套。
+
+为什么不做嵌套：`conversation` / `actor` / `alarm` / `world` 各一块看起来很整齐，但下游拿到它第一件事
+仍然是「先看是哪一种、再决定读哪一块」——等于没统一。扁平表让六种触发在下游看起来是**同一件事的不同取值**。
+
+### 2.1 字段
+
+| 分组 | 字段 | 说明 |
+| --- | --- | --- |
+| 是什么 | `kind` `content` `message_type` | `kind` 见下表 |
+| 在哪、谁 | `agent_id` `ai_user_id` `conversation_type` `group_id` `session_id` `message_id` | 消息类才有会话定位 |
+| 谁说的 | `sender_type` `sender_id` `actor_name` | `actor_name` 是**平台起名之前**的名字 |
+| 链路 | `chain_depth` `force_own_key` `source_public_id` `only_ai_ids` | `only_ai_ids` 表示「只叫这几个」 |
+| 为什么叫醒 | `alarm_id` `trigger_id` `task` `world_id` `name` `title` `payload` `note` | 唤醒类专属 |
+| 好友申请 | `requester_id` `actor_name` `content` | 申请人放在 `actor_name`/`content`，与消息同位置 |
+
+`kind` 与分类：
+
+| kind | 分类 | 有会话可去 | 进外驻事件账本 |
+| --- | --- | --- | --- |
+| `message` | 有人说话 | 是（群） | 是 |
+| `dm` | 有人说话 | 是（私信） | 是 |
+| `alarm` `trigger` `world_event` | 平台主动叫醒 | 否 | 是 |
+| `resume` | 平台主动叫醒（窗口轮转） | 是 | **否**（见 §4.2） |
+| `friend_request` | 平台主动叫醒（有人加你） | 否 | 否（v0.1 未接） |
+
+### 2.2 加字段的规矩
+
+> 两个出口（进上下文 / 发出去）**至少有一个**用得上。只服务单边的派生值不进这里。
+
+反例：说话人的显示名。它是 `sender_id` 查出来的，不是事件本身带的，所以由渲染器自己查——
+`actor_name` 只放「平台还没起名时的原始名字」（续跑帧上记的那个人）。
+
+### 2.3 工厂与兼容层
+
+每个投递点调对应工厂，**不再手写 dict**：
+
+```python
+InboundEvent.message(group_id=..., message_id=..., content=..., sender_id=...)
+InboundEvent.dm(session_id=..., content=..., sender_id=...)
+InboundEvent.alarm(agent_id=..., alarm_id=..., task=...)
+InboundEvent.trigger(agent_id=..., trigger_id=..., task=...)
+InboundEvent.world_event(agent_id=..., name=..., title=..., payload=..., note=...)
+InboundEvent.resume(agent_id=..., conversation_type=..., content=..., actor_name=...)
+InboundEvent.friend_request(agent_id=..., requester_id=..., requester_name=..., message=...)
+```
+
+`InboundEvent.from_raw(dict)` 是**唯一入口的兜底**：`message_queue` 出来的每一条都先过它，
+所以即使某个投递点还没改成工厂，下游看到的也已经是同一个对象。它现在只承担两件事——
+承接旧形状（例如群消息一直不带 `type`），以及拒绝认不出的输入。
+
+### 2.4 两条硬规矩
+
+1. **除 `inbound/event.py` 之外没有第二个地方生成事件。** 投递点不写 dict。
+2. **下游只认 `InboundEvent`，不认 dict。** 分发口之后任何 `event.get(...)` 都是退化。
+
+---
+
+## 3 第二层：两个渲染器
+
+| 渲染器 | 产出 | 消费者 |
+| --- | --- | --- |
+| `inbound/render/platform.py` | 这一段提示词（会话段 `## 当前会话` + user 消息） | `app/ai/alarm.py`、`app/ai/response_worker.py` |
+| `inbound/render/transport.py` | 一条外驻事件的 `(kind, payload)` | `app/services/agent_endpoint/events.py` |
+
+两个文件都只吃 `InboundEvent`，不互引、不查库、不判要不要回。
+
+### 3.1 平台侧
+
+- `world_event_wake(event) -> (session_block, user_content)`：世界事件的两段话
+- `wake_message(...)` / `written_at_text(...)`：闹钟那条 user 消息（必须带「现在」，理由见函数注释）
+- `ALARM_SESSION_BLOCK`：闹钟的固定会话段
+
+调用方只负责取数据、判权限、开轮，不再拼字。
+
+### 3.2 外驻侧
+
+`event_payload(event) -> (kind, payload)` 是唯一出口：新增触发类型只在这里加一个分支，
+`events.record()` 与 `fetch()` 不必知道种类。
+
+外驻载荷的形状规则（契约 §3）：
+
+- **帧是唯一的会话定位**：带会话的事件有 `frame {ref, type, group_id?/session_id?}`，
+  `ref` 只有 `group:<id>` / `dm:<id>` 两种拼法；没有会话定位的事件（闹钟、触发器、好友申请）
+  不带 `frame`。
+- **不出现平台内部字段**（决策、额度）；帧不是内部字段，它是路由键。
+- 按设计不转述的抛 `EventNotRelayed`（`resume`），认不出的抛 `ValueError`——两者是不同的事。
+
+---
+
+## 4 分发与接管
+
+### 4.1 分发表
+
+`response_worker._process_event` 只有两行：判接管、查表派发。表在 `response_worker` 文件末尾的
+`_HANDLERS`，**存函数名而不是函数对象**——存对象会在模块加载那一刻把引用绑死，之后测试打桩、
+插件替换都不生效。
+
+新增一种触发只改三处：`inbound/event.py` 的 `KIND_*` 与工厂、`_HANDLERS` 一行、以及对应的 `render/`。
+
+### 4.2 接管判定在派发之前
+
+```mermaid
+sequenceDiagram
+    participant Q as message_queue
+    participant W as _process_event
+    participant E as agent_endpoint.events
+    Q->>W: InboundEvent（已归一）
+    alt event.is_wake 且该 AI 有生效外驻
+        W->>E: handoff_wake：记账、驳回内置推理
+        Note over W: 平台不跑这一轮
+    else 平台自己跑
+        W->>W: 查 _HANDLERS 派发
+    end
+```
+
+消息类（`message`/`dm`）不走这里：它要先扇出到具体 AI，接管判定在候选循环里逐个做
+（同一条判据 `agent_endpoints.revoked_at IS NULL`）。
+
+`resume` 会被接管**但不转述**：它是平台自己的上下文轮转，接管后由运行时自己管进度，
+转述过去只是多一种它不认识的事件。
+
+---
+
+## 5 落点表
+
+| 事 | 落点 |
+| --- | --- |
+| 类型与字段 | `app/services/inbound/event.py` |
+| 投递点（14 处） | `group_delivery` / `dm_delivery` / `send_message` / `send_file` / `alarm` / `trigger_sweep` / `world_ai_events` / `federation_ws` / `federation_manager` / `gm` / `dm` 路由 / `response_worker`（重排与泵） |
+| 分发 | `response_worker._process_event` + `_HANDLERS` |
+| 平台渲染 | `app/services/inbound/render/platform.py` |
+| 外驻渲染 | `app/services/inbound/render/transport.py` |
+| 外驻记账与响铃 | `app/services/agent_endpoint/events.py` |
+
+---
+
+## 6 边界：还没统一的
+
+| 项 | 现状 | 为什么留到现在 |
+| --- | --- | --- |
+| 好友申请（`friend_request`） | 形状已统一（吃 `InboundEvent`），但**不走队列**——`friend_service` 同步直接调用；接管判定在它自己的入口（`alarm._process_friend_request_event` 先过 `handoff_wake`） | 它是同步来的，没有「等 worker 空闲」的语义 |
+| `resume` 进外驻 | 不转述 | 运行时有自己的进度，转述只会多一种它不认识的事件 |
+| 记忆投递（`delivery_marks`） | 未实现 | 见 `docs/spec/presence-runtime.md` |
+
+---
+
+## 7 与其它文档的分工
+
+| 文档 | 管什么 |
+| --- | --- |
+| 本文 | 一次触发的形状，以及它如何被渲染成两种介质 |
+| `docs/dev/agent_endpoint.md` | 谁在跑（接管）、响铃、MCP 工具面、v0.1 落点 |
+| `docs/spec/runtime-integration.md` | 写给 runtime 作者的对接契约 |
+| `docs/dev/frame_turn_lifecycle.md` | 一轮的额度、帧、轮转 |
+| `docs/dev/conversation_history.md` | 上下文怎么拼、前缀缓存 |

@@ -29,8 +29,13 @@ class UploadCreateRequest(BaseModel):
     purpose: str = Field("chat_import", max_length=64)
 
 
-def _http(exc: Exception) -> HTTPException:
-    """业务错误 → HTTP。状态码只在这里定义：落盘层不 import fastapi，测试也就直接测得到它。"""
+def http_error(exc: Exception) -> HTTPException:
+    """业务错误 → HTTP。状态码只在这里定义：落盘层不 import fastapi，测试也就直接测得到它。
+
+    公开（无下划线）是因为外驻的分片入口（routers/agent_endpoint_uploads.py）也要用
+    同一张映射表：认证面不同、落盘与错误语义必须一致，否则同一个超限在两条路上报
+    出两个状态码，客户端要多写一个分支去猜。
+    """
     if isinstance(exc, upload_chunks.UploadNotFound):
         return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
     if isinstance(exc, upload_chunks.UploadForbidden):
@@ -57,7 +62,7 @@ async def create_upload(
             purpose=req.purpose,
         )
     except (upload_chunks.UploadError, ValueError) as e:
-        raise _http(e)
+        raise http_error(e)
 
 
 @router.post("/direct")
@@ -74,7 +79,7 @@ async def direct_upload(
     # 先看 Content-Length：超了就一片也别读（读进来再拒等于自己吃下这次传输）
     length = request.headers.get("content-length", "")
     if length.isdigit() and int(length) > upload_policy.DIRECT_MAX_BYTES:
-        raise _http(upload_chunks.UploadTooLarge(
+        raise http_error(upload_chunks.UploadTooLarge(
             f"单次直传不能超过 {upload_policy.DIRECT_MAX_BYTES // (1024 * 1024)}MB，请改用分片上传"))
     data = await request.body()
     try:
@@ -85,7 +90,7 @@ async def direct_upload(
             data=data,
         )
     except (upload_chunks.UploadError, ValueError) as e:
-        raise _http(e)
+        raise http_error(e)
 
 
 @router.put("/{upload_id}/chunks/{index}")
@@ -99,14 +104,14 @@ async def put_chunk(
     # 先看 Content-Length：超过一片就别读进内存了。没带长度头的客户端仍由落盘层再判一次
     length = request.headers.get("content-length", "")
     if length.isdigit() and int(length) > upload_policy.CHUNK_SIZE:
-        raise _http(upload_chunks.UploadTooLarge(
+        raise http_error(upload_chunks.UploadTooLarge(
             f"单片不能超过 {upload_policy.CHUNK_SIZE // (1024 * 1024)}MB"))
     data = await request.body()
     try:
         return upload_chunks.append_chunk(
             upload_id, int(current_user["user_id"]), index, data)
     except (upload_chunks.UploadError, ValueError) as e:
-        raise _http(e)
+        raise http_error(e)
 
 
 @router.post("/{upload_id}/complete")
@@ -118,7 +123,7 @@ async def complete_upload(
     try:
         return upload_chunks.complete(upload_id, int(current_user["user_id"]))
     except (upload_chunks.UploadError, ValueError) as e:
-        raise _http(e)
+        raise http_error(e)
 
 
 @router.delete("/{upload_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -130,4 +135,4 @@ async def delete_upload(
     try:
         upload_chunks.delete(upload_id, int(current_user["user_id"]))
     except (upload_chunks.UploadError, ValueError) as e:
-        raise _http(e)
+        raise http_error(e)

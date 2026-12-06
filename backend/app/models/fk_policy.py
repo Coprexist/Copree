@@ -50,6 +50,9 @@ FK_POLICY: Final[dict[tuple[str, str], str]] = {
     ("agent_configs", "agent_id"): CASCADE,
     ("agent_creation_drafts", "user_id"): CASCADE,
     ("agent_emoji_packs", "agent_id"): CASCADE,
+    ("agent_connect_tickets", "user_id"): CASCADE,  # 连接票据：用户没了，票也就没人认
+    ("agent_endpoints", "agent_id"): CASCADE,
+    ("agent_events", "agent_id"): CASCADE,
     ("agent_history_entries", "agent_id"): CASCADE,
     ("agent_history_seq", "agent_id"): CASCADE,
     ("agent_knowledge", "agent_id"): CASCADE,
@@ -106,9 +109,11 @@ FK_POLICY: Final[dict[tuple[str, str], str]] = {
     ("user_plugin_prefs", "user_id"): CASCADE,
     ("user_remarks", "owner_id"): CASCADE,
     ("user_remarks", "target_user_id"): CASCADE,
+    ("user_tokens", "user_id"): CASCADE,   # 个人令牌：主人没了，凭证不该留在库里
     ("worlds", "owner_id"): CASCADE,
 
     # ── 必须是事实的记录：主体没了也要留 ────────────────────────────
+    ("agent_endpoints", "created_by"): SET_NULL,  # 授权是谁发的：人没了，授权这件事仍是事实
     ("ai_conversation_logs", "agent_id"): SET_NULL,
     ("ai_conversation_logs", "user_id"): CASCADE,  # 见文件头约定 2
     ("api_usage_log", "agent_id"): SET_NULL,

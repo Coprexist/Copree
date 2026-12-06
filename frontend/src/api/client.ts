@@ -285,8 +285,9 @@ export const api = {
     request<T>(path, { method: 'PUT', body: jsonBody(body) }),
   patch: <T = any>(path: string, body?: any) =>
     request<T>(path, { method: 'PATCH', body: jsonBody(body) }),
-  delete: <T = any>(path: string) =>
-    request<T>(path, { method: 'DELETE' }),
+  // headers 用于带确认票据（X-Confirm-Ticket）这类一次性头；仍由 request 统一补 Authorization
+  delete: <T = any>(path: string, headers?: Record<string, string>) =>
+    request<T>(path, { method: 'DELETE', headers }),
   upload: uploadFile,
   download: downloadFile,
   // Result 风格 API（不抛异常）

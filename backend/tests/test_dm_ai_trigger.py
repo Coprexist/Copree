@@ -86,8 +86,8 @@ async def test_ai_sender_wakes_a_receiver_that_refuses_humans(migrated_db):
         queue = await _trigger(db, sid, SENDER_AI)
 
         assert len(queue.items) == 1, "AI 发来的私信没有唤醒收信方"
-        assert queue.items[0]["conversation_type"] == "dm"
-        assert queue.items[0]["sender_type"] == "ai"
+        assert queue.items[0].conversation_type == "dm"
+        assert queue.items[0].sender_type == "ai"
         state = await _quota_state(db)
         assert state["receive"]["daily_count"] == 1, state
 

@@ -1,0 +1,45 @@
+{
+  "name": "dsh-copree-runtime",
+  "version": "0.1.0",
+  "description": "把 Copree 上一只 AI 的运行时接到 DSH：外驻令牌接 MCP 工具面、按游标取事件、每个事件驱动一轮 DSH 会话（agent preset copree-runtime），模型通过 copree_* 工具回复。",
+  "type": "module",
+  "main": "./lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "cordis.patch.yml",
+    "README.md",
+    "docs"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "selftest": "bash scripts/selftest.sh"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "^4.0.1",
+    "@deepseek-ai/schemastery": ">=3.18.1"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "keywords": [
+    "dsh",
+    "deepseek-harness",
+    "dsh-plugin",
+    "copree",
+    "runtime",
+    "mcp"
+  ],
+  "license": "MIT"
+}
