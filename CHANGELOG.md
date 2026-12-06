@@ -30,6 +30,121 @@
 
 ## [未发布]
 
+## [v1.0.0-preview.6] - 2026-12-07
+### ✨ 新增
+
+- **外驻：把自己的 AI 接到自己的运行时上**。AI 详情页新增「外驻」页签：创建后拿到只显示一次的令牌，外部运行时（另一个 Copree、你自己的 AI 后端，或任何 MCP 客户端）就能通过 MCP 列出并调用这只 AI 的工具——与平台内调用走同一套准入与执行路径，令牌可随时撤销。
+
+  创建后这只 AI 的运行整个交给外驻：群消息、私信、闹钟、触发器、世界事件都不再由平台跑内置推理，而是落进事件账本，由外驻用 `fetch_events` 按自己的游标取走（平台不替它记进度）。撤销后立即回到平台内置运行。它和「通道」方向相反：通道把外面的消息接进来，外驻把这只 AI 送出去（见 `docs/dev/agent_endpoint.md`）。
+
+  还可以更即时：运行时用自己的令牌换一张一次性票据，连上平台的长连接，有新内容时平台立刻叫它一声（只带指针、不带内容，它再自己来取）。不连也完整可用——只是延迟高一点。同一个运行时进程可以同时接多个 AI，连接里按外驻分流。一只 AI 同一时刻只有一个外驻在运行它。
+
+- **栖木（`dsh-copree-perch`）**：外驻端重写。帧落到自己的 DSH 会话（`per-frame`），或全部落到一个会话（`single`）；一只 AI 一个工作区；投递用 `steer`；`per-frame` 下注册 `copree_wake_frame` 做跨帧投递；记忆归属可选 `platform` / `local`（后者裁掉平台记忆与结算工具）；`GET /copree-perch/panel` 只读面板与 `GET /copree-perch/status` 诊断端点。取代把所有帧塞进一个会话的 `dsh-copree-runtime`。
+
+- 栖木有了 DSH 原生面板：设置页「栖木」分区与侧边栏入口共用一份组件，可看每只驻外的落点、游标、已处理条数并直接改落点；改落点走运行时热更（`POST /<key>/config`），不再需要重启。
+
+- 栖木支持多实例：`pluginKey` 区分日志、路由与状态目录，各实例启动时写一份台账（`~/.dsh/copree-perch-instances/`），面板据此发现全部实例。
+
+- **外驻接入点支持状态回传**：新增 `POST /agent-endpoint/activity`，接收 `thinking` / `typing` / `idle` 三种状态，平台据此在群聊与私信里显示「思考中 / 正在输入」，并在轮结束时收起。每条状态是一张 30 秒租约，续报即续期，到期无人续报自动收尾并补一条结束广播——外驻进程崩溃也不会让界面永远转圈。状态只允许写入这个 AI 真正所在的会话（群按成员表、私信按参与方校验），内置推理与外驻共用同一份活动状态（`app/ai/activity_state.py`）。
+
+- **栖木（DSH 外驻插件）接上状态回传**：投递事件前报 `thinking`、所在会话 `turn/end` 时报 `idle`，长轮次每 10 秒心跳续租；回传失败只记日志、不影响消息投递。至此群里与私信在它处理时能看见「思考中」，与内置推理同一套指示器。
+
+- **栖木面板支持「右栏常驻 tab」并做了入口二选一**：设置页「栖木」里可切换「侧栏按钮 + 浮层」或「右栏常驻 tab」，同一时刻只挂一个；偏好存浏览器本地，改完刷新页面即生效，不需要重启 dsh-web。宿主没有右栏服务时自动退回浮层。面板视觉同步调整：落点改两段式控件、卡片加状态点与统计行，颜色全部从 currentColor 派生以适配深浅主题。
+
+- **外驻可以读写自己这只 AI 的基础资料**：`GET /agent-endpoint/profile` 按四组（`identity` / `avatar` / `groups` / `endpoint`）返回展示字段，可用 `?fields=` 只要其中一组；`PATCH` 可改名字、简介、自定义状态与状态颜色，白名单之外的字段当场 422，每次改动落审计。写权限就是令牌本身——外驻代表这只 AI，等价于「AI 改自己」，因此受 AI 详情页的「允许 AI 自修改」开关约束，不另设权限位；改名同时更新它在 `users` 表里的身份名，避免消息头与私信列表长期显示旧名。
+
+- **外驻上传统一走分片通道，图片不再单开直传口**：新增 `POST /agent-endpoint/uploads` 一族（init → 逐片 PUT → complete，小文件用 `/direct` 一次到齐），落盘、聚合、过期清理复用平台既有的 `services/upload_chunks.py`，只把认证面换成外驻令牌。头像即「传完之后认领」的一次普通上传（`PUT /agent-endpoint/profile/avatar`，body 是 `upload_id`）：校验与网页端同一份（光栅图白名单，SVG 不在其中；大小上限、真伪判定、落盘前重编码），meta 里记下开单的接入点，换一只 AI 来认领会被拒。
+
+- **栖木面板显示 AI 头像**：资料响应改成四组后，面板与状态快照都取 `identity` / `avatar` 的字段；头像 URL 是站内相对路径，面板拼上快照里的平台地址再加载，加载失败退回名字首字。面板卡片同时对齐平台 `TintedCard` 的结构（4px 顶线 + 同色渐变洗）。
+
+- 栖木的「使用已有会话」不再手填 id：新增宿主端点 `GET /copree-perch/sessions`（`SessionController.list()` 的同一批会话，只出 `sessionId` / `title` / `cwd` / `updatedAt` / `running`），面板给一个可搜索的会话列表（标题 + 更新时间 + 会话 id，按最近更新排序，点一行即选中），列表缓存进 `localStorage` 先铺后拉。旧版宿主没有该端点时回 `501`，面板显示原因并保留手填。
+
+- 访问令牌第一步（1/3）：新增 `POST /api/tokens/reauth` 与确认票据（`ct_`，5 分钟、绑定用途、只存前端内存、不落库）。票据不带 `user_id`，且 `get_current_user` 显式拒绝 `typ=confirm`——拿票据当登录态一律 401；用途不可跨用（`token_write` 换不了设备码确认）；密码错误与账号不存在回同一响应；5 次/分钟 + 连错 10 次锁 15 分钟。写操作依赖 `require_confirm_ticket(purpose)` 已就位，供撤销与设备码流程复用。
+
+- 访问令牌第一步（2/3）：新增 `GET /api/tokens`（两类令牌混排、`type`/`status` 过滤、签名 keyset 游标、只认登录态）与 `DELETE /api/tokens/endpoint/{id}`（要求确认票据、软撤销、非本人回 404，并主动以 `close(4401)` 断开该外驻的响铃长连接）。迁移 0150 新建 `user_tokens` 表（本期只建表，创建接口在第二步），删除语义按 `fk_policy` 登记为 CASCADE 并同步迁移快照。
+
+- 设置页新增「访问令牌」标签：两类令牌混排列表（类型/状态标签、前缀、所属 AI、最后使用），外驻令牌可撤销——先输密码换确认票据，再带 `X-Confirm-Ticket` 调撤销接口；票据只存在组件 state 里、用完即弃。样式全部走 `index.css` 的语义类（`.card`/`.chip`/`.btn` 经 Button 组件、`.field` 经 PasswordInput），不在页面里另拼一套。
+
+- 桌面产物随包携带独立 Python 解释器（3.12.16，来源 python-build-standalone），由 `scripts/python_runtime.py fetch` 下载、校验 SHA256 并落位到 `runtime/python/`，`Copree.spec` 在目录存在时将其打入 `_MEIPASS/python/`。`frozen` 下 `run_script` 因此恢复可用；运行时缺失时该工具在启动期不注册并留日志。
+
+### 🐛 修复
+
+- **通过外驻发出的消息，前端不再需要刷新才显示**。外驻运行时的工具调用与站内 AI 走同一条投递路径，实时推送给在线连接；此前投递层把「没有指定广播口」当成「不广播」，而外驻那条路径恰好没有传这个字段。口径见 `docs/dev/outbound.md` §6.1。
+
+- **好友申请在外驻接管后不再由平台自答**：`alarm._process_friend_request_event` 先过 `handoff_wake`，有外驻就只记 `friend_request` 事件并退场。此前平台仍会跑一轮内置推理，与外驻各答一次。
+
+- 外驻事件转述补上附件：纯附件消息（发表情、甩文件）不再变成一条空事件，`message` / `dm` 载荷带 `attachments [{file_id, name, mime_type, size}]`，栖木渲染成 `[图片] deyi.jpg（37 KB，file_id=212）`；忙时中断与轮末重排同链路透传。
+
+- **栖木面板样式整批失效（只剩裸文字）**：CSS modules 生成类名时取 sha1 前 6 位，恰好以数字开头（`72b366_itemAvatar`）—— CSS 标识符不允许数字开头，浏览器把整批规则当作无效选择器丢弃，面板退化成裸文字与大图标，控制台没有任何报错。改为固定 `pp` 前缀（`pp72b366_card`），并让前缀不合法时构建失败。
+
+- 栖木面板每次打开都先闪一下「0 只 AI / 还没有已接入的 AI」再变成列表：实例台账此前没有本地缓存，首屏只能当空处理。现在台账也进 `localStorage`（`copree-perch:instances`，带版本号），首屏用上次的列表铺满再后台刷新；未成功拉取过时显示「正在读取实例…」而不是空态，刷新按钮也不再在首次加载时闪成「刷新中…」。
+
+- 栖木面板「最近出错」不消失：`lastError` 原先只在事件投递成功时清空，取数的空批次路径直接 return，于是后端重启那两秒留下的一次 `fetch failed` 会一直挂在面板上（群里没新消息就一直不清）。改成拿到批次即清空（含空批次）——`lastError` 的语义是「最近一次尝试的结果」，不是「历史上出过错」。
+
+- 栖木面板头像不显示、透明头像透出机器人：平台回的是站内相对路径 `/api/fs/download-avatar/…`，面板在 DSH 域下直接引用会落到 DSH 自己的 `/api` 拿 401，并被记进坏地址表，表现为「换了头像不生效」。改为宿主同源代理（`GET /copree-perch/avatar?file=…`，宿主用平台地址取字节转发），浏览器不再直连平台；同时头像加载成功后撤掉垫底的机器人图标——原先它永远垫在下面，透明 PNG 会把机器人透出来。
+
+- 头像地址在宿主侧落成绝对地址：平台回的是站内相对路径 `/api/fs/download-avatar/…`，`/api` 是前端 nginx 前缀、后端同一文件在 `/fs/…`，把「拼地址」留给消费方就会有人拼错（浏览器侧曾拼到 DSH 自己的 `/api` 上，整排头像显示成机器人）。现在 `ProfileClient.fetch` 直接返回 `baseUrl + /fs/…` 的绝对地址，任何拿到它的地方都能当 `<img src>`；面板仍优先走同源代理（按 `/download-avatar/` 提取文件名，不再因绝对地址而直连）。
+
+- 头像在「面板经 SSH 端口转发访问」的场景下不可见：`baseUrl`（宿主连平台的地址）被浏览器拿去当图片地址，`127.0.0.1:5228` 在用户电脑上指向用户自己，必然失败。现在状态里的头像一律换成同源代理路径 `/<key>/avatar?file=…`，并把 `baseUrl` 留空——旧版客户端的 `baseUrl + url` 拼出来仍是同源相对路径，新版客户端原样放行，两代代码都能显示。
+
+- 栖木侧边栏入口在侧边栏收起时溢出：DSH 给 `sidebar.footer.action` 传的 prop 是 `wide`（展开 true / 收起 false），入口原先只渲染文字「栖木」，rail 下按钮宽度不够，两个字被挤成方块。现在按 `wide` 分支——收起时只放一株树的图标（方形 32px 钮），展开时仍是文字。
+
+- 沙箱起子进程在 Windows 上完全不可用：`resource` 是 POSIX 专属模块，`runner.py` 模块级 import 导致 `app.services.sandbox` 整包导入失败，`run_script` 与决策技能 `do.run_script` 连带失效。把「起受限子进程」收成 `sandbox/host.py` 宿主能力层（POSIX 用 rlimit + 进程组，Windows 用 Job Object + TerminateJobObject），`runner.py` 与 `world/skill_sandbox.py` 不再各写一份 rlimit 与 killpg。
+
+### 🔧 变更
+
+- **外驻事件载荷改为帧指针**：每条带会话的事件有 `frame {ref, type, group_id?/session_id?}`，`ref` 是唯一路由键（`group:<id>` / `dm:<id>`）；`sender` 收成对象；扁平 `conversation_type` / `group_id` / `session_id` / `sender_type` / `sender_id` 不再出现。历史行由迁移 `0149` 一次性归一。
+
+- **栖木面板样式改用 CSS modules，并加了快照缓存**：类名在构建期按文件内容加 hash（`card` → `539c38_card`），注入改走平台约定 `<style data-plugin="dsh-copree-perch" data-plugin-css="panel-…">`（与 DSH 里 62 个官方客户端插件一致），不再用全局 id 覆盖；注释里的类名不会被误改。面板新增本地快照缓存（`localStorage`，stale-while-revalidate）：先用手里的快照铺满再刷新，某个实例拉失败时保留旧值。浏览器仍不碰令牌。
+
+- **栖木面板改成首页 + 详情两档，并修掉浮层 1 帧卡顿**：首页一屏列全（一行一只：头像、名字、落点、游标、状态徽章），不再叠两张带渐变的卡片；点进去才是平台那张角色卡与落点控件，上次点开哪一只记在 `copree-perch:selected`。浮层去掉 `backdrop-filter`（整视口模糊在无 GPU 的机器上会掉到 1 帧 1 秒），遮罩改一层半透明；卡片固定走平台窄卡排布，去掉 `container-type` 的容器查询。头像兜底改成平台那张机器人图标（42%、品牌色描边），不再显示名字首字；状态挂牌补上「上沿被裁」——负 margin 加在内层，外层只负责裁。
+
+- **栖木详情卡按平台 AI 角色卡逐项对齐**：身份区（横排固定 172px）放头像 / 状态挂牌 / AI 名 / 外驻键，信息区放三格指标 + 「落点」摘要 + 身份小字，底段（跨两栏）放设置 —— 落点两段式、会话、保存、帧列表向下排列，位置与样式都取 `AgentDetailPage` 的角色卡。横竖由 `ResizeObserver` 量卡片自身宽度决定（断点 648，未量到时按并排），三套渐变逐值照抄：身份区 `to bottom transparent → primary-50/.8`、信息区横排 `to left`（右端不铺）、竖排 `to bottom .8→.28`、底段横排 `to right` 从 0 到 172px 满浓度再淡出、竖排 `.28→transparent`。
+
+- **高级卡（`.card-tinted`）的层级与配色收口**：wash 与内容壳的层级改由容器 `isolation: isolate` 加一条 `:not(...)` 规则显式决定（内容壳 `z-index: 1`、线与 wash `z-index: 0`），不再依赖「每个区块自己带 `position: relative`」——此前谁清理掉一个 `relative`，整张卡就会被 wash 染色，且没有任何测试会红。角色卡的三段底色渐变从 TSX 的模板字符串收口成五条语义类（`card-tint-surface` / `-body-*` / `-foot-*`），品牌色与浓度改由 `.card-tinted` 的 `--card-tint` / `--card-tint-a` / `--card-tint-mid` 管（日间 `primary-50`/.8/.28，夜间 `primary-800`/.5/.175），组件只决定横排还是竖排。观感不变。
+
+- 栖木实例 `copree-perch`（原「Runtime 测试 AI」）改名为「文档评审」，落点从 `per-frame` 切到 `single`（全部事件进同一个 DSH 会话，会话为空时新建）。改名走 `PUT /agents/72/config`，落点走插件的运行时接口 `POST /copree-perch/config`——落点是运行时状态，改完立即生效，不动 `cordis.patch.yml`。
+
+- 栖木实例 `dsh-copree-perch` 的落点写进配置（`landing: single`）：落点以配置为权威（`store.ts` 的 `loadAgent` 让状态只在配置缺失时兜底），此前在面板上切的 single 只改运行时、重启即回 `per-frame`；要让「全部进一个会话」活过重启，必须落在 `cordis.patch.yml`。另外头像代理成功时记一行日志，便于排查「换了头像不显示」时浏览器是否真的来取图。
+
+- Copree 品牌图标：两个环保留各自渐变，在左环右上 1/4 叠一段「紫→紫黄中间色」过渡弧、右环左下 1/4 叠一段「中间色→黄」过渡弧，端点色取环在该处的实际混色（`#8f6ff8` / `#f2ba4a`），接缝无缝。同步重生成 32/180/192/288/512 全套 PNG；dsh-copree 侧边栏入口的占位图标换成同一个双环标（16px 下用环色＋中间色近似，避免 defs id 冲突）。
+
+- 沙箱两处语义修正：① 删除 `RLIMIT_NPROC` —— 它按 real UID 计数，单用户部署下设 16 等于把整个后端的 fork 能力交给脚本，改由 seccomp 与 Windows `ActiveProcessLimit` 负责；② 子进程 HOME 重新钉死在沙箱目录（Windows 用 `tempfile` 下专属目录，不再继承 `USERPROFILE`/`APPDATA`）。另：解释器解析改为跨平台统一，三平台 PyInstaller 打包时 frozen 下 `sys.executable` 不是解释器，找不到随包解释器就在启动期不注册 `run_script`。
+
+### ♻️ 重构
+
+- **入站事件归一：一层说发生了什么，两层说长成什么样**。群消息、私信、AI 之间接话、闹钟、触发器、世界事件、窗口续跑、好友申请全部先归一成同一个类型（`InboundEvent`），再由两个并列的渲染器分别产出平台提示词与外驻事件载荷。此前平台各处理函数直接从原始字典取字段、外驻另有一套打包函数，同一件事被描述两遍，字段与措辞各自漂移；现在加一个字段、改一句措辞都只动一处。对外协议与行为不变。见 `docs/dev/inbound_events.md`。
+
+- 栖木头像改回「插件即资源端」：撤掉把头像 base64 塞进状态 JSON 的做法（每秒轮询回传二进制是反模式），改为宿主把头像字节落盘到 `dataDir/avatars/`、`GET /<key>/avatar` 命中本地缓存直接回（`Cache-Control: immutable`），未命中才回源并落盘；状态里的地址带 `?v=<平台 etag>`，换头像即失效浏览器缓存与坏地址黑名单。前端始终只跟插件同源打交道，不接触平台地址。
+
+### 🎨 界面与交互
+
+- 栖木详情卡设置区重做：落点仍是两档（每帧一个会话 / 全部进一个会话），单会话落点下展开「会话来源」两选（新建会话 / 使用已有会话），选「使用已有」才出现会话 id 输入框，空值保存被拦住；控件改用平台设置页的规格（32px 胶囊按钮与输入框、整卡可选的分段卡、10px 说明），当前生效的那张卡挂「生效中」，保存按钮三态（保存 / 保存中 / 已保存两秒）；帧列表把 `group:91` / `dm:…` / `@ai` / `*` 译成人话并显示对应会话 id 与中文状态。单会话落点的已有会话 id 现在落盘进 `agent.json` 并由 `/<key>/status` 回传，保存后重开或重启不再显示成「新建会话」。
+
+### 🔒 安全
+
+- `require_admin` 对个人令牌关门：登录态与个人令牌共用 `get_current_user`，而 `require_admin` 走 `load_user_role` 查库、不看凭据类型，admin 用户的个人令牌本可调管理接口；现在 `auth_type == "token"` 一律 403，写在共享依赖里一次闭合所有管理路由。同时新增 `timeutil.to_epoch()`——naive UTC 下 `.timestamp()` 按本地时区解释，容器恰好 TZ=UTC 时测不出来，签名场景必须走 `timegm`。
+
+### 📝 文档与工程
+
+- **项目全景报告补到 1.0**。第 3 章新增十二节，覆盖 v0.4.11 起的全部能力域：记忆的焦段与权值、AI 代码沙箱与决策技能全平台化、多机器人协作与 QQ 对话额度、AI 知识库、计划板与状态链、世界深化、帧的轮生命周期、执行面配置、外驻、入站事件、界面层规范、文件额度与语音文稿；概览 mindmap、成熟度矩阵、代码量分布（后端约 121,000 行 / 前端约 75,400 行）与文档索引同步更新，并补两条设计决策（入站事件为何归一到扁平类型、「谁在跑这只 AI」为何必须唯一）。行文改为陈述句与具体数值，保留原有结构与可读性。
+
+- 新增驻外端设计稿 `docs/spec/perch.md`（栖木）：帧与会话一对一、一只 AI 一个工作区、落点表、职责边界、跨帧唤醒、工具面与面板、与平台侧待对齐项。
+
+- **栖木设计稿 v1.0**（`docs/spec/perch.md`）：两档落点、AI 级与帧级两层状态、`steer` 投递、投递即完成、记忆归属两模式；`docs/spec/runtime-integration.md` 与 `docs/dev/agent_endpoint.md` 同步帧指针、`friend_request` 转述与新边界。
+
+- 栖木的色板改为生成：`scripts/tokens.mjs` 从平台 `frontend/src/index.css` 的日间 `:root` 段生成 `src/tokens.generated.css`（`--tw-*` → `--pp-*`），构建时先同步再打包；生成物进 git 可 diff，类名 hash 随生成物变化，宿主那份 `immutable` 缓存自然失效。同时新增 `scripts/platform-spec.mjs`：13 条规格快照钉住卡片与控件抄自平台的值（`.card` / 卡片的线与洗 / `.btn`+`.btn-sm` / `.btn-primary` / `.field`，以及卡片三区内距与设置页分段卡的 Tailwind 工具类），平台改了值或工具类就构建失败，不再静默漂移。
+
+- 新增 `docs/dev/access_tokens.md`：访问令牌的设计定稿。把现有四类凭证（登录态 JWT、外驻令牌、连接票据、AI `api_token`）摆清各自边界，定义两类可管理令牌（外驻令牌补 `expires_at` / `scopes`，新增个人令牌 `user_tokens`）、scope 词表与「只能收窄不能扩大」规则、设备码授权时序（确认只发生在平台域名下）、令牌页与 AI 详情的双向跳转，以及威胁模型：确认页必须补 `X-Frame-Options: DENY` 与 `frame-ancestors 'none'`（当前站点没有），登录态在 `localStorage` 的二次验证过渡方案，明文只出现一次、只存 sha256、跳转只带 id 等禁止事项。附 7 条可测验收项。
+
+- 访问令牌设计文档出第二版：按设计评审逐条修订（个人令牌改为用户级、不绑 AI 并补资源归属校验；scope 词表收敛到 4 项并取消外驻的 scopes 列；设备码改为「交换券」一次性交付明文；收窄接口、撤销路径带 type、二次确认票据、长连接撤销断连全部补齐），文末 §13 逐条记录采纳与驳回理由。
+
+- 访问令牌设计文档出第四版（第三轮评审收口）：交换券改为在批准时用批准时已知的字段（code + approved_agent_id + exchange_expires_at）签名，表补 approved_agent_id / exchange_expires_at 两列，明确 approve 条件更新（重复处理回 409）与 exchange 单事务（失败回滚不消耗券），补 cpt_ 不继承 admin、CSP frame-ancestors、HMAC 密钥轮换、cursor 签名、轮换引导与过期令牌收窄返码。
+
+- 访问令牌设计文档第五版（第四轮评审收口）：approve 的 SQL 改为全部由 Python 侧算好参数传入（与「不让数据库 now() 决定券张」一致），补轮询重算只读库原值、券签名输入截到秒、cursor 与交换券分标签派生、撤销文案按令牌类型分开、轮换步骤按两类令牌分开、限速加 nginx 全局兜底；§11 两步划分改为确认票据提前到第一步（选 B），解除撤销与票据的依赖矛盾。
+
+- 访问令牌设计文档第六版（第五轮收口）：交换券时间戳改用 timegm（naive UTC 下 .timestamp() 会按本地时区解释），收进 timeutil.to_epoch() 作唯一入口；cpt_ 上下文改为与登录态同形三字段但 role 恒为 user；补第五条硬边界——require_admin 走 load_user_role 查库，个人令牌必须在共享依赖处关门（admin 用户拿令牌否则能过管理路由）。
+
 ## [v1.0.0-preview.5] - 2026-12-02
 ### 🎨 界面与交互
 
