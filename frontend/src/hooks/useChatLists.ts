@@ -13,15 +13,24 @@ import { useSyncExternalStore } from 'react'
 import { api } from '../api/client'
 import { conversationKey, readingKey } from './useReadingConversation'
 
+export type ChatListsStatus = 'loading' | 'ok' | 'error'
+
 export interface ChatLists {
   groups: any[]
   sessions: any[]
   /** 至少成功拉过一次；没过之前别拿空列表当「没有会话」 */
   loaded: boolean
+  /** 最近一次拉取的结果。'error' 要能显示成「加载失败」，不能和「确实没有会话」长一样 */
+  status: ChatListsStatus
 }
 
-let state: ChatLists = { groups: [], sessions: [], loaded: false }
+let state: ChatLists = { groups: [], sessions: [], loaded: false, status: 'loading' }
 const listeners = new Set<() => void>()
+
+// 失败重试：1s → 3s → 9s，最多三次。之后停在 error，等用户点重试或网络事件
+const RETRY_DELAYS_MS = [1000, 3000, 9000]
+let retryCount = 0
+let retryTimer: ReturnType<typeof setTimeout> | null = null
 
 function setState(next: ChatLists) {
   state = next
@@ -40,24 +49,67 @@ export function useChatLists(): ChatLists {
 
 let inflight: Promise<ChatLists> | null = null
 
+/** 失败后按 RETRY_DELAYS_MS 退避重试；到顶就停在 error，不再打后端 */
+function scheduleRetry(): void {
+  if (retryCount >= RETRY_DELAYS_MS.length) return
+  const delay = RETRY_DELAYS_MS[retryCount]
+  retryCount += 1
+  retryTimer = setTimeout(() => {
+    retryTimer = null
+    void refreshChatLists()
+  }, delay)
+}
+
+let networkListenersAttached = false
+/** 网络恢复、页面重新可见时补拉一次：这两个时机比定时轮询更贴近真实原因 */
+function ensureNetworkListeners(): void {
+  if (networkListenersAttached) return
+  networkListenersAttached = true
+  window.addEventListener('online', () => {
+    retryCount = 0
+    void refreshChatLists()
+  })
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && state.status === 'error') {
+      retryCount = 0
+      void refreshChatLists()
+    }
+  })
+}
+
 /** 拉一次会话列表；同一时刻的多次调用共用同一次往返 */
 export function refreshChatLists(): Promise<ChatLists> {
+  ensureNetworkListeners()
   if (inflight) return inflight
+  if (retryTimer !== null) {
+    clearTimeout(retryTimer)
+    retryTimer = null
+  }
   inflight = Promise.all([
     api.get<any[]>('/groups').catch(() => null),
     api.get<any[]>('/dm/sessions').catch(() => null),
   ])
     .then(([groups, sessions]) => {
       // 失败的那一半保持原样：宁可显示旧数据，也别把侧栏清空
+      const ok = groups != null && sessions != null
       setState({
         groups: groups ?? state.groups,
         sessions: sessions ?? state.sessions,
-        loaded: state.loaded || groups != null || sessions != null,
+        loaded: state.loaded || ok,
+        status: ok ? 'ok' : 'error',
       })
+      if (ok) retryCount = 0
+      else scheduleRetry()
       return state
     })
     .finally(() => { inflight = null })
   return inflight
+}
+
+/** 手动重试（空态上的按钮）：清零退避后立即拉一次 */
+export function retryChatLists(): void {
+  retryCount = 0
+  void refreshChatLists()
 }
 
 /** 同一条消息会从两条 ws（会话连接 + 常驻通知连接）各到一次，按会话记住最后应用的 id 去重 */

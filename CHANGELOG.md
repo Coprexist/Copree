@@ -91,6 +91,8 @@
 
 - 沙箱起子进程在 Windows 上完全不可用：`resource` 是 POSIX 专属模块，`runner.py` 模块级 import 导致 `app.services.sandbox` 整包导入失败，`run_script` 与决策技能 `do.run_script` 连带失效。把「起受限子进程」收成 `sandbox/host.py` 宿主能力层（POSIX 用 rlimit + 进程组，Windows 用 Job Object + TerminateJobObject），`runner.py` 与 `world/skill_sandbox.py` 不再各写一份 rlimit 与 killpg。
 
+- 前端稳定性三处：① WebSocket 重连改为全抖动指数退避（上限 30s）并加 8 次上限，「正在重连」横条到顶后换成可点击重试；无凭据时不再让横条挂死，90 秒收不到任何帧则主动断开重连；② 会话列表失败按 1s/3s/9s 退避重试，「加载失败」与「确实没有会话」分开显示；③ 输入框草稿改为输入时防抖落盘并加 `pagehide` 兜底，整页刷新不再丢字。
+
 ### 🔧 变更
 
 - **外驻事件载荷改为帧指针**：每条带会话的事件有 `frame {ref, type, group_id?/session_id?}`，`ref` 是唯一路由键（`group:<id>` / `dm:<id>`）；`sender` 收成对象；扁平 `conversation_type` / `group_id` / `session_id` / `sender_type` / `sender_id` 不再出现。历史行由迁移 `0149` 一次性归一。

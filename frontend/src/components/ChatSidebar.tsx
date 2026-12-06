@@ -12,7 +12,7 @@ import { useTheme } from '../context/ThemeContext'
 import EmojiText from './shared/EmojiText'
 import { useLang, useT } from '../i18n/I18nContext'
 import { conversationKey, useReadingKey } from '../hooks/useReadingConversation'
-import { refreshChatLists, updateGroup, updateSession, useChatLists } from '../hooks/useChatLists'
+import { refreshChatLists, retryChatLists, updateGroup, updateSession, useChatLists } from '../hooks/useChatLists'
 
 /** URL 正则（匹配 http/https 链接） */
 const URL_RE = /(https?:\/\/[^\s<]+[^\s<.,;:!?)}\]'"])/g
@@ -218,7 +218,7 @@ const ChatSidebar = memo(function ChatSidebar({
 }: ChatSidebarProps) {
   // 会话列表来自唯一来源（hooks/useChatLists）：一条新消息就地改那一份，不重拉；
   // 这里只负责在「列表本身可能变了」时喊它重拉（建群、进新私信、自己发过消息）
-  const { groups, sessions: dmSessions } = useChatLists()
+  const { groups, sessions: dmSessions, status: listsStatus } = useChatLists()
   const [showPlusMenu, setShowPlusMenu] = useState(false)
   const [pinnedCollapsed, setPinnedCollapsed] = useState(() => getCollapsed('pinned'))
   const [groupsCollapsed, setGroupsCollapsed] = useState(() => getCollapsed('groups'))
@@ -697,9 +697,20 @@ const ChatSidebar = memo(function ChatSidebar({
         />
         {!groupsCollapsed && (
           unpinnedGroups.length === 0 ? (
-            <div className="px-3 pt-2">
-              <EmptyState icon={MessageCircle} title="暂无群聊" description="新建一个群聊开始聊天吧" />
-            </div>
+            listsStatus === 'loading' ? null : listsStatus === 'error' ? (
+              <div className="px-3 pt-2">
+                <EmptyState
+                  icon={MessageCircle}
+                  title={t('chatlist:loadFailed')}
+                  description={t('chatlist:loadFailedHint')}
+                  action={{ label: t('chatlist:retry'), onClick: retryChatLists }}
+                />
+              </div>
+            ) : (
+              <div className="px-3 pt-2">
+                <EmptyState icon={MessageCircle} title="暂无群聊" description="新建一个群聊开始聊天吧" />
+              </div>
+            )
           ) : (
             unpinnedGroups.map(g => renderGroupItem(g, g.id === activeGroupId))
           )
@@ -714,9 +725,20 @@ const ChatSidebar = memo(function ChatSidebar({
         />
         {!dmCollapsed && (
           unpinnedDMs.length === 0 ? (
-            <div className="px-3 pt-2">
-              <EmptyState icon={Inbox} title="暂无私信" description="和好友或 AI 开始私聊吧" />
-            </div>
+            listsStatus === 'loading' ? null : listsStatus === 'error' ? (
+              <div className="px-3 pt-2">
+                <EmptyState
+                  icon={Inbox}
+                  title={t('chatlist:loadFailed')}
+                  description={t('chatlist:loadFailedHint')}
+                  action={{ label: t('chatlist:retry'), onClick: retryChatLists }}
+                />
+              </div>
+            ) : (
+              <div className="px-3 pt-2">
+                <EmptyState icon={Inbox} title="暂无私信" description="和好友或 AI 开始私聊吧" />
+              </div>
+            )
           ) : (
             unpinnedDMs.map(s => renderDMItem(s, s.session_id === activeSessionId))
           )

@@ -34,6 +34,11 @@ export const CHAT_INPUT_MIN_H = 40
 const LINE_H = 23
 const MAX_H = CHAT_INPUT_MIN_H + 3 * LINE_H
 
+/** 草稿落盘上限：粘贴超大文本时宁可不存，也别把 localStorage 配额吃满导致其它功能写不进去 */
+const DRAFT_MAX_CHARS = 100_000
+/** 打字时落盘的防抖窗口：整页刷新最多丢这么久的输入 */
+const DRAFT_SAVE_DEBOUNCE_MS = 300
+
 interface ChatInputProps {
   conversationType: string
   conversationId: number | string
@@ -89,18 +94,49 @@ const ChatInputFunc = ({ conversationType, conversationId, t, onSend, onSendFile
     ta.style.height = Math.max(CHAT_INPUT_MIN_H, inputHeight || 0, contentH) + 'px'
   }, [inputHeight, contentH])
 
-  // 草稿恢复 & 离开保存
+  // ── 草稿：恢复 + 页面销毁时落盘 ──
+  // 只在卸载时保存是不够的：整页刷新（发版后 chunk 失效触发的 reload、401 跳登录）时
+  // 浏览器直接销毁页面，React 的 cleanup 不会执行，打了一半的字就丢了。
   useEffect(() => {
     const key = `draft_${conversationType}_${conversationId}`
     const saved = localStorage.getItem(key)
     if (saved) setValue(saved)
-    return () => {
+
+    /** 同步写一次；超长内容不存，避免吃满配额 */
+    const saveNow = () => {
       const v = valueRef.current.trim()
-      if (v) localStorage.setItem(key, v)
-      else localStorage.removeItem(key)
+      try {
+        if (!v) localStorage.removeItem(key)
+        else if (v.length <= DRAFT_MAX_CHARS) localStorage.setItem(key, v)
+      } catch {
+        /* 配额满时放弃这份草稿，不打断输入 */
+      }
+    }
+
+    // pagehide 比 beforeunload 可靠：移动端与 bfcache 场景都会触发，且不弹确认框
+    window.addEventListener('pagehide', saveNow)
+    return () => {
+      window.removeEventListener('pagehide', saveNow)
+      saveNow()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [conversationType, conversationId])
+
+  // ── 草稿：输入时防抖落盘 ──
+  // 即便下一秒整页刷新，最多只丢 DRAFT_SAVE_DEBOUNCE_MS 内的字。
+  useEffect(() => {
+    const key = `draft_${conversationType}_${conversationId}`
+    const timer = setTimeout(() => {
+      const v = value.trim()
+      try {
+        if (!v) localStorage.removeItem(key)
+        else if (v.length <= DRAFT_MAX_CHARS) localStorage.setItem(key, v)
+      } catch {
+        /* 配额满时放弃这份草稿，不打断输入 */
+      }
+    }, DRAFT_SAVE_DEBOUNCE_MS)
+    return () => clearTimeout(timer)
+  }, [value, conversationType, conversationId])
 
   // @ 检测
   const detectMention = useCallback((val: string, cursorPos: number) => {

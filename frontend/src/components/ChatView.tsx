@@ -19,7 +19,7 @@ import ActivityBar, { type ActivityUser } from './ActivityBar'
 import MobileScrollbar from './MobileScrollbar'
 import ProfileCard from './ProfileCard'
 import { EmptyState } from './ui'
-import { Loader2, AlertTriangle, X, ArrowDown, ArrowUp, MessageSquare, Settings, Gamepad2, Globe } from 'lucide-react'
+import { Loader2, AlertTriangle, X, ArrowDown, ArrowUp, MessageSquare, Settings, Gamepad2, Globe, WifiOff } from 'lucide-react'
 import { CHAT_REFRESH_EVENT } from '../constants'
 import { useT } from '../i18n/I18nContext'
 import { tryOpenWorldWindow } from '../utils/worldView'
@@ -508,7 +508,7 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
     }
   }, [conversationType, conversationId, t, schedule])
 
-  const { connected, reconnecting, errors, sendMessage, sendTyping, clearErrors } = useWebSocket(
+  const { connected, reconnecting, gaveUp, retryNow, errors, sendMessage, sendTyping, clearErrors } = useWebSocket(
     conversationType, conversationId, { onMessage: handleMessage },
   )
 
@@ -1181,6 +1181,14 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
       id: 'reconnecting', order: 10, tone: 'accent',
       icon: <Loader2 size={12} className="animate-spin" />,
       text: t('chat:reconnecting'),
+    })
+  } else if (gaveUp) {
+    // 自动重连到上限后必须给出口：否则用户面对的是一个永远不动的「正在重连」
+    notices.push({
+      id: 'reconnect-failed', order: 10, tone: 'accent',
+      icon: <WifiOff size={12} />,
+      text: t('chat:reconnectFailed'),
+      onClick: retryNow,
     })
   }
   if (showWorldStrip) {

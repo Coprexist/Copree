@@ -24,6 +24,9 @@ export const chatlistZh: TranslationDict = {
   'dndSuffix': '免打扰',
   'ai': 'AI',
   'pinned': '置顶',
+  'loadFailed': '加载失败',
+  'loadFailedHint': '网络或服务端没有响应',
+  'retry': '重试',
 }
 
 export const chatlistEn: TranslationDict = {
@@ -41,6 +44,9 @@ export const chatlistEn: TranslationDict = {
   'dndSuffix': 'DND',
   'ai': 'AI',
   'pinned': 'Pinned',
+  'loadFailed': 'Failed to load',
+  'loadFailedHint': 'No response from the network or server',
+  'retry': 'Retry',
 }
 
 export const chatlistJa: TranslationDict = {
@@ -58,4 +64,7 @@ export const chatlistJa: TranslationDict = {
   'dndSuffix': 'おやすみ',
   'ai': 'AI',
   'pinned': 'ピン留め',
+  'loadFailed': '読み込みに失敗しました',
+  'loadFailedHint': 'ネットワークまたはサーバーから応答がありません',
+  'retry': '再試行',
 }
