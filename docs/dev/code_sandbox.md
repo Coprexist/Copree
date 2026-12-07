@@ -97,6 +97,7 @@ AI 原本就有独立目录 `data/agents/{agent_id}/`（代码里一直叫它"AI
 |---|---|
 | Python | 3.12.16 |
 | 构建号 | 20261201 |
+| 归档形态 | `install_only_stripped`：不含测试套件、头文件、静态库与调试符号，标准库与扩展模块齐全 |
 | 仓库内落位 | `runtime/python/`（`.gitignore` 排除） |
 | 产物内落位 | `_MEIPASS/python/`；onedir 布局下 `_MEIPASS` 即 Windows 的 `_internal` |
 | 校验 | 四平台 SHA256 锁在脚本常量里 |

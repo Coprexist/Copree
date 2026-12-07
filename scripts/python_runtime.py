@@ -52,22 +52,26 @@ class Asset:
     sha256: str
 
 
+# 取 install_only_stripped：install_only 还带着 test 套件、头文件与静态库，而这里只需要
+# 一个能跑脚本的解释器。同一版本同一天，Windows 归档 47.5 MB → 22.4 MB，Linux 68.2 MB →
+# 34.8 MB；macOS 两个架构几乎不变（25.4 → 25.3 MB），收益集中在 Windows 与 Linux。
+# stripped 只删符号、头文件、测试与静态库，标准库与 lib-dynload 扩展一个不少。
 ASSETS: dict[str, Asset] = {
     "windows-x64": Asset(
-        "cpython-3.12.16+20261201-x86_64-pc-windows-msvc-install_only.tar.gz",
-        "67d952ecde2c1e0b8d1ccc2912944e44399a7b6d67e5d23184d63c8ae6e8f4fa",
+        "cpython-3.12.16+20261201-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
+        "952f83b16f7e8023bac5e1c48dba9e4c1b9a14d63341eb5433c05869093acb97",
     ),
     "linux-x64": Asset(
-        "cpython-3.12.16+20261201-x86_64-unknown-linux-gnu-install_only.tar.gz",
-        "ed82eead6b80ced86c75b6c7ecaa204e2dc4cb5b780eea0475f68414595afe55",
+        "cpython-3.12.16+20261201-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz",
+        "9c494efad4224aa6f6ed2e0083ff26abd2a743c6698451fd99758974b453a617",
     ),
     "macos-arm64": Asset(
-        "cpython-3.12.16+20261201-aarch64-apple-darwin-install_only.tar.gz",
-        "0e261d16dc690890b864c7e4895dd353b2b90d53177822ad3c16c5949e1417c2",
+        "cpython-3.12.16+20261201-aarch64-apple-darwin-install_only_stripped.tar.gz",
+        "36a3944fac60849b70a557f7b3ae6bbe71ffd8776a903b836e9517067de83f65",
     ),
     "macos-x64": Asset(
-        "cpython-3.12.16+20261201-x86_64-apple-darwin-install_only.tar.gz",
-        "5f511089f588c511ed3c26bbbc1de5047dcbead229d2a715160f4dd159c0180e",
+        "cpython-3.12.16+20261201-x86_64-apple-darwin-install_only_stripped.tar.gz",
+        "67787e702e1deee0e5b718668371b122ae3df669298890c47a5a1b03874b1607",
     ),
 }
 
