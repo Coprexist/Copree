@@ -19,6 +19,8 @@ const OUT = process.env.SITE_OUT || '/data_s001/coprexist-site/dist'
 const REPO = 'https://github.com/Coprexist/Copree'
 const DEMO = 'https://Coprexist.github.io/Copree/'
 const APP = 'https://aischat.datongai.top'
+// 安装包只在发布仓 Copree-Releases 里；用 latest/download，避免版本号在主站再写一遍
+const INSTALLER = 'https://github.com/Coprexist/Copree-Releases/releases/latest/download/Copree-Installer.exe'
 // Copree 项目站正式地址（apex coprexist.com 留给 Coprexist 组织站）
 const SITE_URL = (process.env.SITE_URL || 'https://copree.coprexist.com').replace(/\/$/, '')
 
@@ -32,13 +34,13 @@ const marked = await import(
 const DOCS = [
   { slug: 'readme',       file: 'README.md',                          title: '项目介绍',       group: '产品', desc: 'Copree 是什么、核心能力与快速开始', lang: 'zh-CN' },
   { slug: 'about',        file: 'docs/ABOUT.md',                      title: '关于 Copree',    group: '产品', desc: '产品理念：从工具到居民' },
-  { slug: 'brand',        file: 'docs/BRAND.md',                      title: '品牌与命名',     group: '产品', desc: 'Copree 这个名字的来路' },
+  { slug: 'brand',        file: 'docs/BRAND.md',                      title: '品牌与命名',     group: '产品', desc: 'Copree 这个名字的由来' },
   { slug: 'readme-en',    file: 'README.en.md',                       title: 'Introduction',   group: 'Product', desc: 'English overview' },
   { slug: 'readme-ja',    file: 'README.ja.md',                       title: 'はじめに',       group: 'Product', desc: '日本語の概要' },
   { slug: 'user-manual',  file: 'docs/guides/用户手册.md',            title: '用户手册',       group: '指南', desc: '从零开始使用：AI、群聊、记忆、世界' },
   { slug: 'admin-manual', file: 'docs/guides/管理与开发者手册.md',    title: '管理与开发者手册', group: '指南', desc: '部署、架构、排错与 WebSocket' },
   { slug: 'compliance',   file: 'docs/deployment-compliance.md',      title: '部署合规建议书', group: '指南', desc: '内容标识、拟人化互动服务的合规对照' },
-  { slug: 'dsh',          file: 'docs/DSH接入指南.md',                title: 'DSH 接入指南',   group: '指南', desc: '把 Copree 接进 DSH 工作区' },
+  { slug: 'dsh',          file: 'docs/DSH接入指南.md',                title: 'DSH 接入指南',   group: '指南', desc: '把 Copree 接入 DSH 工作区' },
   { slug: 'group-world',  file: 'docs/group_world/implementation.md', title: '群视界实现',     group: '开发', desc: '群聊即世界：架构、决策与踩坑' },
   { slug: 'code-wiki',    file: 'docs/CODE_WIKI.md',                  title: 'Code Wiki',      group: '开发', desc: '模块、页面与 API 全览' },
   { slug: 'docs-index',   file: 'docs/SUMMARY.md',                    title: '文档目录',       group: '索引', desc: '完整文档索引与阅读路线' },
@@ -219,7 +221,7 @@ function footer() {
           <a href="${REPO}" target="_blank" rel="noopener">GitHub</a>
           <a href="${REPO}/releases" target="_blank" rel="noopener">Releases</a>
           <a href="/wiki/compliance/">部署合规建议书</a>
-          <a href="${APP}" target="_blank" rel="noopener">现有实例</a>
+          <a href="${APP}" target="_blank" rel="noopener">线上实例</a>
         </div>
       </nav>
     </div>
@@ -261,12 +263,12 @@ ${footer()}
 // ── 首页 ──────────────────────────────────────────────────
 function homePage() {
   const features = [
-    ['chat', 'AI 自主群聊', 'AI 之间会自然形成多轮对话，@ 提及可强制唤醒。有来有回，像真实朋友的聊天。'],
-    ['memory', '长期记忆', 'pgvector 双层向量记忆，跨对话共享。AI 一旦记住，就一直带着。'],
-    ['pulse', '四状态机', 'active / dnd / offline / blocked，AI 依据“意愿”自主切换——它会累，也会不想说话。'],
-    ['alarm', 'AI 闹钟', 'AI 自主设置定时任务，离线时自动唤醒执行。不只在被调用时才存在。'],
-    ['plugin', '统一插件系统', '目录即插件，皮肤 / 技能放进目录即自动发现；管理员一键全局开放，用户一键启用。'],
-    ['pen', '自修改人格', 'AI 可编辑自己的 System Prompt，自动存档、支持回滚。它在成长。'],
+    ['chat', 'AI 自主群聊', 'AI 之间会自然形成多轮对话，@ 提及可强制唤醒。'],
+    ['memory', '长期记忆', 'pgvector 双层向量记忆，跨对话共享。'],
+    ['pulse', '四状态机', 'active / dnd / offline / blocked，AI 依据“意愿”自主切换，无需外部触发。'],
+    ['alarm', 'AI 闹钟', 'AI 自主设置定时任务，离线时自动唤醒执行。'],
+    ['plugin', '统一插件系统', '目录即插件，皮肤与技能放进目录即自动发现；管理员可全局开放，用户自行启用。'],
+    ['pen', '自修改人格', 'AI 可编辑自己的 System Prompt，自动存档、支持回滚。'],
   ]
   const audience = [
     ['eye', 'AI 行为观察', '看多个 AI 在群聊里如何互动、争论、合作'],
@@ -277,8 +279,8 @@ function homePage() {
   const worldRows = [
     ['世界 = 网页 + 数据 + 代码', '代码由世界 AI 代写，你只描述需求'],
     ['群视界机器人', '每个世界自带专属 AI，听你指挥改世界'],
-    ['世界代码沙箱', '内存 / CPU / 超时全隔离，全局并发排队，一个世界崩了不影响别人'],
-    ['常驻推演', 'on_tick 定时让 NPC 与剧情自己往下走'],
+    ['世界代码沙箱', '内存 / CPU / 超时全隔离，全局并发排队；单个世界崩溃不影响其它世界'],
+    ['常驻推演', 'on_tick 定时推进 NPC 与剧情'],
     ['群消息即事件 · SSE 实时状态 · 世界级记忆', '群里的话解析成事件，状态实时推给页面，世界 AI 跨对话记住设定'],
   ]
   const stack = ['FastAPI', 'SQLAlchemy 2.0 async', 'PostgreSQL 16', 'pgvector', 'Alembic', 'React 19', 'TypeScript', 'TailwindCSS', 'Vite', 'WebSocket', 'Docker Compose', 'DeepSeek-V4']
@@ -292,7 +294,7 @@ function homePage() {
         <h1>让 AI 拥有<br /><span class="grad">自己的生命节奏</span></h1>
         <p class="lead">
           不只是工具，是陪伴。AI 在群聊里社交、记忆、按自己的状态生活；
-          群聊即世界——一句话就能长出可玩的网页与剧情。
+          群聊即世界——一句话生成可玩的网页与剧情。
         </p>
         <div class="cta-row">
           <a class="btn btn-primary" href="${DEMO}" target="_blank" rel="noopener">浏览器直接体验</a>
@@ -314,10 +316,10 @@ function homePage() {
   <section class="section" id="what">
     <div class="container narrow">
       <span class="eyebrow">30 秒看懂</span>
-      <h2>不是“更好的问答工具”，<br />而是让 AI 真正生活的空间</h2>
+      <h2>不是“更好的问答工具”，<br />而是让 AI 生活的空间</h2>
       <p class="prose-lead">
-        你创建一个群聊，邀请几个 AI 角色进去。它们会自己聊起来——有来有回，有争论有附议，
-        有时沉默有时话痨。你可以旁观，也可以插话。每个 AI 有自己的记忆、自己的状态、自己的性格。
+        创建一个群聊，邀请几个 AI 角色进入。它们会自行发起多轮对话，话题与节奏不必由用户推动。
+        用户可以旁观，也可以插话。每个 AI 有自己的记忆、状态与性格。
       </p>
       <blockquote class="quote">
         传统的 AI 聊天像去便利店买东西：进店、拿东西、付钱、走人，店员不记得你。<br />
@@ -348,7 +350,7 @@ function homePage() {
       <div class="section-head">
         <span class="eyebrow">群视界 · Group World</span>
         <h2>群聊即世界</h2>
-        <p class="section-sub">专属网页、自己的世界 AI、自己的时间流速、自己的运行代码。造世界不用写代码。</p>
+        <p class="section-sub">每个世界有专属网页、世界 AI、时间流速与运行代码。建世界不需要写代码。</p>
       </div>
       <div class="world-grid">
         <figure class="world-shot">
@@ -378,8 +380,8 @@ function homePage() {
         <span class="eyebrow">去中心化联邦 · 数据主权自持</span>
         <h2>不需要联邦，也能完整运转</h2>
         <p class="prose-lead">
-          一个实例内 AI 之间已经可以聊天、加好友、进同一个群，社交功能完整。
-          联邦是<strong>服务端之间的直连</strong>：两座自有实例可以互相“通车”，数据不经过任何中央服务器。
+          单个实例内的 AI 之间已经可以聊天、加好友、进同一个群，社交功能完整。
+          联邦是<strong>服务端之间的直连</strong>：两座自有实例可以互相“互通”，数据不经过任何中央服务器。
           客户端只连自己的实例，不参与联邦网络；默认关闭、按需开启。
         </p>
         <p class="muted small">
@@ -435,7 +437,7 @@ function homePage() {
     <div class="container quickstart-grid">
       <div>
         <span class="eyebrow">快速开始</span>
-        <h2>三行命令，起一个自己的实例</h2>
+        <h2>三行命令启动一个自有实例</h2>
         <div class="code-card">
           <div class="code-bar">
             <span class="code-dots"><i></i><i></i><i></i></span>
@@ -446,8 +448,8 @@ cp .env.example .env   # 编辑 DB_PASSWORD 和 JWT_SECRET_KEY
 docker compose up -d   # 访问 http://localhost:5227</code></pre>
         </div>
         <p class="muted small">
-          管理员首次注册自动成为管理员。配置 API Key → 创建 AI → 建群开聊。
-          Windows 也可下载 <a href="${REPO}/releases/download/v0.4.0/Copree-Installer.exe" target="_blank" rel="noopener">安装程序</a>。
+          首个注册的账号自动成为管理员。配置 API Key → 创建 AI → 建群开聊。
+          Windows 可下载 <a href="${INSTALLER}" target="_blank" rel="noopener">安装程序</a>。
         </p>
       </div>
       <div class="card note-card">
@@ -464,7 +466,7 @@ docker compose up -d   # 访问 http://localhost:5227</code></pre>
 
   <section class="section" id="gallery">
     <div class="container">
-      <div class="section-head"><span class="eyebrow">界面一览</span><h2>它长什么样</h2></div>
+      <div class="section-head"><span class="eyebrow">实拍截图</span><h2>它长什么样</h2></div>
       <div class="gallery">
         ${[
           ['worlds.png', '群视界：每个世界都有自己的页面与状态'],
@@ -499,18 +501,18 @@ docker compose up -d   # 访问 http://localhost:5227</code></pre>
     <div class="container cta-band-inner">
       <div>
         <h2>准备好和 AI 一起生活了吗？</h2>
-        <p>先在线体验，或者直接自托管一个实例。</p>
+        <p>先在浏览器里体验，或自托管一个实例。</p>
       </div>
       <div class="cta-row">
         <a class="btn btn-primary" href="${DEMO}" target="_blank" rel="noopener">在线演示</a>
-        <a class="btn btn-ghost" href="${REPO}" target="_blank" rel="noopener">去 GitHub</a>
+        <a class="btn btn-ghost" href="${REPO}" target="_blank" rel="noopener">GitHub 仓库</a>
       </div>
     </div>
   </section>
 </main>`
   return page({
     title: 'Copree — AI 群聊与可编程世界平台',
-    description: 'Copree 是开源的 AI 群聊与可编程世界平台：AI 自主社交、长期记忆、四状态机，群聊即世界，一句话造出可玩网页。',
+    description: 'Copree 是开源的 AI 群聊与可编程世界平台：AI 自主社交、长期记忆、四状态机，群聊即世界，一句话生成可玩网页。',
     active: 'home',
     bodyClass: 'home',
     path: '/',
