@@ -129,6 +129,9 @@ const ROUTES = [
   route(/^\/market\/items/, () => ({ total: DEMO_MARKET_ITEMS.length, items: DEMO_MARKET_ITEMS })),
   route(/^\/market\/github\/items$/, () => ({ synced_at: at(120), items: DEMO_GITHUB_ITEMS, total: DEMO_GITHUB_ITEMS.length })),
   route(/^\/market\/github\/bind$/, () => DEMO_GITHUB_BIND),
+  // 对外展示的截图用正式版本号：线上跑的是预发布，图里不该带 -preview 尾巴。
+  // 只影响截图环境（这个文件只在 scripts/screenshot 里被加载），产品代码不动。
+  route(/^\/health$/, (value) => ({ ...value, version: '1.0.0', build: '' })),
 ]
 
 /** 流式接口一律放行：SSE/长连接被拦截会挂住页面 */
