@@ -20,6 +20,7 @@ import type { ReactNode } from 'react'
 // （scripts/css-modules.mjs + src/css-inject.ts，与官方客户端插件同一套约定）
 import styles from './panel.module.css'
 import { useElementWidth } from './use-element-width.ts'
+import { SESSION_LIST_UNAVAILABLE } from './copy.ts'
 
 /** 平台 AI 详情页角色卡的两栏断点：卡宽 ≥ 648 才并排（与 AgentDetailPage 同一个数）。 */
 const CARD_TWO_COLUMN_MIN = 648
@@ -330,7 +331,7 @@ function useSessionList(enabled: boolean) {
       const message = reason instanceof Error ? reason.message : String(reason)
       setError(
         message === 'Not Found' || message === 'HTTP 404'
-          ? '会话列表要重启一次 dsh-web 才可用；现在可以直接填会话 id。'
+          ? SESSION_LIST_UNAVAILABLE
           : message,
       )
     } finally {
@@ -356,9 +357,10 @@ const STATE_LABEL: Record<string, string> = {
 const SINGLE_REF = '*'
 const AI_REF = '@ai'
 
+/** 落点名称的唯一定义：选项标题与摘要行都读它，避免两处各写一遍。 */
 const LANDING_LABEL: Record<string, string> = {
   'per-frame': '每帧一个会话',
-  single: '全部进一个会话',
+  single: '所有帧共用一个会话',
 }
 
 /** 帧状态只有三种（idle / running / error），照抄宿主侧状态机，不另造词。 */
@@ -843,15 +845,15 @@ function InstanceCard({
     <>
       <section className={styles.panel}>
         <div className={styles.label}>落点</div>
-        <p className={styles.hint}>消息进来后落到哪条会话。改完点保存，立即生效。</p>
+        <p className={styles.hint}>新事件落到哪条会话。修改后保存，立即生效。</p>
         <div className={styles.opts}>
           <button
             type="button"
             className={optionClass(landing === 'per-frame')}
             onClick={() => { setLanding('per-frame') }}
           >
-            <span className={styles.optTitle}>每帧一个会话</span>
-            <span className={styles.optDesc}>群聊、私聊各建一条会话；闹钟、好友申请这类没有帧的事件落到 AI 级会话。</span>
+            <span className={styles.optTitle}>{LANDING_LABEL['per-frame']}</span>
+            <span className={styles.optDesc}>群聊、私聊各建一条会话；闹钟、好友申请这类不归属任何帧的事件落到 AI 级会话。</span>
             {currentLanding === 'per-frame' ? <span className={styles.optTag}>生效中</span> : null}
           </button>
           <button
@@ -859,8 +861,8 @@ function InstanceCard({
             className={optionClass(landing === 'single')}
             onClick={() => { setLanding('single') }}
           >
-            <span className={styles.optTitle}>全部进一个会话</span>
-            <span className={styles.optDesc}>所有帧共用同一条会话，上下文集中在一处。</span>
+            <span className={styles.optTitle}>{LANDING_LABEL.single}</span>
+            <span className={styles.optDesc}>所有帧与无帧事件都落到这条会话，上下文集中在一处。</span>
             {currentLanding === 'single' ? <span className={styles.optTag}>生效中</span> : null}
           </button>
         </div>
@@ -877,7 +879,7 @@ function InstanceCard({
                   onClick={() => { setSource('new') }}
                 >
                   <span className={styles.optTitle}>新建会话</span>
-                  <span className={styles.optDesc}>保存后为它新建一条会话，并挂进这只 AI 的工作区。</span>
+                  <span className={styles.optDesc}>保存后新建一条会话，并挂到这只 AI 的工作区。</span>
                 </button>
                 <button
                   type="button"
@@ -885,7 +887,7 @@ function InstanceCard({
                   onClick={() => { setSource('existing') }}
                 >
                   <span className={styles.optTitle}>使用已有会话</span>
-                  <span className={styles.optDesc}>接到一条已有会话上，那段对话的内容不动。</span>
+                  <span className={styles.optDesc}>接入一条已有会话，其内容保持不变。</span>
                 </button>
               </div>
               {source === 'existing'
@@ -900,7 +902,7 @@ function InstanceCard({
                       spellCheck={false}
                       onChange={(event) => { setSessionId(event.target.value) }}
                     />
-                    <span className={styles.hint}>也可以直接从下面挑一条 DSH 现有会话。</span>
+                    <span className={styles.hint}>也可从下方列表选择一条 DSH 现有会话。</span>
 
                     <input
                       className={styles.field + ' ' + styles.search}
@@ -937,7 +939,7 @@ function InstanceCard({
                         </div>
                       )}
                     {ranked.length > visibleSessions.length
-                      ? <p className={styles.hint}>还有 {ranked.length - visibleSessions.length} 条，用搜索缩小范围。</p>
+                      ? <p className={styles.hint}>还有 {ranked.length - visibleSessions.length} 条，搜索可缩小范围。</p>
                       : null}
                   </div>
                 )
@@ -963,9 +965,9 @@ function InstanceCard({
 
       <section className={styles.panel}>
         <div className={styles.label}>帧</div>
-        <p className={styles.hint}>帧 = 一处会话来消息的地方（群聊或私聊）。下表是每个帧对应的会话。</p>
+        <p className={styles.hint}>帧 = 一处会来消息的地方（群聊或私聊）。下表是每个帧对应的会话。</p>
         {frames.length === 0
-          ? <p className={styles.hint}>还没有帧。收到第一条消息后会在这里出现。</p>
+          ? <p className={styles.hint}>还没有帧。收到第一条消息后在此出现。</p>
           : (
             <div className={styles.frames}>
               {frames.map((frame) => (
@@ -1072,7 +1074,7 @@ function EntryPicker() {
           />
           <span>
             <span className={styles.choiceTitle}>侧栏按钮 + 浮层</span>
-            <span className={styles.choiceDesc}>点一下从底部弹出，看完就收，不占地方</span>
+            <span className={styles.choiceDesc}>从页面底部弹出，关闭即收起，不常驻</span>
           </span>
         </label>
         <label className={styles.choice + (entry === 'right-tab' ? ' ' + styles.choiceOn : '')}>
@@ -1083,7 +1085,7 @@ function EntryPicker() {
           />
           <span>
             <span className={styles.choiceTitle}>右栏常驻 tab</span>
-            <span className={styles.choiceDesc}>和别人一起待在右栏，随时可看，不用每次点开</span>
+            <span className={styles.choiceDesc}>常驻右栏，与其它面板并列，无需每次打开</span>
           </span>
         </label>
       </div>
@@ -1100,7 +1102,7 @@ function EntryPicker() {
         >
           {dirty ? '保存并刷新' : '当前已选'}
         </button>
-        <span className={styles.note}>二选一；改了要刷新一次页面，不用重启</span>
+        <span className={styles.note}>二选一；修改后刷新页面，无需重启</span>
       </div>
     </div>
   )
@@ -1175,7 +1177,7 @@ function PerchBody({ compact = false }: { compact?: boolean }) {
         ? (
           <div className={styles.empty}>
             {loaded
-              ? <>还没有已接入的 AI。<br />装一只栖木实例，这里就会列出来。</>
+              ? <>还没有已接入的 AI。<br />安装一只栖木实例后，在此列出。</>
               : '正在读取实例…'}
           </div>
         )

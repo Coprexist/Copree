@@ -1208,8 +1208,8 @@ function renderPanelHtml(snapshot) {
     "        <td>" + escapeOrDash(frame.error) + "</td>",
     "      </tr>"
   ].join("\n")).join("\n");
-  const frameRows = rows.length === 0 ? '      <tr><td colspan="5">\u8FD8\u6CA1\u6709\u5E27\u4F1A\u8BDD\uFF08\u7B49\u7B2C\u4E00\u6761\u4E8B\u4EF6\uFF09</td></tr>' : rows;
-  const identity = snapshot.endpointId === void 0 ? "\u672A\u77E5\uFF08\u7B49\u7B2C\u4E00\u5E27\u54CD\u94C3\uFF09" : "endpoint_id=" + snapshot.endpointId + " \xB7 agent_id=" + (snapshot.agentId ?? "?");
+  const frameRows = rows.length === 0 ? '      <tr><td colspan="5">\u8FD8\u6CA1\u6709\u5E27\uFF08\u7B49\u7B2C\u4E00\u6761\u4E8B\u4EF6\uFF09</td></tr>' : rows;
+  const identity = snapshot.endpointId === void 0 ? "\u672A\u77E5\uFF08\u7B49\u9996\u6761\u4E8B\u4EF6\uFF09" : "endpoint_id=" + snapshot.endpointId + " \xB7 agent_id=" + (snapshot.agentId ?? "?");
   const status = snapshot.starting ? "\u542F\u52A8\u4E2D" : "\u8FD0\u884C\u4E2D";
   const error = snapshot.lastError ?? snapshot.startError;
   return [

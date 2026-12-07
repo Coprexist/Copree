@@ -1817,8 +1817,8 @@ function renderPanelHtml(snapshot) {
     "        <td>" + escapeOrDash(frame.error) + "</td>",
     "      </tr>"
   ].join("\n")).join("\n");
-  const frameRows = rows.length === 0 ? '      <tr><td colspan="5">\u8FD8\u6CA1\u6709\u5E27\u4F1A\u8BDD\uFF08\u7B49\u7B2C\u4E00\u6761\u4E8B\u4EF6\uFF09</td></tr>' : rows;
-  const identity = snapshot.endpointId === void 0 ? "\u672A\u77E5\uFF08\u7B49\u7B2C\u4E00\u5E27\u54CD\u94C3\uFF09" : "endpoint_id=" + snapshot.endpointId + " \xB7 agent_id=" + (snapshot.agentId ?? "?");
+  const frameRows = rows.length === 0 ? '      <tr><td colspan="5">\u8FD8\u6CA1\u6709\u5E27\uFF08\u7B49\u7B2C\u4E00\u6761\u4E8B\u4EF6\uFF09</td></tr>' : rows;
+  const identity = snapshot.endpointId === void 0 ? "\u672A\u77E5\uFF08\u7B49\u9996\u6761\u4E8B\u4EF6\uFF09" : "endpoint_id=" + snapshot.endpointId + " \xB7 agent_id=" + (snapshot.agentId ?? "?");
   const status = snapshot.starting ? "\u542F\u52A8\u4E2D" : "\u8FD0\u884C\u4E2D";
   const error = snapshot.lastError ?? snapshot.startError;
   return [
@@ -1943,6 +1943,9 @@ function summaryOfSession(item) {
     running: record.running === true
   };
 }
+
+// src/copy.ts
+var SESSION_LIST_UNAVAILABLE = "\u4F1A\u8BDD\u5217\u8868\u6682\u4E0D\u53EF\u7528\uFF08\u5BBF\u4E3B\u7248\u672C\u8F83\u65E7\uFF09\uFF1A\u91CD\u542F dsh-web \u540E\u91CD\u8BD5\uFF0C\u6216\u76F4\u63A5\u586B\u4F1A\u8BDD id\u3002";
 
 // src/index.ts
 var name = "dsh-copree-perch";
@@ -2294,7 +2297,7 @@ function apply(ctx, config) {
       const rawType = request.headers?.["content-type"];
       const contentType = String(rawType ?? "").split(";")[0]?.trim() ?? "";
       if (!contentType.startsWith("image/")) {
-        writeJson(res, 415, { ok: false, reason: "\u53EA\u63A5\u53D7\u56FE\u7247\uFF08PNG / JPEG / WebP\uFF09" });
+        writeJson(res, 415, { ok: false, reason: "\u53EA\u63A5\u53D7\u56FE\u7247\uFF08PNG / JPEG / WebP / GIF\uFF09" });
         return;
       }
       let bytes;
@@ -2344,7 +2347,7 @@ function apply(ctx, config) {
         handler: async (_req, res) => {
           const controller = ctx.sessionController;
           if (controller === void 0 || typeof controller.list !== "function") {
-            writeJson(res, 501, { ok: false, reason: "\u8FD9\u4E2A DSH \u7248\u672C\u6CA1\u6709\u4F1A\u8BDD\u5217\u8868\u670D\u52A1\uFF0C\u53EA\u80FD\u624B\u586B\u4F1A\u8BDD id" });
+            writeJson(res, 501, { ok: false, reason: SESSION_LIST_UNAVAILABLE });
             return;
           }
           try {

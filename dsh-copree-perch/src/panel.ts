@@ -56,11 +56,11 @@ export function renderPanelHtml(snapshot: PerchSnapshot): string {
     '      </tr>',
   ].join('\n')).join('\n')
   const frameRows = rows.length === 0
-    ? '      <tr><td colspan="5">还没有帧会话（等第一条事件）</td></tr>'
+    ? '      <tr><td colspan="5">还没有帧（等第一条事件）</td></tr>'
     : rows
 
   const identity = snapshot.endpointId === undefined
-    ? '未知（等第一帧响铃）'
+    ? '未知（等首条事件）'
     : 'endpoint_id=' + snapshot.endpointId + ' · agent_id=' + (snapshot.agentId ?? '?')
 
   const status = snapshot.starting ? '启动中' : '运行中'

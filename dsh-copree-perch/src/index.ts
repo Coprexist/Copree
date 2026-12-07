@@ -32,6 +32,7 @@ import { renderPanelHtml, statusPayload } from './panel.ts'
 import { parseLandingPatch } from './panel-config.ts'
 import { listInstances, recordInstance } from './instances.ts'
 import { summaryOfSession } from './sessions.ts'
+import { SESSION_LIST_UNAVAILABLE } from './copy.ts'
 import type { PerchSnapshot } from './types.ts'
 
 export const name = 'dsh-copree-perch'
@@ -515,7 +516,7 @@ export function apply(ctx: HostContextLike, config: Config): void {
       const rawType = request.headers?.['content-type']
       const contentType = String(rawType ?? '').split(';')[0]?.trim() ?? ''
       if (!contentType.startsWith('image/')) {
-        writeJson(res, 415, { ok: false, reason: '只接受图片（PNG / JPEG / WebP）' })
+        writeJson(res, 415, { ok: false, reason: '只接受图片（PNG / JPEG / WebP / GIF）' })
         return
       }
       let bytes: Buffer
@@ -572,7 +573,7 @@ export function apply(ctx: HostContextLike, config: Config): void {
         handler: async (_req: unknown, res: ServerResponse) => {
           const controller = ctx.sessionController
           if (controller === undefined || typeof controller.list !== 'function') {
-            writeJson(res, 501, { ok: false, reason: '这个 DSH 版本没有会话列表服务，只能手填会话 id' })
+            writeJson(res, 501, { ok: false, reason: SESSION_LIST_UNAVAILABLE })
             return
           }
           try {
