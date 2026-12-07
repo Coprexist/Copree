@@ -43,6 +43,8 @@
 
 - 主站文案按官方化标准修订：核心能力与群视界条目删去空转收尾（「有来有回，像真实朋友的聊天」「它在成长」「不只在被调用时才存在」等），首屏与「30 秒看懂」段落改为陈述句，收尾按钮改为「两种开始方式」与「GitHub 仓库」，界面一览改为「四个主要界面」。同时修正两处事实错误：Windows 安装包链接原先指向 `Coprexist/Copree` 仓库中固定的 `v0.4.0` 路径（该仓库无此资产，链接失效），改为 `Copree-Releases` 的 `latest/download` 并收敛为常量 `INSTALLER`；「管理员首次注册自动成为管理员」重复用词改为「首个注册的账号自动成为管理员」。
 
+- 实例内中文文案统一排版：省略号 `...`／`…`／`……` 三种写法归一为 `…`，中文后接的半角冒号、逗号改全角，中英文之间补空格，`""` 引号改 `「」`、中文语境括号改全角，共 127 处。按「分面定调」修订措辞：合规与系统面改陈述句（`auth:loginIpNotice`、`tool:channel.hostedGetQrHint`、`usage:matrixHint`、`tool:channel.step3`、`groupSettings:proxyAnnouncementHint`、`admin:maintenanceDescNormal`、`modal:importResolveHint`），情感面（欢迎语、引导完成页）保留原有口吻。
+
 ### 🎨 界面与交互
 
 - 侧栏品牌区的版本号改为与「Copree」纵向对齐。此前两者并排，版本号一长就被挤到下一行，换行位置随版本号长度变化，看起来没有对齐。

@@ -13,9 +13,9 @@ export const desktopZh: TranslationDict = {
   'instanceSetupTitle': '连接实例',
   'instanceSetupDesc': '请输入 Copree 实例地址以连接到服务器。',
   'instanceUrlLabel': '实例地址',
-  'instanceUrlPlaceholder': '例: https://example.com',
+  'instanceUrlPlaceholder': '例：https://example.com',
   'testConnection': '测试连接',
-  'testing': '测试连接中...',
+  'testing': '测试连接中…',
   'testSuccess': '连接成功',
   'testFailed': '连接失败，请检查地址是否正确',
   'saveAndContinue': '保存并继续',
@@ -32,7 +32,7 @@ export const desktopZh: TranslationDict = {
   'isDefault': '当前默认',
   'refresh': '刷新',
   'ollamaNotRunning': '未检测到 Ollama 服务，请先启动',
-  'detecting': '检测中...',
+  'detecting': '检测中…',
 }
 
 export const desktopEn: TranslationDict = {

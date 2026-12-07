@@ -16,8 +16,8 @@ export const errorZh: TranslationDict = {
 
   // ======================== 错误信息 / Errors ========================
   'unauthorized': '未授权',
-  'requestFailed': '请求失败 ({status})',
-  'uploadFailed': '上传失败 ({status})',
+  'requestFailed': '请求失败（{status}）',
+  'uploadFailed': '上传失败（{status}）',
   'unknown': '未知错误',
   'saveFailed': '保存失败',
   'createAgentFailed': '创建失败',

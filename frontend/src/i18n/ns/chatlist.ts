@@ -18,7 +18,7 @@ export const chatlistZh: TranslationDict = {
   'noMessages': '暂无消息',
   'atYou': '@你',
   'menu': '菜单',
-  'searchPlaceholder': '搜索群聊或私信...',
+  'searchPlaceholder': '搜索群聊或私信…',
   'createNewGroup': '新建群聊',
   'createFirstGroup': '创建第一个群聊',
   'dndSuffix': '免打扰',

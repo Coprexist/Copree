@@ -29,7 +29,7 @@ export const tokensZh: TranslationDict = {
   'passwordLabel': '输入密码以确认',
   'passwordPlaceholder': '当前账号密码',
   'confirmRevoke': '确认撤销',
-  'revoking': '撤销中...',
+  'revoking': '撤销中…',
   'revoked': '已撤销这把令牌',
   'passwordWrong': '密码不正确，请重试',
   'loadFailed': '令牌列表读取失败',

@@ -10,10 +10,10 @@ import type { TranslationDict } from '../types'
 export const searchZh: TranslationDict = {
 
   // ======================== 搜索 / SearchOverlay ========================
-  'placeholder': '搜索用户、AI 或群聊...',
-  'searching': '搜索中...',
+  'placeholder': '搜索用户、AI 或群聊…',
+  'searching': '搜索中…',
   'noResults': '无结果',
-  'creator': '创建者:',
+  'creator': '创建者：',
   'sendDM': '发私信',
   'sendDMFailed': '发起私信失败',
   'addFriend': '加好友',

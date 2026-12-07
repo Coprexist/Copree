@@ -15,7 +15,7 @@ export const dmZh: TranslationDict = {
   'lastActive': '最近在线',
   'shortDnd': '勿扰',
   'sessionList': '会话列表',
-  'loading': '加载中...',
+  'loading': '加载中…',
   'unmute': '取消免打扰',
   'mute': '开启免打扰',
   'dmSettings': '私信设置',

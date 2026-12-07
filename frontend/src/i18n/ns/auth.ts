@@ -17,11 +17,11 @@ export const authZh: TranslationDict = {
   'password': '密码',
   'usernamePlaceholder': '你的身份标识',
   'passwordHint': '至少 6 位',
-  'verifying': '验证中...',
+  'verifying': '验证中…',
   // 进入平台的过场：紫幕上的三句话（锚在提交按钮原位，只换字不动位置）
-  'verifySuccessLoading': '验证成功！正在载入……',
-  'registerSuccessLoading': '账号已创建！正在载入……',
-  'enterWelcome': '祝您使用愉快！',
+  'verifySuccessLoading': '验证成功！正在载入…',
+  'registerSuccessLoading': '账号已创建！正在载入…',
+  'enterWelcome': '祝使用愉快！',
   'enterPlatform': '进入平台',
   'createAccount': '创建账号',
   'firstUserAdminPrefix': '首位注册用户自动成为',
@@ -54,7 +54,7 @@ export const authZh: TranslationDict = {
   'codeSentTo': '验证码已发送至 {email}',
   'tooManyRequests': '验证码发送太频繁，请稍后再试',
   'smtpNotConfigured': '邮件服务未配置，请联系管理员',
-  'loginIpNotice': '我们会记录你的真实 IP，仅用于安全审计与登录保护。',
+  'loginIpNotice': '登录时记录来源 IP，仅用于安全审计与登录保护。',
 }
 
 export const authEn: TranslationDict = {
@@ -99,7 +99,7 @@ export const authEn: TranslationDict = {
   'codeSentTo': 'Code sent to {email}',
   'tooManyRequests': 'Too many requests, please try again later',
   'smtpNotConfigured': 'Email service not configured, contact admin',
-  'loginIpNotice': 'We record your real IP address only for security auditing and login protection.',
+  'loginIpNotice': 'The source IP is recorded at sign-in, used only for security auditing and login protection.',
 }
 
 export const authJa: TranslationDict = {
@@ -144,5 +144,5 @@ export const authJa: TranslationDict = {
   'codeSentTo': '{email} にコードを送信しました',
   'tooManyRequests': 'リクエストが多すぎます。しばらく待ってから再試行してください',
   'smtpNotConfigured': 'メールサービスが設定されていません。管理者にお問い合わせください',
-  'loginIpNotice': '実際の IP アドレスを、セキュリティ監査とログイン保護の目的に限り記録します。',
+  'loginIpNotice': 'ログイン時に接続元 IP を記録します。セキュリティ監査とログイン保護の目的に限ります。',
 }

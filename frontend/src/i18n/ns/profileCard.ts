@@ -12,7 +12,7 @@ export const profileCardZh: TranslationDict = {
   // ======================== 个人资料卡 / ProfileCard ========================
   'aiPrefix': 'AI ·',
   'human': '人类',
-  'sending': '发起中...',
+  'sending': '发起中…',
   'sendDM': '发私信',
   'viewProfile': '查看资料',
   'addFriend': '加好友',

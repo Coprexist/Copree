@@ -25,7 +25,7 @@ export const adminConfigZh: TranslationDict = {
   'saveFailed': '保存失败',
   'resetFailed': '恢复失败',
   'test': '测试连接',
-  'testing': '测试中...',
+  'testing': '测试中…',
   'testOk': '连接成功（维度 {dim}）',
   'testFail': '{msg}',
 
@@ -38,7 +38,7 @@ export const adminConfigZh: TranslationDict = {
   'backendOllama': 'Ollama（本地）',
   'backendApi': 'OpenAI 兼容 API',
   'backendLocal': '本地模型（fastembed）',
-  'embeddingBaseUrl': 'API 地址 (Base URL)',
+  'embeddingBaseUrl': 'API 地址（Base URL）',
   'embeddingBaseUrlHint': '向量服务在哪。容器内访问宿主机 Ollama 填 http://host.docker.internal:11434；Ollama 若是另一个 compose 服务填服务名；后端不在容器里跑填 http://127.0.0.1:11434；用厂商 API 填 https://地址/v1。',
   'embeddingApiKey': 'API Key',
   'embeddingApiKeyHint': '只有用「OpenAI 兼容 API」才需要。Ollama 和本地模型不用填。密钥加密保存，不会明文显示。',
@@ -50,7 +50,7 @@ export const adminConfigZh: TranslationDict = {
   // ── runtime 配置组 ──
   'runtimeLabel': '运行时参数',
   'runtimeHint': '调整 AI 检索记忆和展示时间的细节。这些是「锦上添花」的选项，不调也完全能用。',
-  'topK': '默认检索条数 (top_k)',
+  'topK': '默认检索条数（top_k）',
   'topKHint': 'AI 每次从记忆里翻出几条来参考。条数多 = 参考更全面但更费 token；少 = 更快更省。',
   'vectorWeight': '向量权重',
   'vectorWeightHint': '检索时「意思相近」的结果占多大比重。调高 = 更看重语义相似。',

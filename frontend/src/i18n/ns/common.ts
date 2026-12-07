@@ -10,7 +10,7 @@ import type { TranslationDict } from '../types'
 export const commonZh: TranslationDict = {
 
   // ======================== 通用 / Common ========================
-  'loading': '加载中...',
+  'loading': '加载中…',
   'group': '群聊',
   'user': '用户',
   'load': '加载',
@@ -53,8 +53,8 @@ export const commonZh: TranslationDict = {
   'expand': '展开',
   'refresh': '刷新',
   'export': '导出',
-  'exporting': '导出中...',
-  'saving': '保存中...',
+  'exporting': '导出中…',
+  'saving': '保存中…',
   'set': '设置',
   'moreTriggers': '+{count} 个触发条件',
   'enabled': '开启',
@@ -72,7 +72,7 @@ export const commonZh: TranslationDict = {
   'redeemFailed': '兑换失败',
   'grid': '排列',
   'uploadImage': '上传图片',
-  'uploading': '上传中...',
+  'uploading': '上传中…',
 
   // common
   'apply': '应用',

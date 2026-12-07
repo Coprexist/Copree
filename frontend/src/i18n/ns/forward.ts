@@ -10,7 +10,7 @@ import type { TranslationDict } from '../types'
 export const forwardZh: TranslationDict = {
 
   // ======================== 文件转发 / Forward ========================
-  'searchPlaceholder': '搜索群聊或联系人...',
+  'searchPlaceholder': '搜索群聊或联系人…',
   'noTargets': '暂无群聊或联系人',
   'groupsLabel': '群聊',
   'dmLabel': '联系人',

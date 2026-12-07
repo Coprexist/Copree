@@ -22,7 +22,7 @@ export const listZh: TranslationDict = {
   'noSearchResults': '未找到匹配的用户',
   'tryOtherKeywords': '试试其他关键词',
   'search': '搜索用户',
-  'searchPlaceholder': '搜索用户...',
+  'searchPlaceholder': '搜索用户…',
   'searchButton': '搜索用户',
   'searchEmptyDesktop': '无匹配结果',
   'accept': '接受',
