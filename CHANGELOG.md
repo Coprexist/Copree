@@ -45,6 +45,8 @@
 
 - 实例内中文文案统一排版：省略号 `...`／`…`／`……` 三种写法归一为 `…`，中文后接的半角冒号、逗号改全角，中英文之间补空格，`""` 引号改 `「」`、中文语境括号改全角，共 127 处。按「分面定调」修订措辞：合规与系统面改陈述句（`auth:loginIpNotice`、`tool:channel.hostedGetQrHint`、`usage:matrixHint`、`tool:channel.step3`、`groupSettings:proxyAnnouncementHint`、`admin:maintenanceDescNormal`、`modal:importResolveHint`），情感面（欢迎语、引导完成页）保留原有口吻。
 
+- 删除 5 个无人引用的文案键：`chat:startDMConversation`、`chat:startGroupConversation`、`adminConfig:runtimeHint`、`adminConfig:bm25WeightHint`、`agentDetail:agentApiNoPreset`。三语各删一行，字典键数 3502 → 3497，`tsc` 与四条 i18n 闸复核通过。
+
 ### 🎨 界面与交互
 
 - 侧栏品牌区的版本号改为与「Copree」纵向对齐。此前两者并排，版本号一长就被挤到下一行，换行位置随版本号长度变化，看起来没有对齐。
