@@ -6,8 +6,8 @@
  *   不受影响，agent 释放时注册自动回收。
  * - `fetch_events` 不注册：取事件是 runtime 的职责，不是模型的动作。
  * - 工具的 `inputSchema` 原样作为 DSH 工具的 `parameters`（schema 单一来源，不另写一份）。
- * - 业务失败（`isError: true`）抛错：DSH 会把它变成 `isError: true` 的工具结果交回模型，
- *   模型自己决定纠正参数还是解释；DSH 不会自动重试工具调用。
+ * - 业务失败（`isError: true`）抛错：DSH 把它转成 `isError: true` 的工具结果交回模型。
+ *   纠正参数还是向用户解释，由模型判断；DSH 不自动重试工具调用。
  */
 import type { McpToolInfo, McpToolResult } from './mcp.ts'
 
@@ -58,7 +58,7 @@ export function toToolDefinition(tool: McpToolInfo, options: InstallOptions): {
     : { type: 'object', properties: {} }
   return {
     name: dshToolName(tool.name),
-    description: tool.description ?? `Copree 平台工具 ${tool.name}`,
+    description: tool.description ?? `Copree 平台工具 ${tool.name}（平台未提供描述）`,
     parameters: parameters as Record<string, unknown>,
     output: {
       // 输出不约束形状：Copree 的 structuredContent 各异，模型读的是渲染后的文本。
@@ -69,7 +69,7 @@ export function toToolDefinition(tool: McpToolInfo, options: InstallOptions): {
       const sessionId = exec.agent?.session?.id
       if (sessionId !== undefined && sessionId !== options.sessionId) {
         throw new Error(
-          `Copree 工具 ${tool.name} 被不属于外驻 ${options.endpointLabel} 的会话调用（${sessionId}）；拒绝执行。`,
+          `Copree 工具 ${tool.name} 只对外驻会话开放：会话 ${sessionId} 不属于外驻 ${options.endpointLabel}，已拒绝执行。`,
         )
       }
       const result = await options.caller.callTool(tool.name, args ?? {}, exec.signal)

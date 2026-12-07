@@ -171,7 +171,7 @@ export class CopreeRuntime {
   async start(): Promise<void> {
     if (this.options.config.token.length === 0) {
       this.starting = false
-      this.options.logger.warn('未配置外驻令牌（token），插件不启动：事件循环与响铃都不会起来。')
+      this.options.logger.warn('未配置外驻令牌（token），插件不启动：事件循环与响铃均不工作。')
       return
     }
     this.running = true

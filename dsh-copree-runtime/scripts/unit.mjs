@@ -53,6 +53,31 @@ test('私信/闹钟/触发器/世界事件都渲染成可读文本', () => {
   assert.match(renderEventPrompt({ seq: 4, kind: 'world_event', name: 'rain', title: '下雨了', payload: { mm: 5 } }), /世界事件[\s\S]*标题：下雨了[\s\S]*"mm": 5/)
 })
 
+test('回话口径：私信事件点名 copree_send_dm 与发送者 id', () => {
+  const text = renderEventPrompt({ seq: 6, kind: 'dm', session_id: 7, message_id: 8, content: 'hi', sender_id: 9 })
+  assert.match(text, /copree_send_dm\(target_user_id=9\)/)
+  assert.match(text, /只输出正文，对方看不到/)
+  // 条件式：不回复时整条提示依然成立，不逼模型每条都发消息。
+  assert.match(text, /若要回复/)
+  assert.match(text, /停止调用工具即可，不需要调工具去结束/)
+})
+
+test('回话口径：群消息事件点名 copree_send_gm 与群 id，不混用私信工具', () => {
+  const text = renderEventPrompt({ seq: 7, kind: 'message', group_id: 91, message_id: 1, content: 'hi' })
+  assert.match(text, /copree_send_gm\(group_id=91\)/)
+  assert.doesNotMatch(text, /copree_send_dm/)
+})
+
+test('回话口径：闹钟/触发器/世界事件不追加回话指令（没有对象可回）', () => {
+  for (const event of [
+    { seq: 8, kind: 'alarm', alarm_id: 3, task: '喝水' },
+    { seq: 9, kind: 'trigger', trigger_id: 4, task: '日报' },
+    { seq: 10, kind: 'world_event', name: 'rain', title: '下雨了' },
+  ]) {
+    assert.doesNotMatch(renderEventPrompt(event), /copree_send_/)
+  }
+})
+
 test('未知 kind 不丢信息：原样贴出载荷', () => {
   const text = renderEventPrompt({ seq: 5, kind: 'future_kind', foo: 'bar' })
   assert.match(text, /未知事件（future_kind）/)

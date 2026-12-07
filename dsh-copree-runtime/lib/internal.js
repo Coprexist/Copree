@@ -33,6 +33,17 @@ function eventLabel(kind) {
 function eventTitle(event) {
   return `\u3010Copree \u4E8B\u4EF6 #${event.seq} \xB7 ${eventLabel(event.kind)}\u3011`;
 }
+function replyHint(event) {
+  if (event.kind === "dm") {
+    const userId = num(event.sender_id);
+    return userId === void 0 ? "\u82E5\u8981\u56DE\u590D\uFF0C\u8C03\u7528 copree_send_dm\uFF0Ctarget_user_id \u53D6\u4E0A\u9762\u7684\u53D1\u9001\u8005 id\u3002\u53EA\u8F93\u51FA\u6B63\u6587\uFF0C\u5BF9\u65B9\u770B\u4E0D\u5230\u3002" : `\u82E5\u8981\u56DE\u590D\uFF0C\u8C03\u7528 copree_send_dm(target_user_id=${userId})\u3002\u53EA\u8F93\u51FA\u6B63\u6587\uFF0C\u5BF9\u65B9\u770B\u4E0D\u5230\u3002`;
+  }
+  if (event.kind === "message") {
+    const groupId = num(event.group_id);
+    return groupId === void 0 ? "\u82E5\u8981\u56DE\u590D\uFF0C\u8C03\u7528 copree_send_gm\uFF0Cgroup_id \u53D6\u4E0A\u9762\u7684\u7FA4\u804A ID\u3002\u53EA\u8F93\u51FA\u6B63\u6587\uFF0C\u7FA4\u91CC\u770B\u4E0D\u5230\u3002" : `\u82E5\u8981\u56DE\u590D\uFF0C\u8C03\u7528 copree_send_gm(group_id=${groupId})\u3002\u53EA\u8F93\u51FA\u6B63\u6587\uFF0C\u7FA4\u91CC\u770B\u4E0D\u5230\u3002`;
+  }
+  return void 0;
+}
 function renderEventPrompt(event, presetId) {
   const lines = [eventTitle(event)];
   const at = text(event.at);
@@ -92,9 +103,11 @@ ${JSON.stringify(event.payload, null, 2)}`
   }
   lines.push(
     "",
-    "\u8FD9\u662F\u5E73\u53F0\u66FF\u4F60\u6536\u4E0B\u7684\u4E00\u6761\u65B0\u4E8B\u4EF6\u3002\u9700\u8981\u884C\u52A8\u5C31\u7528 copree_ \u5DE5\u5177\uFF1B\u7EC6\u8282\u7528\u5DE5\u5177\u67E5\uFF0C\u4E0D\u8981\u51ED\u8BB0\u5FC6\u7F16\u9020\u3002",
-    "\u5904\u7406\u5B8C\u8FD9\u4E00\u6761\u5C31\u6B63\u5E38\u7ED3\u675F\u672C\u8F6E\u3002"
+    "\u8FD9\u662F\u5E73\u53F0\u66FF\u4F60\u6536\u4E0B\u7684\u4E00\u6761\u65B0\u4E8B\u4EF6\u3002\u9700\u8981\u884C\u52A8\u5C31\u7528 copree_ \u5DE5\u5177\uFF1B\u7EC6\u8282\u7528\u5DE5\u5177\u67E5\uFF0C\u4E0D\u8981\u51ED\u8BB0\u5FC6\u7F16\u9020\u3002"
   );
+  const hint = replyHint(event);
+  if (hint !== void 0) lines.push(hint);
+  lines.push("\u5904\u7406\u5B8C\u8FD9\u4E00\u6761\u5C31\u6B63\u5E38\u7ED3\u675F\u672C\u8F6E\uFF1A\u505C\u6B62\u8C03\u7528\u5DE5\u5177\u5373\u53EF\uFF0C\u4E0D\u9700\u8981\u8C03\u5DE5\u5177\u53BB\u7ED3\u675F\u3002");
   if (presetId !== void 0 && presetId.length > 0) {
     lines.push(`\uFF08runtime preset: ${presetId}\uFF09`);
   }
@@ -360,7 +373,7 @@ function toToolDefinition(tool, options) {
   const parameters = typeof schema === "object" && schema !== null ? schema : { type: "object", properties: {} };
   return {
     name: dshToolName(tool.name),
-    description: tool.description ?? `Copree \u5E73\u53F0\u5DE5\u5177 ${tool.name}`,
+    description: tool.description ?? `Copree \u5E73\u53F0\u5DE5\u5177 ${tool.name}\uFF08\u5E73\u53F0\u672A\u63D0\u4F9B\u63CF\u8FF0\uFF09`,
     parameters,
     output: {
       // 输出不约束形状：Copree 的 structuredContent 各异，模型读的是渲染后的文本。
@@ -371,7 +384,7 @@ function toToolDefinition(tool, options) {
       const sessionId = exec.agent?.session?.id;
       if (sessionId !== void 0 && sessionId !== options.sessionId) {
         throw new Error(
-          `Copree \u5DE5\u5177 ${tool.name} \u88AB\u4E0D\u5C5E\u4E8E\u5916\u9A7B ${options.endpointLabel} \u7684\u4F1A\u8BDD\u8C03\u7528\uFF08${sessionId}\uFF09\uFF1B\u62D2\u7EDD\u6267\u884C\u3002`
+          `Copree \u5DE5\u5177 ${tool.name} \u53EA\u5BF9\u5916\u9A7B\u4F1A\u8BDD\u5F00\u653E\uFF1A\u4F1A\u8BDD ${sessionId} \u4E0D\u5C5E\u4E8E\u5916\u9A7B ${options.endpointLabel}\uFF0C\u5DF2\u62D2\u7EDD\u6267\u884C\u3002`
         );
       }
       const result = await options.caller.callTool(tool.name, args ?? {}, exec.signal);

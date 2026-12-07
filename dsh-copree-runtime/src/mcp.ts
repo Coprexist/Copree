@@ -3,8 +3,8 @@
  * Copree agent endpoint 的 MCP 客户端（JSON-RPC 2.0 over Streamable HTTP）。
  *
  * 只实现这个外驻真正需要的三个方法：initialize / tools/list / tools/call。
- * 契约见 docs/spec/runtime-integration.md §2；v0.1 没有 GET SSE 流、没有 session、
- * 没有 notifications 语义（我们只发一次 initialized 宣告，平台忽略也无妨）。
+ * 契约见 docs/spec/runtime-integration.md §2。v0.1 不含 GET SSE 流与 session；
+ * 也不实现 notifications 语义：initialized 只发一次，平台忽略该帧不影响后续请求。
  *
  * 错误分两类（§6）：
  *   - JSON-RPC `error` 对象 → {@link McpProtocolError}：请求形状不对，不原地重试；

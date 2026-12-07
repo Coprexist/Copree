@@ -56,6 +56,32 @@ export function eventTitle(event: CopreeEvent): string {
 }
 
 /**
+ * 回话口径。
+ *
+ * DSH 这一侧输出的正文只留在本地会话里，不会进 Copree——平台只认投递过的消息。
+ * 所以「回复」在这里是一个动作，不是一段文字。把工具名和目标直接写出来，比让模型
+ * 从「需要行动就用 copree_ 工具」自己推断少一次失误（2026-12-07 实测：输出了正文
+ * 就结束，对方什么都没收到）。
+ *
+ * 只给需要回话的两类事件：闹钟、触发器、世界事件不需要「回」给谁。
+ */
+function replyHint(event: CopreeEvent): string | undefined {
+  if (event.kind === 'dm') {
+    const userId = num(event.sender_id)
+    return userId === undefined
+      ? '若要回复，调用 copree_send_dm，target_user_id 取上面的发送者 id。只输出正文，对方看不到。'
+      : `若要回复，调用 copree_send_dm(target_user_id=${userId})。只输出正文，对方看不到。`
+  }
+  if (event.kind === 'message') {
+    const groupId = num(event.group_id)
+    return groupId === undefined
+      ? '若要回复，调用 copree_send_gm，group_id 取上面的群聊 ID。只输出正文，群里看不到。'
+      : `若要回复，调用 copree_send_gm(group_id=${groupId})。只输出正文，群里看不到。`
+  }
+  return undefined
+}
+
+/**
  * 把一条事件渲染成投给 DSH 会话的一轮 prompt。
  *
  * @param event - `fetch_events` 返回的一条事件。
@@ -122,8 +148,10 @@ export function renderEventPrompt(event: CopreeEvent, presetId?: string): string
   lines.push(
     '',
     '这是平台替你收下的一条新事件。需要行动就用 copree_ 工具；细节用工具查，不要凭记忆编造。',
-    '处理完这一条就正常结束本轮。',
   )
+  const hint = replyHint(event)
+  if (hint !== undefined) lines.push(hint)
+  lines.push('处理完这一条就正常结束本轮：停止调用工具即可，不需要调工具去结束。')
   if (presetId !== undefined && presetId.length > 0) {
     lines.push(`（runtime preset: ${presetId}）`)
   }
