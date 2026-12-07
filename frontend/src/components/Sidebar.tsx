@@ -37,16 +37,20 @@ export default function Sidebar({ mobile, onClose, translucent }: { mobile?: boo
       {/* 头部 */}
       <div className="top-bar h-14 px-4 flex items-center justify-between shrink-0">
         {!collapsed && (
-          <div className="flex items-center gap-2">
-            <div className="w-6 h-6 rounded-control flex items-center justify-center shadow shadow-primary-500/30 overflow-hidden">
+          <div className="flex min-w-0 items-center gap-2">
+            <div className="w-6 h-6 shrink-0 rounded-control flex items-center justify-center shadow shadow-primary-500/30 overflow-hidden">
               <img src="/brand/coprexist-icon.svg" alt="Copree" className="w-full h-full object-contain" />
             </div>
-            <span className="text-base font-bold text-textPrimary tracking-tight">Copree</span>
-            {appVersion && (
-              <span className="text-[10px] font-medium tabular-nums leading-none text-textMuted translate-y-[3px]">
-                v{appVersion}
-              </span>
-            )}
+            {/* 品牌名与版本号纵向对齐：并排时版本号一长就被挤到下一行，换行位置还随版本号变，
+                两行看起来就没对齐。这里固定成两行、左边缘对齐，超长截断。 */}
+            <div className="flex min-w-0 flex-col">
+              <span className="text-base font-bold leading-tight text-textPrimary tracking-tight">Copree</span>
+              {appVersion && (
+                <span className="truncate text-[10px] font-medium leading-tight tabular-nums text-textMuted">
+                  v{appVersion}
+                </span>
+              )}
+            </div>
           </div>
         )}
         {mobile ? (
