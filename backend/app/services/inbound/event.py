@@ -71,13 +71,16 @@ class Attachment:
 def _attachments(raw: Iterable[Any] | None) -> tuple[Attachment, ...]:
     """把平台那一侧的附件数组归一成可转述的形状，认不出的条目丢掉。
 
-    归一只写这一处：四个投递点都调它，不在投递点各自挑字段——否则「外驻看到的
-    附件」会有四份定义，加一个属性就要追四次。
+    已构造好的 `Attachment` 原样保留：构造期归一会再跑一次，不能把上一轮的
+    结果当成认不出的条目丢掉。
     """
     if not raw:
         return ()
     out: list[Attachment] = []
     for item in raw:
+        if isinstance(item, Attachment):
+            out.append(item)
+            continue
         if not isinstance(item, dict):
             continue
         out.append(Attachment(
@@ -89,9 +92,64 @@ def _attachments(raw: Iterable[Any] | None) -> tuple[Attachment, ...]:
     return tuple(out)
 
 
+def _opt_str(value: Any) -> str | None:
+    """可选的字符串：缺席保持 None，其余转字符串。"""
+    return None if value is None else str(value)
+
+
+def _count(value: Any) -> int:
+    """计数类字段：认不出就是 0，不把脏值传下去。"""
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _mapping(value: Any) -> dict:
+    """结构化载荷：不是 dict 就当作没有。"""
+    return value if isinstance(value, dict) else {}
+
+
+def _int_tuple(value: Any) -> tuple[int, ...] | None:
+    """「只叫这几个」的 id 集合：缺席保持 None，脏值丢掉。"""
+    if not value:
+        return None
+    return tuple(ids) if (ids := [x for x in (_int(v) for v in value) if x is not None]) else None
+
+
+# 构造期归一：**类型自己拥有规则**，任何构造路径都绕不过去。
+# 每一项是 (字段名, 转换函数, 已正确的类型)：类型已经对了就跳过——工厂传的本来就是
+# 正确类型，这条快速路径让常见构造不必付出转换的代价，只有旧形状才真的转。
+# 加字段只在这张表里加一行，不在工厂与 from_raw 各写一遍。
+# 第四项 none_ok：None 本身就是合法值（可选字段），直接跳过；
+# 只有默认值不是 None 的字段（计数、附件、载荷）才把 None 也转一遍。
+_COERCERS: tuple[tuple[str, Any, type, bool], ...] = (
+    # id：外面来的可能是字符串，脏值当没有
+    ("agent_id", _int, int, True),
+    ("ai_user_id", _int, int, True),
+    ("group_id", _int, int, True),
+    ("message_id", _int, int, True),
+    ("sender_id", _int, int, True),
+    ("alarm_id", _int, int, True),
+    ("trigger_id", _int, int, True),
+    ("world_id", _int, int, True),
+    ("requester_id", _int, int, True),
+    # 其余类型面
+    ("session_id", _opt_str, str, True),
+    ("chain_depth", _count, int, False),
+    ("attachments", _attachments, tuple, False),
+    ("payload", _mapping, dict, False),
+    ("only_ai_ids", _int_tuple, tuple, True),
+)
+
+
 @dataclass(frozen=True)
 class InboundEvent:
-    """一次触发。纯数据、无行为——字段之外的一切都不在这里。
+    """一次触发。纯数据：没有业务行为，唯一的处理是构造期把字段收成声明的类型。
+
+    `_COERCERS` 是这张表的唯一出处：工厂与 `from_raw()` 都只填字段，转换在
+    `__post_init__` 里跑一次。两条入口对同一份输入必须得到相等的对象，
+    `tests/test_inbound_transport.py` 钉住这一点。
 
     字段分三组，只是阅读上的分组，形状仍然是扁平的：
 
@@ -146,6 +204,17 @@ class InboundEvent:
     payload: dict = field(default_factory=dict)
     note: str = ""
 
+    def __post_init__(self) -> None:
+        """构造期归一：工厂与 from_raw 共用同一张表，两条入口不会再各转一半。
+
+        frozen 只在赋值完成后生效，构造期仍可改；出来后对外不可变。
+        """
+        for name, coerce, expected, none_ok in _COERCERS:
+            value = getattr(self, name)
+            if type(value) is expected or (none_ok and value is None):
+                continue                      # 快速路径：工厂传的已经是正确类型
+            object.__setattr__(self, name, coerce(value))
+
     # ── 判据 ──
 
     @property
@@ -171,13 +240,13 @@ class InboundEvent:
         """群里有人说话（人类，或另一个 AI 接话）。"""
         return cls(
             kind=KIND_MESSAGE, content=content or "",
-            conversation_type="group", group_id=_int(group_id), message_id=_int(message_id),
-            sender_type=sender_type, sender_id=_int(sender_id),
-            chain_depth=int(chain_depth or 0), message_type=message_type or "normal",
-            attachments=_attachments(attachments),
+            conversation_type="group", group_id=group_id, message_id=message_id,
+            sender_type=sender_type, sender_id=sender_id,
+            chain_depth=chain_depth, message_type=message_type or "normal",
+            attachments=attachments,
             source_public_id=source_public_id,
-            only_ai_ids=tuple(only_ai_ids) if only_ai_ids else None,
-            agent_id=_int(agent_id),
+            only_ai_ids=only_ai_ids,
+            agent_id=agent_id,
         )
 
     @classmethod
@@ -191,12 +260,12 @@ class InboundEvent:
         """私信。"""
         return cls(
             kind=KIND_DM, content=content or "",
-            conversation_type="dm", session_id=str(session_id), message_id=_int(message_id),
-            sender_type=sender_type, sender_id=_int(sender_id),
-            chain_depth=int(chain_depth or 0), force_own_key=bool(force_own_key),
-            attachments=_attachments(attachments),
-            only_ai_ids=tuple(only_ai_ids) if only_ai_ids else None,
-            agent_id=_int(agent_id),
+            conversation_type="dm", session_id=session_id, message_id=message_id,
+            sender_type=sender_type, sender_id=sender_id,
+            chain_depth=chain_depth, force_own_key=bool(force_own_key),
+            attachments=attachments,
+            only_ai_ids=only_ai_ids,
+            agent_id=agent_id,
         )
 
     @classmethod
@@ -205,8 +274,8 @@ class InboundEvent:
     ) -> "InboundEvent":
         """闹钟到点。"""
         return cls(
-            kind=KIND_ALARM, agent_id=_int(agent_id),
-            alarm_id=_int(alarm_id), task=task or "",
+            kind=KIND_ALARM, agent_id=agent_id,
+            alarm_id=alarm_id, task=task or "",
         )
 
     @classmethod
@@ -215,8 +284,8 @@ class InboundEvent:
     ) -> "InboundEvent":
         """触发器到点（走与闹钟同一条执行链）。"""
         return cls(
-            kind=KIND_TRIGGER, agent_id=_int(agent_id),
-            trigger_id=_int(trigger_id), task=task or "",
+            kind=KIND_TRIGGER, agent_id=agent_id,
+            trigger_id=trigger_id, task=task or "",
         )
 
     @classmethod
@@ -227,10 +296,10 @@ class InboundEvent:
     ) -> "InboundEvent":
         """世界发来的一件事。"""
         return cls(
-            kind=KIND_WORLD_EVENT, agent_id=_int(agent_id),
-            world_id=_int(world_id), group_id=_int(group_id),
+            kind=KIND_WORLD_EVENT, agent_id=agent_id,
+            world_id=world_id, group_id=group_id,
             name=str(name or ""), title=str(title or ""),
-            payload=dict(payload or {}), note=str(note or ""),
+            payload=payload, note=str(note or ""),
         )
 
     @classmethod
@@ -244,8 +313,8 @@ class InboundEvent:
         由 `friend_service.trigger_ai_auto_respond` 直接调用（见 HANDLERS 注释）。
         """
         return cls(
-            kind=KIND_FRIEND_REQUEST, agent_id=_int(agent_id),
-            requester_id=_int(requester_id),
+            kind=KIND_FRIEND_REQUEST, agent_id=agent_id,
+            requester_id=requester_id,
             actor_name=str(requester_name or ""), content=str(message or ""),
         )
 
@@ -261,10 +330,10 @@ class InboundEvent:
         真正的上下文由这一轮自己读会话历史。
         """
         return cls(
-            kind=KIND_RESUME, agent_id=_int(agent_id), ai_user_id=_int(ai_user_id),
+            kind=KIND_RESUME, agent_id=agent_id, ai_user_id=ai_user_id,
             conversation_type=conversation_type,
             content=content or "", actor_name=actor_name or "",
-            group_id=_int(group_id), session_id=str(session_id) if session_id else None,
+            group_id=group_id, session_id=session_id,
         )
 
     # ── 兼容层：旧形状进来，统一对象出去 ──
@@ -293,32 +362,21 @@ class InboundEvent:
         if kind in CONVERSATION_KINDS:
             conv = raw.get("conversation_type") or ("dm" if kind == KIND_DM else "group")
             clean["conversation_type"] = conv
-        if clean.get("group_id") is not None:
-            clean["group_id"] = _int(clean["group_id"])
-        if clean.get("message_id") is not None:
-            clean["message_id"] = _int(clean["message_id"])
-        if clean.get("sender_id") is not None:
-            clean["sender_id"] = _int(clean["sender_id"])
-        if clean.get("agent_id") is not None:
-            clean["agent_id"] = _int(clean["agent_id"])
-        if clean.get("ai_user_id") is not None:
-            clean["ai_user_id"] = _int(clean["ai_user_id"])
-        if raw.get("only_ai_ids"):
-            clean["only_ai_ids"] = tuple(int(x) for x in raw["only_ai_ids"])
+            # 工厂对消息类的默认值是「人说的」；旧形状不带这个键时按同一个默认走，
+            # 否则同一个发送方会从两条入口得到不同的身份。
+            clean.setdefault("sender_type", "human")
 
-        # 续跑事件历史上用 sender_name 带「上一次是谁说的」，归到 actor_name
+        # 旧形状的键名差异收在这里——这是兼容层唯一的职责，类型转换交给构造期。
+        # 续跑事件历史上用 sender_name 带「上一次是谁说的」，归到 actor_name；
+        # 好友申请的附言在旧形状里叫 message，工厂里叫 content。
         if not clean.get("actor_name") and raw.get("sender_name"):
             clean["actor_name"] = str(raw["sender_name"])
-        if clean.get("session_id") is not None:
-            clean["session_id"] = str(clean["session_id"])
-        clean.setdefault("content", "")
+        if kind == KIND_FRIEND_REQUEST:
+            if not clean.get("actor_name") and raw.get("requester_name"):
+                clean["actor_name"] = str(raw["requester_name"])
+            if not clean.get("content") and raw.get("message"):
+                clean["content"] = str(raw["message"])
         clean["content"] = str(clean.get("content") or "")
-        if not isinstance(clean.get("payload"), dict):
-            clean["payload"] = {}
-        # 旧形状里的 attachments 是平台原始数组（带 path），在这里归一：下游只认
-        # Attachment，不再各自判断「这条是工厂来的还是 dict 来的」。
-        if clean.get("attachments"):
-            clean["attachments"] = _attachments(clean["attachments"])
         return cls(**clean)
 
 

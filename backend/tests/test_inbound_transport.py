@@ -139,3 +139,86 @@ def test_from_raw_normalizes_platform_attachments():
     assert event.attachments[0].mime_type == "image/png"
     assert event.attachments[0].size == 12
 
+
+
+# ── 两条入口必须得到同一个对象 ──
+#
+# 工厂（新代码走的路径）与 from_raw（旧形状的兜底）是两个入口。归一规则如果各写
+# 一份，同一个字段就会从两边进来时类型不同——2026-12-08 实测过：alarm_id 在工厂
+# 里是 int，在 from_raw 里是 str。下面这张表钉住「同样的输入，两边必须相等」。
+
+@pytest.mark.parametrize("raw, built", [
+    (
+        {"type": "message", "group_id": "1", "message_id": "10",
+         "sender_type": "human", "sender_id": "2", "content": "在吗"},
+        InboundEvent.message(group_id=1, message_id=10, sender_id=2, content="在吗"),
+    ),
+    (
+        {"type": "dm", "conversation_type": "dm", "session_id": "s1",
+         "message_id": "10", "sender_id": "2", "content": "在吗"},
+        InboundEvent.dm(session_id="s1", message_id=10, sender_id=2, content="在吗"),
+    ),
+    (
+        {"type": "alarm", "agent_id": "5", "alarm_id": "7", "task": "起床"},
+        InboundEvent.alarm(agent_id=5, alarm_id=7, task="起床"),
+    ),
+    (
+        {"type": "trigger", "agent_id": "5", "trigger_id": "8", "task": "收菜"},
+        InboundEvent.trigger(agent_id=5, trigger_id=8, task="收菜"),
+    ),
+    (
+        {"type": "world_event", "agent_id": "5", "name": "下雨", "title": "天气",
+         "payload": {"mm": 3}, "note": "带伞", "world_id": "3", "group_id": "9"},
+        InboundEvent.world_event(agent_id=5, name="下雨", title="天气",
+                                 payload={"mm": 3}, note="带伞", world_id=3, group_id=9),
+    ),
+    (
+        {"type": "friend_request", "agent_id": "5", "requester_id": "9",
+         "requester_name": "某人", "message": "加个好友"},
+        InboundEvent.friend_request(agent_id=5, requester_id=9,
+                                    requester_name="某人", message="加个好友"),
+    ),
+    (
+        {"type": "resume", "agent_id": "5", "ai_user_id": "6", "conversation_type": "group",
+         "content": "上次说到这", "actor_name": "某人", "group_id": "9"},
+        InboundEvent.resume(agent_id=5, ai_user_id=6, conversation_type="group",
+                            content="上次说到这", actor_name="某人", group_id=9),
+    ),
+])
+def test_two_entry_points_agree(raw, built):
+    """同一逻辑输入，from_raw 与工厂必须得到相等的事件。漏归一一个字段就红。"""
+    assert InboundEvent.from_raw(raw) == built
+
+
+@pytest.mark.parametrize("kind, raw, field", [
+    ("alarm", {"type": "alarm", "agent_id": "5", "alarm_id": "7", "task": "起床"}, "alarm_id"),
+    ("trigger", {"type": "trigger", "agent_id": "5", "trigger_id": "8", "task": "收菜"}, "trigger_id"),
+    ("world_event", {"type": "world_event", "agent_id": "5", "name": "n", "title": "t",
+                     "world_id": "3"}, "world_id"),
+    ("friend_request", {"type": "friend_request", "agent_id": "5", "requester_id": "9",
+                        "requester_name": "某人"}, "requester_id"),
+])
+def test_ids_are_int_from_the_raw_entry_too(kind, raw, field):
+    """id 字段从旧形状进来也要是 int：否则外驻拿字符串比 id 会静默不匹配。"""
+    value = getattr(InboundEvent.from_raw(raw), field)
+    assert isinstance(value, int), f"{kind}.{field} 还是 {type(value).__name__}"
+
+
+def test_friend_request_keeps_its_message():
+    """旧形状里附言叫 message，工厂里叫 content：兼容层必须搬过去，不能丢。"""
+    event = InboundEvent.from_raw({
+        "type": "friend_request", "agent_id": "5", "requester_id": "9",
+        "requester_name": "某人", "message": "加个好友",
+    })
+    assert event.content == "加个好友"
+
+
+def test_attachments_survive_a_second_normalization():
+    """构造期归一会被再跑一次：已构造的 Attachment 不能当作认不出的条目丢掉。"""
+    first = InboundEvent.message(group_id=1, content="", attachments=[
+        {"file_id": "3", "name": "x.png", "mime_type": "image/png", "size": "12"},
+    ])
+    again = InboundEvent.from_raw({"kind": "message", "group_id": "1", "attachments": first.attachments})
+    assert again.attachments == first.attachments
+    assert first.attachments[0].file_id == 3
+
