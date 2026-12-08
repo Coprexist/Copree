@@ -11,6 +11,7 @@ drop_all + create_all，两个 worker 共用一个库就是互相清表（实测
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
 # 基准 _test，外加并行时的 _test_gw0 后缀；其它一律不算测试库
 _TEST_DB_RE = re.compile(r"_test(?:_[A-Za-z0-9]+)?$")
@@ -32,6 +33,31 @@ def worker_url(url: str, worker: str) -> str:
     # 必须 render_as_string(hide_password=False)：str(URL) 默认把口令写成 ***，
     # 拼出来的连接串会直接认证失败（SQLAlchemy 的防泄漏默认值，不是 bug）。
     return parsed.set(database=f"{parsed.database}_{worker}").render_as_string(hide_password=False)
+
+
+def with_password(url: str, secrets_dir: Path) -> str:
+    """连接串没带口令时，从应用同一个自举来源补上。
+
+    部署把口令从连接串里移走了（compose 只给 `ai_chat@postgres`，口令由
+    `app/config.py` 的 `_bootstrap_secrets` 从 `data/.secrets/db_password` 读出来再拼回去）。
+    测试库用的是同一个口令，所以测试基建要走同一条规则——否则 `ensure_database` 去连
+    `postgres` 库时会报「no password supplied」，而那句错误离原因很远：它只在需要建库或
+    改 GUC 的时候才出现，看起来像是测试代码坏了。
+
+    读不到文件就原样返回：CI 与外部实例上 `TEST_DATABASE_URL` 自带口令，这里不介入。
+    """
+    from sqlalchemy.engine import make_url
+
+    parsed = make_url(url)
+    if parsed.password:
+        return url
+    try:
+        password = (Path(secrets_dir) / "db_password").read_text().strip()
+    except OSError:
+        return url
+    if not password:
+        return url
+    return parsed.set(password=password).render_as_string(hide_password=False)
 
 
 def ensure_database(sync_url: str) -> None:

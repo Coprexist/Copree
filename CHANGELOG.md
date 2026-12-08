@@ -83,6 +83,8 @@
 
 - 入站事件新增契约矩阵：`tests/test_inbound_contract.py` 用一张 kind × 下游的表钉住每种事件在外驻载荷、分发表处理器与提示词渲染三处的落点。表的键必须等于 `ALL_KINDS`，各行的字段并集必须等于 `InboundEvent` 的字段全集，工厂产物的已填字段必须与登记相等——加 kind、加字段、改分发表，任何一处没登记都会失败。
 
+- 测试库连接串按应用同一条规则补口令：`tests/_dburl.py` 的 `with_password` 在连接串缺口令时读 `data/.secrets/db_password`，读不到就原样返回。此前按文档跑法（`docker exec … printenv DATABASE_URL` 再换成测试库）拿到的是无口令连接串，`migrated_db` 在 `ensure_database` 连 `postgres` 库时报「no password supplied」，20 个用到数据库的用例在 fixture 阶段就失败；现在同一条命令可以直接跑。
+
 ### 📝 文档与工程
 
 - 随包 Python 解释器改用 `install_only_stripped` 归档：Windows 归档 47.5 MB → 22.4 MB、Linux 68.2 MB → 34.8 MB，macOS 两个架构几乎不变。stripped 只去掉测试套件、头文件、静态库与调试符号，标准库和扩展模块一个不少。

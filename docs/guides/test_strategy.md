@@ -89,6 +89,11 @@ docker exec -w /app \
   ai_group_backend python tests/run_without_pytest.py
 ```
 
+连接串**不用自己带口令**：部署把口令从 `DATABASE_URL` 里移走了（`app/config.py` 从
+`data/.secrets/db_password` 读出来再拼回去），测试基建按同一条规则补上——`tests/_dburl.py` 的
+`with_password` 在连接串缺口令时读同一个文件。指向外部实例时把口令写进 `TEST_DATABASE_URL` 即可，
+那时它已经带着口令，这一步不介入。
+
 运行器只实现了 `pytest.fixture`、`pytest.mark` 与 `pytest.raises`：判异常可以写 `with pytest.raises(X) as err:`
 （`err.value` 可用；旧用例里的 `try/except + assert` 也能跑）。参数化、插件、覆盖率仍要去装 pytest，
 不要往运行器里加功能。

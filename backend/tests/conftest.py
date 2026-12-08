@@ -22,7 +22,7 @@ TESTS_DIR = Path(__file__).parent
 sys.path.insert(0, str(BACKEND_DIR))
 sys.path.insert(0, str(TESTS_DIR))       # 测试自己的基建（_dburl / db_reset），与生产包无关
 
-from _dburl import ensure_database, is_test_database, worker_url  # noqa: E402
+from _dburl import ensure_database, is_test_database, with_password, worker_url  # noqa: E402
 
 
 def _require_test_database_url() -> str:
@@ -38,8 +38,11 @@ def _require_test_database_url() -> str:
 
 # 并行跑（pytest-xdist）时每个 worker 用自己的库：migrated_db 是 session 级
 # drop_all + create_all，共用一个库就是互相清表。单进程跑时 worker 为空、地址原样不变。
-TEST_DATABASE_URL = worker_url(
-    _require_test_database_url(), os.environ.get("PYTEST_XDIST_WORKER", ""))
+TEST_DATABASE_URL = with_password(
+    worker_url(_require_test_database_url(), os.environ.get("PYTEST_XDIST_WORKER", "")),
+    # 口令与运行中的应用同一个来源；此时 DATA_DIR 还没被换成临时目录，读到的是真实数据目录
+    Path(os.environ.get("DATA_DIR") or "/app/data") / ".secrets",
+)
 # sync 驱动由 async 连接串推导：少传一个环境变量，也少一处可写错的地方
 TEST_DATABASE_URL_SYNC = (
     os.environ.get("TEST_DATABASE_URL_SYNC") or TEST_DATABASE_URL.replace("+asyncpg", "")
