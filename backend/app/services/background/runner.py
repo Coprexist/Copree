@@ -10,7 +10,7 @@ import asyncio
 import logging
 import time
 
-from app.models.background_task import STATUS_FAILED, STATUS_SUCCEEDED
+from app.models.background_task import STATUS_FAILED, STATUS_INTERRUPTED, STATUS_SUCCEEDED
 from app.services.background import task_service
 
 logger = logging.getLogger(__name__)
@@ -26,6 +26,21 @@ def _summary(result: dict | None) -> str:
     return str(text)[:SUMMARY_LIMIT]
 
 
+async def _mark_interrupted(task_id: str) -> None:
+    """被取消时补终态。行已经不在 running（被挤掉）就什么都不做。"""
+    from app.database import async_session
+
+    try:
+        async with async_session() as db:
+            await task_service.finish(
+                db, task_id,
+                status=STATUS_INTERRUPTED,
+                error="任务被取消，结果不再返回（进程退出）",
+            )
+    except Exception as e:  # noqa: BLE001 —— 停机路径，写不进去也只能记一笔
+        logger.warning("后台任务 %s 补终态失败: %s", task_id, e)
+
+
 async def run(
     job: asyncio.Task,
     *,
@@ -35,15 +50,22 @@ async def run(
     started_at: float,
     context_ref: str | None = None,
 ) -> None:
-    """等 job 结束，落终态并通知 AI。被取消时直接退出（终态由调用方写）。"""
+    """等 job 结束，落终态并通知 AI。
+
+    取消有两种来源，行为不同：挤掉由调用方先写 evicted 再取消，停机没有任何人写。
+    所以被取消时不能直接退出——补一条 interrupted 再抛出，否则进程不重启，
+    这条任务会一直显示 running，等下次启动 mark_interrupted() 才收得回来。
+    """
     try:
         result = await job
         ok = not (isinstance(result, dict) and result.get("error", False))
         status = STATUS_SUCCEEDED if ok else STATUS_FAILED
         error = None if ok else _summary(result) or "工具返回失败"
     except asyncio.CancelledError:
-        # 挤掉 / 停机：evicted / interrupted 已经由调用方写好了，这里不覆盖
-        return
+        # 挤掉的 evicted 由 create_auto 写过，finish() 只改 still-running 的行，晚到的终态翻不了案；
+        # 停机没人写，只能在这里补。shield：外层正在取消本协程，写库要挡掉第二次取消才跑得完。
+        await asyncio.shield(_mark_interrupted(task_id))
+        raise
     except Exception as e:  # noqa: BLE001 —— 后台任务炸了不能静默
         logger.error("后台任务 %s 执行失败: %s", task_id, e, exc_info=True)
         result, status, error = {"error": True, "message": str(e)[:500]}, STATUS_FAILED, f"{type(e).__name__}: {e}"[:500]

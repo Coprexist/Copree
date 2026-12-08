@@ -40,13 +40,6 @@ function ProtectedLayout() {
   return <Layout />
 }
 
-function AdminGuard({ children }: { children: React.ReactNode }) {
-  const { user, loading } = useAuth()
-  if (loading) return null
-  if (!user || user.role !== 'admin') return <Navigate to="/chat" replace />
-  return <>{children}</>
-}
-
 const _routes = [
   {
     // 兜底错误页挂在根上：错误会冒泡到最近一个有 errorElement 的路由，
@@ -57,7 +50,7 @@ const _routes = [
       {
         path: '/',
         element: <ProtectedLayout />,
-        children: getProtectedRoutes(AdminGuard),
+        children: getProtectedRoutes(),
       },
       { path: '*', element: <NotFoundPage /> },
     ],

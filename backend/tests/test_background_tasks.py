@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 
+import pytest
 from sqlalchemy import text
 
 AGENT = 25
@@ -142,3 +143,60 @@ async def test_dispatch_hands_timeout_over_to_background(migrated_db):
     finally:
         ToolRegistry._plugins.pop(plugin.name, None)
         registry._tasks.clear()
+
+
+async def test_cancelled_runner_writes_interrupted(migrated_db):
+    """停机时协程被取消：终态由 runner 自己补，不能把任务留在 running。
+
+    停机路径没有人写终态（registry.drain 没被调用），旧实现捕获 CancelledError 后直接
+    return，任务会一直显示 running，直到下次启动 mark_interrupted() 才收得回来。
+    """
+    from app.database import async_session
+    from app.models.background_task import STATUS_INTERRUPTED, BackgroundTask
+    from app.services.background import runner
+
+    await _seed()
+    async with async_session() as db:
+        task_id, _ = await _create(db, "slow_cancel")
+
+    job = asyncio.create_task(asyncio.sleep(30))
+    run_task = asyncio.create_task(runner.run(
+        job, task_id=task_id, agent_id=AGENT, tool_name="slow_cancel", started_at=0.0,
+    ))
+    await asyncio.sleep(0.05)  # 让它进入 await job
+    run_task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await run_task
+
+    async with async_session() as db:
+        row = await db.get(BackgroundTask, task_id)
+        assert row.status == STATUS_INTERRUPTED
+
+
+async def test_cancelled_runner_does_not_overwrite_evicted(migrated_db):
+    """被挤掉的任务已经写过 evicted：取消时补终态不能把它翻成 interrupted。"""
+    from app.database import async_session
+    from app.models.background_task import STATUS_EVICTED, BackgroundTask
+    from app.services.background import runner
+
+    await _seed()
+    async with async_session() as db:
+        evicted_id = None
+        for i in range(4):
+            _, evicted = await _create(db, f"slow_{i}")
+            if evicted:
+                evicted_id = evicted[0]
+        assert evicted_id is not None, "第 4 个应该挤掉最早的那个"
+
+    job = asyncio.create_task(asyncio.sleep(30))
+    run_task = asyncio.create_task(runner.run(
+        job, task_id=evicted_id, agent_id=AGENT, tool_name="slow_0", started_at=0.0,
+    ))
+    await asyncio.sleep(0.05)
+    run_task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await run_task
+
+    async with async_session() as db:
+        row = await db.get(BackgroundTask, evicted_id)
+        assert row.status == STATUS_EVICTED

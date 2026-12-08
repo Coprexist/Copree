@@ -14,6 +14,7 @@ import type { RouteObject } from 'react-router-dom'
 import { Navigate } from 'react-router-dom'
 import { lazy, type ComponentType, type ReactNode } from 'react'
 import { isEmbedded } from '../embed/bridge'
+import { useAuth } from '../context/AuthContext'
 import LoginPage from '../pages/LoginPage'
 // ChatPage 首屏常用，保持急加载
 import ChatPage from '../pages/ChatPage'
@@ -60,8 +61,19 @@ export interface RouteDef {
 
 // ── 内置路由守卫 ──
 
-export function AdminGuard({ children }: { children: ReactNode }) {
-  // 实际实现在 App.tsx 中，这里只是占位
+/**
+ * 角色守卫：只判角色，认证与加载态交给 ProtectedLayout。
+ *
+ * 它挂在 Layout 的子路由里，而 Layout 已经先处理了加载中（spinner）与未登录（跳 /login），
+ * 所以在守卫里再判一次用户状态是死代码。策略留在一处，将来加别的角色照抄这一行即可。
+ */
+export function RequireRole({ role, fallback = '/chat', children }: {
+  role: string
+  fallback?: string
+  children: ReactNode
+}) {
+  const { user } = useAuth()
+  if (!user || user.role !== role) return <Navigate to={fallback} replace />
   return <>{children}</>
 }
 
@@ -128,8 +140,7 @@ export function scrollsInMain(pathname: string): boolean {
  * 受保护路由（需要登录，放在 ProtectedLayout 下）
  * 返回 RouteObject[] 供 createBrowserRouter 使用
  */
-export function getProtectedRoutes(AdminGuardComponent: ComponentType<{ children: ReactNode }> = AdminGuard): RouteObject[] {
-  const A = AdminGuardComponent
+export function getProtectedRoutes(): RouteObject[] {
   return [
     { index: true, element: <Navigate to="/chat" replace /> },
     { path: 'chat', element: <ChatPage /> },
@@ -159,8 +170,8 @@ export function getProtectedRoutes(AdminGuardComponent: ComponentType<{ children
     { path: 'study', element: <StudyRoomPage /> },
     { path: 'manual', element: <ManualPage /> },
     { path: 'manual/admin', element: <ManualPage /> },
-    { path: 'admin', element: <A><ConsolePage /></A> },
+    { path: 'admin', element: <RequireRole role="admin"><ConsolePage /></RequireRole> },
     // DSH 对话：放大后的群视界对话版式，桥接 DSH 本体会话（管理员）
-    { path: 'dsh', element: <A><DshChatPage /></A> },
+    { path: 'dsh', element: <RequireRole role="admin"><DshChatPage /></RequireRole> },
   ]
 }

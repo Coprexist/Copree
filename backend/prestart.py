@@ -125,7 +125,7 @@ def run() -> None:
 
     # 记下"这次跑完之后"的版本：下次启动据此跳过
     try:
-        _has, after = asyncio.run(_probe(url))
+        _has, after = asyncio.run(_probe())
         marker.parent.mkdir(parents=True, exist_ok=True)
         marker.write_text(f"{fingerprint} {after}", encoding="utf-8")
     except Exception as e:  # noqa: BLE001 —— 写不进指纹只是下次重跑，不影响启动
