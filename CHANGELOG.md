@@ -55,6 +55,8 @@
 
 - `docs/reference/项目全景报告.md` 按官方化标准修订：修正错字（「记记忆」×2）与陈旧数值（Agent 工具 48 → 82、i18n 1400 → 3,497 键 / 47 个命名空间）、重复表头（「状态链 / 状态链」→「状态链 / 状态帧」）、术语（状态栈/压栈 → 状态链/入链）；11 处「不是简单的 X，而是 Y」收尾改为陈述句；散文中的直引号统一为「」。另补齐 preview.6 内容：头部里程碑、新增 3.52 桌面执行面、路线图条目、成熟度矩阵桌面分发行；「技术债务：低」改为可核对的现状与已知缺口。
 
+- 群聊输入框的占位文案改写：原先是「输入消息… @AI名称 提及，Enter 发送」，而 @ 的解析范围是**全体群成员**（`chat/gm.py` 的 `resolve_member_ids` 从 `GroupMember` 取，人类成员也在内，被 @ 会高亮并弹提醒），写成「AI名称」把范围说窄了，也把变量占位直接塞进了句子。改为「输入消息… 可 @ 提及成员，Enter 发送」，三语同步去掉 AI 限定（`chat:groupInputPlaceholder`：en 为 `use @ to mention a member`、ja 为 `@ でメンバーをメンション`）。
+
 ### ♻️ 重构
 
 - 前端角色守卫收敛成一处：`AdminGuard` 原先在 `App.tsx` 与 `utils/pageRegistry.tsx` 各有一份（后者只是占位），再靠 `getProtectedRoutes(AdminGuard)` 注入。改为注册表内的 `<RequireRole role="admin" fallback="/chat">`，只判角色，认证与加载态留给 `ProtectedLayout`；`getProtectedRoutes()` 不再收参数，将来加别的角色照抄一行。
