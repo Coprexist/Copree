@@ -75,6 +75,8 @@
 
 - 随包 Python 解释器改用 `install_only_stripped` 归档：Windows 归档 47.5 MB → 22.4 MB、Linux 68.2 MB → 34.8 MB，macOS 两个架构几乎不变。stripped 只去掉测试套件、头文件、静态库与调试符号，标准库和扩展模块一个不少。
 
+- `docs/reference/项目全景报告.md` 第 4 章「企业项目筛查员」评估表里那行「技术债务」改成「工程规范（可自行验证）」：不再自评债务高低，改为给出可核对的入口——`python scripts/release.py check --tests` 一条命令、Alembic 强校验版本号与关键文件、前端七条检查、后端两条卫生守卫；能力边界指向第 6 章与第 9 章。知识库副本（`agents/54/knowledge/reference/`）与索引行同步更新。
+
 ## [v1.0.0-preview.6] - 2026-12-07
 ### ✨ 新增
 
