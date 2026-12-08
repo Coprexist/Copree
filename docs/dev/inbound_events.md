@@ -105,6 +105,16 @@ InboundEvent.friend_request(agent_id=..., requester_id=..., requester_name=..., 
 
 两个文件都只吃 `InboundEvent`，不互引、不查库、不判要不要回。
 
+渲染是**按下游各来一次**，不是流水线上过一道：同一条事件存账本时渲染一次（transport 形状），
+拼提示词时再渲染一次（platform 形状）。
+
+一条 `InboundEvent` 就是投递与记账的单位：记一行、投一次。从哪一条开始发由投递侧的游标决定，
+第一层不参与——它只负责「这次发生了什么」。
+
+新增一种去向不改第一层，在 `render/` 下加一个文件即可（例如把事件写成实时语音会话的一条），
+调用方换成对应的客户端。渲染器只决定「长什么样」，走哪家协议发出去由调用方负责：
+`transport.py` 只产出载荷，经 MCP 发送是 `agent_endpoint` 的事。
+
 ### 3.1 平台侧
 
 - `world_event_wake(event) -> (session_block, user_content)`：世界事件的两段话
