@@ -20,6 +20,7 @@ from app.services.inbound.event import (
     KIND_RESUME,
     KIND_TRIGGER,
     KIND_WORLD_EVENT,
+    SCHEMA_VERSION,
     InboundEvent,
 )
 
@@ -164,7 +165,17 @@ def event_payload(event: InboundEvent) -> tuple[str, dict]:
 
     新增触发类型时只在这里加一个分支；`record` 与 `fetch` 不必知道种类。
     按设计不转述的抛 `EventNotRelayed`，认不出的抛 `ValueError`：两者是不同的事。
+
+    信封字段（`schema_version`）在这一层统一写，不写进每个 `*_payload`：它描述的是
+    「这条事件按哪一版语义读」，与事件内容无关，加一种事件不该多一处可漏。
     """
+    kind, payload = _payload_for(event)
+    payload["schema_version"] = SCHEMA_VERSION
+    return kind, payload
+
+
+def _payload_for(event: InboundEvent) -> tuple[str, dict]:
+    """按 kind 选载荷（不含信封字段）。"""
     if event.kind == KIND_MESSAGE:
         return KIND_MESSAGE, message_payload(event)
     if event.kind == KIND_DM:
@@ -179,7 +190,8 @@ def event_payload(event: InboundEvent) -> tuple[str, dict]:
 
 
 __all__ = [
-    "EventNotRelayed", "attachments_payload", "event_payload", "frame_payload", "frame_ref",
+    "EventNotRelayed", "SCHEMA_VERSION", "attachments_payload", "event_payload",
+    "frame_payload", "frame_ref",
     "sender_payload", "message_payload", "dm_payload", "wake_payload",
     "friend_request_payload",
 ]

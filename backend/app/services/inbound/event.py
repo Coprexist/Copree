@@ -42,6 +42,14 @@ WAKE_KINDS = frozenset({
 # 带会话定位的（消息类）：有地方可去，能挂到帧上。
 CONVERSATION_KINDS = frozenset({KIND_MESSAGE, KIND_DM})
 
+# 事件的语义版本。消费方（外驻运行时）拿它判断「这条事件的字段含义我认不认得」。
+#
+# **加字段不升版本**：消费方按字段名取值，不认识的键忽略即可，升了反而逼所有人跟着改。
+# 升版本的只有三种改动：已有字段的**含义**变了、帧的拼法变了、kind 名或集合变了。
+# 版本号只在一处：外驻载荷的信封字段由 render/transport.py 的唯一出口统一写，
+# 不在每种载荷里各写一遍——否则加一种事件就多一处可漏。
+SCHEMA_VERSION = 1
+
 
 def _int(value: Any) -> int | None:
     """宽松转 int：外面来的 id 可能是字符串，脏值一律当没有。"""
@@ -394,7 +402,7 @@ def is_wake(event: InboundEvent | dict | None) -> bool:
 
 
 __all__ = [
-    "Attachment", "InboundEvent", "is_wake",
+    "Attachment", "InboundEvent", "is_wake", "SCHEMA_VERSION",
     "KIND_MESSAGE", "KIND_DM", "KIND_ALARM", "KIND_TRIGGER", "KIND_WORLD_EVENT",
     "KIND_RESUME", "KIND_FRIEND_REQUEST", "ALL_KINDS", "WAKE_KINDS", "CONVERSATION_KINDS",
 ]

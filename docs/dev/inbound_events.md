@@ -71,6 +71,9 @@ flowchart LR
 | `resume` | 平台主动叫醒（窗口轮转） | 是 | **否**（见 §4.2） |
 | `friend_request` | 平台主动叫醒（有人加你） | 否 | 否（v0.1 未接） |
 
+这张表有可执行版本：`tests/test_inbound_contract.py` 的 `CONTRACT`——键必须等于 `ALL_KINDS`，
+各行的字段并集必须等于 `InboundEvent` 的字段全集。加 kind、加字段、改分发表，任何一处没登记都会红。
+
 ### 2.2 加字段的规矩
 
 > 两个出口（进上下文 / 发出去）**至少有一个**用得上。只服务单边的派生值不进这里。
@@ -138,6 +141,8 @@ InboundEvent.friend_request(agent_id=..., requester_id=..., requester_name=..., 
   不带 `frame`。
 - **不出现平台内部字段**（决策、额度）；帧不是内部字段，它是路由键。
 - 按设计不转述的抛 `EventNotRelayed`（`resume`），认不出的抛 `ValueError`——两者是不同的事。
+- **信封字段由唯一出口统一写**：每种载荷都带 `schema_version`（当前 `1`），描述「这条事件按哪一版
+  语义读」，与事件内容无关。它不写进各个 `*_payload`——否则加一种事件就多一处可漏。
 
 ---
 

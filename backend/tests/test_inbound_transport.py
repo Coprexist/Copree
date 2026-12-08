@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import pytest
 
-from app.services.inbound.event import InboundEvent
+from app.services.inbound.event import SCHEMA_VERSION, InboundEvent
 from app.services.inbound.render.transport import (
     EventNotRelayed,
     event_payload,
@@ -77,7 +77,11 @@ def test_friend_request_carries_the_requester_not_a_frame():
     kind, payload = event_payload(event)
 
     assert kind == "friend_request"
-    assert payload == {"requester": {"id": 5, "name": "小王"}, "message": "想加你"}
+    assert payload == {
+        "schema_version": SCHEMA_VERSION,
+        "requester": {"id": 5, "name": "小王"},
+        "message": "想加你",
+    }
     assert "frame" not in payload
 
 
