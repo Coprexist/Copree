@@ -40,6 +40,9 @@ flowchart LR
 
 `backend/app/services/inbound/event.py`。一个 frozen dataclass，**扁平字段表**，没有按来源分叉的嵌套。
 
+这一层处理的是**一次情景变更**：有人说了话，或者平台主动叫醒它。一次变更产出一个 `InboundEvent`，
+由 `kind` 说明变的是哪一种；不合并、不补全、不判断要不要回。
+
 为什么不做嵌套：`conversation` / `actor` / `alarm` / `world` 各一块看起来很整齐，但下游拿到它第一件事
 仍然是「先看是哪一种、再决定读哪一块」——等于没统一。扁平表让六种触发在下游看起来是**同一件事的不同取值**。
 
@@ -105,8 +108,8 @@ InboundEvent.friend_request(agent_id=..., requester_id=..., requester_name=..., 
 
 两个文件都只吃 `InboundEvent`，不互引、不查库、不判要不要回。
 
-一条 `InboundEvent` 就是投递与记账的单位：记一行、投一次。从哪一条开始发由投递侧的游标决定，
-第一层不参与——它只负责「这次发生了什么」。
+一条 `InboundEvent` 也是投递与记账的单位：一次变更对应账本的一行、一次投递。从哪一条开始发
+由投递侧的游标决定，第一层不参与。
 
 新增一种去向，加一个渲染器即可，第一层不动。渲染器只决定「长什么样」，走哪家协议发出去由
 调用方负责——`transport.py` 只产出载荷，经 MCP 发送是 `agent_endpoint` 的事。
