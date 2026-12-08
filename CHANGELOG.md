@@ -59,6 +59,8 @@
 
 - 前端角色守卫收敛成一处：`AdminGuard` 原先在 `App.tsx` 与 `utils/pageRegistry.tsx` 各有一份（后者只是占位），再靠 `getProtectedRoutes(AdminGuard)` 注入。改为注册表内的 `<RequireRole role="admin" fallback="/chat">`，只判角色，认证与加载态留给 `ProtectedLayout`；`getProtectedRoutes()` 不再收参数，将来加别的角色照抄一行。
 
+- 布局级的三条跳转判定（未登录 → `/login`、向导没走完 → `/setup`、桌面端没配实例 → `/instance-setup`）从 `App.tsx` 的分支里抽成纯函数 `utils/routeGuard.ts`，`ProtectedLayout` 只取值并渲染 `<Navigate>`。顺带修掉两处隐患：路径改成按「段」比较、尾斜杠不算差别（旧代码用 `includes` 精确匹配，`/setup/` 会先被弹回 `/setup`；用 `startsWith` 又会让 `/agents/create-other` 误命中），`localStorage.getItem` 在隐私模式下抛 `SecurityError` 时当作没配过、不再让 Layout 在渲染期抛异常，宿主导航的 `router.navigate` 接上 `.catch`。新增 `frontend/scripts/check-route-guard.mjs`（`npm run guard:check`）：30 条断言把尾斜杠、子路径、相似前缀、跳转优先级与存储异常都钉住，已接入 `AGENTS.md` 的检查清单。
+
 ### 🎨 界面与交互
 
 - 侧栏品牌区的版本号改为与「Copree」纵向对齐。此前两者并排，版本号一长就被挤到下一行，换行位置随版本号长度变化，看起来没有对齐。

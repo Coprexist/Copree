@@ -4,6 +4,7 @@ import { useAuth } from './context/AuthContext'
 import Layout from './components/Layout'
 import RouteErrorPage from './components/RouteErrorPage'
 import { getPublicRoutes, getProtectedRoutes } from './utils/pageRegistry'
+import { readInstanceUrl, resolveLayoutRedirect } from './utils/routeGuard'
 import { initEmbedBridge, setEmbedNavigator, isEmbedded } from './embed/bridge'
 
 const NotFoundPage = lazy(() => import('./pages/NotFoundPage'))
@@ -19,23 +20,17 @@ function ProtectedLayout() {
       </div>
     )
   }
-  if (!user) return <Navigate to="/login" replace />
-
-  // 新用户需先完成初始化设置向导。创建 AI 那一步直接跳平台的整页创建流程，
-  // 它在向导完成之前也得能进——否则点「创建 AI」会被这里弹回向导首页
-  const SETUP_PATHS = ['/setup', '/agents/create']
-  if (!user.setup_completed && !SETUP_PATHS.includes(location.pathname)) {
-    return <Navigate to="/setup" replace />
-  }
-
-  // 桌面端首次启动：未配置实例地址则跳转到配置页
-  if (
-    '__TAURI_INTERNALS__' in window &&
-    !localStorage.getItem('instance_url') &&
-    location.pathname !== '/instance-setup'
-  ) {
-    return <Navigate to="/instance-setup" replace />
-  }
+  // 未登录、没走完向导、桌面端没配实例——判定与理由都在 utils/routeGuard.ts，
+  // 这里只拿结果渲染；加载态由上面的 spinner 挡住，所以下面拿到的 user 一定已就位
+  const isTauri = '__TAURI_INTERNALS__' in window
+  const redirect = resolveLayoutRedirect({
+    pathname: location.pathname,
+    user,
+    isTauri,
+    // 只有桌面外壳里才读：浏览器里没有这项设置，也不必去碰存储
+    instanceUrl: isTauri ? readInstanceUrl() : null,
+  })
+  if (redirect) return <Navigate to={redirect} replace />
 
   return <Layout />
 }
@@ -66,7 +61,11 @@ export const router = createBrowserRouter(_routes, ROUTER_BASENAME !== undefined
 
 // 嵌入模式：注册导航器并初始化嵌入桥（接收宿主导航指令、上报联系人列表）
 if (isEmbedded()) {
-  setEmbedNavigator((path) => router.navigate(path))
+  // 宿主给的是站内路径。当前每条路由都没有 loader，navigate 不会 reject；留一个出口，
+  // 是为了将来有人加 loader 时，失败以一行警告出现，而不是「点了没反应 + 未处理的 rejection」
+  setEmbedNavigator((path) => {
+    router.navigate(path).catch((error) => console.warn('[embed] 宿主导航失败：' + path, error))
+  })
   initEmbedBridge()
 }
 

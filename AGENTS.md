@@ -20,6 +20,7 @@ cd frontend
 ./node_modules/.bin/tsc -p tsconfig.json --noEmit   # 已开 noUnusedLocals / noUnusedParameters
 node scripts/check-ui.mjs
 node scripts/check-voice-bars.mjs
+node scripts/check-route-guard.mjs
 node scripts/check-i18n.mjs && node scripts/check-i18n-keys.mjs && node scripts/check-i18n-parity.mjs && node scripts/check-i18n-hardcoded.mjs
 ```
 
@@ -56,6 +57,12 @@ en 少一个键、ja 少一个 `{count}` 都不会崩、不会报错，只在某
 所以按既有做法用纯函数 + 断言表钉住。它盯的是四个数：1 秒 16 条、4 秒 25 条、
 100 秒还没触顶而 140 秒已经触顶、1~400 秒单调不减。**别把斜率当手调参数**——
 触顶点是 `TOUCH_TOP_SECONDS`，斜率由它反推；改斜率最容易改出「16 秒就顶住」的版本。
+
+前端有一条 **路由跳转闸**（`frontend/scripts/check-route-guard.mjs`，`npm run guard:check`）：
+布局级的三条跳转判定（未登录去登录、向导没走完去向导、桌面端没配实例去配置页）抽成了纯函数
+`utils/routeGuard.ts`，由一张断言表钉住。重点是**路径按段比较、尾斜杠不算差别**：`/setup/`
+与 `/setup` 是同一处，`/agents/create/step2` 算向导内部，而 `/agents/create-other` 不算——
+用 `startsWith` 会在这两处各错一次，错的表现只是「用户被莫名其妙弹回向导」，很难查。
 
 前端还有一条 **硬编码文案闸**（`frontend/scripts/check-i18n-hardcoded.mjs`，同样随 `npm run i18n:check` 跑）：
 上面三条都以「文案已经走了 `t()`」为前提，看不见「压根没走 i18n 的可见文案」。这条用 TypeScript AST
