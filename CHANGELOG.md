@@ -47,6 +47,8 @@
 
 - 删除 5 个无人引用的文案键：`chat:startDMConversation`、`chat:startGroupConversation`、`adminConfig:runtimeHint`、`adminConfig:bm25WeightHint`、`agentDetail:agentApiNoPreset`。三语各删一行，字典键数 3502 → 3497，`tsc` 与四条 i18n 闸复核通过。
 
+- 发布仓的 GitHub Release 正文改为按 tag 取主仓的更新说明 `backend/app/resources/release_notes/<version>.md`（去掉 front matter），并关闭自动生成的 “What's Changed”：应用内管理员升级弹窗与发布页从此是同一份文字。取不到时正文回落为一行 CHANGELOG 链接并在构建日志打 warning，不会发布空正文。实现放在发布仓 `build.yml`，主仓 `docs/dev/release_notes.md` 补充契约与理由。
+
 ### 🎨 界面与交互
 
 - 侧栏品牌区的版本号改为与「Copree」纵向对齐。此前两者并排，版本号一长就被挤到下一行，换行位置随版本号长度变化，看起来没有对齐。

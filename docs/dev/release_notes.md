@@ -103,6 +103,15 @@ POST /api/system/release-notes/seen
 
 ## 发版钩子
 
-`scripts/release.py check` 增加一条：`app_version` 必须有对应的说明文件，否则拒绝发版。**「发了版但没有说明」不能靠人记得**。
+两处闸，缺一条就会出现「发了版，但没人知道这版能做什么」：
 
-GitHub Release 的正文直接用这份文件的 body（去掉 front matter），保证「应用内弹窗」和「发布页」说的是同一件事。
+1. **发版前**：`scripts/release.py check` 要求 `app_version` 必须有对应的说明文件，没有就拒绝发版。这条不能靠人记得。
+2. **发布时**：发布仓 `Coprexist/Copree-Releases` 的 `release` job 按 tag 从主仓取这份文件
+   （`raw.githubusercontent.com/Coprexist/Copree/<tag>/backend/app/resources/release_notes/<version>.md`），
+   去掉 front matter 后作为 Release 正文，同时关掉 GitHub 自动生成的 "What's Changed"。
+   于是「应用内升级弹窗」与「GitHub 发布页」是同一份文字。
+
+为什么在构建时按 tag 现取，而不是让主仓把正文塞进 `repository_dispatch` 载荷：触发方式有四种
+（tag 推送、`repository_dispatch`、定时轮询、手动），只有一种带得动载荷；而说明文件本身就躺在那个 tag 里，
+四种触发都能从同一处取到。取不到时正文回落为一行 CHANGELOG 链接，并在构建日志里打 warning——
+**不会悄悄发一个空正文**。
