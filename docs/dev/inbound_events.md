@@ -106,7 +106,7 @@ InboundEvent.friend_request(agent_id=..., requester_id=..., requester_name=..., 
 | `inbound/render/platform.py` | 这一段提示词（会话段 `## 当前会话` + user 消息） | `app/ai/alarm.py`、`app/ai/response_worker.py` |
 | `inbound/render/transport.py` | 一条外驻事件的 `(kind, payload)` | `app/services/agent_endpoint/events.py` |
 
-两个文件都只吃 `InboundEvent`，不互引、不查库、不判要不要回。
+两个文件都只吃 `InboundEvent`：不互引、不查库，是否回复由下游判断。
 
 一条 `InboundEvent` 也是投递与记账的单位：一次变更对应账本的一行、一次投递。起始位置由投递侧的
 游标决定，第一层不参与。
