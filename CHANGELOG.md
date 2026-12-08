@@ -37,9 +37,9 @@
 
 - 栖木面板补回头像格式 GIF：宿主回执此前只写「PNG / JPEG / WebP」，而整条链路——文件选择器的 `accept`、扩展名映射、平台白名单与 `compress_avatar`（GIF 原样放行以保动画）——都支持 GIF，传 GIF 会被这句提示挡回。同一轮修掉面板「帧 = 一处会话来消息的地方」的错字，「会话列表不可用」在宿主 501 与面板 404 两处给出两种解释的问题也收敛成一句：新增 `src/copy.ts` 作为跨宿主与浏览器两侧的单一出处。
 
-- 后台任务被取消时终态没人写：`runner.run` 捕获 `asyncio.CancelledError` 后直接返回，注释说「evicted / interrupted 已经由调用方写好了」——挤掉那条成立，停机那条不成立（`registry.drain` 从未被调用）。改为补一条 `interrupted` 再抛出：`finish()` 只改 still-running 的行，被挤掉的 `evicted` 不会被翻案；写库用 `asyncio.shield` 包住，否则停机时的第二次取消会把这次写入打断。两条路径各有一条测试钉住。
+- 后台任务被取消时终态无人写入。`runner.run` 捕获 `asyncio.CancelledError` 后直接返回，而 `registry.drain` 从未被调用，停机后任务一直显示 running，直到下次启动由 `mark_interrupted()` 收尾。改为补一条 `interrupted` 再抛出，写库包在 `asyncio.shield` 里，第二次取消打断不了这次写入。`finish()` 只改 still-running 的行，被挤掉的 `evicted` 不受影响。两条取消路径各有一条测试。
 
-- `prestart.py` 的迁移指纹从来没有写成过：`_probe()` 不接参数，回写时却调了 `_probe(url)`，异常被 `except` 吞成一行 warning。于是每次重启都重跑一遍 alembic（约 3 秒）。改为 `_probe()` 后，第二次重启起打印「迁移集合未变（当前 0150），跳过 alembic upgrade」。
+- `prestart.py` 的迁移指纹从未写成：`_probe()` 不接参数，回写时调用了 `_probe(url)`，`TypeError` 被 `except` 收成一行 warning，每次重启都重跑一遍 alembic。改为 `_probe()` 后，第二次重启起输出「迁移集合未变（当前 0150），跳过 alembic upgrade」。
 
 ### 🔧 变更
 
@@ -53,15 +53,15 @@
 
 - 发布仓的 GitHub Release 正文改为按 tag 取主仓的更新说明 `backend/app/resources/release_notes/<version>.md`（去掉 front matter），并关闭自动生成的 “What's Changed”：应用内管理员升级弹窗与发布页从此是同一份文字。取不到时正文回落为一行 CHANGELOG 链接并在构建日志打 warning，不会发布空正文。实现放在发布仓 `build.yml`，主仓 `docs/dev/release_notes.md` 补充契约与理由。
 
-- `docs/reference/项目全景报告.md` 按官方化标准修订：修正错字（「记记忆」×2）与陈旧数值（Agent 工具 48 → 82、i18n 1400 → 3,497 键 / 47 个命名空间）、重复表头（「状态链 / 状态链」→「状态链 / 状态帧」）、术语（状态栈/压栈 → 状态链/入链）；11 处「不是简单的 X，而是 Y」收尾改为陈述句；散文中的直引号统一为「」。另补齐 preview.6 内容：头部里程碑、新增 3.52 桌面执行面、路线图条目、成熟度矩阵桌面分发行；「技术债务：低」改为可核对的现状与已知缺口。
+- `docs/reference/项目全景报告.md` 按官方化标准修订：修正错字（「记记忆」×2）与陈旧数值（Agent 工具 48 → 82、i18n 1400 → 3,497 键 / 47 个命名空间）、重复表头（「状态链 / 状态链」→「状态链 / 状态帧」）、术语（状态栈/压栈 → 状态链/入链）；11 处「不是简单的 X，而是 Y」收尾改为陈述句；散文中的直引号统一为「」。另补齐 preview.6 内容：头部里程碑、新增 3.52 桌面执行面、路线图条目、成熟度矩阵桌面分发行。
 
-- 群聊输入框的占位文案改写：原先是「输入消息… @AI名称 提及，Enter 发送」，而 @ 的解析范围是**全体群成员**（`chat/gm.py` 的 `resolve_member_ids` 从 `GroupMember` 取，人类成员也在内，被 @ 会高亮并弹提醒），写成「AI名称」把范围说窄了，也把变量占位直接塞进了句子。改为「输入消息… 可 @ 提及成员，Enter 发送」，三语同步去掉 AI 限定（`chat:groupInputPlaceholder`：en 为 `use @ to mention a member`、ja 为 `@ でメンバーをメンション`）。
+- 群聊输入框的占位文案改为「输入消息… 可 @ 提及成员，Enter 发送」。原文案写「@AI名称 提及」：@ 的解析范围是全体群成员，人类成员被 @ 也会高亮并弹提醒；「AI名称」还把变量占位写进了句子。英日两版同步去掉 AI 限定（`chat:groupInputPlaceholder`）。
 
 ### ♻️ 重构
 
-- 前端角色守卫收敛成一处：`AdminGuard` 原先在 `App.tsx` 与 `utils/pageRegistry.tsx` 各有一份（后者只是占位），再靠 `getProtectedRoutes(AdminGuard)` 注入。改为注册表内的 `<RequireRole role="admin" fallback="/chat">`，只判角色，认证与加载态留给 `ProtectedLayout`；`getProtectedRoutes()` 不再收参数，将来加别的角色照抄一行。
+- 前端角色守卫合并为一处。`AdminGuard` 原先在 `App.tsx` 与 `utils/pageRegistry.tsx` 各有一份（后者只是占位），再经 `getProtectedRoutes(AdminGuard)` 注入。改为注册表内的 `<RequireRole role="admin" fallback="/chat">`，只判角色，认证与加载态留给 `ProtectedLayout`，`getProtectedRoutes()` 不再接收参数。
 
-- 布局级的三条跳转判定（未登录 → `/login`、向导没走完 → `/setup`、桌面端没配实例 → `/instance-setup`）从 `App.tsx` 的分支里抽成纯函数 `utils/routeGuard.ts`，`ProtectedLayout` 只取值并渲染 `<Navigate>`。顺带修掉两处隐患：路径改成按「段」比较、尾斜杠不算差别（旧代码用 `includes` 精确匹配，`/setup/` 会先被弹回 `/setup`；用 `startsWith` 又会让 `/agents/create-other` 误命中），`localStorage.getItem` 在隐私模式下抛 `SecurityError` 时当作没配过、不再让 Layout 在渲染期抛异常，宿主导航的 `router.navigate` 接上 `.catch`。新增 `frontend/scripts/check-route-guard.mjs`（`npm run guard:check`）：30 条断言把尾斜杠、子路径、相似前缀、跳转优先级与存储异常都钉住，已接入 `AGENTS.md` 的检查清单。
+- 布局级的三条跳转判定（未登录 → `/login`、向导没走完 → `/setup`、桌面端没配实例 → `/instance-setup`）从 `App.tsx` 移到纯函数 `utils/routeGuard.ts`，`ProtectedLayout` 只渲染 `<Navigate>`。路径改为按段比较：尾斜杠不再产生一次多余跳转，`/agents/create-other` 也不会被 `/agents/create` 命中。存储读取失败时按未配置处理，宿主导航的 Promise 接上 `.catch`。新增 `frontend/scripts/check-route-guard.mjs`（30 条断言，`npm run guard:check`），已接入 `AGENTS.md`。
 
 ### 🎨 界面与交互
 
@@ -77,7 +77,7 @@
 
 - 随包 Python 解释器改用 `install_only_stripped` 归档：Windows 归档 47.5 MB → 22.4 MB、Linux 68.2 MB → 34.8 MB，macOS 两个架构几乎不变。stripped 只去掉测试套件、头文件、静态库与调试符号，标准库和扩展模块一个不少。
 
-- `docs/reference/项目全景报告.md` 第 4 章「企业项目筛查员」评估表里那行「技术债务」改成「工程规范（可自行验证）」：不再自评债务高低，改为给出可核对的入口——`python scripts/release.py check --tests` 一条命令、Alembic 强校验版本号与关键文件、前端七条检查、后端两条卫生守卫；能力边界指向第 6 章与第 9 章。知识库副本（`agents/54/knowledge/reference/`）与索引行同步更新。
+- `docs/reference/项目全景报告.md` 第 4 章评估表的「技术债务」一行改为「工程规范（可自行验证）」，列出可核对的入口：`python scripts/release.py check --tests`、Alembic 对版本号与关键文件的前置校验、前端七条检查、后端两条卫生守卫。能力边界指向第 6 章与第 9 章。知识库副本与索引行同步更新。
 
 ## [v1.0.0-preview.6] - 2026-12-07
 ### ✨ 新增
