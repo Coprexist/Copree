@@ -36,7 +36,10 @@ export default function CodeRenderer({ className, children, inline }: any) {
 
   return (
     <code
-      className={`hljs block overflow-x-auto whitespace-pre rounded-control bg-black/5 dark:bg-white/5 border border-border/50 p-5 text-xs text-gray-900 dark:text-gray-100 ${className || ''}`}
+      // 不带 border：外层 pre 已有底色，再加一圈描边就成了「色块 + 框」两层。
+      // 之前用 CSS 在 .md-body 作用域里把它归零，但那条规则依赖 :not(.prose *) 与
+      // utility 类赛跑，实测在部分浏览器里没赢；直接在 class 里不写最稳。
+      className={`hljs block overflow-x-auto whitespace-pre rounded-control bg-black/5 dark:bg-white/5 p-5 text-xs text-gray-900 dark:text-gray-100 ${className || ''}`}
       dangerouslySetInnerHTML={{ __html: html ?? code }}
     />
   )

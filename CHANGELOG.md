@@ -49,6 +49,8 @@
 
 - 群聊输入框的 @ 提及弹层在无匹配时整块消失，分不清「没人叫这个名字」与「@ 功能坏了」：改为 `mentionActive` 为真就渲染，列表为空时在同一位置显示「没有匹配的成员」（`chat:mentionEmpty`，三语）。
 
+- 代码块的描边改成在 class 层直接不带。上一版用 `.md-body:not(.prose *) pre code.hljs { border: 0 }` 覆盖，规则确实进了产物，但依赖 `:not(.prose *)` 与 Tailwind 的 `border` utility 抢优先级，实测在页面上没赢（`code` 的 class 里仍带 `border border-border/50`）。现在从 `CodeRenderer` 的 class 里删掉 `border border-border/50`，代码块只剩外层 `pre` 的单层底色与 `rounded-control`（8px）。
+
 ### 🔧 变更
 
 - 栖木面板文案按官方化标准统一：选项标题「全部进一个会话」改为「所有帧共用一个会话」，并与摘要行共读 `LANDING_LABEL`（此前一处写字面量、一处读字典，改名会漂）；「点一下从底部弹出，看完就收，不占地方」「和别人一起待在右栏，随时可看」等口语改为陈述句；术语统一为「帧」（诊断页的「帧会话」改回「帧」）。
