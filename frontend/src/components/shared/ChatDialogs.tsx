@@ -286,7 +286,8 @@ export function ApprovalDialog({ approval, onDecide, onTouch, allowNote = true }
               </div>
             ) : approval.body_format === 'markdown' ? (
               <div className="text-sm text-textPrimary">
-                <MarkdownContent content={body} />
+                {/* 弹窗比气泡宽得多：标题阶梯升一档（.md-body--doc 只覆盖变量） */}
+                <MarkdownContent content={body} variant="doc" />
               </div>
             ) : (
               <pre className="text-2xs whitespace-pre-wrap break-words bg-elevated rounded-control p-2 text-textSecondary">{body}</pre>

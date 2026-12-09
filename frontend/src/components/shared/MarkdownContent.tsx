@@ -48,7 +48,14 @@ function colorize(content: string, darkBubble: boolean) {
     .replace(/\\\(([\s\S]*?)\\\)/g, '$$$1$$')
 }
 
-function MarkdownContent({ content, isMine = false }: { content: string; isMine?: boolean }) {
+/** 排版档位：bubble = 窄容器（气泡/日志/侧栏），doc = 宽度够的地方（弹窗正文）。 */
+export type MarkdownVariant = 'bubble' | 'doc'
+
+function MarkdownContent({ content, isMine = false, variant = 'bubble' }: {
+  content: string
+  isMine?: boolean
+  variant?: MarkdownVariant
+}) {
   // 表情渲染收口于此：正文是字符或 :id: 短码，装了插件才把短码画成图
   const packs = useEmojiPacks()
   const darkBubble = useBubbleDark(isMine)
@@ -56,7 +63,7 @@ function MarkdownContent({ content, isMine = false }: { content: string; isMine?
     // 排版锚点：列表/引用/标题的样式挂在 .md-body 上（index.css 的「Markdown 正文排版」段），
     // 于是消息气泡、日志正文、世界聊天、创建助手都吃同一份，不必各写一份。配色不走这里——
     // 气泡的 --b-* 变量只对 .bubble-content 生效。
-    <div className="md-body">
+    <div className={variant === 'doc' ? 'md-body md-body--doc' : 'md-body'}>
     <Markdown
       children={colorize(renderEmojiMarkers(content, packs), darkBubble)}
       remarkPlugins={[[remarkGfm, { singleTilde: false }], remarkMath, remarkBreaks, remarkInlineCode]}
