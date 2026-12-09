@@ -50,6 +50,20 @@
 - **日常更新不动版本号、不打 tag、不归档 CHANGELOG**：改代码 → `git pull` / `docker compose up -d --build`，就完了。发版只发生在真正要出包的那一次。
 - 一直挂着 `-preview` 不会卡住升级：预发布按 SemVer 比同号正式版小（`1.0.0-preview < 1.0.0`，见 `utils/pure/version.py`），`update_check` 的 stable 频道只取正式版，所以正式版一发，所有预览实例都会看到更新提示。
 
+### 分支名不带预览号
+
+预览期只有一条长期分支 `preview/<主版本>`（现在是 `preview/1.0.0`），快照由 tag 标记：
+
+| 东西 | 例子 | 管什么 |
+| --- | --- | --- |
+| 分支 | `preview/1.0.0` | 整条预览线，`preview.1` 到 `preview.N` 都在它上面 |
+| tag | `v1.0.0-preview.7` | 一个快照，与打 tag 那一刻的 `app_version` 相等 |
+| `app_version` | `1.0.0-preview.7` | 当前代码自称的版本 |
+
+分支名不跟预览号走：预览号每发一次就加一，分支跟着改名的话，每次发版都要开新分支，PR 目标、
+克隆地址、CI 里引用分支的地方全部要跟着改。**「是哪一刻的代码」由 tag 回答**，分支只表示主版本线；
+预检里的「tag 与 `app_version` 必须相等」也只在 tag 这一层成立。
+
 ### 版本号之外的两个指纹
 
 同一个 `-preview` 名下会有几十个快照，版本号分不出"哪一刻"。`GET /api/health` 一并返回：
