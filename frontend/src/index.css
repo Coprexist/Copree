@@ -796,6 +796,13 @@
 .md-body:not(.prose *) h2:first-child,
 .md-body:not(.prose *) h3:first-child { margin-top: 0; }
 
+/* 代码块只要单层底色。CodeRenderer 自带 `border border-border/50`，与外层 pre 的灰底叠成
+   「色块 + 描边」两层；在有色气泡里那圈描边尤其明显（群视界这类浅色容器里几乎看不见，
+   所以两处观感不一致）。文档级（prose）不动——那边的 pre 边框是它自己的排版语言。 */
+.md-body:not(.prose *) pre code.hljs {
+  border: 0;
+}
+
 /* 表头 */
 .markdown-table-wrapper thead {
   background: rgb(var(--b-thead-r, 237) var(--b-thead-g, 233) var(--b-thead-b, 254) / var(--b-thead-a, 1));

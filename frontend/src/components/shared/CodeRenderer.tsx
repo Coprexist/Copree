@@ -36,7 +36,7 @@ export default function CodeRenderer({ className, children, inline }: any) {
 
   return (
     <code
-      className={`hljs block overflow-x-auto whitespace-pre rounded-card bg-black/5 dark:bg-white/5 border border-border/50 p-5 text-xs text-gray-900 dark:text-gray-100 ${className || ''}`}
+      className={`hljs block overflow-x-auto whitespace-pre rounded-control bg-black/5 dark:bg-white/5 border border-border/50 p-5 text-xs text-gray-900 dark:text-gray-100 ${className || ''}`}
       dangerouslySetInnerHTML={{ __html: html ?? code }}
     />
   )
