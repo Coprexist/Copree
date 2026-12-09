@@ -237,6 +237,10 @@ async def test_successful_login_clears_the_account_counter_and_is_audited(migrat
     account = "guard-success-target"
     login_guard.clear(account)
     async with async_session() as db:
+        # 先清空用户表：这一条只关心自己插的那个账号，而库里残留的用户会让 users.id 的
+        # 自增序列撞上 pkey（并行跑时顺序一变就撞，单进程靠前面的用例把序列推高才没暴露）
+        from db_reset import clear
+        await clear(db, "users")
         # 显式给 is_active/role：ORM 的 default 不会作用在裸 SQL 上，缺了会被当成"已封禁"
         await db.execute(text(
             "INSERT INTO users (username, password_hash, type, role, is_active, "

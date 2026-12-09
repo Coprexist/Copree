@@ -13,6 +13,8 @@ import ast
 import re
 from pathlib import Path
 
+from _sourcefiles import read_text
+
 APP_DIR = Path(__file__).resolve().parents[1] / "app"
 
 #: 方言层：PG / SQLite 各自的语法只能写在这里
@@ -78,7 +80,7 @@ def scan() -> list[str]:
         if DIALECT_LAYER in path.parents or rel in GUARDED_FILES:
             continue
         # utf-8-sig：仓库里有文件带 BOM，ast.parse 不接受裸 BOM
-        tree = ast.parse(path.read_text(encoding="utf-8-sig"), filename=str(path))
+        tree = ast.parse(read_text(path).removeprefix("\ufeff"), filename=str(path))
         for lineno, sql in _sql_strings(tree):
             for pattern, reason in RULES:
                 hit = pattern.search(sql)

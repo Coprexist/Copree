@@ -60,7 +60,7 @@
 | `backend/tests/test_state_chain.py` | 纯函数 + 集成（真库） | 21 | 状态链：指针算术（attach/move_to_tail/detach/window/reconcile）、链与状态链对账、坏链重建、老 AI 首建链 |
 | `backend/tests/test_world_entry.py` | 集成（真库） | 7 | `enter_world` 不需要群/一个世界一条帧/入场身份取绑定、`world_command` 直达世界程序（不发群消息）与如实报错 |
 
-合计 **1758 条**（pytest 全量 **244s**，2026-12-01 实测）。此前用 `run_without_pytest.py` 计量：
+合计 **2117 条**（pytest 单进程 **157s**、4 个 worker 并行 **92s**，2026-12-09 实测）。此前用 `run_without_pytest.py` 计量：
 2026-10-27 是 844 条 ≈84s，2026-10-05 是 700 条 46s，2026-09-25 提速前是 108s（见 §1.5）。
 下表只列了部分文件，条数一律以运行器输出为准。
 
@@ -93,6 +93,30 @@ docker exec -w /app \
 `data/.secrets/db_password` 读出来再拼回去），测试基建按同一条规则补上——`tests/_dburl.py` 的
 `with_password` 在连接串缺口令时读同一个文件。指向外部实例时把口令写进 `TEST_DATABASE_URL` 即可，
 那时它已经带着口令，这一步不介入。
+
+**并行跑（推送前用这个）**：2117 条单进程 157 秒，4 个 worker 92 秒。
+
+```bash
+docker exec -w /app \
+  -e TEST_DATABASE_URL="$TEST" \
+  ai_group_backend python -m pytest tests -q -n 4 --dist=loadfile
+```
+
+四条规矩，违反任何一条都会得到看起来无关的失败：
+
+- **每个 worker 一个库**：`conftest.py` 把 `PYTEST_XDIST_WORKER` 拼成 `ai_group_chat_test_gw3` 这类后缀，
+  `ensure_database` 负责建出来。所以四个 worker 是四个独立库，互不干扰。
+- **不要传 `TEST_DATABASE_URL_SYNC`**：它比推导值优先，会让所有 worker 挤到同一个库上——症状是
+  `ALTER DATABASE … SET synchronous_commit` 报 `tuple concurrently updated`，然后一批用例报
+  `database "ai_group_chat_test_gw1" does not exist`。只给 `TEST_DATABASE_URL`，sync 让它自己推。
+- **worker 数不要超过 4**：每个 worker 的 `migrated_db` 要建 109 张表，PostgreSQL 默认
+  `max_locks_per_transaction=64`；8 个 worker 同时建，锁表溢出成
+  `OutOfMemoryError('out of shared memory')`，几百个用例在 setup 阶段挂掉。要上更多 worker 就得
+  先调大实例的 `max_locks_per_transaction`。
+- **跨文件隔离由 `conftest.py` 负责**：`--dist=loadfile` 保证同一文件在一个 worker 内顺序跑，但不同
+  文件会复用一个库；`_clean_tables_between_files` 在每个文件开始前清空全部表（109 张空表约 20~100ms），
+  把「两条用例各自 `INSERT` 同一个固定 id」这类隐藏耦合挡掉。单进程不启用它：顺序固定，
+  而且要多付约 35 秒。
 
 运行器只实现了 `pytest.fixture`、`pytest.mark` 与 `pytest.raises`：判异常可以写 `with pytest.raises(X) as err:`
 （`err.value` 可用；旧用例里的 `try/except + assert` 也能跑）。参数化、插件、覆盖率仍要去装 pytest，
@@ -269,6 +293,11 @@ async with async_session() as db:
 `93.184.216.34`：单段名字（`postgres` / `ai_group_postgres` 这类容器服务名，测试库连接串就挂在
 它上面）、IP 字面量、回环与 `.local/.internal` 仍走真实解析。改完 124s → 72s，也不再随这台机器的
 DNS 快慢漂移。
+
+**5) 结构自愈用例不再建全量 schema（2026-12-09）。** `test_sqlite_schema_heal` 的四条用例原本各自
+在 SQLite 上 `Base.metadata.create_all` 建全量 109 张表 —— 每条 40~50 秒，四条合计 **165 秒**，
+是全量里最大的一块。它们各自只关心一两张表的补列行为（被自愈的表不存在时 `sync_sqlite_columns`
+本来就会跳过），改为 `create_all(tables=[…])` 后四条合计 **2.9 秒**。
 
 排查手法（下次变慢照这个走）：运行器现在**每个用例都打耗时**，末尾还给最慢 8 名；
 还嫌不够就 `python -m cProfile -s tottime tests/run_without_pytest.py`——

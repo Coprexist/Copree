@@ -8,6 +8,7 @@ import pathlib
 import re
 from datetime import datetime, timedelta, timezone
 
+from _sourcefiles import read_text
 from sqlalchemy import text
 
 
@@ -70,7 +71,7 @@ def test_no_raw_str_on_datetime_fields():
     pattern = re.compile(r'str\(\s*[A-Za-z_][\w.\[\]\'"]*\s*\)')
     offenders = []
     for path in sorted(root.rglob("*.py")):
-        for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        for lineno, line in enumerate(read_text(path).splitlines(), 1):
             if line.lstrip().startswith("#"):
                 continue
             for match in pattern.finditer(line):

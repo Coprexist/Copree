@@ -15,11 +15,14 @@
 import warnings
 from pathlib import Path
 
+from _sourcefiles import read_text
+
 #: 后端源码根目录（本文件在 backend/tests/ 下）
 APP_DIR = Path(__file__).resolve().parents[1] / "app"
 
-#: UTF-8 BOM 的字节序列
+#: UTF-8 BOM 的字节序列与它解码后的首字符
 BOM = "\ufeff".encode("utf-8")
+BOM_TEXT = BOM.decode("utf-8")
 
 #: 例外：(相对路径, 为什么它不该被修)。值是理由，不是「以后再说」。
 EXEMPT: dict[str, str] = {}
@@ -38,8 +41,8 @@ def test_no_invalid_escape_sequences():
     """任何字符串字面量里都不允许出现无效转义序列。"""
     bad: list[str] = []
     for path, rel in _sources():
-        # utf-8-sig：BOM 由下一条测试负责，这里只关心字面量
-        text = path.read_text(encoding="utf-8-sig")
+        # BOM 由下一条测试负责，这里只关心字面量；两份检查共用同一次读取
+        text = read_text(path).removeprefix("\ufeff")
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
             try:
@@ -58,5 +61,7 @@ def test_no_invalid_escape_sequences():
 
 def test_no_utf8_bom():
     """源码文件一律 UTF-8 无 BOM。"""
-    bad = [f"  {rel}" for path, rel in _sources() if path.read_bytes().startswith(BOM)]
+    # 用缓存里的文本判断，不另读一遍字节：`utf-8` 解码会把 BOM 保留成首字符，
+    # 而 `read_bytes()` 为了看三个字节要把每个文件重新读一遍（本仓库实测 9 秒）。
+    bad = [f"  {rel}" for path, rel in _sources() if read_text(path).startswith(BOM_TEXT)]
     assert not bad, "以下文件带 UTF-8 BOM（用 UTF-8 无 BOM 重存）：\n" + "\n".join(bad)

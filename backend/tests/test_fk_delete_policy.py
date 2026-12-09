@@ -13,6 +13,8 @@
 import importlib.util
 from pathlib import Path
 
+from _sourcefiles import read_text
+
 import pytest
 from sqlalchemy import func, select
 
@@ -63,7 +65,7 @@ def test_latest_migration_snapshot_matches_policy():
     versions = Path(__file__).resolve().parents[1] / "alembic" / "versions"
     snapshots = {}
     for path in sorted(versions.glob("*.py")):
-        if "FROZEN_POLICY" not in path.read_text(encoding="utf-8"):
+        if "FROZEN_POLICY" not in read_text(path):
             continue
         spec = importlib.util.spec_from_file_location(f"_fk_snapshot_{path.stem}", path)
         module = importlib.util.module_from_spec(spec)

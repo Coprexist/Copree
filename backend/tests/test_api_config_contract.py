@@ -6,6 +6,8 @@
 import re
 from pathlib import Path
 
+from _sourcefiles import read_text
+
 APP = Path(__file__).resolve().parents[1] / "app"
 
 # 两个裸 Key 列 + 两个全局模型列：已从解析链删除，只允许模型定义本身提到它们
@@ -35,7 +37,7 @@ def test_bare_key_columns_are_not_read():
         rel = path.relative_to(APP).as_posix()
         if rel in _BARE_ALLOWED:
             continue
-        for no, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        for no, line in enumerate(read_text(path).splitlines(), 1):
             if _BARE_RE.search(line):
                 offenders.append(f"{rel}:{no}: {line.strip()}")
     assert not offenders, (
@@ -56,7 +58,7 @@ def test_pool_selection_has_one_entry():
         rel = path.relative_to(APP).as_posix()
         if rel in allowed:
             continue
-        text = path.read_text(encoding="utf-8")
+        text = read_text(path)
         if "find_best_pool_key" in text:
             offenders.append(rel)
     assert not offenders, f"池 Key 选择出现了第二处实现：{offenders}"
@@ -80,7 +82,7 @@ def test_messages_do_not_switch_frames():
     """
     offenders = []
     for rel in ("ai/response_worker.py", "routers/dm.py", "tools/chat_social/send_dm.py"):
-        text = (APP / rel).read_text(encoding="utf-8")
+        text = read_text(APP / rel)
         if "ensure_active_frame" in text:
             offenders.append(f"{rel}: 消息路径还在调 ensure_active_frame")
         if "attach_stimulus" not in text:

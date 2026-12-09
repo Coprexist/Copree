@@ -13,6 +13,8 @@
 import re
 from pathlib import Path
 
+from _sourcefiles import read_text
+
 BACKEND = Path(__file__).resolve().parent.parent
 
 # 存量带时区列（历史欠债；还清一个就从名单里删掉一个）
@@ -48,7 +50,7 @@ def test_no_deprecated_utcnow_left():
     """datetime.utcnow() 已废弃；时间一律走 app.utils.pure.timeutil 的唯一入口。"""
     offenders = [p.relative_to(BACKEND).as_posix()
                  for p in (BACKEND / "app").rglob("*.py")
-                 if "datetime.utcnow()" in p.read_text(encoding="utf-8")]
+                 if "datetime.utcnow()" in read_text(p)]
 
     assert not offenders, f"请改用 app.utils.pure.timeutil.utc_now：{offenders}"
 
@@ -57,7 +59,7 @@ def _migrations() -> list[tuple[str, str, list[str]]]:
     """(文件名, revision, down_revision 列表)。"""
     out = []
     for path in sorted((BACKEND / "alembic" / "versions").glob("*.py")):
-        text = path.read_text(encoding="utf-8")
+        text = read_text(path)
         rev = re.search(r"^revision[^=]*=\s*['\"]([^'\"]+)['\"]", text, re.M)
         down = re.search(r"^down_revision[^=]*=\s*(.+)$", text, re.M)
         if not rev:

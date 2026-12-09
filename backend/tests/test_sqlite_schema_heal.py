@@ -28,6 +28,19 @@ def _engine(tmp_path):
     return create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'legacy.db'}")
 
 
+def _create_tables(sync_conn, *names):
+    """只建这几张表。
+
+    全量 `Base.metadata.create_all` 是 109 张表 1153 列，SQLite 上实测 **32 秒**（每条 DDL
+    一个事务、每次提交等磁盘）；而下面四条用例各自只关心一两张表的补列行为，
+    被自愈的表不存在时 `sync_sqlite_columns` 本来就会跳过。全量建表与本文件要验的事无关，
+    却是 2026-12-09 全量测试里最大的一块时间（四条合计 165 秒）。
+    """
+    Base.metadata.create_all(
+        sync_conn, tables=[Base.metadata.tables[name] for name in names]
+    )
+
+
 async def _columns(conn, table):
     rows = (await conn.exec_driver_sql(f'PRAGMA table_info("{table}")')).fetchall()
     return {row[1] for row in rows}
@@ -106,7 +119,7 @@ def test_constant_default_stays_in_definition():
 async def test_missing_column_is_healed(tmp_path):
     engine = _engine(tmp_path)
     async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+        await conn.run_sync(_create_tables, "system_settings")
         await conn.exec_driver_sql(
             "ALTER TABLE system_settings DROP COLUMN memory_daily_target_mb"
         )
@@ -123,7 +136,7 @@ async def test_expression_default_column_is_added(tmp_path):
     """真实老库场景：file_metadata.last_referenced_at 是 NOT NULL + func.now()。"""
     engine = _engine(tmp_path)
     async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+        await conn.run_sync(_create_tables, "file_metadata")
         # 老库里这两样都不存在（列是后加的，索引自然也没有），先删索引再删列
         await conn.exec_driver_sql("DROP INDEX IF EXISTS idx_file_metadata_archive_ref")
         await conn.exec_driver_sql("ALTER TABLE file_metadata DROP COLUMN last_referenced_at")
@@ -140,7 +153,7 @@ async def test_preview3_columns_are_healed_with_defaults(tmp_path):
     """同时缺这几列（preview.3 的真实现场）：补完后列在，默认值也在。"""
     engine = _engine(tmp_path)
     async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+        await conn.run_sync(_create_tables, "agents", "channel_token_policy")
         await conn.exec_driver_sql("ALTER TABLE agents DROP COLUMN tool_scope")
         await conn.exec_driver_sql("ALTER TABLE agents DROP COLUMN plain_text_action")
         await conn.exec_driver_sql(
@@ -169,7 +182,7 @@ async def test_single_column_failure_does_not_abort(tmp_path, monkeypatch):
 
     engine = _engine(tmp_path)
     async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+        await conn.run_sync(_create_tables, "system_settings")
         await conn.exec_driver_sql(
             "ALTER TABLE system_settings DROP COLUMN memory_daily_target_mb"
         )

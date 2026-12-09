@@ -85,6 +85,8 @@
 
 - 测试库连接串按应用同一条规则补口令：`tests/_dburl.py` 的 `with_password` 在连接串缺口令时读 `data/.secrets/db_password`，读不到就原样返回。此前按文档跑法（`docker exec … printenv DATABASE_URL` 再换成测试库）拿到的是无口令连接串，`migrated_db` 在 `ensure_database` 连 `postgres` 库时报「no password supplied」，20 个用到数据库的用例在 fixture 阶段就失败；现在同一条命令可以直接跑。
 
+- 全量测试缩短到 92 秒（2117 条，4 个 worker 并行；单进程约 215 秒，此前 244~327 秒）。分三步：结构自愈的四条用例不再在 SQLite 上建全量 109 张表（165 秒→3 秒）；守卫类测试共用一次源码读取（`tests/_sourcefiles.py`，八条各读一遍全仓改为只读一遍）；`conftest.py` 增加文件级清表，使 `--dist=loadfile` 的并行跑法与跨文件固定 id 的冲突并存。并行跑法与四条规矩写进 `docs/guides/test_strategy.md`。
+
 ### 📝 文档与工程
 
 - 随包 Python 解释器改用 `install_only_stripped` 归档：Windows 归档 47.5 MB → 22.4 MB、Linux 68.2 MB → 34.8 MB，macOS 两个架构几乎不变。stripped 只去掉测试套件、头文件、静态库与调试符号，标准库和扩展模块一个不少。

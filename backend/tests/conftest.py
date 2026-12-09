@@ -120,6 +120,44 @@ def anyio_backend():
     return "asyncio"
 
 
+@pytest.fixture(scope="module", autouse=True)
+async def _clean_tables_between_files(migrated_db):
+    """每个测试文件开始前清空全部表。
+
+    为什么在**文件边界**而不是每个用例：同一个文件里的用例本来就按顺序共享数据（既有写法，
+    单进程下一直成立）；跨文件共用一张库表则是并行（`--dist=loadfile`，每个 worker 复用库）
+    才暴露的耦合——两条用例各自 `INSERT` 同一个固定 id，单进程靠执行顺序错开，并行就撞 pkey。
+
+    成本：109 张空表逐张 `DELETE` 实测 20~100ms（TRUNCATE 是每表数百毫秒，见
+    `docs/guides/test_strategy.md` §1.5），全量并行下约 50 秒。
+
+    不按"这个文件像不像要库"来跳过：试过按 `migrated_db` 声明与 async 用例判断，
+    `test_outbound_send.py` 那种直接 `async_session()` 连库的写法被漏掉，它与别的文件撞了
+    `messages_pkey`。漏清的代价是随机失败，多清的代价是 0.1 秒连接——选后者。
+
+    连接必须是**自己的 engine + NullPool**：`app.database` 的全局池会缓存绑在某个事件循环上的
+    asyncpg 连接，而 anyio 给每个模块级 fixture 起自己的 runner，跨循环复用会报
+    `got Future attached to a different loop`（改这条 fixture 前实测过：408 个用例在 setup 阶段挂掉）。
+    """
+    # 只在并行时隔离：单进程按文件顺序跑，跨文件状态一直如此（历史上全量就这么过）；
+    # 每文件多付一次连接与清表会让单进程变慢约 35 秒，不值。
+    if not os.environ.get("PYTEST_XDIST_WORKER"):
+        return
+    from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+    from sqlalchemy.pool import NullPool
+
+    from app.database import Base
+    from db_reset import clear
+
+    engine = create_async_engine(TEST_DATABASE_URL, poolclass=NullPool)
+    try:
+        async with AsyncSession(engine) as db:
+            await clear(db, *[table.name for table in Base.metadata.sorted_tables])
+            await db.commit()
+    finally:
+        await engine.dispose()
+
+
 @pytest.fixture(scope="session")
 async def migrated_db():
     """用模型 metadata 建全量表（不跑 alembic：历史迁移链无法从空库重建，模型即 schema）"""

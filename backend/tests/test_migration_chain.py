@@ -10,6 +10,8 @@ hash。约定只能靠人记，而漏一次就是"编号看着连续、其实有
 import re
 from pathlib import Path
 
+from _sourcefiles import read_text
+
 VERSIONS = Path(__file__).resolve().parents[1] / "alembic" / "versions"
 
 # 两种写法并存：revision = "0069" 与 revision: str = "0123"（引号单双都有）
@@ -26,7 +28,7 @@ def _load():
     """解析所有迁移文件，返回 {revision: (down_revision, 文件名)}。"""
     entries: dict[str, tuple[str | None, str]] = {}
     for path in VERSIONS.glob("*.py"):
-        text = path.read_text(encoding="utf-8")
+        text = read_text(path)
         rev = _REV.search(text)
         if rev is None:
             continue    # 非迁移文件（如内联数据快照的辅助模块）

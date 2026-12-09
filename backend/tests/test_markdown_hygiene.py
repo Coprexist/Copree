@@ -22,6 +22,7 @@ import re
 from pathlib import Path
 from typing import Iterable
 
+from _sourcefiles import read_text
 from app.services.docs import library
 from app.services.world import world_api_docs
 
@@ -94,7 +95,7 @@ def test_markdown_has_no_escaped_backtick():
     """反引号不写成「反斜杠+反引号」：否则行内代码变裸文本、围栏代码块不成块。"""
     bad: list[str] = []
     for rel, path in _files():
-        for no, line in enumerate(path.read_text(encoding="utf-8-sig").splitlines(), 1):
+        for no, line in enumerate(read_text(path).removeprefix("\ufeff").splitlines(), 1):
             if ESCAPED_BACKTICK in line:
                 bad.append(f"  {rel}:{no}  {line.strip()[:100]}")
     assert not bad, (
@@ -113,7 +114,7 @@ def test_markdown_code_fences_balanced():
     bad = [
         f"  {rel}"
         for rel, path in _files()
-        if not _fences_balanced(path.read_text(encoding="utf-8-sig"))
+        if not _fences_balanced(read_text(path).removeprefix("\ufeff"))
     ]
     assert not bad, (
         "以下 markdown 的代码围栏没配平（少一个闭合会把后面整篇吞进代码块）：\n" + "\n".join(bad)

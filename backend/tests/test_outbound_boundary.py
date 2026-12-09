@@ -15,6 +15,8 @@
 import inspect
 from pathlib import Path
 
+from _sourcefiles import read_text
+
 APP = Path(__file__).resolve().parents[1] / "app"
 
 # 正面写法的两个落库原语。带左括号：注释里提到它们的名字不算违规
@@ -39,7 +41,7 @@ def test_tools_never_call_persistence_primitives():
     for path in _py_files(APP / "tools"):
         if path.name == "__init__.py":
             continue
-        text = path.read_text(encoding="utf-8")
+        text = read_text(path)
         for token in PERSIST_PRIMITIVES:
             if token in text:
                 offenders.append(f"{path.relative_to(APP.parent)}: {token}")
@@ -66,7 +68,7 @@ def test_wake_only_from_inbound():
     for path in _py_files(APP):
         if path.name in allowed:
             continue
-        text = path.read_text(encoding="utf-8")
+        text = read_text(path)
         for token in ("wake_group_ai(", "wake_dm_ai("):
             if token in text:
                 offenders.append(f"{path.relative_to(APP.parent)}: {token}")
@@ -97,7 +99,7 @@ def test_sending_tools_use_the_two_layers():
     """正向断言：这五个工具都必须从 chat.send 走，而不是自己拼一套。"""
     missing = []
     for rel in SENDING_TOOLS:
-        text = (APP / "tools" / rel).read_text(encoding="utf-8")
+        text = read_text(APP / "tools" / rel)
         if "from app.chat.send import" not in text:
             missing.append(rel)
     assert not missing, f"这些工具还没走受理/投递两层：{missing}"

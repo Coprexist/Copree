@@ -1,0 +1,11 @@
+# 开发与测试依赖：不进运行镜像（镜像里只有 requirements.txt）。
+#
+# 后端容器里跑测试前先装一次：
+#   docker exec ai_group_backend pip install -r /app/requirements-dev.txt
+#
+# 装完可以直接用 pytest；自带的 tests/run_without_pytest.py 不需要这些。
+pytest==9.2.0
+pytest-asyncio==1.5.0
+pytest-timeout==2.4.0
+# 并行跑全量（每个 worker 一个库，见 tests/_dburl.py 与 docs/guides/test_strategy.md §1.1）
+pytest-xdist==3.8.0
