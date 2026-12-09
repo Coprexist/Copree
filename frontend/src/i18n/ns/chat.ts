@@ -63,6 +63,7 @@ export const chatZh: TranslationDict = {
   // @ 是全字匹配：手打 @短名（漏了括号后缀）时提醒一句，并可一键补全
   'mentionHint': '「@{token}」没 @ 到人，是想 @{name} 吗？',
   'mentionHintFix': '补全',
+  'mentionEmpty': '没有匹配的成员',
   'actions': '操作',
   'reply': '回复',
   'copy': '复制',
@@ -164,6 +165,7 @@ export const chatEn: TranslationDict = {
   'emojiPacks': 'Emoji packs',
   'mentionHint': '"{token}" matched no one — did you mean @{name}?',
   'mentionHintFix': 'Fix',
+  'mentionEmpty': 'No matching member',
   'actions': 'Actions',
   'reply': 'Reply',
   'copy': 'Copy',
@@ -265,6 +267,7 @@ export const chatJa: TranslationDict = {
   'emojiPacks': '絵文字パック',
   'mentionHint': '「@{token}」は誰にも一致しません。@{name} ですか？',
   'mentionHintFix': '補完',
+  'mentionEmpty': '一致するメンバーがいません',
   'actions': '操作',
   'reply': '返信',
   'copy': 'コピー',

@@ -272,10 +272,14 @@ const ChatInputFunc = ({ conversationType, conversationId, t, onSend, onSendFile
         </div>
       )}
 
-      {/* @mention 弹出列表 */}
-      {mentionActive && mentionFiltered.length > 0 && (
+      {/* @mention 弹出列表：没有匹配也留一个空态。
+          整块消失会让用户分不清「没人叫这个名字」和「@ 功能坏了、按键没反应」——
+          同一个位置给出同一句话，是这两种情况唯一的区分手段。 */}
+      {mentionActive && (
         <MenuPanel className="absolute bottom-full left-4 mb-1 w-56 max-h-40 overflow-y-auto py-1 z-modal">
-          {mentionFiltered.map((m, i) => (
+          {mentionFiltered.length === 0 ? (
+            <div className="px-3 py-2 text-2xs text-textMuted">{t('chat:mentionEmpty')}</div>
+          ) : mentionFiltered.map((m, i) => (
             <MenuItem
               key={`${m.type}:${m.id}`}
               active={i === mentionIdx}

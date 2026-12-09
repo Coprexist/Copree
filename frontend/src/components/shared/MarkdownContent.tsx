@@ -53,6 +53,10 @@ function MarkdownContent({ content, isMine = false }: { content: string; isMine?
   const packs = useEmojiPacks()
   const darkBubble = useBubbleDark(isMine)
   return (
+    // 排版锚点：列表/引用/标题的样式挂在 .md-body 上（index.css 的「Markdown 正文排版」段），
+    // 于是消息气泡、日志正文、世界聊天、创建助手都吃同一份，不必各写一份。配色不走这里——
+    // 气泡的 --b-* 变量只对 .bubble-content 生效。
+    <div className="md-body">
     <Markdown
       children={colorize(renderEmojiMarkers(content, packs), darkBubble)}
       remarkPlugins={[[remarkGfm, { singleTilde: false }], remarkMath, remarkBreaks, remarkInlineCode]}
@@ -99,6 +103,7 @@ function MarkdownContent({ content, isMine = false }: { content: string; isMine?
         td: ({ node, ...props }: any) => <td {...props} />,
       } as any}
     />
+    </div>
   )
 }
 

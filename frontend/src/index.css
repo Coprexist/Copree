@@ -706,6 +706,54 @@
   margin: 0.75rem 0;
 }
 
+/* prose 容器（文件预览、发布说明）是文档级排版：字号阶梯归 prose。
+   :not(.prose *) 让这一整段在那边失效，否则 15px 的 h1 会压掉 prose 的 36px。 */
+/* 列表：缩进用 em，随字号缩放。1.25em 而不是浏览器默认的 2.8em——气泡窄，
+   默认缩进会把正文挤成一条竖缝 */
+.md-body:not(.prose *) ul,
+.md-body:not(.prose *) ol {
+  padding-left: 1.25em;
+  margin: 0.375em 0;
+}
+.md-body:not(.prose *) ul { list-style: disc; }
+.md-body:not(.prose *) ul ul { list-style: circle; }
+.md-body:not(.prose *) ul ul ul { list-style: square; }
+/* tabular-nums：否则 9. 与 10. 的左边缘会错开一截，多位数列表看着是歪的 */
+.md-body:not(.prose *) ol { list-style: decimal; font-variant-numeric: tabular-nums; }
+.md-body:not(.prose *) ol ol { list-style: lower-alpha; }
+/* 项间距 2px：气泡里行距本来就紧，按段落间距给会散成一段一段 */
+.md-body:not(.prose *) li + li { margin-top: 2px; }
+/* 标记比正文淡一档：圆点只负责分段，不该和字抢注意力 */
+.md-body:not(.prose *) li::marker {
+  color: rgb(var(--b-marker-r, var(--tw-text-secondary)) / var(--b-marker-a, 0.55));
+}
+/* GFM 的松散列表会把每项包成 <p>，不去掉外边距每项都会多空一行 */
+.md-body:not(.prose *) li > p { margin: 0; }
+.md-body:not(.prose *) li > p + p { margin-top: 0.25em; }
+
+/* 引用 */
+.md-body:not(.prose *) blockquote {
+  margin: 0.375em 0;
+  padding-left: 10px;
+  border-left: 3px solid rgb(var(--b-quote-r, var(--tw-border)) / var(--b-quote-a, 1));
+  color: rgb(var(--b-quote-text-r, var(--tw-text-secondary)) / 1);
+}
+/* 引一句就多空一行是 <p> 的默认外边距在作怪 */
+.md-body:not(.prose *) blockquote p { margin: 0; }
+.md-body:not(.prose *) blockquote > :first-child { margin-top: 0; }
+.md-body:not(.prose *) blockquote > :last-child { margin-bottom: 0; }
+
+/* 标题：气泡里不做文档级阶梯。24px 的 h1 在 400px 宽的气泡里必然折行，
+   反而不像标题；16/15/14 三档够分段就停 */
+.md-body:not(.prose *) h1 { font-size: 1.14em; font-weight: 600; margin: 0.5em 0 0.25em; }
+.md-body:not(.prose *) h2 { font-size: 1.07em; font-weight: 600; margin: 0.5em 0 0.25em; }
+.md-body:not(.prose *) h3,
+.md-body:not(.prose *) h4,
+.md-body:not(.prose *) h5,
+.md-body:not(.prose *) h6 { font-size: 1em; font-weight: 600; margin: 0.4em 0 0.2em; }
+.md-body:not(.prose *) h1:first-child,
+.md-body:not(.prose *) h2:first-child,
+.md-body:not(.prose *) h3:first-child { margin-top: 0; }
 /* 表头 */
 .markdown-table-wrapper thead {
   background: rgb(var(--b-thead-r, 237) var(--b-thead-g, 233) var(--b-thead-b, 254) / var(--b-thead-a, 1));
