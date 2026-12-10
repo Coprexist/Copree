@@ -143,6 +143,49 @@ docker compose exec postgres psql -U ai_chat -d ai_chat -c "SELECT 1"
 docker compose up -d --force-recreate backend
 ```
 
+### 2.5 整站 502：先分清「后端死了」还是「数据库死了」
+
+症状：页面能打开（静态资源还在），登录与所有接口返回 502；或整站白屏。
+
+先用一条命令收齐证据：
+
+```bash
+ops/watchdog/diagnose.sh
+```
+
+判定与处置：
+
+```mermaid
+flowchart TD
+    A[出现 502] --> B[docker compose ps]
+    B -->|容器 Exited| C[读 .State.ExitCode]
+    B -->|容器 running| D[读 .State.Health]
+    C -->|"139 + 日志含 ENOTCONN"| E[存储挂载抖断<br/>数据目录不可写]
+    C -->|"137 + OOMKilled=true"| F[内存不足被内核终止]
+    C -->|"created + State.Error 含 mount source path"| E
+    D -->|unhealthy| G[查 /api/health 与后端日志]
+    D -->|healthy| J[查 nginx 上游与超时]
+    E --> H[等挂载恢复<br/>watchdog 约 60s 内自动拉起]
+    E --> I[手动：docker compose up -d]
+```
+
+**为什么 `restart: unless-stopped` 救不了挂载抖断**：容器退出后 Docker 会重试，但重试的第一步是重建 bind mount。挂载点本身消失时这一步直接失败（日志原文 `mkdir /tmp/zfsv3/sata11: no such file or directory`），容器停在 Exited，不会自己回来。
+
+**已有案例（2026-12-10）**：NAS 于 16:00 开始系统服务升级，16:13 重挂 `/tmp/zfsv3`。postgres 写 WAL 时收到 `Transport endpoint is not connected`，PANIC 退出（exit 139）。升级在 16:24 结束，但容器未恢复，直到五小时后有人撞到 502 才发现。现在 `docker-proxy` 与 `watchdog`（见 `ops/watchdog/README.md`）会在挂载恢复后约 60 秒内自动拉起。
+
+**主动停服务时**：watchdog 的职责是把停掉的容器拉起来，所以要停服务时一并停它：
+
+```bash
+docker compose stop backend watchdog
+```
+
+查看它做过的判定与动作：
+
+```bash
+docker logs --tail 100 ai_group_watchdog
+docker logs ai_group_watchdog 2>&1 | grep 'level=warn'
+```
+
 ---
 
 ## 三、数据库问题

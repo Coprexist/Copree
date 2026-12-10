@@ -36,12 +36,21 @@ def _require_test_database_url() -> str:
     return url
 
 
+# 口令目录必须在改写 DATA_DIR 之前固化到独立变量。xdist 的 worker 进程继承的是
+# 改写后的环境（DATA_DIR=临时目录），它 import 本模块时若照着 DATA_DIR 找 .secrets，
+# 得到的是无口令的连接串；症状是 worker 报 fe_sendauth: no password supplied，
+# 而串行跑完全正常，很容易误判成测试代码坏了。
+_SECRETS_DIR = Path(
+    os.environ.get("COPREE_DATA_ROOT") or os.environ.get("DATA_DIR") or "/app/data"
+) / ".secrets"
+os.environ["COPREE_DATA_ROOT"] = str(_SECRETS_DIR.parent)
+
 # 并行跑（pytest-xdist）时每个 worker 用自己的库：migrated_db 是 session 级
 # drop_all + create_all，共用一个库就是互相清表。单进程跑时 worker 为空、地址原样不变。
 TEST_DATABASE_URL = with_password(
     worker_url(_require_test_database_url(), os.environ.get("PYTEST_XDIST_WORKER", "")),
-    # 口令与运行中的应用同一个来源；此时 DATA_DIR 还没被换成临时目录，读到的是真实数据目录
-    Path(os.environ.get("DATA_DIR") or "/app/data") / ".secrets",
+    # 口令与运行中的应用同一个来源；路径取上面固化下来的 _SECRETS_DIR
+    _SECRETS_DIR,
 )
 # sync 驱动由 async 连接串推导：少传一个环境变量，也少一处可写错的地方
 TEST_DATABASE_URL_SYNC = (

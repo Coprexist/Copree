@@ -33,6 +33,10 @@
 
 - 外驻事件载荷新增 `schema_version`（当前 `1`）：消费方据此判断这条事件的字段语义是否认得。加字段不升版本；只有已有字段的含义、帧的拼法、`kind` 名或集合变化时才升。它与 `initialize` 协商的 `protocolVersion` 是两件事：后者管传输层，前者管事件内容。
 
+- **服务不可达时给出明确状态，不再是白页**：nginx 将后端连不上（502）与上游超时（504）统一转为 `503 + Retry-After` 与 `code=SERVICE_UNAVAILABLE`；前端在路由之外挂一条非模态顶栏，按返回的节奏探测 `/health`，恢复后自动收起。登录页同样可见——维护弹窗挂在 `Layout` 内，覆盖不到登录页。`/health` 在数据库降级时也带 `Retry-After`。
+
+- **存储挂载恢复后容器自动拉起**：`docker-compose.yml` 内置 `docker-proxy` 与 `watchdog` 两个服务，随实例代码分发，执行 `docker compose up -d` 即生效，不依赖宿主机安装 systemd 或 cron。watchdog 每 30 秒按 compose 标签自发现容器，连续两轮未就绪才启动或重启，一轮只修一个；同时订阅 `die` 事件记录退出码与 OOM 标记。覆盖场景：2026-12-10 16:13 NAS 升级重挂 `/tmp/zfsv3`，postgres 写 WAL 收到 `ENOTCONN` 后 PANIC 退出，Docker 重启策略因挂载源路径消失而无法重试，实例静默五小时。
+
 ### 🐛 修复
 
 - /worlds 与 /worlds/<id>/design 被 nginx 的 `location /world` 前缀匹配吞掉：直接打开或刷新这两个页面会得到后端的 JSON 错误，而不是页面。改为 `^~ /world/`，并给 `/world` 本身单列精确匹配。
@@ -51,6 +55,8 @@
 
 - 代码块的描边改成在 class 层直接不带。上一版用 `.md-body:not(.prose *) pre code.hljs { border: 0 }` 覆盖，规则确实进了产物，但依赖 `:not(.prose *)` 与 Tailwind 的 `border` utility 抢优先级，实测在页面上没赢（`code` 的 class 里仍带 `border border-border/50`）。现在从 `CodeRenderer` 的 class 里删掉 `border border-border/50`，代码块只剩外层 `pre` 的单层底色与 `rounded-control`（8px）。
 
+- **`/maintenance-msg` 与前端读取的字段对不上，软维护轮询与自定义文案在刷新后失效**：接口此前为「精简」只返回 `msg` + `hard`（见 CHANGELOG 3429），前端仍按 `hard_title` / `soft_text` 等字段读。结果是 30 秒轮询永远判不出软维护，硬维护弹窗在刷新后退回默认标题与配色。现在响应形状由 `MaintenanceState`（`backend/app/schemas/maintenance.py`）固定为 `hard` / `soft` + 完整展示字段，前端按契约读；同一处修掉 `client.ts` 中 503 分支 `throw` 被同层 `catch` 吞掉、调用方拿不到错误语义的问题。
+
 ### 🔧 变更
 
 - 栖木面板文案按官方化标准统一：选项标题「全部进一个会话」改为「所有帧共用一个会话」，并与摘要行共读 `LANDING_LABEL`（此前一处写字面量、一处读字典，改名会漂）；「点一下从底部弹出，看完就收，不占地方」「和别人一起待在右栏，随时可看」等口语改为陈述句；术语统一为「帧」（诊断页的「帧会话」改回「帧」）。
@@ -67,6 +73,8 @@
 
 - 群聊输入框的占位文案改为「输入消息… 可 @ 提及成员，Enter 发送」。原文案写「@AI名称 提及」：@ 的解析范围是全体群成员，人类成员被 @ 也会高亮并弹提醒；「AI名称」还把变量占位写进了句子。英日两版同步去掉 AI 限定（`chat:groupInputPlaceholder`）。
 
+- **维护公告默认文案按官方化规范改写**：「服务器正在更新，稍等一下就好~」改为「服务器正在更新维护。页面会在服务恢复后自动刷新。」；「服务器正在调整，功能可能偶尔不稳定」改为「服务维护中，部分功能暂不可用。」；标题「正在更新」改为「服务维护中」。已保存的自定义文案不覆盖，需要应用新默认值的部署在维护公告页重新保存一次。
+
 ### ♻️ 重构
 
 - 前端角色守卫合并为一处。`AdminGuard` 原先在 `App.tsx` 与 `utils/pageRegistry.tsx` 各有一份（后者只是占位），再经 `getProtectedRoutes(AdminGuard)` 注入。改为注册表内的 `<RequireRole role="admin" fallback="/chat">`，只判角色，认证与加载态留给 `ProtectedLayout`，`getProtectedRoutes()` 不再接收参数。
@@ -82,6 +90,10 @@
 - Markdown 排版的数值改为一组 CSS 变量分档：`.md-body` 给默认档（窄容器——消息气泡、日志正文、世界聊天、创建助手），`.md-body--doc` 只覆盖变量升一档（标题约 20/17.5/15.4px、缩进 1.5em、引用 4px 竖线），弹窗正文用后者。规则仍只有一份，容器按档位取默认值；字号用 `em`，所以日志正文（12px 基准）会自己缩成对应比例。
 
 - 消息气泡里的代码块去掉一层描边、圆角从 12px 收到 8px。`CodeRenderer` 自带的 `border border-border/50` 与外层 `pre` 的灰底叠成「色块 + 描边」两层，在有色气泡里尤其明显（群视界这类浅色容器里几乎看不见，两处观感不一致）；描边改为在 `.md-body:not(.prose *)` 作用域内归零（文档级 `prose` 保留边框），圆角改用 `rounded-control`（8px，与表格等「嵌在正文里的块」同档）。
+
+### 🔒 安全
+
+- **watchdog 不直接挂载 `docker.sock`**：经 `tecnativa/docker-socket-proxy` 只放行 `CONTAINERS` / `EVENTS` / `POST` 与 `ALLOW_START` / `ALLOW_RESTARTS`，`EXEC`、`IMAGES`、`BUILD`、`VOLUMES`、`NETWORKS`、`SYSTEM`、`SECRETS`、`AUTH` 显式关闭。代理不映射宿主端口，两个容器均为 `read_only`、`cap_drop: ALL`、`no-new-privileges`。已知粒度限制：`ALLOW_RESTARTS` 实际覆盖 `stop | restart | kill`，无法只放行 restart，该约束写在 `ops/watchdog/README.md`。
 
 ### 🧹 清理
 
@@ -106,6 +118,8 @@
 - `docs/dev/inbound_events.md` 补三条约定：第一层把一次外部变更携带的信息统一成同一形式，一条 `InboundEvent` 同时是投递与记账的单位，起始位置由投递侧的游标决定；新增一种去向只加一个渲染器，第一层不动；渲染器只决定形状，发送不属于本层。
 
 - 发版文档补上分支命名规则：预览期只有一条长期分支 `preview/<主版本>`（现在是 `preview/1.0.0`），快照由 tag 标记（`v1.0.0-preview.7` 与打 tag 那一刻的 `app_version` 相等）。分支名不跟预览号走——预览号每发一次就加一，分支跟着改名会让 PR 目标、克隆地址与 CI 里的分支引用全部要跟着改。
+
+- 新增 `ops/watchdog/`：`README.md` 记录架构、判定逻辑、权限模型与运维动作（含「停服务要连同 watchdog 一起停」）；`diagnose.sh` 一条命令收齐容器状态、退出码、OOM 标记、挂载可读性、接口探活与自愈日志。`docs/guides/troubleshooting.md` 增加存储抖动导致 502 的处置流程。
 
 ## [v1.0.0-preview.6] - 2026-12-07
 ### ✨ 新增
