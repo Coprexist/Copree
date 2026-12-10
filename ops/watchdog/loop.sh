@@ -121,6 +121,15 @@ while :; do
       continue
     fi
 
+    # backend 的 unhealthy 多半来自它依赖的数据库：/health 在 DB 不可达时返回 503，
+    # Docker 据此标 unhealthy。此时重启 backend 并不会把数据库拉起来，只会把启动
+    # 流程再走一遍（2026-12-10 演练实测：停库 10 秒，backend 被连带重启一次）。
+    # 所以 running 状态下不对它动手，等上游先恢复；只有它真的退出了才启动。
+    if [ "$st" = "running" ] && [ "$svc" = "backend" ]; then
+      log info "msg=\"backend 未通过健康检查，等待依赖恢复\" service=backend strike=$n"
+      continue
+    fi
+
     # 一轮只修一个：避免三个容器同时重启把启动风暴叠在一起。
     # 修完就 break，下一轮从 postgres 重新开始。
     if [ "$st" = "running" ]; then

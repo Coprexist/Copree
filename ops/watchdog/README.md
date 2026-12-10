@@ -64,6 +64,7 @@ flowchart TD
 | `starting` 不计 strike | 那是健康检查还没出结果，不是故障 |
 | 启动失败不重试立即 | 挂载没回来时重试必然失败；等下一轮，日志里会留下「挂载可能仍未恢复」 |
 | 自发现容器 | 读自己的 `com.docker.compose.project` 标签，再按 service 名找；不硬编码 `ai_group_*`，分发后改项目名也不会瞎 |
+| running 的 backend 不因 unhealthy 重启 | 它的不健康通常来自数据库（`/health` 在 DB 不可达时返回 503），重启它不会把数据库拉起来。只有它真的退出了才启动 |
 
 ## 权限模型
 

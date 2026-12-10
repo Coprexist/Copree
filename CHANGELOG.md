@@ -35,7 +35,7 @@
 
 - **服务不可达时给出明确状态，不再是白页**：nginx 将后端连不上（502）与上游超时（504）统一转为 `503 + Retry-After` 与 `code=SERVICE_UNAVAILABLE`；前端在路由之外挂一条非模态顶栏，按返回的节奏探测 `/health`，恢复后自动收起。登录页同样可见——维护弹窗挂在 `Layout` 内，覆盖不到登录页。`/health` 在数据库降级时带 `Retry-After` 与 `code=DEGRADED`，前端据此显示「服务降级中」而不是「连接中断」——后端可达但依赖未就绪，与请求根本没到后端是两件事。
 
-- **存储挂载恢复后容器自动拉起**：`docker-compose.yml` 内置 `docker-proxy` 与 `watchdog` 两个服务，随实例代码分发，执行 `docker compose up -d` 即生效，不依赖宿主机安装 systemd 或 cron。watchdog 每 30 秒按 compose 标签自发现容器，连续两轮未就绪才启动或重启，一轮只修一个；同时订阅 `die` 事件记录退出码与 OOM 标记。覆盖场景：2026-12-10 16:13 NAS 升级重挂 `/tmp/zfsv3`，postgres 写 WAL 收到 `ENOTCONN` 后 PANIC 退出，Docker 重启策略因挂载源路径消失而无法重试，实例静默五小时。
+- **存储挂载恢复后容器自动拉起**：`docker-compose.yml` 内置 `docker-proxy` 与 `watchdog` 两个服务，随实例代码分发，执行 `docker compose up -d` 即生效，不依赖宿主机安装 systemd 或 cron。watchdog 每 30 秒按 compose 标签自发现容器，连续两轮未就绪才启动或重启，一轮只修一个；同时订阅 `die` 事件记录退出码与 OOM 标记。running 状态的 backend 不因健康检查失败而重启——它的不健康通常来自数据库，重启它不会把数据库拉起来，只会把启动流程再走一遍。覆盖场景：2026-12-10 16:13 NAS 升级重挂 `/tmp/zfsv3`，postgres 写 WAL 收到 `ENOTCONN` 后 PANIC 退出，Docker 重启策略因挂载源路径消失而无法重试，实例静默五小时。
 
 ### 🐛 修复
 
