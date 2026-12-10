@@ -33,7 +33,7 @@
 
 - 外驻事件载荷新增 `schema_version`（当前 `1`）：消费方据此判断这条事件的字段语义是否认得。加字段不升版本；只有已有字段的含义、帧的拼法、`kind` 名或集合变化时才升。它与 `initialize` 协商的 `protocolVersion` 是两件事：后者管传输层，前者管事件内容。
 
-- **服务不可达时给出明确状态，不再是白页**：nginx 将后端连不上（502）与上游超时（504）统一转为 `503 + Retry-After` 与 `code=SERVICE_UNAVAILABLE`；前端在路由之外挂一条非模态顶栏，按返回的节奏探测 `/health`，恢复后自动收起。登录页同样可见——维护弹窗挂在 `Layout` 内，覆盖不到登录页。`/health` 在数据库降级时也带 `Retry-After`。
+- **服务不可达时给出明确状态，不再是白页**：nginx 将后端连不上（502）与上游超时（504）统一转为 `503 + Retry-After` 与 `code=SERVICE_UNAVAILABLE`；前端在路由之外挂一条非模态顶栏，按返回的节奏探测 `/health`，恢复后自动收起。登录页同样可见——维护弹窗挂在 `Layout` 内，覆盖不到登录页。`/health` 在数据库降级时带 `Retry-After` 与 `code=DEGRADED`，前端据此显示「服务降级中」而不是「连接中断」——后端可达但依赖未就绪，与请求根本没到后端是两件事。
 
 - **存储挂载恢复后容器自动拉起**：`docker-compose.yml` 内置 `docker-proxy` 与 `watchdog` 两个服务，随实例代码分发，执行 `docker compose up -d` 即生效，不依赖宿主机安装 systemd 或 cron。watchdog 每 30 秒按 compose 标签自发现容器，连续两轮未就绪才启动或重启，一轮只修一个；同时订阅 `die` 事件记录退出码与 OOM 标记。覆盖场景：2026-12-10 16:13 NAS 升级重挂 `/tmp/zfsv3`，postgres 写 WAL 收到 `ENOTCONN` 后 PANIC 退出，Docker 重启策略因挂载源路径消失而无法重试，实例静默五小时。
 
@@ -93,7 +93,7 @@
 
 ### 🔒 安全
 
-- **watchdog 不直接挂载 `docker.sock`**：经 `tecnativa/docker-socket-proxy` 只放行 `CONTAINERS` / `EVENTS` / `POST` 与 `ALLOW_START` / `ALLOW_RESTARTS`，`EXEC`、`IMAGES`、`BUILD`、`VOLUMES`、`NETWORKS`、`SYSTEM`、`SECRETS`、`AUTH` 显式关闭。代理不映射宿主端口，两个容器均为 `read_only`、`cap_drop: ALL`、`no-new-privileges`。已知粒度限制：`ALLOW_RESTARTS` 实际覆盖 `stop | restart | kill`，无法只放行 restart，该约束写在 `ops/watchdog/README.md`。
+- **watchdog 不直接挂载 `docker.sock`**：经 `nginx:alpine` 实现的最小权限代理访问 Docker API，配置在 `ops/docker-proxy/nginx.conf`。读只放行 `containers/json`、`containers/{id}/json`、`events`、`version`、`_ping`、`info`；写只放行 `containers/{id}/start` 与 `containers/{id}/restart`；其余一律 403，exec、images、build、volumes、networks、secrets、auth 均够不着。代理不映射宿主端口、根文件系统只读。未采用 `tecnativa/docker-socket-proxy` 是因为分发环境未必拉得到（本机实测 daoCloud 白名单拒绝该仓库、ghcr 长时间停滞），`nginx:alpine` 是 frontend 构建的同一基镜像。两条实现约束写在 `ops/watchdog/README.md`：worker 必须以 root 运行（降权会清空补充组，连不上 0660 的 socket）；写端点 location 必须排在读端点前面（正则按出现顺序匹配）。
 
 ### 🧹 清理
 
@@ -108,6 +108,8 @@
 - 测试库连接串按应用同一条规则补口令：`tests/_dburl.py` 的 `with_password` 在连接串缺口令时读 `data/.secrets/db_password`，读不到就原样返回。此前按文档跑法（`docker exec … printenv DATABASE_URL` 再换成测试库）拿到的是无口令连接串，`migrated_db` 在 `ensure_database` 连 `postgres` 库时报「no password supplied」，20 个用到数据库的用例在 fixture 阶段就失败；现在同一条命令可以直接跑。
 
 - 全量测试缩短到 92 秒（2117 条，4 个 worker 并行；单进程约 215 秒，此前 244~327 秒）。分三步：结构自愈的四条用例不再在 SQLite 上建全量 109 张表（165 秒→3 秒）；守卫类测试共用一次源码读取（`tests/_sourcefiles.py`，八条各读一遍全仓改为只读一遍）；`conftest.py` 增加文件级清表，使 `--dist=loadfile` 的并行跑法与跨文件固定 id 的冲突并存。并行跑法与四条规矩写进 `docs/guides/test_strategy.md`。
+
+- **维护状态契约有测试钉住**：`backend/tests/test_maintenance_contract.py` 断言 `/maintenance-msg` 的返回值能通过 `MaintenanceState` 校验、展示字段齐全。上一次漂移（CHANGELOG 3429 的精简）之所以静默数月，正是因为两侧各写各的、没有测试盯着形状。
 
 ### 📝 文档与工程
 

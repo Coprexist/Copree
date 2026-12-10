@@ -81,6 +81,7 @@ export const commonZh: TranslationDict = {
   // ======================== 服务可用性状态条 / Service status ========================
   // 系统面文案：陈述句 + 给数值（第几次重连），不带语气词与劝说
   'serviceUnavailable': '服务连接中断 · 第 {count} 次重连',
+  'serviceDegraded': '服务降级中 · 第 {count} 次重试',
 }
 
 export const commonEn: TranslationDict = {
@@ -150,6 +151,7 @@ export const commonEn: TranslationDict = {
   'apply': 'Apply',
   'saved': 'Saved',
   'serviceUnavailable': 'Connection lost · retry {count}',
+  'serviceDegraded': 'Service degraded · retry {count}',
 }
 
 export const commonJa: TranslationDict = {
@@ -219,4 +221,5 @@ export const commonJa: TranslationDict = {
   'apply': '適用',
   'saved': '保存しました',
   'serviceUnavailable': '接続が切断されました · {count} 回目の再接続',
+  'serviceDegraded': 'サービス縮退中 · {count} 回目の再試行',
 }

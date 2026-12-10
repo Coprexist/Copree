@@ -217,6 +217,9 @@ async def health():
         headers=headers,
         content={
             "status": "ok" if db_ok else "degraded",
+            # 与边缘代理的 SERVICE_UNAVAILABLE 区分：这里后端可达，只是依赖未就绪。
+            # 前端据 code 选文案，不要把它当成「连接中断」。
+            "code": None if db_ok else "DEGRADED",
             "version": settings.app_version,
             # 两个指纹：build 说明代码在哪一刻，migration 说明库在哪一步。合起来才能把
             # 一次反馈对到具体快照（只有版本号分不出两天的 preview，见 build_info 模块说明）。

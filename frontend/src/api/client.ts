@@ -153,6 +153,15 @@ async function request<T = any>(
       }))
       throw new ApiError(errorText(body.detail, '服务暂时不可用'), 503)
     }
+    if (body?.code === 'DEGRADED') {
+      // 后端可达但依赖未就绪（典型：数据库还没回来）。与「连接中断」分开，
+      // 让用户知道不是网络问题，重试同样按 Retry-After 节奏进行。
+      const retryAfterHeader = Number(res.headers.get('Retry-After'))
+      window.dispatchEvent(new CustomEvent('service-unavailable', {
+        detail: { retryAfter: Number.isFinite(retryAfterHeader) && retryAfterHeader > 0 ? retryAfterHeader : 10, degraded: true },
+      }))
+      throw new ApiError(errorText(body.detail, '服务降级中'), 503)
+    }
     if (body?.maintenance) {
       localStorage.setItem('_maint_detected', '1')
       window.dispatchEvent(new CustomEvent('maintenance-mode', { detail: body }))

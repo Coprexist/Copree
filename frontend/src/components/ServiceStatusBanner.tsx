@@ -22,12 +22,16 @@ export default function ServiceStatusBanner() {
   const [visible, setVisible] = useState(false)
   const [attempt, setAttempt] = useState(1)
   const [retryAfter, setRetryAfter] = useState(DEFAULT_RETRY_SECONDS)
+  // 「连接中断」与「降级」是两种状态：前者是请求根本没到后端，后者是后端活着、
+  // 依赖没就绪。文案分开，用户能据此判断是等一会儿还是去看数据库。
+  const [degraded, setDegraded] = useState(false)
 
   useEffect(() => {
     const onUnavailable = (event: Event) => {
       const detail = (event as CustomEvent).detail || {}
       const seconds = Number(detail.retryAfter)
       setRetryAfter(Number.isFinite(seconds) && seconds > 0 ? seconds : DEFAULT_RETRY_SECONDS)
+      setDegraded(Boolean(detail.degraded))
       setAttempt(1)
       setVisible(true)
     }
@@ -67,7 +71,7 @@ export default function ServiceStatusBanner() {
         aria-hidden="true"
         className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-white/40 border-t-white"
       />
-      {t('common:serviceUnavailable', { count: attempt })}
+      {t(degraded ? 'common:serviceDegraded' : 'common:serviceUnavailable', { count: attempt })}
     </div>
   )
 }
