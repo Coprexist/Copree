@@ -157,36 +157,32 @@ services:
   # bind mount 源路径都找不到，于是它静默躺着，前端只有 502。
   #
   # 这一对服务随实例代码分发：docker compose up -d 即自带自愈，不依赖宿主机装
-  # systemd/cron。watchdog 不直接挂 /var/run/docker.sock，而是经过 socket proxy，
+  # systemd/cron。watchdog 不直接挂 /var/run/docker.sock，而是经过下面的代理，
   # 只放行「列容器 / 看事件 / 启停」，被攻破也拿不到 exec 与密钥。
   # 细节与运维动作见 ops/watchdog/README.md。
   docker-proxy:
-    image: tecnativa/docker-socket-proxy:lts
+    # 为什么不是 tecnativa/docker-socket-proxy：分发环境未必拉得到。本机实测
+    # daoCloud 镜像白名单直接拒绝该仓库、ghcr 长时间停滞；nginx:alpine 是
+    # frontend 构建的同一基镜像，可达性高。放行清单写在 ops/docker-proxy/nginx.conf，
+    # 边界与它等价（读 containers/events/version/_ping/info，写 start/restart）。
+    image: nginx:alpine
     container_name: ai_group_docker_proxy
     restart: unless-stopped
-    # 只给 watchdog 访问，不映射宿主端口；没开 CONTAINERS/EVENTS/POST 之外的段
+    # 不映射宿主端口：只有同网络的 watchdog 能连
     read_only: true
-    cap_drop: ["ALL"]
-    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp
+      - /var/cache/nginx
+    # 只去掉高危险能力。worker 必须以 root 运行：降权会清空补充组，
+    # 而 docker.sock 是 root:<docker组> 0660（原因详见 nginx.conf 注释）
+    cap_drop:
+      - SYS_ADMIN
+      - SYS_PTRACE
+      - SYS_MODULE
+      - NET_RAW
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
-    environment:
-      CONTAINERS: 1        # GET /containers/json、/containers/{id}/json
-      EVENTS: 1            # GET /events：容器退出时即时记死因
-      POST: 1              # 放行写操作，否则下面两条全被 403
-      ALLOW_START: 1       # POST /containers/{id}/start
-      ALLOW_RESTARTS: 1    # POST /containers/{id}/restart
-      # 显式关闭便于审计。默认也是 0，写出来是因为「没给」和「给了又关」在
-      # 排查时含义不同：这一行就是权限边界的清单。
-      EXEC: 0
-      IMAGES: 0
-      BUILD: 0
-      VOLUMES: 0
-      NETWORKS: 0
-      SYSTEM: 0
-      INFO: 0
-      SECRETS: 0
-      AUTH: 0
+      - ./ops/docker-proxy/nginx.conf:/etc/nginx/nginx.conf:ro
 
   watchdog:
     image: docker:27-cli

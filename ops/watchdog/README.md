@@ -67,17 +67,23 @@ flowchart TD
 
 ## 权限模型
 
-`docker-proxy` 使用 [tecnativa/docker-socket-proxy](https://github.com/Tecnativa/docker-socket-proxy)。它默认拒绝 `AUTH`、`SECRETS`、`POST`，只默认开放 `EVENTS`、`PING`、`VERSION`。本实例只额外放行：
+`docker-proxy` 是一个最小权限的 Docker API 反向代理，配置在 `ops/docker-proxy/nginx.conf`：
 
-| 变量 | 用途 |
-|---|---|
-| `CONTAINERS=1` | 列容器、读 `State` 与标签 |
-| `EVENTS=1` | 订阅 `die` 事件，收到即记死因 |
-| `POST=1` | 放行写操作（否则下面两条被 403） |
-| `ALLOW_START=1` | 启动已退出容器 |
-| `ALLOW_RESTARTS=1` | 重启 unhealthy 容器 |
+| 方法 | 放行路径 | 用途 |
+|---|---|---|
+| GET | `/containers/json`、`/containers/{id}/json` | 列容器、读 `State` 与 compose 标签 |
+| GET | `/events`、`/version`、`/_ping`、`/info` | 退出事件流与探活 |
+| POST | `/containers/{id}/start`、`/containers/{id}/restart` | 启动已退出容器、重启 unhealthy 容器 |
+| 其他 | 一律 403 | exec、images、build、volumes、networks、secrets、auth 均够不着 |
 
-已知粒度限制：`ALLOW_RESTARTS` 实际覆盖 `stop | restart | kill`，代理无法只放行 restart。这是该镜像的粒度，不假装不存在；能做的补偿是只让 watchdog 一个容器可达它，且不映射宿主端口。
+为什么不用 [tecnativa/docker-socket-proxy](https://github.com/Tecnativa/docker-socket-proxy)：分发环境未必拉得到。本机实测 daoCloud 镜像白名单直接拒绝该仓库，ghcr 长时间停滞；`nginx:alpine` 是 frontend 构建的同一基镜像，可达性高得多。放行边界与它等价，且清单就在仓库里，改动可见。
+
+两个实现约束，改配置时不要动：
+
+- **worker 必须以 root 运行**。worker 降权到 `nginx` 用户时补充组被清空，而 `/var/run/docker.sock` 是 `root:<docker组>` 0660，连接直接 `Permission denied`（现象是 nginx 日志里的 `connect() failed (13)`）。风险由「不映射宿主端口、根文件系统只读、只挂 socket」这几点收敛。
+- **写端点的 location 必须排在读端点前面**。nginx 正则 location 按出现顺序匹配；读端点若宽到 `containers(/.*)?`，`/containers/{id}/start` 会先被它吃掉，然后被 `limit_except GET` 拒成 403。
+
+已知粒度限制：本代理不提供 `stop` 与 `kill`，只有 `start` 与 `restart`。
 
 ## 运维
 
