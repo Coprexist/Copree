@@ -67,28 +67,34 @@ export default function Layout() {
       try {
         const res = await fetch('/api/maintenance-msg')
         const d = await res.json()
-        // 权威维护状态：hard/soft 布尔由后端中间件/接口返回
-        if (d.hard) {
+        // 契约见 backend/app/schemas/maintenance.py：hard / soft 两个布尔 + msg 展示文案。
+        // 以前这里按 d.hard_title 直接读，而接口只返回 {msg, hard}——自定义文案与软维护
+        // 在刷新后全部失效。形状以契约为准，不凭记忆读。
+        const msg = d?.msg || {}
+        if (d?.hard) {
           localStorage.setItem('_maint_detected', '1')
           localStorage.setItem('_maint_hard_visible', '1')
-          applyHardData(d)
+          applyHardData(msg)
           // 用户本会话已手动关闭过硬维护弹窗 → 不再自动弹出（轮询不再强制显示）
           if (!sessionStorage.getItem('maint_hard_dismissed')) setMaintenance(true)
           setImgError(false)
-        } else if (d.soft) {
+        } else if (d?.soft) {
           setSoftMaintenance(true)
           localStorage.setItem('_maint_detected', '1')
-          applySoftData(d)
+          applySoftData(msg)
         } else {
           // 维护已结束
           localStorage.removeItem('_maint_hard_visible')
           localStorage.removeItem('_maint_detected')
           setMaintenance(false); setSoftMaintenance(false)
         }
-      } catch {}
+      } catch {
+        // 后端不可达时这里拿不到权威状态，由 ServiceStatusBanner 的检测条接管提示；
+        // 维护弹窗保持上一次已知状态，不在网络抖动时误关。
+      }
     }
     const applyHardData = (m: any) => {
-      const txt = { title: m.hard_title||'正在更新', body: m.hard_body||'服务器正在更新', color: m.hard_color||'#f59e0b', textColor: m.hard_text_color||'#ffffff', image: m.hard_image||'', style: m.hard_style||'popup' }
+      const txt = { title: m.hard_title||'服务维护中', body: m.hard_body||'服务器正在更新维护。页面会在服务恢复后自动刷新。', color: m.hard_color||'#f59e0b', textColor: m.hard_text_color||'#ffffff', image: m.hard_image||'', style: m.hard_style||'popup' }
       setHardText(txt)
       localStorage.setItem('maintenance_msg', JSON.stringify(txt))
       if (m.soft_text) { setSoftText(m.soft_text); localStorage.setItem('maintenance_soft', m.soft_text) }

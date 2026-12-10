@@ -29,11 +29,11 @@ def parse_public_file_id(url: str) -> int | None:
     return int(tail) if tail.isdigit() else None
 
 _DEFAULT_MSG = {
-    "hard_title": "正在更新",
-    "hard_body": "服务器正在更新，稍等一下就好~",
+    "hard_title": "服务维护中",
+    "hard_body": "服务器正在更新维护。页面会在服务恢复后自动刷新。",
     "hard_color": "#f59e0b", "hard_text_color": "#ffffff",
     "hard_image": "", "hard_style": "popup",
-    "soft_text": "服务器正在调整，功能可能偶尔不稳定",
+    "soft_text": "服务维护中，部分功能暂不可用。",
     "soft_color": "#f59e0b", "soft_text_color": "#ffffff",
     "soft_style": "banner", "soft_once": False,
 }
@@ -140,11 +140,16 @@ class MaintenanceManager:
 
 
     def get_public_message(self) -> dict:
-        """供公开路由使用，不暴露内部字段"""
-        msg = self.get_msg() or {}
+        """供公开路由使用的状态快照，形状见 schemas/maintenance.py。
+
+        返回完整展示文案而不是单个字符串：前端刷新页面后要靠它在没有 WebSocket
+        广播的情况下也能画出正确的弹窗（标题、配色、图片）。模型负责过滤非展示字段。
+        同时带上 soft——软维护只加提示头，若这里不报，轮询永远判不出它的开关。
+        """
         return {
-            "msg": msg.get("hard_body", ""),
             "hard": self.hard_active(),
+            "soft": self.is_soft(),
+            "msg": self.get_msg() or {},
         }
 
     def save_msg(self, msg: dict) -> None:

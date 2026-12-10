@@ -15,6 +15,7 @@ from app.config import settings
 from app.database import check_db_connection, get_db
 from app.models.system_settings import SystemSettings
 from app.models.user import User
+from app.schemas.maintenance import MaintenanceState
 from app.services.infrastructure.maintenance import maintenance
 from app.utils.auth import require_admin
 
@@ -53,9 +54,13 @@ async def root():
     }
 
 
-@router.get("/maintenance-msg")
+@router.get("/maintenance-msg", response_model=MaintenanceState)
 async def public_maintenance_msg():
-    """维护状态公开接口"""
+    """维护状态公开接口（匿名）。
+
+    形状由 MaintenanceState 固定：hard / soft 两个布尔 + 展示文案。
+    前端刷新后靠它恢复弹窗与提示，不再依赖一次性的 WebSocket 广播。
+    """
     return maintenance.get_public_message()
 
 
@@ -205,8 +210,11 @@ async def health():
     from app.services.infrastructure.build_info import build_id, migration_revision
 
     status_code = 200 if db_ok else 503
+    # 降级时给出重试节奏：轮询方（边缘代理、监控、前端探测）按它退避，不必自己猜
+    headers = None if db_ok else {"Retry-After": "10"}
     return JSONResponse(
         status_code=status_code,
+        headers=headers,
         content={
             "status": "ok" if db_ok else "degraded",
             "version": settings.app_version,
