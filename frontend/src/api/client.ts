@@ -115,10 +115,18 @@ async function request<T = any>(
     headers['Authorization'] = `Bearer ${token}`
   }
 
-  const res = await fetch(`${getApiBaseUrl()}${path}`, {
-    ...options,
-    headers,
-  })
+  let res: Response
+  try {
+    res = await fetch(`${getApiBaseUrl()}${path}`, {
+      ...options,
+      headers,
+    })
+  } catch {
+    // fetch 抛错 = 请求没到达边缘代理（断网，或代理本身也挂了）。
+    // 与 503 兜底走同一条状态条：用户看到重试次数，服务恢复后自动消失。
+    window.dispatchEvent(new CustomEvent('service-unavailable', { detail: { retryAfter: 10 } }))
+    throw new ApiError('服务连接中断', 0)
+  }
 
   // 401 且不是登录请求 → token 过期/无效（嵌入模式通知宿主，独立模式跳登录页）
   if (res.status === 401 && !path.endsWith('/auth/login') && !path.endsWith('/auth/register')) {
@@ -133,11 +141,23 @@ async function request<T = any>(
   }
 
   if (res.status === 503) {
-    try { const body = JSON.parse(await res.clone().text()); if (body.maintenance) {
+    // 先把 body 解出来再分流。以前「解析 + 抛错」同在一个 try 里，
+    // 抛出的 ApiError 会被自己的 catch 吞掉，调用方拿不到 503 的语义。
+    let body: any = null
+    try { body = await res.clone().json() } catch { /* 非 JSON：交给下面的通用错误分支 */ }
+    if (body?.code === 'SERVICE_UNAVAILABLE') {
+      // 后端不可达（边缘代理兜底）。与管理员维护是两件事，走独立状态条：
+      // 复用维护弹窗会让人以为「有人在维护」，实际是服务自己挂了。
+      window.dispatchEvent(new CustomEvent('service-unavailable', {
+        detail: { retryAfter: Number(body.retry_after) || 10 },
+      }))
+      throw new ApiError(errorText(body.detail, '服务暂时不可用'), 503)
+    }
+    if (body?.maintenance) {
       localStorage.setItem('_maint_detected', '1')
       window.dispatchEvent(new CustomEvent('maintenance-mode', { detail: body }))
       throw new ApiError(errorText(body.detail, '服务器维护中'), 503)
-    } } catch {}
+    }
   }
 
   // 硬维护弹窗清除：仅当之前显示过硬维护弹窗、且本次响应确认非维护时才关闭。

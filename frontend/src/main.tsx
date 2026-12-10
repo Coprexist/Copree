@@ -6,6 +6,7 @@ import { AuthProvider } from './context/AuthContext'
 import { ThemeProvider } from './context/ThemeContext'
 import { I18nProvider } from './i18n/I18nContext'
 import ErrorBoundary from './components/ErrorBoundary'
+import ServiceStatusBanner from './components/ServiceStatusBanner'
 import { ConfirmDialogHost } from './components/ui'
 import EnterTransition from './components/EnterTransition'
 import { setupDemo } from './demo/demoSetup'
@@ -41,6 +42,7 @@ if (isDemo) {
           <AuthProvider>
             <I18nProvider>
               <RouterProvider router={demoRouter} />
+              <ServiceStatusBanner />
               <ConfirmDialogHost />
               <EnterTransition />
             </I18nProvider>
@@ -57,6 +59,7 @@ if (isDemo) {
           <AuthProvider>
             <I18nProvider>
               <RouterProvider router={router} />
+              <ServiceStatusBanner />
               <ConfirmDialogHost />
               <EnterTransition />
             </I18nProvider>
