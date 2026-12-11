@@ -91,6 +91,8 @@
 
 - 消息气泡里的代码块去掉一层描边、圆角从 12px 收到 8px。`CodeRenderer` 自带的 `border border-border/50` 与外层 `pre` 的灰底叠成「色块 + 描边」两层，在有色气泡里尤其明显（群视界这类浅色容器里几乎看不见，两处观感不一致）；描边改为在 `.md-body:not(.prose *)` 作用域内归零（文档级 `prose` 保留边框），圆角改用 `rounded-control`（8px，与表格等「嵌在正文里的块」同档）。
 
+- **代码块只剩一层底色**：气泡里的代码块此前由外层 `pre` 与 `code.hljs` 各画一层底，而 `pre` 没有圆角，于是圆角之外露出四个方的浅灰角。现在 `pre` 只做语义包裹（背景透明、无内边距），底色由 `CodeRenderer` 的 `code` 单层承担，并跟随气泡对比度变量 `--b-pre-*`：深色气泡 20%、浅色气泡 5%。`pre` 不改成容器是因为同一个 `CodeRenderer` 还被弹窗正文、世界文件预览、mermaid 源码这三个没有外层 `pre` 的场景直接调用。
+
 ### 🔒 安全
 
 - **watchdog 不直接挂载 `docker.sock`**：经 `nginx:alpine` 实现的最小权限代理访问 Docker API，配置在 `ops/docker-proxy/nginx.conf`。读只放行 `containers/json`、`containers/{id}/json`、`events`、`version`、`_ping`、`info`；写只放行 `containers/{id}/start` 与 `containers/{id}/restart`；其余一律 403，exec、images、build、volumes、networks、secrets、auth 均够不着。代理不映射宿主端口、根文件系统只读。未采用 `tecnativa/docker-socket-proxy` 是因为分发环境未必拉得到（本机实测 daoCloud 白名单拒绝该仓库、ghcr 长时间停滞），`nginx:alpine` 是 frontend 构建的同一基镜像。两条实现约束写在 `ops/watchdog/README.md`：worker 必须以 root 运行（降权会清空补充组，连不上 0660 的 socket）；写端点 location 必须排在读端点前面（正则按出现顺序匹配）。

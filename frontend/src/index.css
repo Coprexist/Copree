@@ -693,8 +693,20 @@
   border-radius: 0.25rem;
 }
 
-/* 代码块 */
+/* 代码块：pre 只做语义包裹，不画任何东西。
+   底色、圆角、内边距、横向滚动都由 CodeRenderer 的 code 承担——它被弹窗正文、
+   世界文件预览、mermaid 源码等非 markdown 场景直接调用，必须自包含。pre 若也画
+   底色，它的方角会在 code 的 8px 圆角之外露出一圈浅灰（2026-12-11 实测）。 */
 .bubble-content pre {
+  background: transparent;
+  padding: 0;
+}
+
+/* 气泡内代码块的底色以 code 这一层为准，并跟随气泡对比度变量。
+   第一行是兜底：bubbleContrast 会把浅色气泡的 --b-pre-* 清成 initial，
+   rgb(initial / …) 是无效值，整条声明会被丢弃，那时回退到 5% 黑。 */
+.bubble-content pre code.hljs {
+  background: rgb(0 0 0 / 0.05);
   background: rgb(var(--b-pre-r, 0 0 0) / var(--b-pre-a, 0.05));
 }
 

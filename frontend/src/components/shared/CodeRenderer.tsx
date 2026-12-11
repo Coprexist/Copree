@@ -36,9 +36,11 @@ export default function CodeRenderer({ className, children, inline }: any) {
 
   return (
     <code
-      // 不带 border：外层 pre 已有底色，再加一圈描边就成了「色块 + 框」两层。
-      // 之前用 CSS 在 .md-body 作用域里把它归零，但那条规则依赖 :not(.prose *) 与
-      // utility 类赛跑，实测在部分浏览器里没赢；直接在 class 里不写最稳。
+      // 不带 border：代码块只应该是「一层圆角底色」，加描边就变成「色块 + 框」。
+      // 圆角、底色、内边距、横向滚动也都在这一层——本组件同时被弹窗正文、世界文件
+      // 预览、mermaid 源码这三个没有外层 <pre> 的场景直接调用，必须自包含。
+      // markdown 里 react-markdown 会再包一层 <pre>，那一层由 index.css 的
+      // .bubble-content pre 归成透明：两层都画底色时，pre 的方角会在圆角外露一圈。
       className={`hljs block overflow-x-auto whitespace-pre rounded-control bg-black/5 dark:bg-white/5 p-5 text-xs text-gray-900 dark:text-gray-100 ${className || ''}`}
       dangerouslySetInnerHTML={{ __html: html ?? code }}
     />
