@@ -14,11 +14,16 @@ logger = logging.getLogger(__name__)
 
 
 def _row_to_dict(row: AgentHistoryEntry) -> dict:
+    from app.utils.pure.history import lane_of
+
     return {
         "id": row.id,
         "context_ref": row.context_ref,
         "seq": row.seq,
         "kind": row.kind,
+        # 老库没回填到的行按 kind 兜底推一次：本列只写不读的过渡期里，
+        # 读路径不该因为历史上少了一列就把整条记录判成空。
+        "delivery_lane": row.delivery_lane or lane_of(row.kind),
         "actor": row.actor,
         "content": row.content,
         "ref": row.ref or "",
@@ -88,14 +93,20 @@ async def append(db: AsyncSession, agent_id: int, context_ref: str, entries: lis
         return []
     base = await _reserve(db, agent_id, context_ref, len(entries))
 
+    from app.utils.pure.history import lane_of
+
     out: list[dict] = []
     rows: list[AgentHistoryEntry] = []
     for offset, entry in enumerate(entries, start=1):
+        kind = entry.get("kind") or "message"
         row = AgentHistoryEntry(
             agent_id=agent_id,
             context_ref=context_ref,
             seq=base + offset,
-            kind=entry.get("kind") or "message",
+            kind=kind,
+            # 调用方通常是 make_entry 出来的（已带 delivery_lane）；直接手拼 dict 的
+            # 少数路径（如 frame_reminder）在这里按 kind 兜底，保证列永远不空。
+            delivery_lane=entry.get("delivery_lane") or lane_of(kind),
             actor=entry.get("actor") or "system",
             content=entry["content"],
             ref=(entry.get("ref") or None),

@@ -336,6 +336,11 @@ class AgentHistoryEntry(Base):
     context_ref = Column(String(64), nullable=False, comment="会话标识：group:{id} / dm:{session}")
     seq = Column(Integer, nullable=False, comment="同一会话内的单调序号，唯一的排序依据")
     kind = Column(String(16), nullable=False, comment="message/gap/tool/note/notice/suggestion/summary/thinking")
+    delivery_lane = Column(
+        String(24), nullable=False, server_default="message",
+        comment="投递道：message/notice/note/plan/tool。由 kind 推导（pure/history.LANE_OF_KIND），"
+                "kind 是「这条是什么」的事实，本列是「它按什么规则与人共存」的策略",
+    )
     actor = Column(String(16), nullable=False, default="system", comment="self=我 / user=用户 / world=外界 / system=平台")
     content = Column(Text, nullable=False, comment="渲染好的最终字节（渲染即落库）")
     ref = Column(String(128), nullable=True, comment="来源锚点：message_id / tool_call_id（水位推导与排查用）")

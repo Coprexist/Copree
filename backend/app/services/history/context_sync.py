@@ -62,11 +62,11 @@ async def _fold_repeats(db: AsyncSession, agent_id: int, context_ref: str,
     为什么必须在**写入时**判、而不是压缩时清理：账本只追加，压缩时清理等于改写中段，
     前缀缓存整段作废。写的时候就不落，老条目一条也不用动。
     """
-    from app.utils.pure.history import FOLD_KINDS, fold_repeats
+    from app.utils.pure.history import fold_repeats, policy_of
 
     last: dict[tuple[str, str], str] = {}
     for kind, ref in {(e.get("kind") or "message", e.get("ref") or "") for e in events}:
-        if kind not in FOLD_KINDS:
+        if not policy_of(kind).fold:
             continue
         row = await history_service.last_of(db, agent_id, context_ref, kind=kind, ref=ref)
         if row:

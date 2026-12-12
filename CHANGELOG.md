@@ -75,6 +75,8 @@
 
 - **维护公告默认文案按官方化规范改写**：「服务器正在更新，稍等一下就好~」改为「服务器正在更新维护。页面会在服务恢复后自动刷新。」；「服务器正在调整，功能可能偶尔不稳定」改为「服务维护中，部分功能暂不可用。」；标题「正在更新」改为「服务维护中」。已保存的自定义文案不覆盖，需要应用新默认值的部署在维护公告页重新保存一次。
 
+- **账本条目加投递道 `delivery_lane`**：`kind` 决定「这条是什么」，新列决定「它跟谁排在一起、能不能合并」，由 `kind` 推导、写入点只有 `make_entry` 一处。此前这层规则散在四处按 `kind` 白名单判断（不可压缩、解锁丢弃、同类合并、`proxy_judge` 只看 `message`），加一个 `kind` 要回来改四处。现在这四处改成查策略表 `LANE_POLICY`（每条道三个默认答案：可压缩 / 可折叠 / 算不算"人在说话"）加 `KIND_EXCEPTIONS`（只登记与所在道不同的三项：`gap` 不可压缩、`thinking` 不可折叠、`message` 算"人在说话"），`NEVER_COMPRESSIBLE` / `FOLD_KINDS` / `PROXY_VISIBLE_KINDS` 退化成派生清单；测试钉住它们与切换前逐项相等。`flags.drop_on_unlock` 不进策略表——`notice` 道既有只活到解锁的通知，也有要长期留着的（`report_notice(transient=False)`）。`kind` 保留，两个字段回答的是不同问题。
+
 ### ♻️ 重构
 
 - 前端角色守卫合并为一处。`AdminGuard` 原先在 `App.tsx` 与 `utils/pageRegistry.tsx` 各有一份（后者只是占位），再经 `getProtectedRoutes(AdminGuard)` 注入。改为注册表内的 `<RequireRole role="admin" fallback="/chat">`，只判角色，认证与加载态留给 `ProtectedLayout`，`getProtectedRoutes()` 不再接收参数。

@@ -67,12 +67,82 @@
 - **一次性事件一律落成条目**：便签投递、便签撤下（原文保留 + "不要再执行"）、能力变更通知、好友申请、建议回复。
   - 便签从此**没有** `retired` / `notified` 标记，也**不再每轮对账**——投递就是写一条，撤下就是再写一条。
   - 建议回复条目化后，UI 的建议按钮**从条目读**，`ui.suggestions` 退场（避免两份真相）。
-- **同一句话不落第二遍**：`tool`（`[本轮工具]` 总账）与 `notice`（能力变更、模式切换这类平台通知）
+- **同一句话不落第二遍**：`tool`（`[本轮工具]` 总账）与 `notice`（能力变更、模式切换这类平台通知——
+  即策略表里 `fold=True` 的那两类）
   落账前先跟「同 `kind`、同 `ref` 的上一条」逐字节比，一样就不再落（`context_sync._fold_repeats`
   → `history_service.last_of`，纯逻辑在 `pure/history.fold_repeats`）。压缩时事件条目**原样搬运**、
   折不掉，所以这类重复只增不减：线上单段会话里同一条工具总账积了 59 条、`channel_mode` 通知同 ref 积了 9 条。
   判据只在**写入侧**——账本只追加，回头清理等于改中段，把它后面的前缀缓存全废。
   `message` / `gap` / `handoff` 这类重复就是内容真的重复，不许折。
+
+#### 投递道（`delivery_lane`）
+
+账本只有一根 `seq`，但条目不是同一种东西：有人说的话、有工具过程、有平台通知、有便签与记忆。
+它们的**共存规则**不同——能不能合并、压缩时怎么处理、算不算"人在说话"。这些规则原先散在四处按
+`kind` 白名单判断：
+
+- `NEVER_COMPRESSIBLE`（[utils/pure/history.py](../../backend/app/utils/pure/history.py)）——压缩时原样搬运哪几类；
+- `flags.drop_on_unlock`——解锁时直接丢哪几类；
+- `last_of(kind, ref)`——同类合并/覆盖；
+- `proxy_judge` 只认 `kind="message"`——"他们在聊什么"的判据。
+
+每加一个 `kind` 就要回来把这四处各想一遍。`delivery_lane` 是它们共用的那层归类：
+
+| | 回答什么 | 取值 | 可变性 |
+|---|---|---|---|
+| `kind` | 这条是什么 | 12 个，会继续长 | 事实，写入后不变 |
+| `delivery_lane` | 它跟谁排在一起、能不能合并 | 5 个（message / notice / note / plan / tool） | 策略，可调整 |
+
+`delivery_lane` 由 `kind` 推导（多对一），写入点只有 `make_entry` 一处，不做成入参——
+两个字段都能被调用方指定，就会出现「kind 说这是便签、lane 说这是通知」的自相矛盾。
+换道只改 `LANE_OF_KIND`，历史数据一个字不动。
+
+**策略表**（`LANE_POLICY`）给每条道三个默认答案，判断点直接查表：
+
+| 道 | `compressible` | `fold` | `proxy_visible` | 谁在里面 |
+|---|---|---|---|---|
+| `message` | 是 | 否 | 否 | `message` / `gap` / `suggestion` / `summary` |
+| `tool` | 是 | 是 | 否 | `tool` / `thinking` |
+| `note` | 否 | 否 | 否 | `note` / `memory` / `experience` / `handoff` |
+| `notice` | 否 | 是 | 否 | `notice` |
+| `plan` | 否 | 否 | 否 | `plan` |
+
+`KIND_EXCEPTIONS` 只登记与所在道**不同**的那几项，每条都要写清为什么不能跟随所在的道：
+
+| `kind` | 例外 | 理由 |
+|---|---|---|
+| `gap` | `compressible=False` | 「之前还有 N 条没列出来」揉进摘要就丢了 |
+| `thinking` | `fold=False` | 同一段推理再说一遍仍是记录，不是噪声 |
+| `message` | `proxy_visible=True` | 代理只认消息本身，同道的缺口/建议/摘要都不算"人在说话" |
+
+三份清单由策略表派生——`NEVER_COMPRESSIBLE` / `FOLD_KINDS` / `PROXY_VISIBLE_KINDS`——
+判断点读派生结果，不再各自维护白名单。加 `kind` 时在 `LANE_OF_KIND` 登记一次，策略自动继承；
+文件头有两条断言拦「kind 没登记道」与「例外里出现认不出的 kind」。
+`tests/test_history_delivery_lane.py` 钉住这三份清单与切换前逐项相等，改策略表若动了既有
+`kind` 的行为，先红的就是它。
+
+**`drop_on_unlock` 不进策略表**：它由写入方在 `flags` 里显式给，不按道推导。`notice` 道既有
+只活到解锁的（能力变更、好友申请、决策技能失败提示），也有要长期留着的
+（`report_notice(transient=False)`）——用"道"去猜会把长期通知误判成只活到解锁。
+
+**`kind` 不删**：`lane` 替代不了它。策略表要靠 `kind` 才表达得出例外——`gap` 在 `message` 道
+却不可压缩、`thinking` 在 `tool` 道却不可折叠；代理判定也要排除同道的 `gap` / `suggestion` /
+`summary`。删 `kind` 等于把这些例外一起抹平。
+
+**解锁语义别写成「一次性」**：账本只在解锁点（compact / 超时压缩 / clear）重写，**所有条目
+都活到解锁**。差别在解锁那一刻怎么处理：
+
+- `drop_on_unlock`：直接丢，不进摘要（便签、记忆、经历、交接、缺口、能力变更通知…）；
+- 可压缩：揉进摘要（普通消息、工具总账、思考…）；
+- 不可压缩：原样搬运（`NEVER_COMPRESSIBLE` 那批）。
+
+「一次性」容易被读成「一轮」，而这里的单位是整个账本段。本文旧称的「一次性条目」指的就是
+第一类（解锁时离场、投递过的才离场），不是指它只活一轮。
+
+**落地分两步**：第一步只写不读——加列、回填、`make_entry` 自动带道，四处判断继续按 `kind`
+走（行为零变化，迁移见 `alembic/versions/0151_agent_history_delivery_lane.py`）；第二步把
+`is_compressible` / `fold_repeats` / `_fold_repeats` / `proxy_judge.recent_ledger` 改成查策略表，
+三份白名单退化成派生清单。
 
 ### 4.1 轮内注入：账本之外的「临时读数」
 

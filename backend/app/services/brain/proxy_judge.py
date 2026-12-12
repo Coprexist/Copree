@@ -173,10 +173,13 @@ async def recent_ledger(
 ) -> list[dict]:
     """最近的对话（新的在后）：最多 limit 条、只取 minutes 分钟内，两个上限取小。
 
-    只认 `kind="message"`——账本里还混着缺口、便签、提醒与工具总账，那些不是"他们在聊什么"，
-    掺进去只会让判定分心。exclude_text 用来去掉"待判的那条已经在账本尾巴里"的重复。
+    只认策略表标了 `proxy_visible` 的 kind（现在只有 `message`）——账本里还混着缺口、便签、
+    提醒与工具总账，那些不是"他们在聊什么"，掺进去只会让判定分心。新 kind 若也算"人在说话"，
+    在 `pure/history.KIND_EXCEPTIONS` 里标一次，这里自动跟着走。
+    exclude_text 用来去掉"待判的那条已经在账本尾巴里"的重复。
     """
     from app.models.agent import AgentHistoryEntry
+    from app.utils.pure.history import PROXY_VISIBLE_KINDS
     from app.utils.pure.timeutil import utc_now
 
     if not context_ref:
@@ -186,7 +189,7 @@ async def recent_ledger(
             select(AgentHistoryEntry)
             .where(AgentHistoryEntry.agent_id == agent_id,
                    AgentHistoryEntry.context_ref == context_ref,
-                   AgentHistoryEntry.kind == "message")
+                   AgentHistoryEntry.kind.in_(PROXY_VISIBLE_KINDS))
             .order_by(desc(AgentHistoryEntry.seq))
             .limit(limit)
         )).scalars().all()

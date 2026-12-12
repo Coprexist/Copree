@@ -10,6 +10,8 @@
 """
 from __future__ import annotations
 
+from dataclasses import dataclass, replace
+
 # 谁做的（决定投影成哪种 role）
 ACTORS = ("self", "user", "world", "system")
 
@@ -32,15 +34,148 @@ KINDS = (
 # actor → LLM role
 ROLE_BY_ACTOR = {"self": "assistant", "user": "user", "world": "user", "system": "system"}
 
-# 事件类：压缩时**原样搬运**，不揉进摘要（揉了就等于丢契约/丢"有个洞"）
-NEVER_COMPRESSIBLE = ("gap", "note", "notice", "handoff", "memory", "experience", "plan")
+# ── 投递道（delivery_lane）──────────────────────────────────────────────
+# 账本只有一根 seq，但里面的条目不是同一种东西：有人说的话、有工具过程、有平台通知、
+# 有便签与计划板。它们的**共存规则**不同——能不能合并、压缩时怎么处理、算不算"人在说话"。
+# 这些规则原先散在四处按 kind 白名单判断，加一个 kind 就要回来把四处各想一遍。
+#
+# delivery_lane 就是这些判断共用的那层归类：**kind 是多，lane 是少**。
+#   kind  = 这条是什么（事实，12 个值，会继续长）
+#   lane  = 它按什么规则与人共存（策略，5 个值，稳定）
+# 两者不是替代关系：lane 由 kind 推导，写入点只有 make_entry 一处，不会双写。
+# 换道（比如 handoff 从 note 挪到 notice）只改 LANE_OF_KIND，历史数据一个字不动——
+# 这正是把策略与事实分开的收益：**事实不可变，策略可变**。
+#
+# 分层规则：
+#   - 道内按时间，道间不混排；
+#   - 策略以道为默认（LANE_POLICY），kind 只在确有例外时登记（KIND_EXCEPTIONS）：
+#       · 缺口在 message 道却不可压缩——"之前还有 N 条没列出来"揉进摘要就丢了；
+#       · 保留的思考在 tool 道却不可折叠——同一段推理再说一遍仍是记录；
+#       · 代理判定只认消息本身，道里其余的缺口/建议/摘要都不算"人在说话"。
+#   - **生命周期不由道统一决定，且「一次性」这个词不要用**：账本只在解锁点
+#     （compact / 超时压缩 / clear）重写，所有条目都活到解锁，区别在解锁那一刻——
+#       · drop_on_unlock：直接丢，不进摘要（便签、记忆、经历、交接、缺口、能力变更通知…）
+#       · 可压缩：揉进摘要（普通消息、工具总账、保留的思考…）
+#       · 不可压缩：原样搬运（NEVER_COMPRESSIBLE 那批）
+#     drop_on_unlock 仍由写入方在 flags 里显式给，不从这里推导：notice 道既有只活到解锁的
+#     （能力变更、好友申请），也有要长期留着的（report_notice(transient=False)），
+#     用"道"去猜会把长期通知误判成一次性。
+DELIVERY_LANES = ("message", "notice", "note", "plan", "tool")
+
+LANE_OF_KIND = {
+    # 对话流：人说的话、缺口、给用户的建议、压缩摘要
+    "message": "message",
+    "gap": "message",
+    "suggestion": "message",
+    "summary": "message",
+    # 过程：工具调用与结果、保留下来的思考
+    "tool": "tool",
+    "thinking": "tool",
+    # 随行信息：便签、记忆/经历投递、轮末交接——不是对话流，也不是工具过程，
+    # 而是被带进/带出上下文的一条信息；这几个 kind 都带 drop_on_unlock，
+    # 即解锁时直接丢、不进摘要
+    "note": "note",
+    "memory": "note",
+    "experience": "note",
+    "handoff": "note",
+    # 平台通知：能力变更、模式切换、好友申请、撤回
+    "notice": "notice",
+    # 计划板
+    "plan": "plan",
+}
+
+
+def lane_of(kind: str) -> str:
+    """kind → 投递道；认不出的 kind 跟 make_entry 一样退回 message。"""
+    return LANE_OF_KIND.get(kind) or "message"
+
+
+@dataclass(frozen=True)
+class DeliveryPolicy:
+    """平台怎么对待一类条目。三个字段各管一处判断，都由 kind 推导。
+
+    - compressible：解锁压缩时能不能揉进摘要（否则原样搬运）；
+    - fold：写入时「同 kind、同 ref、一字不差」的重复能不能吞掉；
+    - proxy_visible：代理判定里算不算"人在说话"。
+    """
+
+    compressible: bool
+    fold: bool
+    proxy_visible: bool
+
+
+# 道 → 默认策略。三档都是显式写的，不靠 dataclass 默认值省字：
+# 这张表就是"加一个道要想清楚什么"的清单，留白会让人漏想一项。
+LANE_POLICY = {
+    # 对话流：可压缩；不折叠（同一句话发两次是真的两次）；不是每一条都算"人在说话"
+    "message": DeliveryPolicy(compressible=True, fold=False, proxy_visible=False),
+    # 过程：可压缩；可折叠（[本轮工具] 一段会话能积到几十条同文）；不算对话
+    "tool": DeliveryPolicy(compressible=True, fold=True, proxy_visible=False),
+    # 随行信息：不可压缩（原样搬运）；不折叠（两条便签就是两件事）；不算对话
+    "note": DeliveryPolicy(compressible=False, fold=False, proxy_visible=False),
+    # 平台通知：不可压缩；可折叠（同 ref 的通道变化能积到 9 条）；不算对话
+    "notice": DeliveryPolicy(compressible=False, fold=True, proxy_visible=False),
+    # 计划板：不可压缩；不折叠（板子以最新一条为准，由渲染侧取尾，写入不去重）；不算对话
+    "plan": DeliveryPolicy(compressible=False, fold=False, proxy_visible=False),
+}
+
+# kind 级例外：只登记与所在道默认不同的那几项（键是 kind，不是道）。
+# 现在只有三个，且每一条都写清了为什么不能跟随所在的道——这是这张表能被信任的前提。
+KIND_EXCEPTIONS = {
+    "gap": {"compressible": False},
+    "thinking": {"fold": False},
+    "message": {"proxy_visible": True},
+}
+
+
+def _compose(kind: str) -> DeliveryPolicy:
+    """道默认 + kind 例外。只给 import 期算 KIND_POLICY 用。
+
+    下标取道策略（不 .get 兜底）：LANE_OF_KIND 里写了不存在的道名，要在这里当场 KeyError，
+    而不是静默退回 message 道——那会让一条登记错的映射在线上表现为"策略莫名不对"。
+    """
+    base = LANE_POLICY[lane_of(kind)]
+    overrides = KIND_EXCEPTIONS.get(kind)
+    return replace(base, **overrides) if overrides else base
+
+
+# 策略是静态的：import 期一次算完，运行期按 kind 查表——判断点在账本上逐条跑
+# （fold_repeats / is_compressible），不该每条都重建一个对象。
+# 这也是一处校验：例外表里把字段名写错，这里当场 TypeError，而不是等某次调用才炸。
+KIND_POLICY = {kind: _compose(kind) for kind in KINDS}
+
+
+def policy_of(kind: str) -> DeliveryPolicy:
+    """kind → 投递策略；认不出的 kind 只跟随 message 道的**默认**。
+
+    不取 KIND_POLICY["message"]：那是 message 这个 kind 的策略，带着"算人在说话"的例外，
+    而未知条目不该被代理判成聊天内容。
+    """
+    return KIND_POLICY.get(kind) or LANE_POLICY["message"]
+
+
+# 三份派生清单：调用方要的是"哪些 kind 如何"，不该各自再抄一份白名单。
+# 由 KIND_POLICY（KINDS 顺序）派生；新 kind 只要在 LANE_OF_KIND 登记过就自动继承策略
+# （没登记会退回 message 道默认，由 test_every_kind_has_a_lane 拦）。
+NEVER_COMPRESSIBLE = tuple(k for k, p in KIND_POLICY.items() if not p.compressible)
+FOLD_KINDS = tuple(k for k, p in KIND_POLICY.items() if p.fold)
+PROXY_VISIBLE_KINDS = tuple(k for k, p in KIND_POLICY.items() if p.proxy_visible)
+
+# 完整性（每个 kind 都登记了道、例外里没有认不出的 kind）由
+# tests/test_history_delivery_lane.py 守着——纯函数模块不在 import 时做校验。
 
 
 def make_entry(kind: str, content: str, *, actor: str = "system",
                ref: str = "", flags: dict | None = None) -> dict:
-    """构建一条账本条目（seq 由服务层分配，这里不管）。"""
+    """构建一条账本条目（seq 由服务层分配，这里不管）。
+
+    delivery_lane 由 kind 推导，不做成入参：两个字段若都能被调用方各自指定，
+    就会出现「kind 说这是便签、lane 说这是通知」的自相矛盾。
+    """
+    kind = kind if kind in KINDS else "message"
     return {
-        "kind": kind if kind in KINDS else "message",
+        "kind": kind,
+        "delivery_lane": lane_of(kind),
         "actor": actor if actor in ACTORS else "system",
         "content": content,
         "ref": ref or "",
@@ -243,10 +378,10 @@ def tools_entry(items: list[dict]) -> dict:
     return make_entry("tool", "[本轮工具] " + tools_summary(items), actor="self")
 
 
-# 会「同一句话反复落」的事件类：工具总账与平台通知。压缩时事件条目原样搬运、折不掉，
-# 一段会话里能积到几十条正文相同的条目（线上实测 [本轮工具] 最多 59 条、channel_mode
-# 通知同 ref 9 条），上下文就这么被同一句话撑长。
-FOLD_KINDS = ("tool", "notice")
+# 会「同一句话反复落」的两类：工具总账与平台通知（策略见 LANE_POLICY.tool / .notice 的
+# fold）。压缩时事件条目原样搬运、折不掉，一段会话里能积到几十条正文相同的条目（线上实测
+# [本轮工具] 最多 59 条、channel_mode 通知同 ref 9 条），上下文就这么被同一句话撑长。
+# FOLD_KINDS 由策略表派生（见文件头部），这里不再单独维护一份。
 
 
 def fold_repeats(entries: list[dict], last_by_key: dict[tuple[str, str], str]) -> list[dict]:
@@ -255,13 +390,14 @@ def fold_repeats(entries: list[dict], last_by_key: dict[tuple[str, str], str]) -
     last_by_key 是调用方查来的账本现状 {(kind, ref): 正文}，只判**上一次**：中间夹了别的
     条目不影响——「我上一句已经说过一模一样的话」没有新信息，再说一遍只是噪声。
 
-    只对 FOLD_KINDS 生效。message / summary / handoff / gap 重复就是内容真的重复
-    （同一句话发了两次、两次缺口），吞掉会丢东西，不许折。
+    只对策略表里 fold=True 的 kind 生效（tool / notice；thinking 例外，见 KIND_EXCEPTIONS）。
+    message / summary / handoff / gap 重复就是内容真的重复（同一句话发了两次、两次缺口），
+    吞掉会丢东西，不许折。
     """
     out: list[dict] = []
     for entry in entries or []:
         kind = entry.get("kind") or "message"
-        if kind not in FOLD_KINDS:
+        if not policy_of(kind).fold:
             out.append(entry)
             continue
         key = (kind, entry.get("ref") or "")
@@ -323,11 +459,14 @@ def delivered_note_ids(entries: list[dict]) -> set[str]:
 
 
 def is_compressible(entry: dict) -> bool:
-    """这条能不能被摘要吃掉：事件类永不（缺口/便签/通知），其余默认可以。"""
+    """这条能不能被摘要吃掉：查 kind 的策略，调用方显式给了 flags.compressible 就听它的。
+
+    显式旗子优先于策略表——留给"这一条按上下文临时决定"的路径，不写就跟随策略。
+    """
     flags = entry.get("flags") or {}
     if "compressible" in flags:
         return bool(flags["compressible"])
-    return entry.get("kind") not in NEVER_COMPRESSIBLE
+    return policy_of(entry.get("kind") or "message").compressible
 
 
 def undelivered(entries: list[dict]) -> list[dict]:
