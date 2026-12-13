@@ -71,6 +71,49 @@ async def test_publish_and_fetch_respect_the_cursor(migrated_db):
         assert second["next_cursor"] == first["next_cursor"]
 
 
+async def test_fetch_carries_profile_version(migrated_db):
+    """批次带资料版本：前端改完人设/名字，宿主靠它在下一条事件时发现「我手里那份旧了」。
+
+    版本挂在批次上（不是每条事件），并且只在该批有事件时算——空批次不需要。
+    """
+    agent_id = await _seed_agent()
+    from sqlalchemy import text as sql_text
+
+    from app.database import async_session
+    from app.services.agent_endpoint import events, service
+    from app.services.inbound.event import InboundEvent
+
+    async with async_session() as db:
+        await service.create_endpoint(db, agent_id=agent_id, name="我的 DSH")
+        await events.publish(db, InboundEvent.message(group_id=7, message_id=100, content="早"), agent_id=agent_id)
+        await db.commit()
+
+        first = await events.fetch(db, agent_id)
+        version = first["profile_etag"]
+        assert isinstance(version, str) and len(version) == 16
+
+        # 空批次不兴师动众：版本是 None（没有事件就没有「顺带告诉你」的必要）
+        empty = await events.fetch(db, agent_id, after=first["next_cursor"])
+        assert empty["events"] == []
+        assert empty.get("profile_etag") is None
+
+        # 前端改了人设 → 版本必须变，否则宿主永远不会刷新
+        await db.execute(sql_text(
+            "UPDATE agents SET current_system_prompt = '新的性格' WHERE id = :id"
+        ), {"id": agent_id})
+        await events.publish(db, InboundEvent.dm(session_id="1_2", content="在吗"), agent_id=agent_id)
+        await db.commit()
+
+        second = await events.fetch(db, agent_id, after=first["next_cursor"])
+        assert second["profile_etag"] != version
+
+        # 没改东西时版本稳定：不能每批都不同，否则宿主每轮都重拉资料
+        await events.publish(db, InboundEvent.dm(session_id="1_2", content="还在吗"), agent_id=agent_id)
+        await db.commit()
+        third = await events.fetch(db, agent_id, after=second["next_cursor"])
+        assert third["profile_etag"] == second["profile_etag"]
+
+
 async def test_revoke_stops_recording(migrated_db):
     agent_id = await _seed_agent()
     from app.database import async_session
