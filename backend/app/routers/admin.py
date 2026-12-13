@@ -1078,6 +1078,275 @@ async def get_pool_key_stats(
     }
 
 
+# ---------- 配置池（池成员是配置引用，池里不存 Key）----------
+#
+# 与上面的 /api-key-pool 并存一个版本：
+#   - /api-key-pool 读写已废弃的 api_key_pool（迁移 0154 后只读），只为回滚保留；
+#   - /config-pool 读写 api_pools / api_pool_members，成员指向配置档 → 厂商。
+# 前端已切到 /config-pool；旧路由在下一个版本删除。
+
+class PoolMemberRequest(BaseModel):
+    profile_id: int = Field(..., description="成员配置（user_api_profiles.id）")
+    priority: int = Field(default=0, description="越高越优先分配")
+    concurrent_limit: int | None = Field(default=None, ge=1, description="NULL=按模型默认")
+    is_active: bool = True
+
+
+class PoolMemberUpdate(BaseModel):
+    priority: int | None = None
+    concurrent_limit: int | None = Field(default=None, ge=0, description="0=清除限制")
+    is_active: bool | None = None
+
+
+def _member_view(member, profile, provider) -> dict:
+    """一条池成员的展示形状：Key 只给脱敏预览，明文永不出接口。"""
+    key = profile.api_key_encrypted or provider.default_api_key_encrypted
+    return {
+        "id": member.id,
+        "pool_id": member.pool_id,
+        "profile_id": profile.id,
+        "name": profile.name or provider.name,
+        "provider_name": provider.name,
+        "base_url": provider.base_url or settings.deepseek_base_url,
+        "api_key_preview": mask_api_key(key),
+        "is_active": bool(member.is_active),
+        "priority": member.priority,
+        "concurrent_limit": member.concurrent_limit,
+        "models": list(provider.options or []),
+        "default_model": profile.primary_model or provider.default_primary,
+    }
+
+
+@router.get("/config-pool")
+async def list_config_pool(
+    admin: dict = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """配置池与成员：一条请求拿全，前端不再逐个池查成员。"""
+    from app.models.api_pool import ApiPool, ApiPoolMember
+    from app.models.api_profile import UserApiProfile, UserApiProvider
+
+    pools = (await db.execute(
+        select(ApiPool).order_by(ApiPool.kind, ApiPool.id)
+    )).scalars().all()
+
+    rows = await db.execute(
+        select(ApiPoolMember, UserApiProfile, UserApiProvider)
+        .join(UserApiProfile, UserApiProfile.id == ApiPoolMember.profile_id)
+        .join(UserApiProvider, UserApiProvider.id == UserApiProfile.provider_id)
+        .order_by(ApiPoolMember.pool_id, ApiPoolMember.priority.desc(), ApiPoolMember.id)
+    )
+    return {
+        "pools": [
+            {"id": p.id, "name": p.name, "kind": p.kind, "is_active": bool(p.is_active)}
+            for p in pools
+        ],
+        "members": [_member_view(m, prof, prov) for m, prof, prov in rows.all()],
+    }
+
+
+@router.post("/config-pool/members")
+async def add_pool_member(
+    req: PoolMemberRequest,
+    admin: dict = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """把一条配置加入默认池（该 kind 下的第一个池）。"""
+    from app.models.api_pool import ApiPool, ApiPoolMember
+    from app.models.api_profile import UserApiProfile
+
+    profile = await db.get(UserApiProfile, req.profile_id)
+    if profile is None:
+        raise HTTPException(status_code=404, detail="配置不存在")
+
+    provider = await db.get(_provider_model(), profile.provider_id)
+    kind = getattr(provider, "kind", "llm") if provider is not None else "llm"
+
+    pool = (await db.execute(
+        select(ApiPool).where(ApiPool.kind == kind).order_by(ApiPool.id)
+    )).scalars().first()
+    if pool is None:
+        pool = ApiPool(name="默认池", kind=kind)
+        db.add(pool)
+        await db.flush()
+
+    existing = (await db.execute(
+        select(ApiPoolMember).where(
+            ApiPoolMember.pool_id == pool.id,
+            ApiPoolMember.profile_id == profile.id,
+        )
+    )).scalar_one_or_none()
+    if existing is not None:
+        raise HTTPException(status_code=409, detail="这条配置已经在池里")
+
+    member = ApiPoolMember(
+        pool_id=pool.id, profile_id=profile.id,
+        priority=req.priority, concurrent_limit=req.concurrent_limit,
+        is_active=req.is_active,
+    )
+    db.add(member)
+    await _log_admin_action(
+        db, admin["user_id"], "add_pool_member", "api_pool_members", 0,
+        {"profile_id": profile.id, "pool_id": pool.id},
+    )
+    await db.flush()
+    return {"id": member.id, "pool_id": pool.id}
+
+
+@router.put("/config-pool/members/{member_id}")
+async def update_pool_member(
+    member_id: int,
+    req: PoolMemberUpdate,
+    admin: dict = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """改调度参数；配置本身（Key、模型）在配置页改，不在这里改。"""
+    from app.models.api_pool import ApiPoolMember
+
+    member = await db.get(ApiPoolMember, member_id)
+    if member is None:
+        raise HTTPException(status_code=404, detail="池成员不存在")
+    if req.priority is not None:
+        member.priority = req.priority
+    if req.concurrent_limit is not None:
+        member.concurrent_limit = req.concurrent_limit or None
+    if req.is_active is not None:
+        member.is_active = req.is_active
+    await _log_admin_action(
+        db, admin["user_id"], "update_pool_member", "api_pool_members", member_id,
+        req.model_dump(exclude_none=True),
+    )
+    await db.flush()
+    return {"message": "更新成功", "id": member_id}
+
+
+@router.delete("/config-pool/members/{member_id}")
+async def delete_pool_member(
+    member_id: int,
+    admin: dict = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """从池里移除一条成员；配置本身保留。"""
+    from app.models.api_pool import ApiPoolMember
+
+    member = await db.get(ApiPoolMember, member_id)
+    if member is None:
+        raise HTTPException(status_code=404, detail="池成员不存在")
+    await db.delete(member)
+    await _log_admin_action(
+        db, admin["user_id"], "delete_pool_member", "api_pool_members", member_id, {},
+    )
+    await db.flush()
+    return {"message": "已从池中移除"}
+
+
+@router.post("/config-pool/members/{member_id}/test")
+async def test_pool_member(
+    member_id: int,
+    admin: dict = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """测通一条池成员：解密它指向的配置，探测供应商，顺手记下模型清单。"""
+    from app.models.api_pool import ApiPoolMember
+    from app.models.api_profile import UserApiProfile, UserApiProvider
+    from app.services.agent.api_probe import probe_provider
+    from app.utils.crypto import APIKeyDecryptError, decrypt_api_key
+
+    member = await db.get(ApiPoolMember, member_id)
+    if member is None:
+        raise HTTPException(status_code=404, detail="池成员不存在")
+    profile = await db.get(UserApiProfile, member.profile_id)
+    provider = await db.get(UserApiProvider, profile.provider_id) if profile else None
+    if profile is None or provider is None:
+        raise HTTPException(status_code=404, detail="成员配置已删除")
+
+    encrypted = profile.api_key_encrypted or provider.default_api_key_encrypted
+    if not encrypted:
+        return {"ok": False, "code": "no_key", "message": "这条配置与所属厂商都没有 Key", "models": []}
+    try:
+        key = decrypt_api_key(encrypted)
+    except APIKeyDecryptError as e:
+        return {"ok": False, "code": "decrypt_failed", "message": f"解密失败：{e}", "models": []}
+
+    base_url = provider.base_url or settings.deepseek_base_url
+    probe = await probe_provider(base_url, key, allow_private=True)
+    return {"ok": probe.ok, "code": probe.kind, "message": probe.message,
+            "models": list(probe.models or [])}
+
+
+@router.get("/config-pool/members/{member_id}/stats")
+async def get_pool_member_stats(
+    member_id: int,
+    days: int = 30,
+    admin: dict = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """单条成员的使用统计：按配置聚合（pool_profile_id），不看旧 Key 表。"""
+    from app.models.api_pool import ApiPoolMember
+    from app.models.api_profile import UserApiProfile
+    from app.models.api_usage_log import ApiUsageLog
+    from sqlalchemy import func as sqlfunc
+    from datetime import datetime, timezone, timedelta
+
+    member = await db.get(ApiPoolMember, member_id)
+    if member is None:
+        raise HTTPException(status_code=404, detail="池成员不存在")
+    profile = await db.get(UserApiProfile, member.profile_id)
+
+    since = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=days)
+    cond = (ApiUsageLog.pool_profile_id == member.profile_id, ApiUsageLog.created_at >= since)
+
+    overview = (await db.execute(
+        select(
+            sqlfunc.count(ApiUsageLog.id).label("total_requests"),
+            sqlfunc.coalesce(sqlfunc.sum(ApiUsageLog.tokens_used), 0).label("total_tokens"),
+            sqlfunc.coalesce(sqlfunc.sum(ApiUsageLog.credit_spent), 0).label("total_credit"),
+            sqlfunc.count(sqlfunc.distinct(ApiUsageLog.user_id)).label("active_users"),
+        ).where(*cond)
+    )).one()
+
+    daily = [
+        {"day": str(row.day), "tokens": int(row.tokens), "requests": row.requests}
+        for row in (await db.execute(
+            select(
+                sqlfunc.date(ApiUsageLog.created_at).label("day"),
+                sqlfunc.coalesce(sqlfunc.sum(ApiUsageLog.tokens_used), 0).label("tokens"),
+                sqlfunc.count(ApiUsageLog.id).label("requests"),
+            ).where(*cond).group_by(sqlfunc.date(ApiUsageLog.created_at)).order_by("day")
+        )).all()
+    ]
+
+    model_dist = [
+        {"model": row.model or "unknown", "count": row.count, "tokens": int(row.tokens)}
+        for row in (await db.execute(
+            select(
+                ApiUsageLog.model,
+                sqlfunc.count(ApiUsageLog.id).label("count"),
+                sqlfunc.coalesce(sqlfunc.sum(ApiUsageLog.tokens_used), 0).label("tokens"),
+            ).where(*cond, ApiUsageLog.model.isnot(None)).group_by(ApiUsageLog.model)
+        )).all()
+    ]
+
+    return {
+        "member_id": member_id,
+        "name": profile.name if profile else f"#{member.profile_id}",
+        "overview": {
+            "total_requests": overview.total_requests,
+            "total_tokens": int(overview.total_tokens),
+            "total_credit": float(overview.total_credit),
+            "active_users": overview.active_users,
+            "days": days,
+        },
+        "daily": daily,
+        "model_distribution": model_dist,
+    }
+
+
+def _provider_model():
+    from app.models.api_profile import UserApiProvider
+    return UserApiProvider
+
+
 # ---------- 系统日志 ----------
 
 @router.get("/logs")

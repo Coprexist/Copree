@@ -1,0 +1,117 @@
+"""配置池管理接口：池成员是配置引用。
+
+守四件事：
+
+1. 列表把池与成员一次给全，Key 只出脱敏预览；
+2. 加成员按配置 id，不接收裸 Key；
+3. 同一条配置不能重复入池（409）；
+4. 删除只移除成员，配置本身保留。
+"""
+import httpx
+from sqlalchemy import text
+
+
+async def _seed() -> None:
+    from app.database import async_session
+
+    async with async_session() as db:
+        await db.execute(text(
+            "INSERT INTO users (id, username, password_hash, role, is_active) VALUES "
+            "(0, '系统', '!', 'user', true), (1, '管理员', 'x', 'admin', true) "
+            "ON CONFLICT (id) DO UPDATE SET role = 'admin', is_active = true"
+        ))
+        await db.execute(text(
+            "INSERT INTO user_api_providers "
+            "(id, user_id, kind, name, base_url, default_api_key_encrypted, "
+            " default_primary, sort_order) VALUES "
+            "(1, 0, 'llm', '福利厂商', 'https://api.deepseek.com', 'enc-key', "
+            " 'deepseek-flash', 0) ON CONFLICT DO NOTHING"
+        ))
+        await db.execute(text(
+            "INSERT INTO user_api_profiles "
+            "(id, user_id, provider_id, name, is_default, sort_order) VALUES "
+            "(10, 0, 1, '福利档', false, 0), (12, 0, 1, '新档', false, 0) "
+            "ON CONFLICT DO NOTHING"
+        ))
+        await db.execute(text(
+            "INSERT INTO api_pools (id, name, kind, is_active) VALUES (1, '默认池', 'llm', true) "
+            "ON CONFLICT DO NOTHING"
+        ))
+        await db.execute(text("DELETE FROM api_pool_members"))
+        await db.execute(text(
+            "INSERT INTO api_pool_members (id, pool_id, profile_id, is_active, priority) VALUES "
+            "(100, 1, 10, true, 5)"
+        ))
+        await db.commit()
+
+
+def _client() -> httpx.AsyncClient:
+    from app.main import app
+
+    return httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app, client=("127.0.0.1", 1)),
+        base_url="http://test",
+    )
+
+
+def _admin_headers() -> dict:
+    from app.utils.auth import create_access_token
+
+    return {"Authorization": "Bearer " + create_access_token(
+        {"user_id": 1, "username": "管理员", "role": "admin"})}
+
+
+async def test_list_returns_pools_and_members_with_masked_key(migrated_db):
+    await _seed()
+    async with _client() as client:
+        resp = await client.get("/admin/config-pool", headers=_admin_headers())
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert [p["name"] for p in body["pools"]] == ["默认池"]
+    assert body["members"][0]["profile_id"] == 10
+    preview = body["members"][0]["api_key_preview"]
+    assert preview and "enc-key" not in preview, "明文 Key 不能出现在接口响应里"
+
+
+async def test_add_member_by_profile_and_reject_duplicate(migrated_db):
+    await _seed()
+    async with _client() as client:
+        ok = await client.post(
+            "/admin/config-pool/members",
+            json={"profile_id": 12, "priority": 1},
+            headers=_admin_headers(),
+        )
+        assert ok.status_code == 200, ok.text
+
+        dup = await client.post(
+            "/admin/config-pool/members",
+            json={"profile_id": 12},
+            headers=_admin_headers(),
+        )
+        assert dup.status_code == 409
+
+
+async def test_update_member_only_touches_scheduling_fields(migrated_db):
+    await _seed()
+    async with _client() as client:
+        resp = await client.put(
+            "/admin/config-pool/members/100",
+            json={"is_active": False, "priority": 9},
+            headers=_admin_headers(),
+        )
+        assert resp.status_code == 200, resp.text
+        listed = await client.get("/admin/config-pool", headers=_admin_headers())
+    member = listed.json()["members"][0]
+    assert member["is_active"] is False
+    assert member["priority"] == 9
+
+
+async def test_delete_member_keeps_the_profile(migrated_db):
+    await _seed()
+    async with _client() as client:
+        resp = await client.delete("/admin/config-pool/members/100", headers=_admin_headers())
+        assert resp.status_code == 200, resp.text
+    from app.database import async_session
+    async with async_session() as db:
+        n = (await db.execute(text("SELECT count(*) FROM user_api_profiles WHERE id = 10"))).scalar()
+    assert n == 1, "删成员不删配置"
