@@ -1,7 +1,7 @@
 """
 用户模型
 """
-from sqlalchemy import Column, Integer, String, Boolean, Text, DateTime, func, BigInteger
+from sqlalchemy import Column, Integer, Numeric, String, Boolean, Text, DateTime, func, BigInteger
 from app.db_providers import json_column
 from app.database import Base
 
@@ -42,10 +42,12 @@ class User(Base):
     conversation_logs_limit = Column(Integer, nullable=True)
 
     # API 调用额度（用于 LLM API 调用计费，1 credit = 10,000 token）
-    api_credit = Column(Integer, default=0)
+    # 定点小数：按 token 最小扣 0.01、按秒结算常见 0.5，整数列会把零头舍掉。
+    api_credit = Column(Numeric(10, 2), default=0, comment="兑换码额度（credit）")
 
     # 平台赠送额度（独立于兑换码额度，管理员全局调控）
-    platform_gifted_credit = Column(Integer, default=0, comment="平台赠送额度（独立于兑换码额度）")
+    platform_gifted_credit = Column(Numeric(10, 2), default=0,
+                                    comment="平台赠送额度（credit，独立于兑换码额度）")
 
     # 优先使用本人 API Key（跳过池 Key，先用自己的）
     prefer_own_key = Column(Boolean, default=False, comment="优先使用本人API Key")

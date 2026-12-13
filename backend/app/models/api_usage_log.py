@@ -18,7 +18,16 @@ class ApiUsageLog(Base):
     pool_profile_id = Column(Integer, ForeignKey("user_api_profiles.id", ondelete="SET NULL"), nullable=True,
                              comment="使用的池配置（user_api_profiles.id）；NULL = 用户自有 Key 或迁移前的旧记录")
     source = Column(String(20), nullable=False, default="user_key", comment="来源：user_key | pool_key")
+    # 计量单位：文字按 token，通话按秒。两种口径同一张表，报表按 billing_unit 分组。
+    billing_unit = Column(String(8), nullable=False, default="token", server_default="token",
+                          comment="token（文字）| second（通话）")
     tokens_used = Column(Integer, nullable=False)
+    billed_seconds = Column(Numeric(10, 2), nullable=True, comment="按秒结算时的会话时长（秒）")
+    rate_per_minute = Column(Numeric(10, 4), nullable=True,
+                             comment="结算时的费率（credit / 分钟），用于事后解释这笔扣费")
+    profile_id = Column(Integer, ForeignKey("user_api_profiles.id", ondelete="SET NULL"),
+                        nullable=True,
+                        comment="本次使用的配置档；通话场景下是 AI 绑定的实时语音配置")
     credit_spent = Column(Numeric(6, 2), nullable=False, default=0)
     model = Column(String(50), nullable=True)
     created_at = Column(DateTime, server_default=func.now())

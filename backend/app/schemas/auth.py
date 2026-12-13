@@ -59,7 +59,7 @@ class UserInfoResponse(BaseModel):
     role: str
     is_active: bool
     ai_quota: int
-    api_credit: int = 0
+    api_credit: float = 0
     api_base_url: str | None = None
     # 页面上那两个「（覆盖）」输入框要显示保存过的值：少了它们，用户存过的覆盖值在界面上永远是空的
     global_chat_model: str | None = None
@@ -71,8 +71,8 @@ class UserInfoResponse(BaseModel):
     timezone: str = "Asia/Shanghai"
     agent_bundle_credit: int = 0
     file_quota_mb: int = 100
-    platform_gifted_credit: int = 0
-    total_effective: int = 0
+    platform_gifted_credit: float = 0
+    total_effective: float = 0
     avatar_url: str | None = None
     bio: str | None = None
     status_text: str | None = None

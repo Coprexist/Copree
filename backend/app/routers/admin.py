@@ -1228,6 +1228,9 @@ async def list_pool_candidate_profiles(
 
     池成员是配置引用，所以「加一条成员」先要能选到配置。这里只给选型需要的字段，
     Key 一律脱敏。
+
+    实时语音（kind=realtime）不出现在候选里：通话按秒计费，与池里按 token 记的额度
+    不是一种口径，混进池里会让「这一通电话扣了多少」没法解释。等两种计量能统一再看。
     """
     from app.models.api_profile import UserApiProfile, UserApiProvider
     from app.models.user import User
@@ -1236,6 +1239,7 @@ async def list_pool_candidate_profiles(
         select(UserApiProfile, UserApiProvider, User.username)
         .join(UserApiProvider, UserApiProvider.id == UserApiProfile.provider_id)
         .join(User, User.id == UserApiProfile.user_id)
+        .where(UserApiProvider.kind != "realtime")
         .order_by(UserApiProfile.user_id, UserApiProfile.id)
     )
     return [
@@ -1268,6 +1272,12 @@ async def add_pool_member(
 
     provider = await db.get(_provider_model(), profile.provider_id)
     kind = getattr(provider, "kind", "llm") if provider is not None else "llm"
+    if kind == "realtime":
+        raise HTTPException(
+            status_code=400,
+            detail="实时语音不参与配置池：通话按秒计费，与池的 token 额度不是一种口径。"
+                   "请在 AI 的语音设置里单独绑定这条配置。",
+        )
 
     pool = (await db.execute(
         select(ApiPool).where(ApiPool.kind == kind).order_by(ApiPool.id)

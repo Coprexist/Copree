@@ -1,10 +1,12 @@
 """这个 AI 这次通话用哪条实时语音配置。
 
-顺序与 LLM 解析链同构，只有三档，不给第四档：
+只有一档：这个 AI 绑定的实时语音配置档（`agent_voice_configs.realtime_profile_id`）。
+解析不出就显式失败。
 
-1. 这个 AI 绑的实时语音配置档（agent_voice_configs.realtime_profile_id）；
-2. 用户分到的实时语音配置池（api_pools.kind = "realtime"）里的一条；
-3. 显式失败。
+**配置池暂不参与实时语音**（2026-12-14 决定）：通话按秒计费，与池里按 token 记的额度
+不是一种口径；宁可让通话只走「谁配的谁付」，也不要让两种计量在池里混着结算。
+于是「未绑定」就真的是未绑定——不去池里找一条能用的来顶，避免出现「明明没配却能打、
+却不知道是谁付钱」的状态。
 
 为什么没有「兜底用 TTS 配置」：TTS 与通话是两个端点、两套凭据，拿 TTS 的地址去连
 通话只会得到一个看不懂的 4xx。宁可在这里说「没配实时语音」，也别让用户对着超时猜。
@@ -17,57 +19,46 @@ from dataclasses import dataclass
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services.infrastructure.pool_config import select_pool_config
 from app.utils.crypto import decrypt_api_key
 
 REALTIME_KIND = "realtime"
 
+# 平台账号：配置档归属为它表示「平台出 Key」，通话费由发起者按秒承担。
+PLATFORM_USER_ID = 0
+
 
 class RealtimeNotConfigured(RuntimeError):
-    """没有可用的实时语音配置：既没有绑配置档，也没有可分配的池。"""
+    """没有可用的实时语音配置：这个 AI 还没绑定实时语音配置档。"""
 
 
 @dataclass(frozen=True)
 class RealtimeConfig:
-    """一条可用来开通话的配置：预设、Key、模型（音色由预设默认值给）。"""
+    """一条可用来开通话的配置：预设、Key、模型、音色，以及这条配置归谁。"""
 
     preset_key: str
     api_key: str
     model: str
-    source: str          # profile（AI 绑定）| pool（用户分到的池）
+    voice: str
+    profile_id: int
+    owner_user_id: int   # 配置档所属账号；0 = 平台
+
+    @property
+    def billed_to_platform(self) -> bool:
+        """平台出的 Key 才按秒扣发起者的额度；AI 主人自己配的只记录时长。"""
+        return self.owner_user_id == PLATFORM_USER_ID
 
 
-async def resolve_realtime_config(
-    db: AsyncSession, voice_cfg, *, owner_user_id: int
-) -> RealtimeConfig:
+async def resolve_realtime_config(db: AsyncSession, voice_cfg) -> RealtimeConfig:
     """解析一条实时语音配置；解析不出就抛 RealtimeNotConfigured。"""
     profile_id = getattr(voice_cfg, "realtime_profile_id", None)
-    if profile_id:
-        return await _from_profile(db, int(profile_id))
-
-    pool = await select_pool_config(db, owner_user_id, kind=REALTIME_KIND)
-    if pool is not None:
-        api_key = _decrypt(pool.api_key_encrypted)
-        if not api_key:
-            raise RealtimeNotConfigured("分到这个 AI 的实时语音配置没有 API Key，请去配置池补上")
-        if not pool.preset_key:
-            raise RealtimeNotConfigured(
-                "分到这个 AI 的实时语音配置没有写明厂商预设，无法确定连接地址"
-            )
-        return RealtimeConfig(
-            preset_key=pool.preset_key,
-            api_key=api_key,
-            model=pool.default_model or "",
-            source="pool",
+    if not profile_id:
+        raise RealtimeNotConfigured(
+            "这个 AI 还没有绑定实时语音配置：请在语音设置里选择一条实时语音配置"
         )
-
-    raise RealtimeNotConfigured(
-        "这个 AI 还没有可用的实时语音配置："
-        "请在语音设置里绑定一条实时语音配置，或让账号分到一个实时语音配置池"
-    )
+    return await _from_profile(db, int(profile_id), getattr(voice_cfg, "realtime_voice", "") or "")
 
 
-async def _from_profile(db: AsyncSession, profile_id: int) -> RealtimeConfig:
+async def _from_profile(db: AsyncSession, profile_id: int, voice: str) -> RealtimeConfig:
     from app.models.api_profile import UserApiProfile, UserApiProvider
 
     profile = await db.get(UserApiProfile, profile_id)
@@ -87,7 +78,9 @@ async def _from_profile(db: AsyncSession, profile_id: int) -> RealtimeConfig:
         preset_key=provider.preset_key,
         api_key=api_key,
         model=profile.primary_model or provider.default_primary or "",
-        source="profile",
+        voice=voice,
+        profile_id=profile.id,
+        owner_user_id=int(profile.user_id),
     )
 
 
@@ -102,6 +95,7 @@ def _decrypt(value: str | None) -> str:
 
 
 __all__ = [
+    "PLATFORM_USER_ID",
     "REALTIME_KIND",
     "RealtimeConfig",
     "RealtimeNotConfigured",

@@ -18,11 +18,13 @@ def test_qwen_endpoint_appends_model_and_bearer():
 
     assert endpoint.adapter.name == "qwen-live"
     assert endpoint.url == (
-        "wss://dashscope.aliyuncs.com/api-ws/v1/realtime?model=qwen-audio-turbo-latest"
+        "wss://dashscope.aliyuncs.com/api-ws/v1/realtime"
+        "?model=qwen-audio-4.0-realtime-preview"
     )
     assert endpoint.headers == {"Authorization": "Bearer sk-test"}
-    assert endpoint.model == "qwen-audio-turbo-latest"
-    assert endpoint.voice == "Cherry"
+    assert endpoint.model == "qwen-audio-4.0-realtime-preview"
+    # 预设默认音色取官方推荐的 zhixia（Qwen 的 voice id 是小写英文）
+    assert endpoint.voice == "zhixia"
 
 
 def test_openai_endpoint_declares_beta_header():
@@ -32,6 +34,7 @@ def test_openai_endpoint_declares_beta_header():
     assert endpoint.url == "wss://api.openai.com/v1/realtime?model=gpt-realtime"
     assert endpoint.headers["OpenAI-Beta"] == "realtime=v1"
     assert endpoint.headers["Authorization"] == "Bearer sk-test"
+    assert endpoint.voice == "alloy"
 
 
 def test_model_and_voice_can_be_overridden():

@@ -42,7 +42,11 @@ class AgentVoiceConfig(Base):
     )
     realtime_profile_id = Column(
         Integer, ForeignKey("user_api_profiles.id", ondelete="SET NULL"), nullable=True,
-        comment="这个 AI 的通话用哪条实时语音配置档（kind=realtime）；NULL = 用用户分到的池",
+        comment="这个 AI 的通话用哪条实时语音配置档（kind=realtime）；NULL = 还没绑定",
+    )
+    realtime_voice = Column(
+        String(120), nullable=False, default="", server_default="",
+        comment="通话音色 id；空 = 用所选预设的默认音色",
     )
 
     # ── 检测结论（缓存：不允许每次发语音都先打一次供应商）──

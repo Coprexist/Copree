@@ -569,15 +569,25 @@ PRESETS: dict[str, ProviderPreset] = {
         "ws_url": "wss://dashscope.aliyuncs.com/api-ws/v1/realtime",
         "api_key_url": "https://bailian.console.aliyun.com",
         "adapter": "qwen-live",
-        "chat_model": "qwen-audio-turbo-latest",
+        # 双工（turn_detection.type=duplex）要求前台模型是这一档，见官方「客户端事件」文档
+        "chat_model": "qwen-audio-4.0-realtime-preview",
         "models": [
+            {"value": "qwen-audio-4.0-realtime-preview", "label": "Qwen Audio 4.0（双工）"},
             {"value": "qwen-audio-turbo-latest", "label": "Qwen Audio Turbo（低延迟）"},
             {"value": "qwen3-omni-flash-realtime", "label": "Qwen3 Omni Flash（实时）"},
         ],
+        # 音色 id 用官方文档里的取值（默认 yunshu，官方推荐 zhixia）；仍可手填其它
+        "voice_id": "zhixia",
         "voices": [
-            {"value": "Cherry", "label": "Cherry（女声）"},
-            {"value": "Serena", "label": "Serena（女声）"},
-            {"value": "Ethan", "label": "Ethan（男声）"},
+            {"value": "zhixia", "label": "知夏（推荐）"},
+            {"value": "yunshu", "label": "云舒（默认）"},
+            {"value": "xiaoman", "label": "小满"},
+            {"value": "wanfeng", "label": "晚风"},
+            {"value": "qingyou", "label": "清幽"},
+            {"value": "poxiao", "label": "破晓"},
+            {"value": "maiya", "label": "麦芽"},
+            {"value": "wulong", "label": "乌龙"},
+            {"value": "xuesong", "label": "雪松"},
         ],
     },
     "openai-realtime": {
@@ -589,6 +599,7 @@ PRESETS: dict[str, ProviderPreset] = {
         "api_key_url": "https://platform.openai.com/api-keys",
         "adapter": "openai-realtime",
         "chat_model": "gpt-realtime",
+        "voice_id": "alloy",
         "models": [
             {"value": "gpt-realtime", "label": "GPT Realtime"},
             {"value": "gpt-4o-realtime-preview", "label": "GPT-4o Realtime（预览）"},

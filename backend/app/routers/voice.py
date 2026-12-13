@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 
 from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
 
@@ -51,7 +52,8 @@ async def voice_channel(ws: WebSocket, agent_id: int, token: str = Query(...)):
     if payload_result.is_err():
         await ws.close(code=CLOSE_UNAUTHORIZED, reason=payload_result.error)
         return
-    if int(payload_result.ok.get("user_id", 0)) == 0:
+    caller_user_id = int(payload_result.ok.get("user_id", 0))
+    if caller_user_id == 0:
         await ws.close(code=CLOSE_UNAUTHORIZED, reason="令牌数据不完整")
         return
 
@@ -85,6 +87,7 @@ async def voice_channel(ws: WebSocket, agent_id: int, token: str = Query(...)):
     await registry.open(agent_id, session)
 
     usage = {"seconds": 0.0}
+    started_at = time.monotonic()
 
     async def send(frame: dict) -> None:
         if frame["type"] in ("usage", "closed"):
@@ -121,11 +124,39 @@ async def voice_channel(ws: WebSocket, agent_id: int, token: str = Query(...)):
             task.cancel()
         await registry.close(agent_id)
         await session.close()
-        logger.info("AI %s 语音会话结束，时长 %.1f 秒", agent_id, usage["seconds"])
+        # 结算时长取「服务端上报」与「本地实际挂着的秒数」的较大者：
+        # 断线时最终用量事件常常还没到，只信上报会把这通电话记成 0 秒。
+        elapsed = max(time.monotonic() - started_at, usage["seconds"])
+        await _settle_call(call, caller_user_id, elapsed)
+        logger.info("AI %s 语音会话结束，时长 %.1f 秒（%s）", agent_id, elapsed, call.billing_source)
         try:
             await ws.close()
         except Exception:  # noqa: BLE001 —— 对端可能已经先关，收尾失败不算异常
             pass
+
+
+async def _settle_call(call, caller_user_id: int, seconds: float) -> None:
+    """按秒记账。失败只记日志：一通电话已经打完了，不能因为没有账本而让对端收到错误。"""
+    from app.services.infrastructure.quota_service import charge_voice_seconds
+
+    try:
+        async with async_session() as db:
+            billed, charged = await charge_voice_seconds(
+                db,
+                user_id=caller_user_id,
+                seconds=seconds,
+                source=call.billing_source,
+                agent_id=call.agent_id,
+                model=call.model,
+                profile_id=call.profile_id,
+            )
+            await db.commit()
+        logger.info(
+            "AI %s 通话结算：%.1f 秒，扣除 %.2f credit（费率 %.2f/分钟）",
+            call.agent_id, billed, charged, call.rate_per_minute,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("AI %s 通话结算失败（不影响通话结束）：%r", call.agent_id, exc)
 
 
 __all__ = ["router"]

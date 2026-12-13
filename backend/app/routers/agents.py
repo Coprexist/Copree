@@ -1469,6 +1469,9 @@ class VoiceConfigRequest(_BaseModel):
     api_key: str | None = None      # None = 不改这一项；"" = 清空
     voice_id: str = ""
     model: str = ""
+    # 通话（实时语音）的两项：配置档与音色。不传 = 不改这一项；传 null = 解绑。
+    realtime_profile_id: int | None = None
+    realtime_voice: str = ""
 
 
 class VoiceConfigResponse(_BaseModel):
@@ -1478,6 +1481,7 @@ class VoiceConfigResponse(_BaseModel):
     model: str
     voice_profile_id: int | None = None
     realtime_profile_id: int | None = None
+    realtime_voice: str = ""
     has_key: bool
     probe_ok: bool
     probe_kind: str
@@ -1490,7 +1494,7 @@ def _voice_payload(cfg) -> VoiceConfigResponse:
     if cfg is None:
         return VoiceConfigResponse(
             provider="", base_url="", voice_id="", model="", voice_profile_id=None,
-            realtime_profile_id=None,
+            realtime_profile_id=None, realtime_voice="",
             has_key=False, probe_ok=False, probe_kind="", probe_message="", probed_at=None,
         )
     return VoiceConfigResponse(
@@ -1500,6 +1504,7 @@ def _voice_payload(cfg) -> VoiceConfigResponse:
         model=cfg.model or "",
         voice_profile_id=cfg.voice_profile_id,
         realtime_profile_id=getattr(cfg, "realtime_profile_id", None),
+        realtime_voice=getattr(cfg, "realtime_voice", "") or "",
         has_key=bool(cfg.api_key_encrypted),
         probe_ok=bool(cfg.probe_ok),
         probe_kind=cfg.probe_kind or "",
@@ -1525,6 +1530,7 @@ async def update_voice_settings(
     agent_id: int,
     req: VoiceConfigRequest,
     agent: any = Depends(_require_agent_access),
+    current_user: dict = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     """存这套语音配置，并且当场测一次。
@@ -1533,13 +1539,41 @@ async def update_voice_settings(
     还得记得去点「测试」，中间那段时间 AI 是哑的（工具表里根本没有 send_voice）。
     没改动的重复保存不会重复打供应商：结论还有效就直接沿用。
     """
-    from app.services.agent.voice_config import probe_now, save_voice_config, voice_of
+    from app.services.agent.voice_config import get_voice_config, probe_now, save_voice_config, voice_of
 
-    cfg = await save_voice_config(
-        db, agent_id,
-        provider=req.provider, base_url=req.base_url, api_key=req.api_key,
-        voice_id=req.voice_id, model=req.model,
-    )
+    # 只改通话两项时不能走 save_voice_config：它按「传进来的值」整行覆写 TTS 字段，
+    # 空串即清空。所以显式带了 TTS 字段才写那一半，否则只保证这一行存在。
+    tts_fields = {"provider", "base_url", "api_key", "voice_id", "model"}
+    if tts_fields & req.model_fields_set:
+        cfg = await save_voice_config(
+            db, agent_id,
+            provider=req.provider, base_url=req.base_url, api_key=req.api_key,
+            voice_id=req.voice_id, model=req.model,
+        )
+    else:
+        from app.models.agent_voice import AgentVoiceConfig
+
+        cfg = await get_voice_config(db, agent_id)
+        if cfg is None:
+            cfg = AgentVoiceConfig(agent_id=int(agent_id))
+            db.add(cfg)
+            await db.flush()
+    # 通话的两项与 TTS 同存一张行，但语义独立：配置档要走绑定校验（kind、归属），
+    # 音色是自由文本（各家 id 体系不同，不校验格式）。
+    if "realtime_profile_id" in req.model_fields_set:
+        from app.services.agent.agent_service import _bind_profile
+
+        try:
+            await _bind_profile(
+                db, agent, kind="realtime", profile_id=req.realtime_profile_id,
+                operator_id=int(current_user["user_id"]),
+                is_admin=current_user.get("role") == "admin",
+            )
+        except ValueError as exc:
+            # 绑定校验的失败是用户可修的（选错类别、选到别人的配置），回 400 而不是 500
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    if "realtime_voice" in req.model_fields_set:
+        cfg.realtime_voice = (req.realtime_voice or "").strip()[:120]
     # 守卫必须看「解析后」那一套，不能看行上的字段：选了语音配置档时，
     # 行上的 base_url / voice_id 本来就是空的（值在档里），用它判断会让
     # 「整包选档」这种形态永远不测——D老师（agent 70）就是这样：绑了档、

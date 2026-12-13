@@ -305,6 +305,12 @@ class Settings(BaseSettings):
 
     # ── 额度消耗比例（1 credit = N tokens） ──
     credit_per_10k_tokens: int = 10000
+    # ── 实时语音按秒计费 ──
+    # 通话与文字是两种成本，按 token 折算没有依据，所以单位直接是秒：
+    # 每分钟扣多少 credit，由部署方按自己的采购价定。设为 0 = 只记录时长、不扣额度。
+    realtime_credit_per_minute: float = 1.0
+    # 少于这个秒数按这个秒数计（对齐 Qwen 的 3 秒下限，避免 0.4 秒的误触也写一条账）
+    realtime_min_billed_seconds: float = 3.0
 
     # ── OpenCLI 集成 ──
     opencli_global_enabled: bool = False

@@ -33,6 +33,19 @@ async def _seed() -> None:
             "(10, 0, 1, '福利档', false, 0), (12, 0, 1, '新档', false, 0) "
             "ON CONFLICT DO NOTHING"
         ))
+        # 实时语音配置：池不接受它（通话按秒计费，与 token 额度不是一种口径）
+        await db.execute(text(
+            "INSERT INTO user_api_providers "
+            "(id, user_id, kind, name, preset_key, base_url, default_primary, sort_order) VALUES "
+            "(3, 0, 'realtime', '通话厂商', 'qwen-audio-live', "
+            " 'https://dashscope.aliyuncs.com', 'qwen-audio-4.0-realtime-preview', 0) "
+            "ON CONFLICT DO NOTHING"
+        ))
+        await db.execute(text(
+            "INSERT INTO user_api_profiles "
+            "(id, user_id, provider_id, name, is_default, sort_order) VALUES "
+            "(20, 0, 3, '通话档', false, 0) ON CONFLICT DO NOTHING"
+        ))
         await db.execute(text(
             "INSERT INTO api_pools (id, name, kind, is_active) VALUES (1, '默认池', 'llm', true) "
             "ON CONFLICT DO NOTHING"
@@ -79,6 +92,23 @@ async def test_list_returns_pools_and_members_with_masked_key(migrated_db):
     assert body["members"][0]["profile_id"] == 10
     preview = body["members"][0]["api_key_preview"]
     assert preview and "enc-key" not in preview, "明文 Key 不能出现在接口响应里"
+
+
+async def test_realtime_profiles_never_enter_the_pool(migrated_db):
+    await _seed()
+    async with _client() as client:
+        candidates = await client.get("/admin/config-pool/profiles", headers=_admin_headers())
+        assert candidates.status_code == 200, candidates.text
+        kinds = {row["kind"] for row in candidates.json()}
+        assert "realtime" not in kinds, "实时语音配置不应出现在池的候选里"
+
+        rejected = await client.post(
+            "/admin/config-pool/members",
+            json={"profile_id": 20, "priority": 0},
+            headers=_admin_headers(),
+        )
+    assert rejected.status_code == 400, rejected.text
+    assert "不参与配置池" in rejected.json()["detail"]
 
 
 async def test_add_member_by_profile_and_reject_duplicate(migrated_db):

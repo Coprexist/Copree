@@ -44,6 +44,11 @@ class PreparedCall:
     agent_id: int
     endpoint: RealtimeEndpoint
     instructions: str
+    # 结算信息：谁付、按哪个配置档、哪个模型。通话结束后按秒记账时用。
+    profile_id: int
+    model: str
+    billing_source: str      # pool_key = 平台出 Key，扣发起者额度；user_key = 只记录
+    rate_per_minute: float
 
 
 async def prepare_call(
@@ -62,16 +67,27 @@ async def prepare_call(
     )).scalars().first()
 
     try:
-        resolved = await resolve_realtime_config(db, voice_cfg, owner_user_id=agent.owner_id)
+        resolved = await resolve_realtime_config(db, voice_cfg)
         endpoint = realtime_endpoint(
-            resolved.preset_key, api_key=resolved.api_key, model=resolved.model
+            resolved.preset_key,
+            api_key=resolved.api_key,
+            model=resolved.model,
+            voice=resolved.voice,
         )
     except (RealtimeNotConfigured, ValueError) as exc:
         logger.info("AI %s 没有可用的实时语音配置：%s", agent_id, exc)
         raise VoiceDenied(CLOSE_NOT_CONFIGURED, _short(str(exc) or "没有可用的实时语音配置")) from exc
 
+    from app.config import settings
+
     return PreparedCall(
-        agent_id=agent_id, endpoint=endpoint, instructions=instructions_for(agent)
+        agent_id=agent_id,
+        endpoint=endpoint,
+        instructions=instructions_for(agent),
+        profile_id=resolved.profile_id,
+        model=endpoint.model,
+        billing_source="pool_key" if resolved.billed_to_platform else "user_key",
+        rate_per_minute=float(settings.realtime_credit_per_minute or 0.0),
     )
 
 

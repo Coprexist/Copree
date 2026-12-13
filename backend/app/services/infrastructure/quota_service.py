@@ -129,6 +129,48 @@ async def auto_assign_pool_key(db: AsyncSession, user_id: int, pool_key_id: int)
 # 额度扣除
 # ══════════════════════════════════════════════════════════════
 
+async def _deduct_wallet(db: AsyncSession, user_id: int, credit_to_spend: float) -> float:
+    """从平台赠送 → api_credit 扣掉指定额度；用户不存在时返回 0。
+
+    文字按 token、通话按秒，两者只是「怎么算这笔钱」不同，扣的口袋是同一个，
+    所以扣款顺序只写这一处，避免两条路径哪天出现两种顺序。
+    """
+    from app.models.user import User
+
+    user_result = await db.execute(select(User).where(User.id == user_id))
+    user = user_result.scalar_one_or_none()
+    if user is None:
+        logger.warning(f"  扣除额度失败：用户 {user_id} 不存在")
+        return 0.0
+
+    remaining = credit_to_spend
+    platform_deducted = 0.0
+    api_deducted = 0.0
+
+    # Step 1: 先扣平台赠送额度（仅 > 0 部分）
+    platform_available = max(0, float(user.platform_gifted_credit or 0))
+    if platform_available > 0:
+        platform_deducted = min(remaining, platform_available)
+        user.platform_gifted_credit = float(user.platform_gifted_credit or 0) - platform_deducted
+        remaining -= platform_deducted
+
+    # Step 2: 再扣 api_credit（允许超支变负数）
+    if remaining > 0:
+        api_deducted = remaining
+        user.api_credit = float(user.api_credit or 0) - api_deducted
+
+    await db.flush()
+
+    total_deducted = platform_deducted + api_deducted
+    effective_remaining = max(0, float(user.platform_gifted_credit or 0)) + float(user.api_credit or 0)
+    logger.info(
+        f"  💰 扣除用户 {user_id} 额度 {total_deducted:.2f} credit "
+        f"(平台赠送 -{platform_deducted:.2f}, api_credit -{api_deducted:.2f}, "
+        f"有效剩余 {effective_remaining:.2f})"
+    )
+    return total_deducted
+
+
 async def deduct_credit(
     db: AsyncSession,
     user_id: int,
@@ -160,57 +202,65 @@ async def deduct_credit(
     credit_to_spend = max(0.01, round(tokens_used / tokens_per_credit, 2))
 
     if source == "pool_key":
-        from app.models.user import User
-        user_result = await db.execute(
-            select(User).where(User.id == user_id)
-        )
-        user = user_result.scalar_one_or_none()
-        if user is None:
-            logger.warning(f"  扣除额度失败：用户 {user_id} 不存在")
-            return 0.0
-
-        remaining = credit_to_spend
-        platform_deducted = 0.0
-        api_deducted = 0.0
-
-        # Step 1: 先扣平台赠送额度（仅 > 0 部分）
-        platform_available = max(0, float(user.platform_gifted_credit or 0))
-        if platform_available > 0:
-            platform_deducted = min(remaining, platform_available)
-            user.platform_gifted_credit = float(user.platform_gifted_credit or 0) - platform_deducted
-            remaining -= platform_deducted
-
-        # Step 2: 再扣 api_credit（允许超支变负数）
-        if remaining > 0:
-            api_deducted = remaining
-            user.api_credit = float(user.api_credit or 0) - api_deducted
-
-        await db.flush()
-
-        # 记录日志
-        total_deducted = platform_deducted + api_deducted
+        total_deducted = await _deduct_wallet(db, user_id, credit_to_spend)
         await record_api_usage(
             db, user_id=user_id, agent_id=agent_id,
             pool_key_id=pool_key_id, pool_profile_id=pool_profile_id, source=source,
             tokens_used=tokens_used, credit_spent=total_deducted, model=model,
         )
-
-        effective_remaining = max(0, float(user.platform_gifted_credit or 0)) + float(user.api_credit or 0)
-        logger.info(
-            f"  💰 扣除用户 {user_id} 额度 {total_deducted:.2f} credit "
-            f"(平台赠送 -{platform_deducted:.2f}, api_credit -{api_deducted:.2f}, "
-            f"本次 {tokens_used} tokens, 有效剩余 {effective_remaining:.2f})"
-        )
         return total_deducted
-    else:
-        # 用户自有 Key：仅记录，不扣除
-        await record_api_usage(
-            db, user_id=user_id, agent_id=agent_id,
-            pool_key_id=None, source="user_key",
-            tokens_used=tokens_used, credit_spent=0.0, model=model,
-        )
-        return 0.0
 
+    # 用户自有 Key：仅记录，不扣除
+    await record_api_usage(
+        db, user_id=user_id, agent_id=agent_id,
+        pool_key_id=None, source="user_key",
+        tokens_used=tokens_used, credit_spent=0.0, model=model,
+    )
+    return 0.0
+
+
+async def charge_voice_seconds(
+    db: AsyncSession,
+    user_id: int,
+    seconds: float,
+    source: str = "user_key",
+    agent_id: int | None = None,
+    model: str | None = None,
+    profile_id: int | None = None,
+) -> tuple[float, float]:
+    """按秒结算一次通话，返回 (计入账本的秒数, 实际扣除的 credit)。
+
+    规则与文字一致，只是把「token 数」换成「秒数」：
+    - 秒数下限 realtime_min_billed_seconds（对齐 Qwen 的 3 秒下限，避免误触也写一条账）；
+    - 费率 realtime_credit_per_minute，为 0 表示只记录时长、不扣额度；
+    - source='pool_key'（平台供 Key）才扣，自有 Key 仅记录。
+
+    一条记录里同时写 seconds 与 rate：三个月后费率改了，这笔账仍能解释。
+    """
+    db = _ensure_repo(db)
+    from app.config import settings
+
+    if seconds <= 0:
+        return 0.0, 0.0
+
+    rate = float(getattr(settings, "realtime_credit_per_minute", 0.0) or 0.0)
+    minimum = float(getattr(settings, "realtime_min_billed_seconds", 0.0) or 0.0)
+    billed = round(max(seconds, minimum), 1)
+
+    charged = 0.0
+    if rate > 0:
+        credit_to_spend = max(0.01, round(billed / 60.0 * rate, 2))
+        if source == "pool_key":
+            charged = await _deduct_wallet(db, user_id, credit_to_spend)
+
+    await record_api_usage(
+        db, user_id=user_id, agent_id=agent_id,
+        profile_id=profile_id, source=source,
+        tokens_used=0, credit_spent=charged, model=model,
+        billing_unit="second", billed_seconds=billed,
+        rate_per_minute=rate if rate > 0 else None,
+    )
+    return billed, charged
 
 # ══════════════════════════════════════════════════════════════
 # 用量记录
@@ -226,8 +276,12 @@ async def record_api_usage(
     pool_profile_id: int | None = None,
     agent_id: int | None = None,
     model: str | None = None,
+    billing_unit: str = "token",
+    billed_seconds: float | None = None,
+    rate_per_minute: float | None = None,
+    profile_id: int | None = None,
 ):
-    """写入 api_usage_log"""
+    """写入 api_usage_log（文字与通话共用一张表，按 billing_unit 区分）"""
     db = _ensure_repo(db)
     from app.models.api_usage_log import ApiUsageLog
 
@@ -237,7 +291,11 @@ async def record_api_usage(
         pool_key_id=pool_key_id,
         pool_profile_id=pool_profile_id,
         source=source,
+        billing_unit=billing_unit,
         tokens_used=tokens_used,
+        billed_seconds=billed_seconds,
+        rate_per_minute=rate_per_minute,
+        profile_id=profile_id,
         credit_spent=credit_spent,
         model=model,
     )
