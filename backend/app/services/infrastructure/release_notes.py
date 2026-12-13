@@ -9,6 +9,8 @@
 
 弹窗判据只在后端：版本比较一律走 utils/pure/version.py::compare_versions，前端只认
 pending 是否为 null，不再自己比较版本——两处判据迟早会写出两种结论。
+
+版本层级（展示用的父子关系）也只在后端算：版本号前缀是唯一依据，前端拿 tree 渲染。
 """
 from __future__ import annotations
 
@@ -163,15 +165,12 @@ def _version_levels(version: str) -> list[str]:
 
 
 def _parent_key(key: str) -> str | None:
-    """父级键：去掉最细的那一段（1.0.0-preview.8 → 1.0.0-preview → 1.0.0 → 1.0 → 1）；顶层返回 None。"""
-    base, dash, pre = key.partition("-")
-    if dash and "." in pre:
-        return f"{base}-{pre.rsplit('.', 1)[0]}"
-    if dash:
-        return base
-    if "." in base:
-        return base.rsplit(".", 1)[0] or None
-    return None
+    """父级键：层级链的倒数第二段（1.0.0-preview.8 → 1.0.0-preview → 1.0.0 → 1.0 → 1）；顶层返回 None。
+
+    从 _version_levels 推导而不是另写一套切分：两处各写一遍，改一处忘一处就会错位。
+    """
+    levels = _version_levels(key)
+    return levels[-2] if len(levels) >= 2 else None
 
 
 def build_version_tree(entries: list[dict]) -> list[dict]:
