@@ -450,6 +450,8 @@ def migration_notice(entries) -> str | None:
     **只建议，不逼**：旧排版可读，不为格式单独烧一轮压缩。所以通知只说"方便时
     （例如下一次 compact）调一次 compress_context"——真正的重渲染在
     context_sync.rewrite_context，那是全仓唯一合法的重写点。
+    唯一会**立刻用到**新排版的是取旧附件：v3 起附件段尾巴带 `file_id`，旧排版没有，
+    file_fetch / send_file 的 file_ids 无从填写。通知里把这条例外写明，别的理由都不写。
     """
     if not stale_message_count(entries):
         return None
@@ -457,7 +459,8 @@ def migration_notice(entries) -> str | None:
         return None
     return (
         f"【格式变更通知 · render v1→v{RENDER_VERSION}】消息块的排版升级了："
-        "形态从正文挪进结构（段行）。之前的历史仍是旧排版，"
-        "**能正常理解，不必因此改变行为**。方便时（例如下一次 compact）调一次 "
-        "compress_context，保留的历史会按新排版重写。"
+        "形态从正文挪进结构（段行），附件段的尾巴带上 〔file_id=N〕。"
+        "之前的历史仍是旧排版，能正常理解，不必因此改变行为。"
+        "旧排版里的图片和文件没有编号；要按编号取图或转发（file_fetch / send_file 的 file_ids），"
+        "先调一次 compress_context：compact 会把保留的历史按新排版重写，之后每个附件段都带编号。"
     )

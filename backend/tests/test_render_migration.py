@@ -118,6 +118,7 @@ async def test_format_notice_is_delivered_once_per_ledger(migrated_db):
         event = _render_migration_notice(ledger)
         assert event is not None and event["kind"] == "notice"
         assert event["ref"] == NOTICE_REF and "compress_context" in event["content"]
+        assert "file_id" in event["content"], "旧附件要按编号取，通知得说清 compact 之后才有编号"
 
         assert await append_events(db, _Agent(), GROUP_REF, [event]), "第一次要落账"
         # 投过之后：幂等由「账本里已有这个 ref」判定，不再靠写入侧按正文去重

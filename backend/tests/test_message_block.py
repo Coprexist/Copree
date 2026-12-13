@@ -124,5 +124,7 @@ def test_migration_notice_only_when_the_ledger_is_stale():
     assert migration_notice([]) is None, "全新会话没有旧消息，不该投"
     notice = migration_notice(stale)
     assert f"render v1→v{RENDER_VERSION}" in notice and "compress_context" in notice, notice
+    # 旧排版没有附件编号：通知必须说清"取旧附件先 compact"，这是它唯一的立刻用途
+    assert "file_id" in notice and "file_fetch" in notice, notice
     # 只数消息：缺口/便签/通知/摘要没有排版可言，不该触发迁移
     assert migration_notice([{"kind": "gap", "flags": {}}]) is None
