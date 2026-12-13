@@ -34,7 +34,19 @@ interface VoiceConfig {
   probe_kind: string
   probe_message: string
   probed_at: string | null
+  realtime_profile_id: number | null
+  realtime_voice: string
 }
+
+/** 可绑到通话上的实时语音配置档（来自「API 配置 → 实时语音」） */
+interface RealtimeProfileOption {
+  id: number
+  name: string
+  providerName: string
+  presetKey: string
+}
+
+interface RealtimePreset { key: string; label: string; voices: { value: string; label: string }[] }
 
 interface Form {
   provider: string
@@ -68,6 +80,14 @@ export default function AgentVoicePanel({ agentId, embedded = false }: { agentId
   const [audioUrl, setAudioUrl] = useState('')
   const audioRef = useRef<HTMLAudioElement | null>(null)
 
+  // 通话（实时语音）：与语音条是两套配置，绑定的是一条 kind=realtime 的配置档 + 一个音色
+  const [rtProfiles, setRtProfiles] = useState<RealtimeProfileOption[]>([])
+  const [rtPresets, setRtPresets] = useState<RealtimePreset[]>([])
+  const [rtProfileId, setRtProfileId] = useState<number | null>(null)
+  const [rtVoice, setRtVoice] = useState('')
+  const [rtSaving, setRtSaving] = useState(false)
+  const [rtNotice, setRtNotice] = useState<string>('')
+
   const preset = useMemo(
     () => presets.find((p) => p.key === form.provider) || null,
     [presets, form.provider],
@@ -89,6 +109,8 @@ export default function AgentVoicePanel({ agentId, embedded = false }: { agentId
         voice_id: current.voice_id || '',
         model: current.model || '',
       })
+      setRtProfileId(current.realtime_profile_id ?? null)
+      setRtVoice(current.realtime_voice || '')
     } catch (e) {
       setNotice({ ok: false, text: errorOf(e) })
     } finally {
@@ -97,6 +119,56 @@ export default function AgentVoicePanel({ agentId, embedded = false }: { agentId
   }, [agentId])
 
   useEffect(() => { void load() }, [load])
+
+  // 通话配置档与它们的预设音色：可选的是这个账号自己的实时语音配置，
+  // 预设音色按「所选配置档属于哪家预设」筛，避免把 OpenAI 的音色名填给 Qwen。
+  useEffect(() => {
+    let alive = true
+    Promise.all([
+      api.get('/user/api-config/providers?kind=realtime'),
+      api.get('/user/provider-presets?kind=realtime'),
+    ]).then(([providerData, presetData]: any[]) => {
+      if (!alive) return
+      const options: RealtimeProfileOption[] = []
+      for (const provider of providerData.providers || []) {
+        for (const profile of provider.profiles || []) {
+          options.push({
+            id: profile.id,
+            name: profile.name,
+            providerName: provider.name,
+            presetKey: provider.preset_key || '',
+          })
+        }
+      }
+      setRtProfiles(options)
+      setRtPresets(Array.isArray(presetData.presets) ? presetData.presets : [])
+    }).catch(() => { /* 没有实时语音配置时不显示可选项即可 */ })
+    return () => { alive = false }
+  }, [])
+
+  const rtPreset = useMemo(() => {
+    const picked = rtProfiles.find((p) => p.id === rtProfileId)
+    return rtPresets.find((p) => p.key === picked?.presetKey) || null
+  }, [rtProfiles, rtPresets, rtProfileId])
+
+  const saveRealtime = async () => {
+    setRtSaving(true)
+    setRtNotice('')
+    try {
+      const next = await api.put<VoiceConfig>('/agents/' + agentId + '/voice', {
+        realtime_profile_id: rtProfileId,
+        realtime_voice: rtVoice,
+      })
+      absorb(next)
+      setRtProfileId(next.realtime_profile_id ?? null)
+      setRtVoice(next.realtime_voice || '')
+      setRtNotice(t('agentDetail:voiceCallSaved'))
+    } catch (e) {
+      setRtNotice(errorOf(e))
+    } finally {
+      setRtSaving(false)
+    }
+  }
   useEffect(() => () => { if (audioUrl) URL.revokeObjectURL(audioUrl) }, [audioUrl])
 
   const applyPreset = (key: string) => {
@@ -295,6 +367,65 @@ export default function AgentVoicePanel({ agentId, embedded = false }: { agentId
       {audioUrl && (
         <audio ref={audioRef} src={audioUrl} controls className="w-full" />
       )}
+
+      {/* 通话（实时语音）：与上面的语音条是两套配置，这里只绑配置档与音色 */}
+      <div className="pt-4 border-t border-border space-y-3">
+        <div className="flex items-center gap-2">
+          <h4 className="text-sm font-semibold text-textPrimary">{t('agentDetail:voiceCallSection')}</h4>
+          <HelpTip content={t('agentDetail:voiceCallDesc')} />
+        </div>
+
+        {rtProfiles.length === 0 ? (
+          <p className="text-xs text-textMuted">{t('agentDetail:voiceCallNoProfiles')}</p>
+        ) : (
+          <>
+            <div className="space-y-1.5">
+              <label className="block text-sm font-medium text-textSecondary">
+                {t('agentDetail:voiceCallProfile')}
+              </label>
+              <select
+                className="field w-full"
+                value={rtProfileId ?? ''}
+                onChange={(e) => setRtProfileId(e.target.value ? Number(e.target.value) : null)}
+              >
+                <option value="">{t('agentDetail:voiceCallProfileNone')}</option>
+                {rtProfiles.map((p) => (
+                  <option key={p.id} value={p.id}>{p.providerName + ' · ' + p.name}</option>
+                ))}
+              </select>
+            </div>
+
+            <Input
+              label={t('agentDetail:voiceCallVoice')}
+              value={rtVoice}
+              onChange={(e) => setRtVoice(e.target.value)}
+              placeholder={t('agentDetail:voiceCallVoicePlaceholder')}
+            />
+            {rtPreset && rtPreset.voices.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs text-textMuted">{t('agentDetail:voiceCallVoicePreset')}</span>
+                {rtPreset.voices.map((v) => (
+                  <button
+                    key={v.value}
+                    type="button"
+                    className={'chip' + (rtVoice === v.value ? ' is-active' : '')}
+                    onClick={() => setRtVoice(v.value)}
+                  >
+                    {v.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-2">
+              <Button variant="secondary" onClick={() => void saveRealtime()} disabled={rtSaving}>
+                {rtSaving ? t('agentDetail:voiceTesting') : t('agentDetail:voiceCallSave')}
+              </Button>
+              {rtNotice && <span className="text-sm text-textMuted">{rtNotice}</span>}
+            </div>
+          </>
+        )}
+      </div>
     </div>
   )
 }

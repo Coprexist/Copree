@@ -219,7 +219,8 @@ export default function SetupPage() {
     language:         true, // canAutoSkip
     instanceDefaults: true, // canAutoSkip
     profile:          !!bio || !!statusText || !!avatarBlob,
-    apiConfig:        !!apiKey,
+    // 选好供应商就算这一步改过了：Key 是可选项，空着也能继续（稍后在设置里补）
+    apiConfig:        !!apiBaseUrl,
     createAI:         aiCreated,
     smtp:             !!smtpHost,
     keyPool:          !!poolKey,
@@ -581,7 +582,7 @@ export default function SetupPage() {
             {/* 供应商预设 */}
             {providerPresets.length > 0 && (
               <div>
-                <label className="block text-sm font-medium text-textSecondary mb-1.5">供应商</label>
+                <label className="block text-sm font-medium text-textSecondary mb-1.5">{t('setup:providerLabel')}</label>
                 <div className="flex flex-wrap gap-1.5">
                   {providerPresets.map(p => (
                     <Button

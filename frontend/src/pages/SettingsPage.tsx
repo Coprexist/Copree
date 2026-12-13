@@ -22,6 +22,7 @@ import VerificationCodeInput from '../components/VerificationCodeInput'
 import { LANGUAGES } from '../i18n/languages'
 import { NOTICE_BOX_CLASS, NOTICE_TEXT_CLASS, useNotice } from '../hooks/useNotice'
 import { isDesktop } from '../utils/platform'
+import { formatCredit } from '../utils/credit'
 import { invoke } from '../utils/tauri'
 import { Key, Zap, Save, Clock, Palette, Bell, CheckCircle, XCircle, Loader2, Globe, Layout, Ticket, Plus, ChevronDown, ChevronRight, Shield, AlertTriangle, ArrowLeft, Mail, Monitor, HardDrive, Trash2, Cpu, Wrench, Box, ExternalLink, BarChart3, ChevronLeft } from 'lucide-react'
 import { useNavigate, useBlocker, useLocation, useSearchParams } from 'react-router-dom'
@@ -427,12 +428,12 @@ export default function SettingsPage() {
           </div>
           <div className="bg-canvas rounded-card p-4 border border-border">
             <p className="text-xs text-textMuted mb-1">{t('settings:apiCredit')}</p>
-            <p className="text-2xl font-bold text-textPrimary">{user?.api_credit ?? 0}</p>
+            <p className="text-2xl font-bold text-textPrimary">{formatCredit(user?.api_credit)}</p>
             <p className="text-3xs text-textMuted mt-1">{t('settings:apiCreditHint')}</p>
           </div>
           <div className="bg-canvas rounded-card p-4 border border-border">
             <p className="text-xs text-textMuted mb-1">{t('settings:platformCredit')}</p>
-            <p className="text-2xl font-bold text-textPrimary">{user?.platform_gifted_credit ?? 0}</p>
+            <p className="text-2xl font-bold text-textPrimary">{formatCredit(user?.platform_gifted_credit)}</p>
             <p className="text-3xs text-textMuted mt-1">{t('settings:platformCreditHint')}</p>
           </div>
           <div className="bg-canvas rounded-card p-4 border border-border">

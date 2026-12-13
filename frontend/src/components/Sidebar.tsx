@@ -6,6 +6,7 @@ import { MANUAL_URL } from '../constants'
 import SearchOverlay from './SearchOverlay'
 import { useT } from '../i18n/I18nContext'
 import { mainNavItems, navLinkClass, navIconClass } from '../utils/navRegistry.tsx'
+import { formatCredit } from '../utils/credit'
 import { usePendingRequests } from '../hooks/usePendingRequests'
 import { useAppVersion } from '../hooks/useAppVersion'
 import { scrollFadeClass, useScrollEdges } from '../hooks/useScrollEdges'
@@ -88,7 +89,7 @@ export default function Sidebar({ mobile, onClose, translucent }: { mobile?: boo
               {user.role === 'admin' ? (
                 <span className="text-accent-400">{t('sidebar:adminPanel')}</span>
               ) : (
-                <span>{t('sidebar:quota') + ' ' + (user.ai_quota ?? 0) + ' · ' + t('sidebar:balance') + ' ' + ((user as any).total_effective ?? (user as any).api_credit ?? 0)}</span>
+                <span>{t('sidebar:quota') + ' ' + (user.ai_quota ?? 0) + ' · ' + t('sidebar:balance') + ' ' + formatCredit((user as any).total_effective ?? (user as any).api_credit ?? 0)}</span>
               )}
             </p>
           </div>
