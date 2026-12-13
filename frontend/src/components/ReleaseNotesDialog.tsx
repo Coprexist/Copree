@@ -11,13 +11,17 @@
  * 为什么「完整变更」用 window.open 而不是 ExternalLinkSafe：后者会先弹一次确认框，
  * 叠在这个弹窗上就是两层遮罩；管理员点「完整变更」是有意的动作，不存在误触离开的场景。
  */
-import { useMemo, useRef, useState } from 'react'
-import { ExternalLink, Loader2 } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { ChevronRight, ExternalLink, Loader2 } from 'lucide-react'
 import { useT } from '../i18n/I18nContext'
 import { Button, DialogFooter, Modal, Select } from './ui'
 import MarkdownContent from './shared/MarkdownContent'
 import { scrollFadeClass, useScrollEdges } from '../hooks/useScrollEdges'
-import { markReleaseNotesSeen, type ReleaseNotesData } from '../hooks/useReleaseNotes'
+import {
+  markReleaseNotesSeen,
+  type ReleaseNotesData,
+  type ReleaseNotesNode,
+} from '../hooks/useReleaseNotes'
 
 /** 完整变更的公开入口：指向默认分支（CHANGELOG 是长期文件，指预览分支会随分支删除而 404） */
 const CHANGELOG_URL = 'https://github.com/Coprexist/Copree/blob/main/CHANGELOG.md'
@@ -28,6 +32,74 @@ const CHANGELOG_URL = 'https://github.com/Coprexist/Copree/blob/main/CHANGELOG.m
  */
 function normalizeBody(body: string): string {
   return body.replace(/\]\((?:[^)]*?)CHANGELOG\.md\)/g, `](${CHANGELOG_URL})`)
+}
+
+/** 某个版本在树里的路径（含自身）；找不到返回空数组 */
+function pathTo(nodes: ReleaseNotesNode[], version: string): string[] {
+  for (const node of nodes) {
+    if (node.version === version) return [node.version]
+    const deeper = pathTo(node.children, version)
+    if (deeper.length) return [node.version, ...deeper]
+  }
+  return []
+}
+
+/**
+ * 版本树：小级折叠在父级底下，点父级展开/收起。
+ *
+ * 分组节点（entry 为 null）只负责开合；带正文的节点同时切换正文与开合——它是"这一级也有说明"
+ * 的版本，两个动作指向同一处，拆成两个点击区反而让人多试一次。
+ */
+function VersionTree({ nodes, depth = 0, expanded, onToggle, selected, onSelect }: {
+  nodes: ReleaseNotesNode[]
+  depth?: number
+  expanded: Set<string>
+  onToggle: (version: string) => void
+  selected: string
+  onSelect: (version: string) => void
+}) {
+  return (
+    <>
+      {nodes.map((node) => {
+        const hasChildren = node.children.length > 0
+        const open = expanded.has(node.version)
+        const active = node.version === selected
+        return (
+          <div key={node.version}>
+            <div style={{ paddingLeft: depth * 12 }}>
+              <Button
+                size="sm"
+                variant="ghost"
+                className={'w-full justify-start' + (active ? ' is-active' : '')}
+                icon={hasChildren ? (
+                  <ChevronRight
+                    size={12}
+                    className={'shrink-0 transition-transform ' + (open ? 'rotate-90' : '')}
+                  />
+                ) : <span className="inline-block w-3" />}
+                onClick={() => {
+                  if (node.entry) onSelect(node.version)
+                  if (hasChildren) onToggle(node.version)
+                }}
+              >
+                <span className="truncate">{node.version}</span>
+              </Button>
+            </div>
+            {hasChildren && open && (
+              <VersionTree
+                nodes={node.children}
+                depth={depth + 1}
+                expanded={expanded}
+                onToggle={onToggle}
+                selected={selected}
+                onSelect={onSelect}
+              />
+            )}
+          </div>
+        )
+      })}
+    </>
+  )
 }
 
 export default function ReleaseNotesDialog({ open, data, onClose, initialMode = 'current' }: {
@@ -42,6 +114,7 @@ export default function ReleaseNotesDialog({ open, data, onClose, initialMode = 
   // 用户点了历史版本才写进 selectedVersion；空串表示「还没选」，按入口模式取默认版本。
   // 这样每次打开首帧就是正确版本，不会先闪一帧空白再被 effect 补上。关闭时清空，重新定位。
   const [selectedVersion, setSelectedVersion] = useState('')
+  const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const bodyRef = useRef<HTMLDivElement>(null)
   // 打开时重算两端渐隐：弹窗刚挂载时元素尺寸还是 0，不重算会一直显示「底部还有内容」。
   // entries.length 也进依赖：空态与正文是两棵不同的子树，正文那棵挂载时监听要重绑。
@@ -55,6 +128,19 @@ export default function ReleaseNotesDialog({ open, data, onClose, initialMode = 
   const displayVersion = selectedVersion || fallbackVersion || ''
 
   const entry = entries.find((item) => item.version === displayVersion) || null
+  // 旧后端没有 tree 时退回平铺：弹窗的正文与已读水位都只依赖 entries
+  const tree = useMemo<ReleaseNotesNode[]>(
+    () => (data?.tree?.length
+      ? data.tree
+      : entries.map((item) => ({ version: item.version, entry: item, children: [] }))),
+    [data, entries],
+  )
+  // 跨级只默认打开到最高级：展开路径到最新这一版，其余父级收起
+  const expandKey = useMemo(() => pathTo(tree, displayVersion).slice(0, -1).join('/'), [tree, displayVersion])
+  useEffect(() => {
+    if (!open) return
+    setExpanded(new Set(expandKey ? expandKey.split('/') : []))
+  }, [open, expandKey])
   const pending = data?.pending
   // pending 的 from→to 只对「当前这一版」有意义；翻历史时用发布日期
   const subtitle = pending && pending.to === displayVersion
@@ -67,8 +153,9 @@ export default function ReleaseNotesDialog({ open, data, onClose, initialMode = 
     if (data && data.entries.some((item) => item.version === data.current)) {
       void markReleaseNotesSeen(data.current)
     }
-    // 清掉这次的选择：下次打开按入口语义重新定位（否则会停在上次看的那一版）
+    // 清掉这次的选择与展开状态：下次打开按入口语义重新定位（否则会停在上次看的那一版）
     setSelectedVersion('')
+    setExpanded(new Set())
     onClose()
   }
 
@@ -116,24 +203,25 @@ export default function ReleaseNotesDialog({ open, data, onClose, initialMode = 
             </div>
 
             {/* 桌面端：版本列表常驻，切换成本比每次展开下拉低 */}
-            <div className="hidden w-44 shrink-0 overflow-y-auto border-r border-border px-3 py-4 md:block">
+            <div className="hidden w-52 shrink-0 overflow-y-auto border-r border-border px-3 py-4 md:block">
               <div className="px-2 pb-1 text-3xs font-medium uppercase tracking-wider text-textMuted">
                 {t('releaseNotes:historyLabel')}
               </div>
               <div className="flex flex-col gap-0.5">
-                {entries.map((item) => (
-                  // 选中态用平台既有的 .btn-ghost.is-active（品牌淡紫底 + 主色文字，无自叠边框），
-                  // 不另写一套高亮样式——全站的"当前项"都是这一个视觉动作
-                  <Button
-                    key={item.version}
-                    size="sm"
-                    variant="ghost"
-                    className={'w-full' + (item.version === displayVersion ? ' is-active' : '')}
-                    onClick={() => setSelectedVersion(item.version)}
-                  >
-                    {item.version}
-                  </Button>
-                ))}
+                {/* 选中态用平台既有的 .btn-ghost.is-active（品牌淡紫底 + 主色文字，无自叠边框），
+                    不另写一套高亮样式——全站的"当前项"都是这一个视觉动作 */}
+                <VersionTree
+                  nodes={tree}
+                  expanded={expanded}
+                  onToggle={(version) => setExpanded((prev) => {
+                    const next = new Set(prev)
+                    if (next.has(version)) next.delete(version)
+                    else next.add(version)
+                    return next
+                  })}
+                  selected={displayVersion}
+                  onSelect={setSelectedVersion}
+                />
               </div>
             </div>
 

@@ -57,11 +57,21 @@ GET /api/system/release-notes
   "pending": { "from": "1.0.0-preview", "to": "1.0.0-preview.1" },
   "entries": [
     { "version": "1.0.0-preview", "date": "2026-12-02", "channel": "preview", "title": "Copree 1.0.0 预览", "body": "## 这版能做什么\n\n- …" }
+  ],
+  "tree": [
+    { "version": "1.0.0-preview", "entry": null, "children": [
+      { "version": "1.0.0-preview.1", "entry": { "version": "1.0.0-preview.1", "…": "…" }, "children": [] }
+    ]}
   ]
 }
 ```
 
-- `entries` 按版本号从新到旧，与文件列表同源。
+- `entries` 按版本号从新到旧，与文件列表同源；弹窗判据、已读水位都按它算。
+- `tree` 是**同一批说明**按版本层级合并出来的展示结构，由后端算（版本号前缀是唯一依据，
+  前端不重算）。每一级都参与合并：主版本、次版本、修订、预发布通道、预发布序号，凡前缀即成父子。
+  中间层没有自己的说明文件时是分组节点（`entry` 为 null），只负责收起子节点；整条链上只有
+  一个孩子且没有正文的层会被压平（`1.0.0-preview.8` 不会显示成五层空壳）。
+  弹窗默认只展开到最新一版所在的路径，其余父级收起；点父级展开/收起，带正文的节点同时切换正文。
 - `pending` 为 `null` 表示不该弹窗：首次安装（没有上次运行的版本）、版本没变、或用户已经看过。
 - `body` 是去掉 front matter 的正文原文，前端渲染，后端不转 HTML（渲染器只有一套，在 `MarkdownContent`）。
 

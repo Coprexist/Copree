@@ -144,6 +144,84 @@ def known_versions(directory: Path | None = None) -> set[str]:
     return {entry["version"] for entry in load_entries(directory)}
 
 
+def _version_levels(version: str) -> list[str]:
+    """版本号拆成由粗到细的层级键：1.0.0-preview.8 → 1 / 1.0 / 1.0.0 / 1.0.0-preview / 1.0.0-preview.8。
+
+    合并要回答的只有「谁收在谁底下」，那由前缀唯一决定——所以这里是纯字符串切分，
+    不做语义比较（新旧由 compare_versions 回答，两件事分开）。
+    """
+    base, _, pre = version.partition("-")
+    nums = [part for part in base.split(".") if part]
+    levels = [".".join(nums[:i]) for i in range(1, len(nums) + 1)]
+    if pre:
+        parts = [part for part in pre.split(".") if part]
+        if parts:
+            levels.append(f"{base}-{parts[0]}")
+            for i in range(2, len(parts) + 1):
+                levels.append(f"{base}-{'.'.join(parts[:i])}")
+    return levels
+
+
+def _parent_key(key: str) -> str | None:
+    """父级键：去掉最细的那一段（1.0.0-preview.8 → 1.0.0-preview → 1.0.0 → 1.0 → 1）；顶层返回 None。"""
+    base, dash, pre = key.partition("-")
+    if dash and "." in pre:
+        return f"{base}-{pre.rsplit('.', 1)[0]}"
+    if dash:
+        return base
+    if "." in base:
+        return base.rsplit(".", 1)[0] or None
+    return None
+
+
+def build_version_tree(entries: list[dict]) -> list[dict]:
+    """把平铺的说明按版本层级收成一棵树：父级可展开，小级折叠在底下。
+
+    **每一级都参与合并**：主版本、次版本、修订、预发布通道、预发布序号，凡前缀即成父子。
+    中间层没有自己的说明文件时是分组节点（entry 为 None），只负责收起子节点；
+    整条链上只有一个孩子且没有正文的层会被压平——否则 1.0.0-preview.8 会显示成五层空壳。
+
+    子节点按版本从新到旧排；排序仍走 compare_versions（认不出的版本保持稳定顺序）。
+    """
+    nodes: dict[str, dict] = {}
+
+    def node(key: str) -> dict:
+        return nodes.setdefault(key, {"version": key, "entry": None, "children": []})
+
+    for entry in entries:
+        levels = _version_levels(entry["version"])
+        if not levels:
+            continue
+        for key in levels:
+            node(key)
+        node(levels[-1])["entry"] = entry
+
+    for key in list(nodes):
+        parent = _parent_key(key)
+        if parent in nodes:
+            nodes[parent]["children"].append(nodes[key])
+
+    def collapse(current: dict) -> dict:
+        for child in current["children"]:
+            collapse(child)
+        while current["entry"] is None and len(current["children"]) == 1:
+            only = current["children"][0]
+            current["version"] = only["version"]
+            current["entry"] = only["entry"]
+            current["children"] = only["children"]
+        return current
+
+    def sort_desc(items: list[dict]) -> None:
+        items.sort(key=cmp_to_key(lambda a, b: -compare_versions(a["version"], b["version"])))
+        for item in items:
+            sort_desc(item["children"])
+
+    roots = [nodes[key] for key in nodes if _parent_key(key) not in nodes]
+    roots = [collapse(root) for root in roots]
+    sort_desc(roots)
+    return roots
+
+
 def compute_pending(*, current: str, seen: str | None, pending_from: str | None,
                     has_notes: bool) -> dict | None:
     """要不要弹「这一版的更新说明」——判据只在这里。

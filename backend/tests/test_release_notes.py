@@ -131,6 +131,75 @@ def test_cache_invalidated_by_mtime(tmp_path):
     assert third[0]["title"] == "新标题"
 
 
+# ── 层级合并（小级折叠在父级底下）─────────────────────────────────
+
+def test_version_levels_split_every_prefix():
+    from app.services.infrastructure import release_notes as rn
+
+    assert rn._version_levels("1.0.0-preview.8") == [
+        "1", "1.0", "1.0.0", "1.0.0-preview", "1.0.0-preview.8"]
+    assert rn._version_levels("1.0.0") == ["1", "1.0", "1.0.0"]
+    assert rn._version_levels("0.4.16") == ["0", "0.4", "0.4.16"]
+    assert rn._parent_key("1.0.0-preview.8") == "1.0.0-preview"
+    assert rn._parent_key("1.0.0-preview") == "1.0.0"
+    assert rn._parent_key("1") is None
+
+
+def test_tree_collapses_single_child_chain_into_one_group():
+    from app.services.infrastructure import release_notes as rn
+
+    entries = [
+        {"version": "1.0.0-preview.8", "title": "8"},
+        {"version": "1.0.0-preview.6", "title": "6"},
+        {"version": "1.0.0-preview.1", "title": "1"},
+    ]
+    tree = rn.build_version_tree(entries)
+
+    assert len(tree) == 1, "整条链只有一个孩子 → 压平成一个分组，不显示五层空壳"
+    group = tree[0]
+    assert group["version"] == "1.0.0-preview", "分组用最细的无正文祖先作标签"
+    assert group["entry"] is None, "分组节点没有正文，只负责收起子节点"
+    assert [child["version"] for child in group["children"]] == [
+        "1.0.0-preview.8", "1.0.0-preview.6", "1.0.0-preview.1"], "子级按版本从新到旧"
+    assert all(child["entry"] for child in group["children"])
+
+
+def test_tree_keeps_real_parents_that_have_their_own_notes():
+    from app.services.infrastructure import release_notes as rn
+
+    entries = [
+        {"version": "1.0.0", "title": "正式"},
+        {"version": "1.0.1", "title": "补丁"},
+        {"version": "1.0.0-preview.8", "title": "预览"},
+    ]
+    tree = rn.build_version_tree(entries)
+
+    # 1.0.0 与 1.0.1 并列在 1.0 下，预发布挂在 1.0.0 底下：每一级都参与合并。
+    # 根是 1.0 而不是 1——只有 1 → 1.0 一条链时，单孩子层压平。
+    top = {node["version"]: node for node in tree}
+    assert set(top) == {"1.0"} and top["1.0"]["entry"] is None
+    patches = {node["version"]: node for node in top["1.0"]["children"]}
+    assert set(patches) == {"1.0.0", "1.0.1"}
+    assert patches["1.0.0"]["entry"]["title"] == "正式"
+    assert [child["version"] for child in patches["1.0.0"]["children"]] == ["1.0.0-preview.8"]
+
+
+def test_tree_is_derived_from_the_same_entries():
+    from app.services.infrastructure import release_notes as rn
+
+    entries = rn.load_entries()
+    tree = rn.build_version_tree(entries)
+    flat = []
+
+    def walk(nodes):
+        for node in nodes:
+            if node["entry"] is not None:
+                flat.append(node["entry"]["version"])
+            walk(node["children"])
+
+    walk(tree)
+    assert flat == [entry["version"] for entry in entries], "树与平铺列表是同一批说明，不重不漏"
+
 # ── 弹窗判据（六种场景）─────────────────────────────────────────────
 
 def test_pending_rule_covers_six_scenarios():

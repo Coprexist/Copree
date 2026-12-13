@@ -26,6 +26,14 @@ export interface ReleaseNotesEntry {
   body: string
 }
 
+/** 版本层级树：父级收起小级（1.0.0-preview 下挂 preview.1…N），由后端按版本号前缀合并 */
+export interface ReleaseNotesNode {
+  version: string
+  /** 该层自己有更新说明时非空；纯分组节点为 null */
+  entry: ReleaseNotesEntry | null
+  children: ReleaseNotesNode[]
+}
+
 export interface ReleaseNotesPending {
   /** 上次运行时的版本；首次安装为空，因此后端不会给 pending */
   from: string
@@ -40,6 +48,8 @@ export interface ReleaseNotesData {
   pending: ReleaseNotesPending | null
   /** 从新到旧 */
   entries: ReleaseNotesEntry[]
+  /** 按版本层级合并后的树；小级折叠在父级底下 */
+  tree: ReleaseNotesNode[]
 }
 
 let cache: ReleaseNotesData | null = null
@@ -83,7 +93,24 @@ function normalize(raw: unknown): ReleaseNotesData | null {
     seen: typeof data.seen === 'string' ? data.seen : null,
     pending,
     entries,
+    tree: parseTree(data.tree),
   }
+}
+
+/** 树是展示层结构，「拿不到就退回平铺」比让整页白屏划算——弹窗靠 entries 仍能工作 */
+function parseTree(raw: unknown): ReleaseNotesNode[] {
+  if (!Array.isArray(raw)) return []
+  const nodes: ReleaseNotesNode[] = []
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue
+    const node = item as Partial<ReleaseNotesNode>
+    if (typeof node.version !== 'string') continue
+    const entry = node.entry && typeof node.entry === 'object' && typeof node.entry.body === 'string'
+      ? node.entry as ReleaseNotesEntry
+      : null
+    nodes.push({ version: node.version, entry, children: parseTree(node.children) })
+  }
+  return nodes
 }
 
 async function load(): Promise<ReleaseNotesData | null> {

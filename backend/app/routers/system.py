@@ -145,7 +145,10 @@ async def get_release_notes(
         # 但既然没东西可弹，就按「不弹」处理，历史列表也不会有这一版。
         has_notes=any(entry["version"] == current for entry in entries),
     )
-    return {"current": current, "seen": seen, "pending": pending, "entries": entries}
+    # entries 保持平铺（弹窗判据、已读水位都按它算）；tree 只给展示层做「小级折叠在父级底下」。
+    # 层级取自版本号前缀，不在前端重算：两处各写一遍必然对不上。
+    return {"current": current, "seen": seen, "pending": pending, "entries": entries,
+            "tree": release_notes.build_version_tree(entries)}
 
 
 @router.post("/system/release-notes/seen")
