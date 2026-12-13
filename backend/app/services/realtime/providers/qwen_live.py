@@ -25,6 +25,7 @@ from app.services.realtime.session import (
     ServerEvent,
     SessionConfig,
     SessionItem,
+    bearer_auth,
 )
 
 
@@ -130,6 +131,7 @@ ADAPTER = ProviderAdapter(
     item_event=item_event,
     parse_event=parse_event,
     close_event=close_event,
+    auth_headers=bearer_auth,
 )
 
 __all__ = ["ADAPTER", "audio_append", "close_event", "item_event", "parse_event", "session_update"]

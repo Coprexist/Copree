@@ -36,6 +36,10 @@ class ProviderPreset(TypedDict):
     voice_id: NotRequired[str]       # 默认音色；用户可换成自己的（各家 id 体系不同，不校验格式）
     voices: NotRequired[list[dict]]  # 建议音色 {value, label}
     style_hint: NotRequired[bool]    # 是否吃自由语气描述（Breeze 的 instructions；MiniMax 只认枚举）
+    # ── 实时语音（kind="realtime"）──
+    # 一次通话、双向音频的事件适配器名（见 services/realtime/providers 的 ADAPTER），
+    # 例如 qwen-live / openai-realtime。base_url 在这一类里是 WebSocket 地址。
+    adapter: NotRequired[str]
     # 标了它的预设会在启动时直接变成一条"配置项"（见 services/agent/provider_bootstrap）：
     # 主流厂商升级后本该就位，不该等使用者一个个去点。管理员删过的配置项不会再补。
     auto_config: NotRequired[bool]
@@ -548,6 +552,54 @@ PRESETS: dict[str, ProviderPreset] = {
         "voices": [],
         "style_hint": False,
     },
+
+    # ── 实时语音（kind="realtime"）：一次通话、双向音频 ──
+    # 与 TTS 分开：TTS 是"文字转成声音"，实时语音是"边说边听"，端点、计费口径、
+    # 能力面都不同；混在一个下拉里，选错的人要连不上才知道选错了。
+    # base_url 在这一类是 WebSocket 地址，模型名以 ?model= 拼在地址后（这两家都如此）。
+    # 模型与音色都只列「已知可用」的：上新的自己填，列表不追着厂商更新。
+    "qwen-audio-live": {
+        "key": "qwen-audio-live",
+        "label": "通义千问 实时语音（Qwen-Audio-Live）",
+        "kind": "realtime",
+        "base_url": "wss://dashscope.aliyuncs.com/api-ws/v1/realtime",
+        "api_key_url": "https://bailian.console.aliyun.com",
+        "adapter": "qwen-live",
+        "chat_model": "qwen-audio-turbo-latest",
+        "models": [
+            {"value": "qwen-audio-turbo-latest", "label": "Qwen Audio Turbo（低延迟）"},
+            {"value": "qwen3-omni-flash-realtime", "label": "Qwen3 Omni Flash（实时）"},
+        ],
+        "voices": [
+            {"value": "Cherry", "label": "Cherry（女声）"},
+            {"value": "Serena", "label": "Serena（女声）"},
+            {"value": "Ethan", "label": "Ethan（男声）"},
+        ],
+    },
+    "openai-realtime": {
+        "key": "openai-realtime",
+        "label": "OpenAI 实时语音（Realtime API）",
+        "kind": "realtime",
+        "base_url": "wss://api.openai.com/v1/realtime",
+        "api_key_url": "https://platform.openai.com/api-keys",
+        "adapter": "openai-realtime",
+        "chat_model": "gpt-realtime",
+        "models": [
+            {"value": "gpt-realtime", "label": "GPT Realtime"},
+            {"value": "gpt-4o-realtime-preview", "label": "GPT-4o Realtime（预览）"},
+            {"value": "gpt-4o-mini-realtime-preview", "label": "GPT-4o mini Realtime（预览）"},
+        ],
+        "voices": [
+            {"value": "alloy", "label": "Alloy"},
+            {"value": "ash", "label": "Ash"},
+            {"value": "ballad", "label": "Ballad"},
+            {"value": "coral", "label": "Coral"},
+            {"value": "echo", "label": "Echo"},
+            {"value": "sage", "label": "Sage"},
+            {"value": "shimmer", "label": "Shimmer"},
+            {"value": "verse", "label": "Verse"},
+        ],
+    },
 }
 
 
@@ -576,6 +628,7 @@ def _normalized(p: ProviderPreset) -> ProviderPreset:
         "global_default_work_model": p.get("global_default_work_model"),
         "auto_config": p.get("auto_config", False),
         # 语音侧字段：LLM 预设没有就留空，前端按 kind 决定显示哪一半
+        "adapter": p.get("adapter", ""),
         "voice_id": p.get("voice_id", ""),
         "voices": p.get("voices") or [],
         "style_hint": bool(p.get("style_hint")),
@@ -609,6 +662,11 @@ def get_all_presets(kind: str = "llm") -> list[ProviderPreset]:
 def get_voice_presets() -> list[ProviderPreset]:
     """语音（TTS）预设——配置语音 API 的下拉就吃这一份"""
     return get_all_presets("voice")
+
+
+def get_realtime_presets() -> list[ProviderPreset]:
+    """实时语音预设——通话（边说边听）用的是另一套端点，不与 TTS 混列"""
+    return get_all_presets("realtime")
 
 
 # ── 旧模型名 → 现名 ──────────────────────────────────────────────

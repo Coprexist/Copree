@@ -112,6 +112,11 @@ def close_event() -> None:
     return None
 
 
+def auth_headers(api_key: str) -> dict[str, str]:
+    """OpenAI 除 Bearer 外还要声明 Realtime 的 beta 能力（预览模型必需，正式模型忽略）。"""
+    return {"Authorization": f"Bearer {api_key}", "OpenAI-Beta": "realtime=v1"}
+
+
 ADAPTER = ProviderAdapter(
     name="openai-realtime",
     session_update=session_update,
@@ -119,6 +124,10 @@ ADAPTER = ProviderAdapter(
     item_event=item_event,
     parse_event=parse_event,
     close_event=close_event,
+    auth_headers=auth_headers,
 )
 
-__all__ = ["ADAPTER", "audio_append", "close_event", "item_event", "parse_event", "session_update"]
+__all__ = [
+    "ADAPTER", "audio_append", "auth_headers", "close_event", "item_event",
+    "parse_event", "session_update",
+]

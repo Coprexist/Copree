@@ -72,12 +72,18 @@ class SessionConfig:
 
 
 
+def bearer_auth(api_key: str) -> dict[str, str]:
+    """默认鉴权：一把 Key 走 Bearer 头（多数厂商如此，特殊的在自己文件里覆盖）。"""
+    return {"Authorization": f"Bearer {api_key}"}
+
+
 @dataclass(frozen=True)
 class ProviderAdapter:
-    """一家的完整映射：四个纯函数，供会话实现调用。
+    """一家的完整映射：纯函数，供会话实现调用。
 
-    形状相同是「只换适配器」的前提：调用方永远只碰这四个入口，
-    不会因为换了一家模型而出现第二种分支。
+    形状相同是「只换适配器」的前提：调用方永远只碰这几个入口，
+    不会因为换了一家模型而出现第二种分支。鉴权头也放在这里，
+    因为「这条连接要带什么鉴权」同样是厂商差异，不该散落到调用方。
     """
 
     name: str
@@ -86,6 +92,7 @@ class ProviderAdapter:
     item_event: Callable[[SessionItem], dict]
     parse_event: Callable[[dict], "ServerEvent | None"]
     close_event: Callable[[], "dict | None"]
+    auth_headers: Callable[[str], dict[str, str]] = bearer_auth
 
 
 class RealtimeSession(Protocol):
