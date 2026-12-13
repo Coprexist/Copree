@@ -46,9 +46,11 @@ def realtime_endpoint(
     resolved_model = (model or preset["chat_model"] or "").strip()
     if not resolved_model:
         raise ValueError(f"预设 {preset_key} 没有默认实时模型，请指定模型名")
+    if not preset["ws_url"]:
+        raise ValueError(f"预设 {preset_key} 没有通话端点（ws_url），无法建立连接")
     return RealtimeEndpoint(
         adapter=adapter,
-        url=_with_model(preset["base_url"], resolved_model),
+        url=_with_model(preset["ws_url"], resolved_model),
         headers=adapter.auth_headers(api_key),
         model=resolved_model,
         voice=(voice or preset["voice_id"] or _first_voice(preset)).strip(),

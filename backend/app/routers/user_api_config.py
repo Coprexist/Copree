@@ -38,7 +38,9 @@ router = APIRouter(prefix="/user/api-config", tags=["用户 API 配置"])
 # /user/api-config/scenarios。拆文件是因为它和厂商、配置档不是同一份职责。
 router.include_router(scenarios_router)
 
-KINDS = ("llm", "voice")
+# 三种配置各自独立：LLM（文字）、voice（语音条 TTS）、realtime（通话）。
+# 同一家厂商可以三条都有，但一条配置只属于一个 kind，绑定与解析都按 kind 过滤。
+KINDS = ("llm", "voice", "realtime")
 
 
 # ── 请求体 ────────────────────────────────────────────────────────────
@@ -160,7 +162,7 @@ def _provider_dict(p: UserApiProvider, profiles: list[UserApiProfile],
 
 def _check_kind(kind: str) -> str:
     if kind not in KINDS:
-        raise HTTPException(status_code=400, detail="kind 只能是 llm 或 voice")
+        raise HTTPException(status_code=400, detail="kind 只能是 llm、voice 或 realtime")
     return kind
 
 

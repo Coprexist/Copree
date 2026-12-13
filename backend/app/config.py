@@ -140,6 +140,10 @@ class Settings(BaseSettings):
 
     # ── 代理 LLM（判断「这条消息值不值得拉起本尊」）──
     # 只替换决定意愿的那一道；静音/勿扰/离线/mention_only/@ 这些确定性门在它之前。
+    # 实时语音（通话）：默认关。开启前要先定计费口径——通话按秒计费，
+    # 与按 token 记的额度不是一回事（见 docs/dev/realtime_voice.md §11.3）。
+    realtime_voice_enabled: bool = False
+    realtime_voice_idle_seconds: int = 120     # 连续无声多少秒挂断；太小会打断长考，太大会一直计费
     proxy_wake_enabled: bool = False          # 总开关，默认关
     proxy_wake_enforce: bool = False          # False = 影子：照常判、照常记，但不改行为
     # 留白名单：逗号分隔群 id。总开关打开时，这些群仍维持影子——氛围群（角色扮演、闲聊）

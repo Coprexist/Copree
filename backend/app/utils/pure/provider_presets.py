@@ -38,8 +38,11 @@ class ProviderPreset(TypedDict):
     style_hint: NotRequired[bool]    # 是否吃自由语气描述（Breeze 的 instructions；MiniMax 只认枚举）
     # ── 实时语音（kind="realtime"）──
     # 一次通话、双向音频的事件适配器名（见 services/realtime/providers 的 ADAPTER），
-    # 例如 qwen-live / openai-realtime。base_url 在这一类里是 WebSocket 地址。
+    # 例如 qwen-live / openai-realtime。
+    # base_url 仍是供应商根地址（https），通话端点单独放 ws_url：
+    # 两类地址互换没有任何好处，反而会让「这个预设是不是聊天端点」变得说不清。
     adapter: NotRequired[str]
+    ws_url: NotRequired[str]
     # 标了它的预设会在启动时直接变成一条"配置项"（见 services/agent/provider_bootstrap）：
     # 主流厂商升级后本该就位，不该等使用者一个个去点。管理员删过的配置项不会再补。
     auto_config: NotRequired[bool]
@@ -556,13 +559,14 @@ PRESETS: dict[str, ProviderPreset] = {
     # ── 实时语音（kind="realtime"）：一次通话、双向音频 ──
     # 与 TTS 分开：TTS 是"文字转成声音"，实时语音是"边说边听"，端点、计费口径、
     # 能力面都不同；混在一个下拉里，选错的人要连不上才知道选错了。
-    # base_url 在这一类是 WebSocket 地址，模型名以 ?model= 拼在地址后（这两家都如此）。
+    # base_url 是供应商根地址，通话端点写在 ws_url；模型名以 ?model= 拼在 ws_url 后（这两家都如此）。
     # 模型与音色都只列「已知可用」的：上新的自己填，列表不追着厂商更新。
     "qwen-audio-live": {
         "key": "qwen-audio-live",
         "label": "通义千问 实时语音（Qwen-Audio-Live）",
         "kind": "realtime",
-        "base_url": "wss://dashscope.aliyuncs.com/api-ws/v1/realtime",
+        "base_url": "https://dashscope.aliyuncs.com",
+        "ws_url": "wss://dashscope.aliyuncs.com/api-ws/v1/realtime",
         "api_key_url": "https://bailian.console.aliyun.com",
         "adapter": "qwen-live",
         "chat_model": "qwen-audio-turbo-latest",
@@ -580,7 +584,8 @@ PRESETS: dict[str, ProviderPreset] = {
         "key": "openai-realtime",
         "label": "OpenAI 实时语音（Realtime API）",
         "kind": "realtime",
-        "base_url": "wss://api.openai.com/v1/realtime",
+        "base_url": "https://api.openai.com",
+        "ws_url": "wss://api.openai.com/v1/realtime",
         "api_key_url": "https://platform.openai.com/api-keys",
         "adapter": "openai-realtime",
         "chat_model": "gpt-realtime",
@@ -629,6 +634,7 @@ def _normalized(p: ProviderPreset) -> ProviderPreset:
         "auto_config": p.get("auto_config", False),
         # 语音侧字段：LLM 预设没有就留空，前端按 kind 决定显示哪一半
         "adapter": p.get("adapter", ""),
+        "ws_url": p.get("ws_url", ""),
         "voice_id": p.get("voice_id", ""),
         "voices": p.get("voices") or [],
         "style_hint": bool(p.get("style_hint")),

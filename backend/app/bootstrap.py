@@ -33,6 +33,9 @@ _DELAYED_RESTART_TASKS: set[asyncio.Task] = set()
 # 重启计数重置阈值（秒）：任务稳定运行超过此时间后，重启计数归零
 _RESTART_COUNT_RESET_SECONDS = 600
 
+# 语音会话空闲回收的巡检间隔：空闲阈值是分钟级，30 秒扫一次足够，也不必更密
+VOICE_REAP_INTERVAL_SECONDS = 30
+
 
 def spawn_task(factory, name: str, *, restart: bool = False, max_restarts: int = 10) -> asyncio.Task:
     """创建后台任务。
@@ -471,6 +474,22 @@ async def _startup_workers() -> None:
 
     from app.services.infrastructure.metrics_collector import metrics_flush_worker
     spawn_task(metrics_flush_worker, "metrics_flush_worker", restart=True)
+
+    # 实时语音的空闲回收：浏览器关掉页面不等于通话结束，没人挂断就会一直计费。
+    # 总开关关着时不注册——没有通话可回收，也就不该有这条循环。
+    if settings.realtime_voice_enabled:
+        from app.services.realtime.registry import get_session_registry
+
+        async def voice_idle_reaper():
+            registry = get_session_registry()
+            while True:
+                await asyncio.sleep(VOICE_REAP_INTERVAL_SECONDS)
+                try:
+                    await registry.reap()
+                except Exception as e:  # noqa: BLE001
+                    logger.warning(f"[WARN] 语音会话空闲回收失败: {e}", exc_info=True)
+
+        spawn_task(voice_idle_reaper, "voice_idle_reaper", restart=True)
 
 
 async def _startup_world() -> None:

@@ -40,6 +40,10 @@ class AgentVoiceConfig(Base):
         Integer, ForeignKey("user_api_profiles.id", ondelete="SET NULL"), nullable=True,
         comment="这个 AI 用哪条语音配置档（kind=voice）；NULL = 用本行手填的厂商/Key/音色",
     )
+    realtime_profile_id = Column(
+        Integer, ForeignKey("user_api_profiles.id", ondelete="SET NULL"), nullable=True,
+        comment="这个 AI 的通话用哪条实时语音配置档（kind=realtime）；NULL = 用用户分到的池",
+    )
 
     # ── 检测结论（缓存：不允许每次发语音都先打一次供应商）──
     probe_ok = Column(Boolean, nullable=False, default=False, server_default="0",

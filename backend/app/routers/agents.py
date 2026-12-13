@@ -1433,6 +1433,7 @@ class VoiceConfigResponse(_BaseModel):
     voice_id: str
     model: str
     voice_profile_id: int | None = None
+    realtime_profile_id: int | None = None
     has_key: bool
     probe_ok: bool
     probe_kind: str
@@ -1445,6 +1446,7 @@ def _voice_payload(cfg) -> VoiceConfigResponse:
     if cfg is None:
         return VoiceConfigResponse(
             provider="", base_url="", voice_id="", model="", voice_profile_id=None,
+            realtime_profile_id=None,
             has_key=False, probe_ok=False, probe_kind="", probe_message="", probed_at=None,
         )
     return VoiceConfigResponse(
@@ -1453,6 +1455,7 @@ def _voice_payload(cfg) -> VoiceConfigResponse:
         voice_id=cfg.voice_id or "",
         model=cfg.model or "",
         voice_profile_id=cfg.voice_profile_id,
+        realtime_profile_id=getattr(cfg, "realtime_profile_id", None),
         has_key=bool(cfg.api_key_encrypted),
         probe_ok=bool(cfg.probe_ok),
         probe_kind=cfg.probe_kind or "",

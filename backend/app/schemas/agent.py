@@ -136,6 +136,10 @@ class AgentUpdateConfigRequest(BaseModel):
         default=None,
         description="用哪条语音配置档（整包：厂商+Key+音色）；null = 不用配置档",
     )
+    realtime_profile_id: int | None = Field(
+        default=None,
+        description="用哪条实时语音配置档（通话：厂商+Key+模型）；null = 用用户分到的池",
+    )
     prefer_own_config: bool | None = Field(
         default=None,
         description="优先使用本 AI 绑定的配置：true=先自己的再走池；false=池优先；null=跟随用户设置",

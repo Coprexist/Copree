@@ -72,4 +72,21 @@ class SessionRegistry:
         return expired
 
 
-__all__ = ["SessionRegistry"]
+_shared: SessionRegistry | None = None
+
+
+def get_session_registry() -> SessionRegistry:
+    """进程内唯一的一份注册表。
+
+    端点与后台回收任务必须看到同一份——各建一份时，回收任务永远看不见正在通话的会话。
+    空闲时长从配置读一次：改成别的值要重启，这个量级不值得做热加载。
+    """
+    global _shared
+    if _shared is None:
+        from app.config import settings
+
+        _shared = SessionRegistry(idle_seconds=float(settings.realtime_voice_idle_seconds))
+    return _shared
+
+
+__all__ = ["SessionRegistry", "get_session_registry"]

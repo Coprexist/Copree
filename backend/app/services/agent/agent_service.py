@@ -700,18 +700,25 @@ async def _bind_profile(
     db: AsyncSession, agent, *, kind: str, profile_id: int | None,
     operator_id: int, is_admin: bool,
 ) -> None:
-    """把一个 AI 绑到一条配置档上（kind='llm' | 'voice'）
+    """把一个 AI 绑到一条配置档上（kind='llm' | 'voice' | 'realtime'）
 
     三件判断只在这里：档存在、档所属厂商的种类对（不能把语音档绑成 LLM）、
     档属于你或这家 AI 的主人（合作者可以绑自己的——用谁的 Key 谁付钱）。
-    写回位置按 kind 分：LLM 是 agents 上的列；语音是 agent_voice_configs 行上的一列
-    （行不存在就建，语音能力本身就带着这张行的检测结论）。
+    写回位置按 kind 分：LLM 是 agents 上的列；语音与实时语音都是 agent_voice_configs
+    行上的一列（行不存在就建，语音能力本身就带着这张行的检测结论）。
     """
     from app.models.agent_voice import AgentVoiceConfig
     from app.models.api_profile import UserApiProfile, UserApiProvider
 
+    # 每种 kind 写回哪一列，只在这张表里出现一次
+    target_field = {
+        "llm": "llm_profile_id",
+        "voice": "voice_profile_id",
+        "realtime": "realtime_profile_id",
+    }[kind]
+
     voice_cfg = None
-    if kind == "voice":
+    if kind in ("voice", "realtime"):
         voice_cfg = (await db.execute(
             select(AgentVoiceConfig).where(AgentVoiceConfig.agent_id == int(agent.id)).limit(1)
         )).scalars().first()
@@ -721,8 +728,10 @@ async def _bind_profile(
 
     if profile_id is None:
         if voice_cfg is not None:
-            voice_cfg.voice_profile_id = None
-            _invalidate_voice_probe(voice_cfg)
+            setattr(voice_cfg, target_field, None)
+            # 只作废 TTS 的检测结论：实时语音没有探测流程，另一列不受影响
+            if kind == "voice":
+                _invalidate_voice_probe(voice_cfg)
         else:
             agent.llm_profile_id = None
         return
@@ -732,19 +741,18 @@ async def _bind_profile(
         raise ValueError("这条配置档不存在（可能已被删除），请刷新后重新选择")
     provider = await db.get(UserApiProvider, profile.provider_id)
     if provider is None or provider.kind != kind:
-        raise ValueError(
-            "这条配置档不是语音类型，请重新选择" if kind == "voice"
-            else "这条配置档的厂商不存在或类型不对，请重新选择"
-        )
+        raise ValueError(_wrong_kind_message(kind))
     if profile.user_id not in {agent.owner_id, operator_id} and not is_admin:
         raise ValueError(
             f"这条配置档属于另一个账号（{profile.user_id}），"
             f"既不是你的，也不是这家 AI 主人（{agent.owner_id}）的"
         )
     if voice_cfg is not None:
-        voice_cfg.voice_profile_id = profile.id
-        _invalidate_voice_probe(voice_cfg)
+        setattr(voice_cfg, target_field, profile.id)
         await db.flush()
+        if kind != "voice":
+            return
+        _invalidate_voice_probe(voice_cfg)
         # 绑完立刻测一次：这条路径以前只作废结论、不重测，用户绑完还得回语音面板
         # 点一次保存才能发（D老师 agent 70 就卡在这里，probe 从未跑过）。
         # 失败不影响绑定本身——结论留空，下次保存/测试时会再试。
@@ -755,6 +763,15 @@ async def _bind_profile(
             logger.warning("绑定语音配置后自动探测失败（不影响绑定）: %s", e)
     else:
         agent.llm_profile_id = profile.id
+
+
+def _wrong_kind_message(kind: str) -> str:
+    """指出「选错了哪一类」，而不是笼统的「类型不对」——用户才知道该去改哪条。"""
+    if kind == "voice":
+        return "这条配置档不是语音类型，请重新选择"
+    if kind == "realtime":
+        return "这条配置档不是实时语音类型，请重新选择（语音条与通话是两套配置）"
+    return "这条配置档的厂商不存在或类型不对，请重新选择"
 
 
 async def update_agent_config(
@@ -886,7 +903,11 @@ async def update_agent_config(
         agent.prefer_own_config = updates["prefer_own_config"]
 
     # 选哪一条配置档（整包）。LLM 与语音是同一件事，只是写回的位置和种类不同
-    for kind, field in (("llm", "llm_profile_id"), ("voice", "voice_profile_id")):
+    for kind, field in (
+        ("llm", "llm_profile_id"),
+        ("voice", "voice_profile_id"),
+        ("realtime", "realtime_profile_id"),
+    ):
         if field in updates:
             await _bind_profile(
                 db, agent, kind=kind, profile_id=updates[field],

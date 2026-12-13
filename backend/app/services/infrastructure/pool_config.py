@@ -34,6 +34,7 @@ class PoolConfig:
     models: tuple[str, ...]
     default_model: str | None
     provider_name: str | None
+    preset_key: str | None
     concurrent_limit: int | None
 
 
@@ -87,6 +88,7 @@ async def select_pool_config(
         models=_model_ids(provider.options),
         default_model=profile.primary_model or provider.default_primary,
         provider_name=provider.name,
+        preset_key=provider.preset_key,
         concurrent_limit=member.concurrent_limit,
     )
 
