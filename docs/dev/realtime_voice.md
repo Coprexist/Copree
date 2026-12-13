@@ -136,7 +136,7 @@ Qwen 的 `delegation` 对应 OpenAI 的函数调用：前者由应用执行并�
 | 阶段 | 范围 | 验收 |
 |---|---|---|
 | 一 | 契约、`render/session.py`、Qwen 与 OpenAI 两个适配器 | 后端测试通过；事件样本全部映射正确 |
-| 二 | 通道（配置、端点、帧协议，见 §11）与前端录音播放 | 已完成：一对一通话可用，受总开关控制；计费口径待定 |
+| 二 | 通道（配置、端点、帧协议，见 §11）、前端录音播放与按秒计费 | 已完成：一对一通话可用，按秒结算，受总开关控制 |
 | 三 | 群聊语音 | 媒体层接现成服务（SFU），AI 作为参与者入会 |
 
 ## 11 接线：配置、端点与帧协议（已实现）
@@ -147,11 +147,12 @@ Qwen 的 `delegation` 对应 OpenAI 的函数调用：前者由应用执行并�
 
 ### 11.1 一次通话用哪条配置
 
-三档，不给第四档：
+只有一档：这个 AI 绑的实时语音配置档（`agent_voice_configs.realtime_profile_id`，
+kind=`realtime`）。没绑定就显式失败。
 
-1. 这个 AI 绑的实时语音配置档（`agent_voice_configs.realtime_profile_id`，kind=`realtime`）；
-2. 账号分到的实时语音配置池（`api_pools.kind` = `realtime`）；
-3. 显式失败。
+**配置池不参与实时语音**（2026-12-14 决定）：通话按秒计费，池里按 token 记额度，两种计量
+混在一条选择链上会让「这一通电话扣了多少」没法解释。于是「未绑定」就是未绑定——不去池里
+找一条能用的来顶，避免出现「明明没配却能打、却不知道是谁付钱」。
 
 为什么不复用 TTS 那一列：语音条走 HTTP 的 TTS 端点，通话走 WebSocket；两者互相顶替
 只会得到一个看不出原因的 4xx。Key 只在服务端解密，明文不出 `resolve_realtime_config`。
@@ -168,6 +169,13 @@ Qwen 的 `delegation` 对应 OpenAI 的函数调用：前者由应用执行并�
 | `adapter` | 适配器名：`qwen-live` / `openai-realtime` |
 | `chat_model` / `models` | 默认实时模型与可选项，用户可覆盖 |
 | `voices` | 音色建议值，不校验格式（各家 id 体系不同） |
+
+音色落在「这个 AI 的语音设置」里（`agent_voice_configs.realtime_voice`），不在配置档上：
+同一条配置档可以被几个 AI 共用，各自的音色不应互相覆盖；留空则用所选预设的默认音色。
+Qwen-Audio-Live 的音色 id 是 `zhixia`（官方推荐）/ `yunshu`（默认）/ `xiaoman` /
+`wanfeng` / `qingyou` / `poxiao` / `maiya` / `wulong` / `xuesong`；
+OpenAI 是 `alloy` / `ash` / `ballad` / `coral` / `echo` / `sage` /
+`shimmer` / `verse`。两家都可以手填清单外的 id。
 
 鉴权头由适配器给（`ProviderAdapter.auth_headers`）：OpenAI 除 Bearer 外还要声明
 `OpenAI-Beta: realtime=v1`。新增一家 = 一个适配器文件 + 一条预设，调用方不改。
@@ -224,33 +232,40 @@ sequenceDiagram
 
 ### 11.5 空闲回收与开关
 
-- 总开关 `realtime_voice_enabled` 默认关：通话按会话时长计费，开启前要先定计费口径（§12.1）。
-  部署侧用环境变量打开（`REALTIME_VOICE_ENABLED=true`），空闲时长用
-  `REALTIME_VOICE_IDLE_SECONDS` 覆盖默认的 120 秒。
+- 总开关 `realtime_voice_enabled` 默认关。部署侧用环境变量打开
+  （`REALTIME_VOICE_ENABLED=true`），空闲时长用 `REALTIME_VOICE_IDLE_SECONDS`
+  覆盖默认的 120 秒，费率见 §12.1。
 - 空闲回收循环随开关注册，每 30 秒扫一次；连续 `realtime_voice_idle_seconds`（默认 120）
   既无上行音频也无服务端事件就关闭会话。浏览器关掉页面不等于会话结束。
 - 同一个 AI 同时只有一条会话：新连接建立时先关旧的，连接不会叠着计费。
 
-## 12 待定
+## 12 边界与后续
 
-### 12.1 计费
+已实现能力的边界写在这里：哪些是刻意的限制，哪些留到群聊语音再做。
 
-现有额度按 token 记，通话按时长计。两种口径并存会让人分不清这一轮为什么扣钱。
+### 12.1 计费（按秒）
 
-候选方案：
+通话按会话秒数结算，记进 `api_usage_log`（`billing_unit="second"`，
+`billed_seconds` 与 `rate_per_minute` 一起落库，事后能解释这笔钱怎么来的）。
 
-1. **按秒折算 token**：时长 × 折算系数记进 `api_usage_log`。改动小、口径统一，但要定系数。
-2. **独立的语音额度**：新表按秒记账。口径清楚，但多一套额度与前端展示。
+| 项 | 规则 |
+|---|---|
+| 单位 | 秒。不足 `realtime_min_billed_seconds`（默认 3 秒）按 3 秒计 |
+| 费率 | `realtime_credit_per_minute`，默认 1 credit / 分钟；设 0 = 只记录时长、不扣额度 |
+| 谁付 | 配置档归平台（`user_id=0`）时扣**发起通话的账号**额度；归 AI 主人或合作者时只记录（自付 Key，与文字同一条规则） |
+| 扣减顺序 | 平台赠送额度 → `api_credit`（允许透支为负，与文字一致） |
+| 时长来源 | 服务端上报的用量与本地实际挂着的秒数取较大者——断线时最终用量事件常常还没到 |
 
-当前只在服务端日志里记会话时长（`AI %s 语音会话结束，时长 %.1f 秒`），不扣额度。
+配套的 0158 迁移把 `users.api_credit` / `platform_gifted_credit` 由 Integer 改成
+NUMERIC(10,2)：按秒扣 0.5、按 token 扣 0.01，整数列会四舍五入，账目与余额对不上。
 
-### 12.2 权限
+### 12.2 权限（按私信规则）
 
-已按私信规则实现：任何登录用户都可以与 AI 通话——与「找 AI 放行」一致
-（`chat/dm.py` 的 `ensure_dm_allowed`）。若要收紧成「只有 owner 或群成员」，
-改 `prepare_call` 一处即可，那时再改这一节。
+任何登录用户都可以与 AI 通话——与「找 AI 放行」一致（`chat/dm.py` 的
+`ensure_dm_allowed`）。若要收紧成「只有 owner 或群成员」，改 `prepare_call`
+一处即可，那时再改这一节。
 
-### 12.3 前端入口（已实现，边界如下）
+### 12.3 前端入口的边界
 
 前端在 `hooks/useRealtimeVoice.ts`（生命周期）与 `components/VoiceCallModal.tsx`（面板）里：
 
@@ -261,10 +276,10 @@ sequenceDiagram
 - **能力判断**：安全上下文 + 麦克风 + AudioContext 三者齐备才给入口；
   非安全上下文（纯 HTTP）时提示先配 HTTPS，不做「点了没反应」。
 
-配置路径：设置页「API 配置 → 实时语音」接入厂商并建配置档，再由管理员在配置池页把它加入池
-（自动按类别建池），用户分到即可。给单个 AI 单独绑定也支持（`PUT /agents/{id}/config` 传
-`realtime_profile_id`），但面板上的选择器尚未补——当前以池为默认路径。
+配置路径：设置页「API 配置 → 实时语音」接入厂商并建配置档；再到 AI 的语音设置里绑定这条配置
+并选音色（`PUT /agents/{id}/voice` 传 `realtime_profile_id` 与 `realtime_voice`）。
+配置池不参与实时语音，所以没有「分到池就能打」这条路径。
 
-### 12.4 群聊语音
+### 12.4 群聊语音（未实现）
 
 多人通话需要媒体层（SFU），AI 作为参与者入会。不在单机范围内的能力，未实现。
