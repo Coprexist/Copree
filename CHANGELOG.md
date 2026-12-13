@@ -171,6 +171,8 @@
 
 - `docs/dev/conversation_history.md`：§4.2 与 §7.4 改为附件段带 `〔file_id=N〕` 的现状；新增 §7.5「转发图片」，写明转发不需要所有权、两层回执的落点、只认私信来源的理由。
 
+- `frontend/.dockerignore` 补齐 `.cache`、`.vite`、`*.log`、`.DS_Store`，并在文件头写明每条排除的理由：宿主机的 `node_modules`（363MB）由镜像内的 `yarn install` 生成，旧 `dist` 会经 `COPY . .` 混进 `/app`，两者都不该进入构建上下文。此前每次构建都要先把这 375MB 发给 dockerd，构建期的空档又没有任何输出——2026-12-13 改 `package.json` 触发 `yarn install` 的那次全量构建耗时约 9 分钟，被当成「构建卡死」中途终止了五次。
+
 ## [v1.0.0-preview.6] - 2026-12-07
 ### ✨ 新增
 

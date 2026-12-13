@@ -1,5 +1,13 @@
+# 构建上下文只用源码：node_modules 由镜像里的 yarn install 装（容器内 Linux 二进制），
+# 宿主机的 node_modules / dist 既不该上传也不该进镜像——少了这两条，每次构建要先把
+# 380MB 上下文发给 dockerd（2026-12-13 实测单次约 9 分钟），宿主机旧 dist 也会跟着
+# COPY . . 混进 /app。.env 与 *.md 一并排除：前者可能带密钥，后者只进仓库不进镜像。
 node_modules
 dist
 .git
 *.md
 .env
+.cache
+.vite
+*.log
+.DS_Store
