@@ -1,29 +1,45 @@
 import { useState, useEffect } from 'react'
 import { api } from '../../../api/client'
 import { useT } from '../../../i18n/I18nContext'
-import { getApiKeyUrl } from '../../../utils/providers'
 import { Key, Plus, Trash2, ToggleLeft, ToggleRight, Loader2, BarChart3, X } from 'lucide-react'
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, Legend } from 'recharts'
-import { Button, Dialog, IconButton, SecretInput, Select } from '../../../components/ui'
+import { Button, Dialog, IconButton, Select } from '../../../components/ui'
 
-interface PoolKey {
+interface Pool {
   id: number
   name: string
-  api_base_url: string
+  kind: string
+  is_active: boolean
+}
+
+interface PoolMember {
+  id: number
+  pool_id: number
+  profile_id: number
+  name: string
+  provider_name: string
+  base_url: string
   api_key_preview: string
   is_active: boolean
   priority: number
   concurrent_limit: number | null
-  /** 这条 Key 自己能用的模型（NULL/空 = 按关联的供应商预设） */
-  models: string[]
+  models: Array<{ value: string; label: string } | string>
   default_model: string | null
-  created_at: string | null
-  updated_at: string | null
 }
 
-interface KeyStats {
-  key_id: number
-  key_name: string
+interface CandidateProfile {
+  id: number
+  name: string
+  provider_name: string
+  kind: string
+  base_url: string
+  owner: string
+  default_model: string | null
+}
+
+interface MemberStats {
+  member_id: number
+  name: string
   overview: {
     total_requests: number
     total_tokens: number
@@ -37,30 +53,38 @@ interface KeyStats {
 
 const COLORS = ['#3b82f6', '#f59e0b', '#10b981', '#ef4444', '#8b5cf6', '#ec4899']
 
+function modelNames(member: PoolMember): string[] {
+  return (member.models || [])
+    .map((m) => (typeof m === 'string' ? m : m.value))
+    .filter(Boolean)
+}
+
 export default function ApiKeyPoolTab() {
   const t = useT()
-  const [keys, setKeys] = useState<PoolKey[]>([])
+  const [members, setMembers] = useState<PoolMember[]>([])
+  const [poolName, setPoolName] = useState('')
   const [loading, setLoading] = useState(true)
   const [showAdd, setShowAdd] = useState(false)
-  const [editingKey, setEditingKey] = useState<PoolKey | null>(null)
+  const [editingMember, setEditingMember] = useState<PoolMember | null>(null)
   const [testingId, setTestingId] = useState<number | null>(null)
-  const [statsKeyId, setStatsKeyId] = useState<number | null>(null)
+  const [statsMemberId, setStatsMemberId] = useState<number | null>(null)
 
-  const loadKeys = async () => {
+  const loadPool = async () => {
     try {
-      const data = await api.get('/admin/api-key-pool')
-      setKeys(data)
+      const data = await api.get('/admin/config-pool') as { pools: Pool[]; members: PoolMember[] }
+      setMembers(data.members || [])
+      setPoolName(data.pools?.[0]?.name || '')
     } catch (err) { console.error(err) }
     finally { setLoading(false) }
   }
 
-  useEffect(() => { loadKeys() }, [])
+  useEffect(() => { loadPool() }, [])
 
-  const handleDelete = async (id: number, name: string) => {
-    if (!confirm(t('admin:confirmDeletePoolKey').replace('{name}', name))) return
+  const handleRemove = async (id: number, name: string) => {
+    if (!confirm(t('admin:poolMemberRemoveConfirm').replace('{name}', name))) return
     try {
-      await api.delete(`/admin/api-key-pool/${id}`)
-      loadKeys()
+      await api.delete(`/admin/config-pool/members/` + id)
+      loadPool()
     } catch (err: any) {
       alert(err?.message || t('admin:deleteFailed'))
     }
@@ -69,12 +93,10 @@ export default function ApiKeyPoolTab() {
   const handleTest = async (id: number) => {
     setTestingId(id)
     try {
-      const r = await api.post(`/admin/api-key-pool/${id}/test`, {}) as any
+      const r = await api.post(`/admin/config-pool/members/` + id + '/test', {}) as any
       const lines = [r?.message || (r?.ok ? t('admin:testOk') : t('admin:testFailed'))]
       if (r?.models?.length) lines.push(t('admin:testModels').replace('{n}', String(r.models.length)))
-      if (r?.saved) lines.push(t('admin:testModelsSaved'))
       alert(lines.join('\n'))
-      if (r?.saved) loadKeys()   // 模型清单已落库，列表里那行摘要跟着更新
     } catch (err: any) {
       alert(err?.message || t('admin:testFailed'))
     } finally {
@@ -82,10 +104,10 @@ export default function ApiKeyPoolTab() {
     }
   }
 
-  const handleToggle = async (id: number, currentActive: boolean) => {
+  const handleToggle = async (member: PoolMember) => {
     try {
-      await api.put(`/admin/api-key-pool/${id}`, { is_active: !currentActive })
-      loadKeys()
+      await api.put(`/admin/config-pool/members/` + member.id, { is_active: !member.is_active })
+      loadPool()
     } catch (err: any) {
       alert(err?.message || t('admin:operationFailed'))
     }
@@ -99,11 +121,11 @@ export default function ApiKeyPoolTab() {
 
   return (
     <div className="space-y-5 pb-8">
-      {/* 头部 */}
       <div className="flex items-center justify-between">
         <div>
           <h3 className="text-sm font-semibold text-textPrimary flex items-center gap-2">
             <Key size={16} className="text-accent-400" /> {t('admin:apiKeyPool')}
+            {poolName && <span className="text-3xs font-normal text-textMuted">{poolName}</span>}
           </h3>
           <p className="text-xs text-textMuted mt-0.5">
             {t('admin:apiKeyPoolDesc')}
@@ -117,9 +139,8 @@ export default function ApiKeyPoolTab() {
         </button>
       </div>
 
-      {/* Key 列表 */}
-      {keys.length === 0 ? (
- <div className="card p-10 text-center">
+      {members.length === 0 ? (
+        <div className="card p-10 text-center">
           <Key size={32} className="mx-auto mb-3 text-textMuted" />
           <p className="text-sm text-textSecondary">{t('admin:noApiKeys')}</p>
           <p className="text-xs text-textMuted mt-1">{t('admin:noKeysDesc')}</p>
@@ -128,7 +149,7 @@ export default function ApiKeyPoolTab() {
           </Button>
         </div>
       ) : (
- <div className="card overflow-x-auto">
+        <div className="card overflow-x-auto">
           <table className="w-full text-sm text-textPrimary">
             <thead>
               <tr className="border-b border-border bg-canvas">
@@ -143,133 +164,129 @@ export default function ApiKeyPoolTab() {
               </tr>
             </thead>
             <tbody className="divide-y divide-border/50">
-              {keys.map(k => (
-                <tr key={k.id} className={`hover:bg-elevated/50 transition-colors ${!k.is_active ? 'opacity-50' : ''}`}>
-                  <td className="py-2.5 px-3 font-medium">
-                    {k.name}
-                    <div className="text-3xs text-textMuted font-normal">
-                      {k.models?.length
-                        ? t('admin:keyModelsSummary')
-                          .replace('{n}', String(k.models.length))
-                          .replace('{model}', k.default_model || k.models[0])
-                        : t('admin:keyModelsUnset')}
-                    </div>
-                  </td>
-                  <td className="py-2.5 px-3 text-xs text-textMuted font-mono align-top">
-                    <div className="whitespace-normal break-all max-w-[240px]">{k.api_base_url}</div>
-                  </td>
-                  <td className="py-2.5 px-3 text-xs text-textMuted font-mono">
-                    <span title={t('admin:keyEncryptedHint')}>{k.api_key_preview || '—'}</span>
-                  </td>
-                  <td className="py-2.5 px-3 text-center">{k.priority}</td>
-                  <td className="py-2.5 px-3 text-center text-xs text-textMuted">
-                    {k.concurrent_limit ?? t('admin:keyConcurrentDefault')}
-                  </td>
-                  <td className="py-2.5 px-3 text-center">
-                    <Button
-                      size="xs"
-                      variant={k.is_active ? 'tinted-success' : 'tinted-danger'}
-                      icon={k.is_active ? <ToggleRight size={14} /> : <ToggleLeft size={14} />}
-                      title={k.is_active ? t('admin:clickToDisable') : t('admin:clickToEnable')}
-                      onClick={() => handleToggle(k.id, k.is_active)}
-                    >
-                      {k.is_active ? t('common:enabled') : t('common:disabled')}
-                    </Button>
-                  </td>
-                  <td className="py-2.5 px-3 text-center">
-                    <IconButton
-                      icon={<BarChart3 size={14} />}
-                      label={t('admin:viewKeyStats')}
-                      size="sm"
-                      onClick={() => setStatsKeyId(k.id)}
-                    />
-                  </td>
-                  <td className="py-2.5 px-3 text-right whitespace-nowrap">
-                    <Button
-                      size="xs"
-                      variant="ghost"
-                      className="mr-1"
-                      disabled={testingId === k.id}
-                      onClick={() => handleTest(k.id)}
-                    >
-                      {testingId === k.id ? t('admin:testing') : t('admin:testKey')}
-                    </Button>
-                    <Button
-                      size="xs"
-                      variant="ghost"
-                      className="mr-1"
-                      onClick={() => setEditingKey(k)}
-                    >
-                      {t('admin:editKey')}
-                    </Button>
-                    <IconButton
-                      icon={<Trash2 size={14} />}
-                      label={t('common:delete')}
-                      size="sm"
-                      tone="danger"
-                      onClick={() => handleDelete(k.id, k.name)}
-                    />
-                  </td>
-                </tr>
-              ))}
+              {members.map((m) => {
+                const names = modelNames(m)
+                return (
+                  <tr key={m.id} className={`hover:bg-elevated/50 transition-colors ` + (!m.is_active ? 'opacity-50' : '')}>
+                    <td className="py-2.5 px-3 font-medium">
+                      {m.name}
+                      <div className="text-3xs text-textMuted font-normal">
+                        {names.length
+                          ? t('admin:keyModelsSummary')
+                            .replace('{n}', String(names.length))
+                            .replace('{model}', m.default_model || names[0])
+                          : t('admin:keyModelsUnset')}
+                      </div>
+                    </td>
+                    <td className="py-2.5 px-3 text-xs text-textMuted font-mono align-top">
+                      <div className="whitespace-normal break-all max-w-[240px]">{m.base_url}</div>
+                      <div className="text-3xs text-textMuted">{m.provider_name}</div>
+                    </td>
+                    <td className="py-2.5 px-3 text-xs text-textMuted font-mono">
+                      <span title={t('admin:keyEncryptedHint')}>{m.api_key_preview || '—'}</span>
+                    </td>
+                    <td className="py-2.5 px-3 text-center">{m.priority}</td>
+                    <td className="py-2.5 px-3 text-center text-xs text-textMuted">
+                      {m.concurrent_limit ?? t('admin:keyConcurrentDefault')}
+                    </td>
+                    <td className="py-2.5 px-3 text-center">
+                      <Button
+                        size="xs"
+                        variant={m.is_active ? 'tinted-success' : 'tinted-danger'}
+                        icon={m.is_active ? <ToggleRight size={14} /> : <ToggleLeft size={14} />}
+                        title={m.is_active ? t('admin:clickToDisable') : t('admin:clickToEnable')}
+                        onClick={() => handleToggle(m)}
+                      >
+                        {m.is_active ? t('common:enabled') : t('common:disabled')}
+                      </Button>
+                    </td>
+                    <td className="py-2.5 px-3 text-center">
+                      <IconButton
+                        icon={<BarChart3 size={14} />}
+                        label={t('admin:viewKeyStats')}
+                        size="sm"
+                        onClick={() => setStatsMemberId(m.id)}
+                      />
+                    </td>
+                    <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        className="mr-1"
+                        disabled={testingId === m.id}
+                        onClick={() => handleTest(m.id)}
+                      >
+                        {testingId === m.id ? t('admin:testing') : t('admin:testKey')}
+                      </Button>
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        className="mr-1"
+                        onClick={() => setEditingMember(m)}
+                      >
+                        {t('admin:editKey')}
+                      </Button>
+                      <IconButton
+                        icon={<Trash2 size={14} />}
+                        label={t('common:delete')}
+                        size="sm"
+                        tone="danger"
+                        onClick={() => handleRemove(m.id, m.name)}
+                      />
+                    </td>
+                  </tr>
+                )
+              })}
             </tbody>
           </table>
         </div>
       )}
 
-      {/* 添加弹窗 */}
-      {showAdd && <AddPoolKeyModal onClose={() => setShowAdd(false)} onSaved={() => { setShowAdd(false); loadKeys() }} />}
+      {showAdd && <AddMemberModal onClose={() => setShowAdd(false)} onSaved={() => { setShowAdd(false); loadPool() }} />}
 
-      {/* 编辑弹窗：同一个组件，重填明文 key（留空 = 不改） */}
-      {editingKey && (
-        <AddPoolKeyModal
-          editing={editingKey}
-          onClose={() => setEditingKey(null)}
-          onSaved={() => { setEditingKey(null); loadKeys() }}
+      {editingMember && (
+        <EditMemberModal
+          member={editingMember}
+          onClose={() => setEditingMember(null)}
+          onSaved={() => { setEditingMember(null); loadPool() }}
         />
       )}
 
-      {/* Key 统计弹窗 */}
-      {statsKeyId && <KeyStatsModal keyId={statsKeyId} onClose={() => setStatsKeyId(null)} />}
+      {statsMemberId && <MemberStatsModal memberId={statsMemberId} onClose={() => setStatsMemberId(null)} />}
     </div>
   )
 }
 
-function AddPoolKeyModal({ onClose, onSaved, editing }: {
-  onClose: () => void
-  onSaved: () => void
-  editing?: PoolKey | null
-}) {
+function AddMemberModal({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
   const t = useT()
-  const [name, setName] = useState(editing?.name || '')
-  const [apiBaseUrl, setApiBaseUrl] = useState(editing?.api_base_url || '')
-  const [apiKey, setApiKey] = useState('')   // 编辑时留空 = 不替换明文
-  const [priority, setPriority] = useState(editing?.priority ?? 0)
+  const [profiles, setProfiles] = useState<CandidateProfile[]>([])
+  const [profileId, setProfileId] = useState<number | null>(null)
+  const [priority, setPriority] = useState(0)
   const [concurrentLimit, setConcurrentLimit] = useState<number | null>(null)
-  // 待选模型用一行文本编辑：逗号/空格分隔，够用且不必为「动态增删行」写一套组件
-  const [modelsText, setModelsText] = useState((editing?.models || []).join(', '))
-  const [defaultModel, setDefaultModel] = useState(editing?.default_model || '')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
 
-  const parsedModels = modelsText.split(/[,，\s]+/).map(m => m.trim()).filter(Boolean)
+  useEffect(() => {
+    api.get('/admin/config-pool/profiles')
+      .then((data) => {
+        const list = data as CandidateProfile[]
+        setProfiles(list)
+        if (list.length > 0) setProfileId(list[0].id)
+      })
+      .catch((err) => console.error(err))
+  }, [])
 
   const handleSave = async () => {
-    if (!name.trim() || (!editing && !apiKey.trim())) return
+    if (profileId === null) return
     setLoading(true)
     setError('')
     try {
-      const payload: Record<string, unknown> = {
-        name: name.trim(),
-        api_base_url: apiBaseUrl.trim() || null,
+      await api.post('/admin/config-pool/members', {
+        profile_id: profileId,
         priority,
         concurrent_limit: concurrentLimit,
-        models: parsedModels,
-        default_model: defaultModel.trim() || null,
-      }
-      if (apiKey.trim()) payload.api_key = apiKey.trim()   // 留空表示保留原明文
-      if (editing) await api.put(`/admin/api-key-pool/${editing.id}`, payload)
-      else await api.post('/admin/api-key-pool', payload)
+        is_active: true,
+      })
       onSaved()
     } catch (err: any) {
       setError(err?.message || err?.detail || t('admin:saveFailed'))
@@ -278,6 +295,13 @@ function AddPoolKeyModal({ onClose, onSaved, editing }: {
     }
   }
 
+  const options = profiles.map((p) => ({
+    value: String(p.id),
+    label: p.owner === 'platform'
+      ? p.name + ' · ' + (p.default_model || p.provider_name)
+      : p.name + ' · ' + p.owner,
+  }))
+
   return (
     <Dialog onClose={onClose} className="flex items-center justify-center">
       <div
@@ -285,67 +309,25 @@ function AddPoolKeyModal({ onClose, onSaved, editing }: {
         onClick={(e) => e.stopPropagation()}
       >
         <h3 className="text-lg font-semibold mb-1 text-textPrimary flex items-center gap-2">
-          <Key size={18} className="text-accent-400" /> {editing ? t('admin:editApiKeyModal') : t('admin:addApiKeyModal')}
+          <Key size={18} className="text-accent-400" /> {t('admin:addApiKeyModal')}
         </h3>
         <p className="text-xs text-textMuted mb-4">
-          {t('admin:addKeyEncryptNote')}
+          {t('admin:poolMemberProfileHint')}
         </p>
 
         <div className="space-y-3">
           <div>
-            <label className="block text-xs font-medium mb-1 text-textSecondary">{t('admin:keyNameRequired')}</label>
-            <input
-              type="text" value={name} onChange={(e) => setName(e.target.value)}
-              placeholder={t('admin:keyNamePlaceholder')}
-              className="field"
-              autoFocus
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium mb-1 text-textSecondary">{t('admin:keyApiBaseUrl')}</label>
-            <input
-              type="text" value={apiBaseUrl} onChange={(e) => setApiBaseUrl(e.target.value)}
-              placeholder={t('admin:keyApiUrlPlaceholder')}
-              className="field"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium mb-1 text-textSecondary">{t('admin:keyModels')}</label>
-            <input
-              type="text" value={modelsText} onChange={(e) => setModelsText(e.target.value)}
-              placeholder={t('admin:keyModelsPlaceholder')}
-              className="field"
-            />
-            <p className="text-3xs text-textMuted mt-1">{t('admin:keyModelsHint')}</p>
-          </div>
-          <div>
-            <label className="block text-xs font-medium mb-1 text-textSecondary">{t('admin:keyDefaultModel')}</label>
-            <select
-              value={defaultModel} onChange={(e) => setDefaultModel(e.target.value)}
-              className="field w-full"
-            >
-              <option value="">{t('admin:keyDefaultModelAuto')}</option>
-              {parsedModels.map(m => <option key={m} value={m}>{m}</option>)}
-            </select>
-          </div>
-          <div>
-            <label className="block text-xs font-medium mb-1 text-textSecondary flex items-center gap-2">
-              {t('admin:keyApiKey')}{editing ? `（${t('admin:keyApiKeyKeepHint')}）` : ''}
-              {apiBaseUrl && getApiKeyUrl(apiBaseUrl) && (
-                <a
-                  href={getApiKeyUrl(apiBaseUrl)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-3xs text-primary-400 hover:text-primary-500 dark:hover:text-primary-300 underline underline-offset-2 font-normal"
-                >
-                  获取 API Key →
-                </a>
-              )}
-            </label>
-            <SecretInput value={apiKey} onChange={(e) => setApiKey(e.target.value)}
-              placeholder="sk-..."
-              wrapperClassName="w-full"
-            />
+            <label className="block text-xs font-medium mb-1 text-textSecondary">{t('admin:poolMemberProfile')}</label>
+            {options.length === 0 ? (
+              <p className="text-xs text-textMuted">{t('admin:poolMemberNoProfile')}</p>
+            ) : (
+              <Select
+                className="field w-full"
+                value={profileId === null ? '' : String(profileId)}
+                onChange={(e) => setProfileId(parseInt(e.target.value))}
+                options={options}
+              />
+            )}
           </div>
           <div>
             <label className="block text-xs font-medium mb-1 text-textSecondary">{t('admin:keyPriorityLabel')}</label>
@@ -368,12 +350,10 @@ function AddPoolKeyModal({ onClose, onSaved, editing }: {
         {error && <div className="mt-3 text-sm text-rose-400">{error}</div>}
 
         <div className="flex gap-2 mt-4">
-          <button onClick={onClose}
-            className="btn btn-md btn-outline flex-1">
+          <button onClick={onClose} className="btn btn-md btn-outline flex-1">
             {t('common:cancel')}
           </button>
-          <button onClick={handleSave} disabled={!name.trim() || (!editing && !apiKey.trim()) || loading}
-            className="btn btn-md btn-primary flex-1">
+          <button onClick={handleSave} disabled={profileId === null || loading} className="btn btn-md btn-primary flex-1">
             {loading ? t('admin:adding') : t('admin:add')}
           </button>
         </div>
@@ -382,22 +362,102 @@ function AddPoolKeyModal({ onClose, onSaved, editing }: {
   )
 }
 
-function KeyStatsModal({ keyId, onClose }: { keyId: number; onClose: () => void }) {
+function EditMemberModal({ member, onClose, onSaved }: {
+  member: PoolMember
+  onClose: () => void
+  onSaved: () => void
+}) {
   const t = useT()
-  const [stats, setStats] = useState<KeyStats | null>(null)
+  const [priority, setPriority] = useState(member.priority)
+  const [concurrentLimit, setConcurrentLimit] = useState<number | null>(member.concurrent_limit)
+  const [isActive, setIsActive] = useState(member.is_active)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
+
+  const handleSave = async () => {
+    setLoading(true)
+    setError('')
+    try {
+      await api.put(`/admin/config-pool/members/` + member.id, {
+        priority,
+        concurrent_limit: concurrentLimit ?? 0,
+        is_active: isActive,
+      })
+      onSaved()
+    } catch (err: any) {
+      setError(err?.message || err?.detail || t('admin:saveFailed'))
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  return (
+    <Dialog onClose={onClose} className="flex items-center justify-center">
+      <div
+        className="bg-elevated border border-border rounded-dialog p-6 w-full max-w-md mx-4 shadow-2xl shadow-black/30"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <h3 className="text-lg font-semibold mb-1 text-textPrimary flex items-center gap-2">
+          <Key size={18} className="text-accent-400" /> {t('admin:editApiKeyModal')}
+        </h3>
+        <p className="text-xs text-textMuted mb-4">
+          {t('admin:poolMemberProfileHint')}
+        </p>
+        <div className="space-y-3">
+          <div>
+            <label className="block text-xs font-medium mb-1 text-textSecondary">{t('admin:keyPriorityLabel')}</label>
+            <input
+              type="number" value={priority} onChange={(e) => setPriority(parseInt(e.target.value) || 0)}
+              min={0} max={100} className="field field-sm w-24"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium mb-1 text-textSecondary">{t('admin:keyConcurrentLimit')}</label>
+            <input
+              type="number" value={concurrentLimit ?? ''} onChange={(e) => setConcurrentLimit(e.target.value ? parseInt(e.target.value) : null)}
+              min={1} placeholder={t('admin:keyConcurrentLimitPlaceholder')}
+              className="field field-sm w-28"
+            />
+          </div>
+          <div className="flex items-center gap-2">
+            <Button
+              size="xs"
+              variant={isActive ? 'tinted-success' : 'tinted-danger'}
+              icon={isActive ? <ToggleRight size={14} /> : <ToggleLeft size={14} />}
+              onClick={() => setIsActive(!isActive)}
+            >
+              {isActive ? t('common:enabled') : t('common:disabled')}
+            </Button>
+          </div>
+        </div>
+        {error && <div className="mt-3 text-sm text-rose-400">{error}</div>}
+        <div className="flex gap-2 mt-4">
+          <button onClick={onClose} className="btn btn-md btn-outline flex-1">{t('common:cancel')}</button>
+          <button onClick={handleSave} disabled={loading} className="btn btn-md btn-primary flex-1">
+            {loading ? t('admin:adding') : t('common:save')}
+          </button>
+        </div>
+      </div>
+    </Dialog>
+  )
+}
+
+function MemberStatsModal({ memberId, onClose }: { memberId: number; onClose: () => void }) {
+  const t = useT()
+  const [stats, setStats] = useState<MemberStats | null>(null)
   const [loading, setLoading] = useState(true)
   const [days, setDays] = useState(30)
 
   const loadStats = async (d: number) => {
     setLoading(true)
     try {
-      const data = await api.get(`/admin/api-key-pool/${keyId}/stats?days=${d}`)
-      setStats(data)
+      const data = await api.get(`/admin/config-pool/members/` + memberId + `/stats?days=` + d)
+      setStats(data as MemberStats)
     } catch (err) { console.error(err) }
     finally { setLoading(false) }
   }
 
-  useEffect(() => { loadStats(days) }, [keyId, days])
+  useEffect(() => { loadStats(days) }, [memberId, days])
 
   const handleDaysChange = (newDays: number) => {
     setDays(newDays)
@@ -410,11 +470,10 @@ function KeyStatsModal({ keyId, onClose }: { keyId: number; onClose: () => void 
         className="bg-elevated border border-border rounded-dialog p-6 w-full max-w-3xl mx-4 my-8 shadow-2xl shadow-black/30 max-h-[90vh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* 头部 */}
         <div className="flex items-center justify-between mb-4">
           <h3 className="text-lg font-semibold text-textPrimary flex items-center gap-2">
             <BarChart3 size={18} className="text-primary-400" />
-            {t('admin:keyStatsTitle').replace('{name}', stats?.key_name || `#${keyId}`)}
+            {t('admin:keyStatsTitle').replace('{name}', stats?.name || '#' + memberId)}
           </h3>
           <div className="flex items-center gap-2">
             <Select
@@ -427,8 +486,7 @@ function KeyStatsModal({ keyId, onClose }: { keyId: number; onClose: () => void 
                 label: t('admin:lastNDays').replace('{n}', String(n)),
               }))}
             />
-            <button onClick={onClose}
-              className="icon-btn-sm text-textMuted">
+            <button onClick={onClose} className="icon-btn-sm text-textMuted">
               <X size={18} />
             </button>
           </div>
@@ -442,7 +500,6 @@ function KeyStatsModal({ keyId, onClose }: { keyId: number; onClose: () => void 
           <p className="text-textMuted text-center py-10">{t('common:loadFailed')}</p>
         ) : (
           <div className="space-y-5">
-            {/* 概览卡片 */}
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
               <div className="bg-canvas rounded-card border border-border p-3 text-center">
                 <div className="text-2xl font-bold text-primary-400">{stats.overview.total_requests.toLocaleString()}</div>
@@ -462,7 +519,6 @@ function KeyStatsModal({ keyId, onClose }: { keyId: number; onClose: () => void 
               </div>
             </div>
 
-            {/* Token 消耗趋势 */}
             {stats.daily.length > 0 && (
               <div>
                 <h4 className="text-sm font-medium text-textPrimary mb-2">{t('admin:keyStatsTokenTrend')}</h4>
@@ -488,7 +544,6 @@ function KeyStatsModal({ keyId, onClose }: { keyId: number; onClose: () => void 
               </div>
             )}
 
-            {/* 模型分布饼图 */}
             {stats.model_distribution.length > 0 && (
               <div>
                 <h4 className="text-sm font-medium text-textPrimary mb-2">{t('admin:keyStatsModelDist')}</h4>
@@ -502,7 +557,7 @@ function KeyStatsModal({ keyId, onClose }: { keyId: number; onClose: () => void 
                         cx="50%"
                         cy="50%"
                         outerRadius={80}
-                        label={({ model, percent }) => `${model} ${(percent * 100).toFixed(0)}%`}
+                        label={({ model, percent }) => model + ' ' + (percent * 100).toFixed(0) + '%'}
                         labelLine
                       >
                         {stats.model_distribution.map((_, idx) => (

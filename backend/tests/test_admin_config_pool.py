@@ -42,6 +42,14 @@ async def _seed() -> None:
             "INSERT INTO api_pool_members (id, pool_id, profile_id, is_active, priority) VALUES "
             "(100, 1, 10, true, 5)"
         ))
+        # 显式 id 插入不会推进序列：新建接口再插一行会撞 (id)=(1)
+        for seq, table in (
+            ("user_api_providers_id_seq", "user_api_providers"),
+            ("user_api_profiles_id_seq", "user_api_profiles"),
+            ("api_pools_id_seq", "api_pools"),
+            ("api_pool_members_id_seq", "api_pool_members"),
+        ):
+            await db.execute(text(f"SELECT setval('{seq}', COALESCE((SELECT max(id) FROM {table}), 1))"))
         await db.commit()
 
 
@@ -115,3 +123,35 @@ async def test_delete_member_keeps_the_profile(migrated_db):
     async with async_session() as db:
         n = (await db.execute(text("SELECT count(*) FROM user_api_profiles WHERE id = 10"))).scalar()
     assert n == 1, "删成员不删配置"
+
+
+async def test_create_platform_profile_creates_config_and_member(migrated_db):
+    """引导落点：建的是配置，Key 在厂商行上，池成员只引用配置。"""
+    await _seed()
+    async with _client() as client:
+        resp = await client.post(
+            "/admin/config-pool/platform-profiles",
+            json={
+                "name": "引导配置",
+                "provider_name": "引导厂商",
+                "api_base_url": "https://api.deepseek.com",
+                "api_key": "sk-guide",
+            },
+            headers=_admin_headers(),
+        )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+
+    from app.database import async_session
+    async with async_session() as db:
+        provider = (await db.execute(text(
+            "SELECT user_id, default_api_key_encrypted IS NOT NULL FROM user_api_providers "
+            "WHERE id = (SELECT provider_id FROM user_api_profiles WHERE id = :p)"
+        ), {"p": body["profile_id"]})).one()
+        member = (await db.execute(text(
+            "SELECT count(*) FROM api_pool_members WHERE profile_id = :p"
+        ), {"p": body["profile_id"]})).scalar()
+
+    assert provider[0] == 0, "平台配置的厂商挂在 user_id = 0"
+    assert provider[1] is True, "Key 加密存在厂商行上，配置行不存明文"
+    assert member == 1

@@ -1145,6 +1145,109 @@ async def list_config_pool(
     }
 
 
+class PlatformProfileRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=80, description="配置名")
+    provider_name: str = Field(default="", max_length=80, description="厂商名；留空 = 用配置名")
+    api_base_url: str = Field(default="", description="请求根地址；留空 = 全局默认")
+    api_key: str = Field(..., min_length=1, description="API Key（加密存储）")
+    default_model: str | None = Field(default=None, description="默认模型；留空 = 厂商预设")
+
+
+@router.post("/config-pool/platform-profiles")
+async def create_platform_profile(
+    req: PlatformProfileRequest,
+    admin: dict = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """建一条平台配置（user_id = 0）并加入默认池。
+
+    新手引导走这一个接口：它创建的是「配置」，Key 落在厂商行上，池成员只引用配置。
+    没有裸 Key 表可写，这是「配置为最小单位」在写入侧的落点。
+    """
+    from app.models.api_pool import ApiPool, ApiPoolMember
+    from app.models.api_profile import UserApiProfile, UserApiProvider
+    from app.utils.crypto import encrypt_api_key
+
+    base_url = req.api_base_url.strip() or settings.deepseek_base_url
+    provider_name = (req.provider_name or req.name).strip()
+
+    provider = (await db.execute(
+        select(UserApiProvider).where(
+            UserApiProvider.user_id == 0,
+            UserApiProvider.kind == "llm",
+            UserApiProvider.name == provider_name,
+        )
+    )).scalar_one_or_none()
+    if provider is None:
+        provider = UserApiProvider(
+            user_id=0, kind="llm", name=provider_name, base_url=base_url,
+            default_api_key_encrypted=encrypt_api_key(req.api_key),
+            default_primary=req.default_model or None,
+        )
+        db.add(provider)
+        await db.flush()
+    elif not provider.default_api_key_encrypted:
+        provider.default_api_key_encrypted = encrypt_api_key(req.api_key)
+
+    profile = UserApiProfile(
+        user_id=0, provider_id=provider.id, name=req.name.strip(),
+        api_key_encrypted=None,
+        primary_model=req.default_model or None,
+        secondary_model=None, is_default=False, sort_order=0,
+    )
+    db.add(profile)
+    await db.flush()
+
+    pool = (await db.execute(
+        select(ApiPool).where(ApiPool.kind == "llm").order_by(ApiPool.id)
+    )).scalars().first()
+    if pool is None:
+        pool = ApiPool(name="默认池", kind="llm")
+        db.add(pool)
+        await db.flush()
+    db.add(ApiPoolMember(pool_id=pool.id, profile_id=profile.id, priority=0, is_active=True))
+
+    await _log_admin_action(
+        db, admin["user_id"], "create_platform_profile", "user_api_profiles", 0,
+        {"profile_id": profile.id, "provider_id": provider.id},
+    )
+    await db.flush()
+    return {"profile_id": profile.id, "pool_id": pool.id}
+
+
+@router.get("/config-pool/profiles")
+async def list_pool_candidate_profiles(
+    admin: dict = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """可以被加入池的配置：平台配置（user_id = 0）在前，其余按用户排。
+
+    池成员是配置引用，所以「加一条成员」先要能选到配置。这里只给选型需要的字段，
+    Key 一律脱敏。
+    """
+    from app.models.api_profile import UserApiProfile, UserApiProvider
+    from app.models.user import User
+
+    rows = await db.execute(
+        select(UserApiProfile, UserApiProvider, User.username)
+        .join(UserApiProvider, UserApiProvider.id == UserApiProfile.provider_id)
+        .join(User, User.id == UserApiProfile.user_id)
+        .order_by(UserApiProfile.user_id, UserApiProfile.id)
+    )
+    return [
+        {
+            "id": profile.id,
+            "name": profile.name,
+            "provider_name": provider.name,
+            "kind": provider.kind,
+            "base_url": provider.base_url or settings.deepseek_base_url,
+            "owner": "platform" if profile.user_id == 0 else username,
+            "default_model": profile.primary_model or provider.default_primary,
+        }
+        for profile, provider, username in rows.all()
+    ]
+
+
 @router.post("/config-pool/members")
 async def add_pool_member(
     req: PoolMemberRequest,

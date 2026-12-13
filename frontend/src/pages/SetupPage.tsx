@@ -184,7 +184,7 @@ export default function SetupPage() {
   const [smtpFromName, setSmtpFromName] = useState('Copree')
   const [smtpUseTls, setSmtpUseTls] = useState(true)
 
-  // ── Step 7 (admin): Key 池 ──
+  // ── Step 7 (admin): 配置池 ──
   const [poolKeyName, setPoolKeyName] = useState('')
   const [poolKey, setPoolKey] = useState('')
   const [poolKeyBaseUrl, setPoolKeyBaseUrl] = useState('https://api.deepseek.com')
@@ -282,8 +282,10 @@ export default function SetupPage() {
     }
 
     if (step === 'keyPool' && isAdmin && poolKey) {
-      await api.post('/admin/api-key-pool', {
-        name: poolKeyName || '默认池 Key',
+      // 引导创建的是「配置」：Key 落在平台厂商行上，配置自身进默认池引用它
+      await api.post('/admin/config-pool/platform-profiles', {
+        name: poolKeyName || '默认配置',
+        provider_name: poolKeyName || '默认配置',
         api_base_url: poolKeyBaseUrl || 'https://api.deepseek.com',
         api_key: poolKey,
       })
