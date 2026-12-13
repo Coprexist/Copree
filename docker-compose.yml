@@ -209,6 +209,40 @@ services:
     # sh 逐行读脚本会收到 ENOTCONN——自愈进程不能依赖它要修的那个挂载。
     entrypoint: ["/bin/sh", "-c", "cp /watchdog/loop.sh /tmp/loop.sh && exec /bin/sh /tmp/loop.sh"]
 
+  # ── HTTPS 入口（可选，默认不启动）──
+  #   docker compose --profile tls up -d
+  # 证书由 Caddy 自动申请并续期：部署方只需要一个解析到本机的域名，写进 .env 的
+  # COPREE_DOMAIN。不启用这个 profile 时，行为与之前完全一致（HTTP 直连 5227）。
+  # 为什么不在后端内置 ACME：证书依赖域名与 80/443 可达，这两样属于部署环境，
+  # 放在反向代理层才有统一的失败归因（详见 docs/guides/管理与开发者手册.md 第 3 节）。
+  caddy:
+    image: caddy:2-alpine
+    container_name: ai_group_caddy
+    profiles: ["tls"]
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"   # HTTP/3
+    environment:
+      COPREE_DOMAIN: ${COPREE_DOMAIN:-}
+    volumes:
+      - ./ops/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ${DATA_DIR:-./data}/caddy/data:/data
+      - ${DATA_DIR:-./data}/caddy/config:/config
+    # 域名没填就停在这里，而不是让 Caddy 反复申请一张对应空域名的证书
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        test -n "$$COPREE_DOMAIN" || { echo "[caddy] 未设置 COPREE_DOMAIN：在 .env 里写域名，或改用自带的反向代理" >&2; exit 1; }
+        exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
+    depends_on:
+      frontend:
+        condition: service_healthy
+    # 不加 healthcheck：证书签发完成前，HTTPS 探针会误报不健康；HTTP 探针会被
+    # Caddy 的 308 跳转掩盖，两者都给不出「服务可用」的可靠信号。反代的可用性由
+    # 它前面的探测（站点访问）体现，不给假探针。
+
   # 平台自带的协议端（可选，默认不启动）：
   #   docker compose --profile napcat up -d
   # 一个协议端 = 一个 QQ 机器人：多 AI 各接一个 QQ 号时要各起一份实例。

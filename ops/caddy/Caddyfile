@@ -1,0 +1,17 @@
+# Copree 的 HTTPS 入口（可选服务，见 docker-compose.yml 的 `tls` profile）。
+#
+# 由 Caddy 自动申请并续期证书：部署方只需要一个能解析到这台机器的域名，并在 .env 里写
+#   COPREE_DOMAIN=你的域名
+# 然后：
+#   docker compose --profile tls up -d
+#
+# 不在 .env 里设置 COPREE_DOMAIN 时不要启用这个 profile：没有域名就没有可签发的证书，
+# Caddy 会反复重试申请，日志持续报错。
+#
+# 反向代理到 frontend:80。WebSocket 升级由 Caddy 默认处理，不需要额外配置。
+# 启用后建议把 frontend 的宿主端口收回回环（见手册「反向代理与 HTTPS」）。
+
+{$COPREE_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy frontend:80
+}
