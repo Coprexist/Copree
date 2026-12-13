@@ -13,7 +13,7 @@
 第一层 `InboundEvent` 一行不改：一条群消息、私信、闹钟、世界事件，在语音场景下仍然是同一条事件，
 只是渲染成会话项而不是提示词段或外驻载荷。
 
-`@mermaid
+```mermaid
 flowchart LR
     E[第一层 InboundEvent] --> P[render/platform.py<br/>→ 提示词]
     E --> X[render/transport.py<br/>→ 外驻载荷]
@@ -22,7 +22,7 @@ flowchart LR
     A --> M[模型服务<br/>WebSocket]
     U[麦克风音频] --> A
     A --> O[下行音频 / 字幕]
-`@
+```
 
 三条硬边界：
 
@@ -59,13 +59,13 @@ Pipecat（17.8k stars，BSD-2）与 LiveKit Agents（15.6k，Apache-2.0）都能
 
 五个动作，不出现厂商名：
 
-`@
+```
 connect(config)          建立连接并完成会话配置
 send_audio(pcm_bytes)    上行一帧 16 kHz / 16-bit / 单声道 PCM16LE
 send_item(item)          写入一条会话项（消息 / 工具结果）
 events()                 异步迭代服务端事件（字幕、音频、任务、用量、错误）
 close()                  结束会话，等确认后释放
-`@
+```
 
 适配器状态机只有三态：`connecting`（已建连、等 `session.updated`）、`ready`（可发音频）、
 `closed`（已收到关闭确认）。收到 `session.updated` 之前不得发送音频，这是两家共同的约束。
@@ -117,17 +117,11 @@ Qwen 的 `delegation` 对应 OpenAI 的函数调用：前者由应用执行并�
 
 ## 8 预设
 
-实时语音作为 API 预设的一类 provider，复用现有「用全局的 / 单独写一个」的选择器。字段：
+实时语音是 API 预设的一类 provider（`kind="realtime"`），与文本、语音条共用
+「用全局的 / 单独写一个」的选择器。字段与端点装配见 §11.2。
 
-| 字段 | 说明 |
-|---|---|
-| 协议族 | `qwen-live` / `openai-realtime` |
-| 地址 | 业务空间专属域名或 OpenAI 端点 |
-| Key | 每个 AI 各自一份，存服务端 |
-| 模型 | 连接串上的前台模型与会话内模型分开填 |
-| 音色 | 各家的音色 ID，预设给默认值 |
-| 轮次检测 | 双工（`duplex`）或服务端 VAD |
-| 任务模式 | `client`（应用执行）或 `responses`（服务端后台模型） |
+会话层的双工与任务模式（`duplex` / `delegation`）不放进预设：它们属于「这次怎么谈」，
+不是「连哪家」——同一家模型在不同场景下应当能给两套谈法。
 
 ## 9 测试
 
@@ -142,68 +136,124 @@ Qwen 的 `delegation` 对应 OpenAI 的函数调用：前者由应用执行并�
 | 阶段 | 范围 | 验收 |
 |---|---|---|
 | 一 | 契约、`render/session.py`、Qwen 与 OpenAI 两个适配器 | 后端测试通过；事件样本全部映射正确 |
-| 二 | 前端录音与播放、预设页、安全上下文降级 | 一对一语音通话可用 |
+| 二 | 通道（配置、端点、帧协议，见 §11）与前端录音播放 | 后端已就绪（`/ws/voice/`，默认关）；前端入口未接 |
 | 三 | 群聊语音 | 媒体层接现成服务（SFU），AI 作为参与者入会 |
 
-## 11 下一阶段：接口设计（待评审）
+## 11 接线：配置、端点与帧协议（已实现）
 
-本页 §1–§10 是已实现的部分（契约、渲染器、两家映射、会话状态机）。
-下面这一节描述把语音接到界面上的形态，**尚未实现**，留作评审。
+§1–§10 是契约层。这一节是把它接到界面上的那一层，代码分布在
+`app/services/realtime/`（`config.py`、`catalog.py`、`prepare.py`、`bridge.py`）
+与 `app/routers/voice.py`。前端入口尚未接入，见 §12.3。
 
-### 11.1 连接路径
+### 11.1 一次通话用哪条配置
+
+三档，不给第四档：
+
+1. 这个 AI 绑的实时语音配置档（`agent_voice_configs.realtime_profile_id`，kind=`realtime`）；
+2. 账号分到的实时语音配置池（`api_pools.kind` = `realtime`）；
+3. 显式失败。
+
+为什么不复用 TTS 那一列：语音条走 HTTP 的 TTS 端点，通话走 WebSocket；两者互相顶替
+只会得到一个看不出原因的 4xx。Key 只在服务端解密，明文不出 `resolve_realtime_config`。
+
+### 11.2 预设与端点装配
+
+预设新增一类 `kind="realtime"`（Qwen-Audio-Live、OpenAI Realtime），与 TTS 分开列：
+一个是「文字转成声音」，一个是「边说边听」，端点、计费口径、能力面都不同。
+
+| 字段 | 说明 |
+|---|---|
+| `base_url` | 供应商根地址（https），与其它预设一致 |
+| `ws_url` | 通话端点（wss），模型以 `?model=` 拼在其后 |
+| `adapter` | 适配器名：`qwen-live` / `openai-realtime` |
+| `chat_model` / `models` | 默认实时模型与可选项，用户可覆盖 |
+| `voices` | 音色建议值，不校验格式（各家 id 体系不同） |
+
+鉴权头由适配器给（`ProviderAdapter.auth_headers`）：OpenAI 除 Bearer 外还要声明
+`OpenAI-Beta: realtime=v1`。新增一家 = 一个适配器文件 + 一条预设，调用方不改。
+
+端点装配只做拼装，不连网、不读库，因此可以纯函数测试（`tests/test_realtime_catalog.py`）。
+
+### 11.3 连接路径
 
 ```mermaid
 sequenceDiagram
     participant B as 浏览器
     participant S as Copree 后端
     participant M as 模型服务
-    B->>S: WS /ws/voice/{agent_id}（登录态）
+    B->>S: WSS /ws/voice/{agent_id}?token=...
     S->>M: WSS（服务端持有厂商 Key）
-    M-->>S: session.created / session.updated
-    S-->>B: state=ready
-    B->>S: audio（16 kHz PCM16LE）
-    S->>M: session.input_audio.append
+    M-->>S: session.updated
+    S-->>B: type=ready
+    B->>S: type=audio（16 kHz PCM16LE，Base64）
+    S->>M: 适配器翻译后的音频事件
     M-->>S: 字幕与音频分片
-    S-->>B: audio / transcript
-    B->>S: close
-    S->>M: session.close
+    S-->>B: type=transcript / audio
+    B->>S: type=hangup
+    S->>M: session.close（该家需要时）
 ```
 
 后端是代理，不是转发器：浏览器不接触厂商 Key，也不直接连厂商域名。
 
-### 11.2 浏览器与后端之间的事件
+### 11.4 帧协议
 
-| 方向 | 事件 | 载荷 |
+| 方向 | 帧 | 载荷 |
 |---|---|---|
-| 上行 | `audio` | Base64 的 16 kHz / 16-bit / 单声道 PCM16LE，20 毫秒一帧 |
-| 上行 | `item` | `{kind, text, call_id?, output?}`，对应 `SessionItem` |
-| 上行 | `close` | 无 |
-| 下行 | `state` | `connecting` / `ready` / `closed` / `error` |
-| 下行 | `audio` | Base64 的 24 kHz PCM16LE 分片 |
-| 下行 | `transcript` | `{role: "user"\|"assistant", text, final?}` |
+| 上行 | `audio` | `data`：Base64 的 16 kHz / 16-bit / 单声道 PCM16LE；单帧上限 32 KB |
+| 上行 | `text` | `text`：一段文字，写成用户消息 |
+| 上行 | `hangup` | 无 |
+| 下行 | `ready` | 会话配置已生效，可以开始推音频 |
+| 下行 | `audio` | `data`：Base64 的下行音频分片 |
+| 下行 | `transcript` / `user_transcript` | `text`：模型字幕 / 用户字幕增量 |
+| 下行 | `delegation` | `call_id` + `summary`：模型派了一个任务 |
+| 下行 | `usage` / `closed` | `seconds`：累计会话时长 |
+| 下行 | `error` | `detail`：一句人话；连接仍然有效时只是提示，不关闭 |
 
-### 11.3 计费（待定）
+关闭码是前端唯一的判断依据（不解析 reason 文案）：
 
-现有额度按 token 计，实时语音按时长计。两种口径并存会让人分不清这一轮为什么扣钱。
+| 码 | 含义 |
+|---|---|
+| 4001 | 登录态无效 |
+| 4003 | 实时语音未开启（部署方开关） |
+| 4004 | 这个 AI 不存在 |
+| 4005 | 没有可用的实时语音配置 |
+| 4006 | 连不上厂商（地址 / Key / 网络） |
+
+非法上行帧（坏 JSON、未知类型、空内容、超大分片）回一条 `error` 后继续，不静默丢弃：
+「麦克风没声」这类问题必须两端都留痕迹。
+
+### 11.5 空闲回收与开关
+
+- 总开关 `realtime_voice_enabled` 默认关：通话按会话时长计费，开启前要先定计费口径（§12.1）。
+- 空闲回收循环随开关注册，每 30 秒扫一次；连续 `realtime_voice_idle_seconds`（默认 120）
+  既无上行音频也无服务端事件就关闭会话。浏览器关掉页面不等于会话结束。
+- 同一个 AI 同时只有一条会话：新连接建立时先关旧的，连接不会叠着计费。
+
+## 12 待定
+
+### 12.1 计费
+
+现有额度按 token 记，通话按时长计。两种口径并存会让人分不清这一轮为什么扣钱。
 
 候选方案：
 
-1. **按秒折算 token**：会话时长 × 每秒折算系数，记进现有 `api_usage_log`。改动小，口径统一，但折算系数要定。
-2. **独立的语音额度**：新增一张表按秒记账。口径清楚，但多一套额度与前端展示。
+1. **按秒折算 token**：时长 × 折算系数记进 `api_usage_log`。改动小、口径统一，但要定系数。
+2. **独立的语音额度**：新表按秒记账。口径清楚，但多一套额度与前端展示。
 
-未定，不在实现范围。
+当前只在服务端日志里记会话时长（`AI %s 语音会话结束，时长 %.1f 秒`），不扣额度。
 
-### 11.4 空闲挂断
+### 12.2 权限
 
-连续 N 秒既无上行音频也无服务端事件时主动关闭会话。N 由部署方配置，默认 120 秒。
-没有这条策略，一个挂着的通话会持续计费（Qwen 至少计费 3 秒，按实际时长累计）。
+已按私信规则实现：任何登录用户都可以与 AI 通话——与「找 AI 放行」一致
+（`chat/dm.py` 的 `ensure_dm_allowed`）。若要收紧成「只有 owner 或群成员」，
+改 `prepare_call` 一处即可，那时再改这一节。
 
-### 11.5 预设字段
+### 12.3 前端入口
 
-在 API 预设里新增 `transport=realtime` 的配置类型，字段：协议族、地址、Key、前台模型、
-音色、双工或轮次、任务模式（client / responses）。与文本配置共用「用全局的 / 单独写一个」的选择器。
+浏览器侧还需要三件事：麦克风采集（AudioWorklet 取 PCM16 而不是 MediaRecorder 的 webm）、
+下行音频的队列播放与打断、以及入口按钮。安全上下文（HTTPS 或 localhost）下才能拿到麦克风；
+非安全上下文时入口降级为「文字 + 语音条」。这部分未实现。
 
-### 11.6 权限（待定）
+### 12.4 群聊语音
 
-语音入口允许谁发起：AI 的 owner、群成员、还是所有人？与现有「谁能让 AI 说话」的规则对齐，
-未定。
+多人通话需要媒体层（SFU），AI 作为参与者入会。不在单机范围内的能力，未实现。
