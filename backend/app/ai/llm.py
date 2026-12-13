@@ -102,9 +102,9 @@ LLM_LOCAL_TIMEOUT_SECONDS = 600.0
 
 class RateLimitError(Exception):
     """429 速率限制 — 需换 Key 重试"""
-    def __init__(self, message: str, pool_key_id: int | None = None):
+    def __init__(self, message: str, pool_member_id: int | None = None):
         self.message = message
-        self.pool_key_id = pool_key_id
+        self.pool_member_id = pool_member_id
 
 
 class SystemLayoutError(Exception):
@@ -128,10 +128,10 @@ class ServerError(Exception):
 
 class KeyFatalError(Exception):
     """402/401 Key 不可用 — 通知管理员，跳过此 Key 换下一个"""
-    def __init__(self, status_code: int, message: str, pool_key_id: int | None = None):
+    def __init__(self, status_code: int, message: str, pool_member_id: int | None = None):
         self.status_code = status_code
         self.message = message
-        self.pool_key_id = pool_key_id
+        self.pool_member_id = pool_member_id
 
 
 # ============================================================
@@ -184,7 +184,7 @@ async def chat_completion(
     thinking_enabled: bool | None = None,
     user_id: str | None = None,
     stream: bool = False,
-    pool_key_id: int | None = None,
+    pool_member_id: int | None = None,
     provider_supports_thinking: bool | None = None,
     on_tool_call: callable = None,
     agent_id: int | None = None,
@@ -218,14 +218,14 @@ async def chat_completion(
                 msgs, model, api_base_url, api_key, tools_now,
                 temperature, top_p, presence_penalty, frequency_penalty,
                 max_tokens, response_format, thinking_enabled, user_id,
-                pool_key_id, provider_supports_thinking, on_tool_call,
+                pool_member_id, provider_supports_thinking, on_tool_call,
                 system_layout=system_layout,
             )
         return await _chat_completion_non_streaming(
             msgs, model, api_base_url, api_key, tools_now,
             temperature, top_p, presence_penalty, frequency_penalty,
             max_tokens, response_format, thinking_enabled, user_id,
-            pool_key_id, provider_supports_thinking,
+            pool_member_id, provider_supports_thinking,
             system_layout=system_layout,
         )
 
@@ -416,7 +416,7 @@ async def _chat_completion_non_streaming(
     response_format: dict | None = None,
     thinking_enabled: bool | None = None,
     user_id: str | None = None,
-    pool_key_id: int | None = None,
+    pool_member_id: int | None = None,
     provider_supports_thinking: bool | None = None,
     system_layout: str = ANYWHERE,
 ) -> dict:
@@ -453,7 +453,7 @@ async def _chat_completion_non_streaming(
             error_text = response.text[:500]
             logger.error(f"LLM API 错误 ({response.status_code}): {error_text}")
             _raise_classified_error(response.status_code, error_text,
-                                    pool_key_id=pool_key_id,
+                                    pool_member_id=pool_member_id,
                                     base_url=api_base_url)
             return {}  # unreachable, 但保持类型安全
 
@@ -493,7 +493,7 @@ async def _chat_completion_streaming(
     response_format: dict | None = None,
     thinking_enabled: bool | None = None,
     user_id: str | None = None,
-    pool_key_id: int | None = None,
+    pool_member_id: int | None = None,
     provider_supports_thinking: bool | None = None,
     on_tool_call: callable = None,
     system_layout: str = ANYWHERE,
@@ -534,7 +534,7 @@ async def _chat_completion_streaming(
                 error_text = (await response.aread()).decode()[:500]
                 logger.error(f"LLM API 错误 ({response.status_code}): {error_text}")
                 _raise_classified_error(response.status_code, error_text,
-                                    pool_key_id=pool_key_id,
+                                    pool_member_id=pool_member_id,
                                     base_url=api_base_url)
 
             async for line in response.aiter_lines():
@@ -646,7 +646,7 @@ async def _chat_completion_streaming(
 
 
 def _raise_classified_error(status_code: int, error_text: str,
-                            pool_key_id: int | None = None,
+                            pool_member_id: int | None = None,
                             base_url: str = ""):
     """
     按状态码分类抛出对应的异常：
@@ -659,11 +659,11 @@ def _raise_classified_error(status_code: int, error_text: str,
     if status_code == 400 and is_system_layout_error(error_text):
         raise SystemLayoutError(base_url, error_text)
     if status_code == 429:
-        raise RateLimitError(error_text, pool_key_id=pool_key_id)
+        raise RateLimitError(error_text, pool_member_id=pool_member_id)
     elif status_code in (500, 503):
         raise ServerError(status_code, error_text)
     elif status_code in (402, 401):
-        raise KeyFatalError(status_code, error_text, pool_key_id=pool_key_id)
+        raise KeyFatalError(status_code, error_text, pool_member_id=pool_member_id)
     else:
         raise Exception(f"LLM API 错误 ({status_code}): {error_text}")
 

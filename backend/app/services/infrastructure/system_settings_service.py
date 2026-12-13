@@ -72,12 +72,14 @@ async def get_provider_by_base_url(db: AsyncSession, base_url: str | None) -> di
     return find_provider_by_base_url(providers, base_url or "")
 
 
-async def get_provider_for_pool_key(db: AsyncSession, pool_key) -> dict:
-    """根据池 Key 获取对应的供应商配置（纯函数 find_provider_for_pool_key）"""
+async def get_pool_provider(db: AsyncSession, provider_name: str | None, base_url: str | None) -> dict:
+    """池配置对应的供应商配置（纯函数 find_provider_for_pool_key）
+
+    池成员是配置引用，供应商是配置所属的那一家；这里只按名字与地址取展示用的
+    模型清单与 thinking 能力，不参与「用哪条配置」的判断。
+    """
     providers = await get_providers(db)
-    provider_name = getattr(pool_key, "provider_name", None)
-    api_base_url = getattr(pool_key, "api_base_url", None)
-    provider = find_provider_for_pool_key(providers, provider_name, api_base_url) or {}
+    provider = find_provider_for_pool_key(providers, provider_name, base_url) or {}
     # 返回全局默认模型配置
     if provider:
         provider["global_default_chat_model"] = provider.get("global_default_chat_model")

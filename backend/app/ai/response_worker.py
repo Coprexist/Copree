@@ -1159,9 +1159,13 @@ async def _maybe_trigger_ai_reply(
     # 5. 获取 API 配置（v0.1.4: 公共辅助函数；v0.1.5: 四层优先链含池 Key）
     # conversation_type 必须传：文档里的规则是"群聊扣群主（group_owner_pays）"，
     # 不传就会被当成私聊、落到聊天者头上 —— QQ 群@来的影子账号没有额度，解析必然为空。
-    api_key, api_base, credit_source, pool_key_id, provider_info = await _get_api_config(
+    _call = await _get_api_config(
         db, agent, chatter_id=sender_id, conversation_type="group"
     )
+    api_key, api_base = _call.api_key, _call.api_base
+    credit_source, pool_member_id = _call.credit_source, _call.pool_member_id
+    pool_profile_id, pool_concurrent_limit = _call.pool_profile_id, _call.pool_concurrent_limit
+    provider_info = _call.provider_info
     logger.info(f"🔍 AI {agent.name}: api_base={api_base}, has_api_key={api_key is not None}, "
                 f"credit_source={credit_source}")
 
@@ -1391,7 +1395,9 @@ async def _maybe_trigger_ai_reply(
             trigger_user_id=trigger_user_id,
             effective_cfg=effective_cfg,
             credit_source=credit_source,
-            pool_key_id=pool_key_id,
+            pool_member_id=pool_member_id,
+            pool_profile_id=pool_profile_id,
+            pool_concurrent_limit=pool_concurrent_limit,
             provider_supports_thinking=provider_info.get("thinking_supported"),
             system_layout=provider_info.get("system_layout"),
             api_meta=provider_info.get("api_meta"),
@@ -1501,13 +1507,17 @@ async def _trigger_dm_ai_reply(
     from app.models.user import User as _UserModel
 
     _chatter = await db.get(_UserModel, sender_id) if sender_id else None
-    api_key, api_base, credit_source, pool_key_id, provider_info = await _get_api_config(
+    _call = await _get_api_config(
         db, agent,
         chatter_id=sender_id,
         force_own_key=force_own_key,
         conversation_type="dm",
         bill_to_owner=bool(getattr(_chatter, "origin_channel", None)),
     )
+    api_key, api_base = _call.api_key, _call.api_base
+    credit_source, pool_member_id = _call.credit_source, _call.pool_member_id
+    pool_profile_id, pool_concurrent_limit = _call.pool_profile_id, _call.pool_concurrent_limit
+    provider_info = _call.provider_info
 
     # 没有可请求的配置 → 发送 DM 系统通知后跳过（usable 的判定理由同群聊处）
     if not provider_info.get("usable"):
@@ -1616,7 +1626,9 @@ async def _trigger_dm_ai_reply(
             trigger_user_id=sender_id,
             effective_cfg=effective_cfg,
             credit_source=credit_source,
-            pool_key_id=pool_key_id,
+            pool_member_id=pool_member_id,
+            pool_profile_id=pool_profile_id,
+            pool_concurrent_limit=pool_concurrent_limit,
             provider_supports_thinking=provider_info.get("thinking_supported"),
             system_layout=provider_info.get("system_layout"),
             api_meta=provider_info.get("api_meta"),

@@ -135,6 +135,7 @@ async def deduct_credit(
     tokens_used: int,
     source: str = "user_key",
     pool_key_id: int | None = None,
+    pool_profile_id: int | None = None,
     agent_id: int | None = None,
     model: str | None = None,
 ) -> float:
@@ -190,7 +191,7 @@ async def deduct_credit(
         total_deducted = platform_deducted + api_deducted
         await record_api_usage(
             db, user_id=user_id, agent_id=agent_id,
-            pool_key_id=pool_key_id, source=source,
+            pool_key_id=pool_key_id, pool_profile_id=pool_profile_id, source=source,
             tokens_used=tokens_used, credit_spent=total_deducted, model=model,
         )
 
@@ -222,6 +223,7 @@ async def record_api_usage(
     credit_spent: float = 0.0,
     source: str = "user_key",
     pool_key_id: int | None = None,
+    pool_profile_id: int | None = None,
     agent_id: int | None = None,
     model: str | None = None,
 ):
@@ -233,6 +235,7 @@ async def record_api_usage(
         user_id=user_id,
         agent_id=agent_id,
         pool_key_id=pool_key_id,
+        pool_profile_id=pool_profile_id,
         source=source,
         tokens_used=tokens_used,
         credit_spent=credit_spent,
@@ -271,17 +274,18 @@ async def get_user_credit_status(db: AsyncSession, user_id: int) -> dict:
             "estimated_tokens": 0, "monthly_consumed": 0, "assigned_key_name": None,
         }
 
-    # 绑定 Key 名
+    # 绑定的池名：池成员是配置引用，这里只展示「分到哪个池」
+    from app.models.api_pool import ApiPool
+
     assigned_key_name = None
     assign_result = await db.execute(
         select(UserApiAssignment).where(UserApiAssignment.user_id == user_id)
     )
     assignment = assign_result.scalar_one_or_none()
-    if assignment:
-        key_result = await db.execute(
-            select(ApiKeyPool.name).where(ApiKeyPool.id == assignment.pool_key_id)
-        )
-        assigned_key_name = key_result.scalar()
+    if assignment is not None and assignment.pool_id is not None:
+        assigned_key_name = (await db.execute(
+            select(ApiPool.name).where(ApiPool.id == assignment.pool_id)
+        )).scalar()
 
     # 月度消费
     from sqlalchemy import func

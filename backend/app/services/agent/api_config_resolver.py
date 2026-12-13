@@ -239,11 +239,13 @@ def _profile_candidate(level: str, profile, provider) -> Candidate:
     )
 
 
-async def pool_candidate(db, user, *, exclude_pool_key_id: int | None = None) -> Candidate:
+async def pool_candidate(
+    db, user, *, kind: str = "llm", exclude_pool_member_id: int | None = None,
+) -> Candidate:
     """② 池配置：有额度、分得到成员、成员可用
 
-    这一批仍读旧的 api_key_pool（表结构改造在下一批），但判断已经收在这里，
-    调用方不再自己拼「额度 / 池 Key / 地址」。
+    池成员是配置引用：Key、地址、模型都从配置档 → 厂商取，池里不存一份。
+    「分到哪条」由 pool_config 统一决定，这里只负责解密与把候选凑齐。
     """
     if user is None:
         return Candidate(LEVEL_POOL, REASON_NO_QUOTA)
@@ -251,35 +253,38 @@ async def pool_candidate(db, user, *, exclude_pool_key_id: int | None = None) ->
     if credit <= 0:
         return Candidate(LEVEL_POOL, REASON_NO_QUOTA)
 
-    from app.services.infrastructure.quota_service import find_best_pool_key
+    from app.services.infrastructure.pool_config import select_pool_config
 
-    pool_key = await find_best_pool_key(db, user.id, exclude_pool_key_id=exclude_pool_key_id)
-    if pool_key is None:
+    cfg = await select_pool_config(
+        db, user.id, kind=kind, exclude_member_id=exclude_pool_member_id,
+    )
+    if cfg is None:
         return Candidate(LEVEL_POOL, REASON_NO_MEMBER)
 
-    label = getattr(pool_key, "name", "") or f"池 Key #{pool_key.id}"
-    base_url = pool_key.api_base_url or ""
-    key, ok = _decrypt_checked(pool_key.api_key_encrypted)
+    label = cfg.name or f"池配置 #{cfg.profile_id}"
+    key, ok = _decrypt_checked(cfg.api_key_encrypted)
     if not ok:
-        return Candidate(LEVEL_POOL, REASON_BAD_KEY, label=label, base_url=base_url,
+        return Candidate(LEVEL_POOL, REASON_BAD_KEY, label=label, base_url=cfg.base_url,
                          decrypt_failures=(f"pool:{label}",))
-    if key is None and not is_local_endpoint(base_url):
-        return Candidate(LEVEL_POOL, REASON_NO_KEY, label=label, base_url=base_url)
+    if key is None and not is_local_endpoint(cfg.base_url):
+        return Candidate(LEVEL_POOL, REASON_NO_KEY, label=label, base_url=cfg.base_url)
 
-    from app.services.infrastructure.system_settings_service import get_provider_for_pool_key
+    from app.services.infrastructure.system_settings_service import get_pool_provider
     from app.utils.pure.provider_config import channel_provider_info
 
-    pool_provider = await get_provider_for_pool_key(db, pool_key)
-    # 池 Key 自己记的模型清单优先（models/default_model）；没记才用它关联的供应商预设
+    pool_provider = await get_pool_provider(db, cfg.provider_name, cfg.base_url)
+    # 配置自己记的模型清单优先，没有才用它所属厂商的预设
     info = channel_provider_info(
-        pool_provider, base_url,
-        models=getattr(pool_key, "models", None),
-        default_model=getattr(pool_key, "default_model", None),
+        pool_provider, cfg.base_url,
+        models=list(cfg.models) or None,
+        default_model=cfg.default_model,
     )
     return Candidate(
-        LEVEL_POOL, REASON_OK, label=label, base_url=base_url, api_key=key,
+        LEVEL_POOL, REASON_OK, label=label, base_url=cfg.base_url, api_key=key,
         chat_model=info.get("default_model"), provider_info=info,
-        pool_key_id=pool_key.id, models=tuple(info["models"]),
+        pool_member_id=cfg.member_id, pool_profile_id=cfg.profile_id,
+        pool_concurrent_limit=cfg.concurrent_limit,
+        models=tuple(info["models"]),
     )
 
 
@@ -288,7 +293,7 @@ async def resolve_llm(
     bill_to: int | None = None,
     kind: str = "llm",
     exclude: set[str] | frozenset[str] = frozenset(),
-    exclude_pool_key_id: int | None = None,
+    exclude_pool_member_id: int | None = None,
     force_own_key: bool = False,
     scenario: str | None = None,
 ) -> Resolution:
@@ -326,7 +331,7 @@ async def resolve_llm(
     elif force_own_key:
         pool = Candidate(LEVEL_POOL, REASON_OWN_KEY_ONLY)
     else:
-        pool = await pool_candidate(db, user, exclude_pool_key_id=exclude_pool_key_id)
+        pool = await pool_candidate(db, user, exclude_pool_member_id=exclude_pool_member_id)
 
     # ③ 该场景的默认配置序列（没传场景时这一格为空，链上不出现）
     if LEVEL_SCENARIO in exclude:
@@ -347,7 +352,7 @@ async def resolve_llm(
 async def resolve_user_llm(
     db, user_id: int | None, *, kind: str = "llm",
     exclude: set[str] | frozenset[str] = frozenset(),
-    exclude_pool_key_id: int | None = None,
+    exclude_pool_member_id: int | None = None,
     scenario: str | None = None,
 ) -> Resolution:
     """给「某个人」解析一次（世界 AI / 创建助手 / 管理端探测）：没有 ① 绑定档。
@@ -363,7 +368,7 @@ async def resolve_user_llm(
     if LEVEL_POOL in exclude:
         pool = Candidate(LEVEL_POOL, REASON_EXCLUDED)
     else:
-        pool = await pool_candidate(db, user, exclude_pool_key_id=exclude_pool_key_id)
+        pool = await pool_candidate(db, user, exclude_pool_member_id=exclude_pool_member_id)
     if LEVEL_SCENARIO in exclude:
         routes = (Candidate(LEVEL_SCENARIO, REASON_EXCLUDED),)
     else:

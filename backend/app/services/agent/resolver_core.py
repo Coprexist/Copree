@@ -75,7 +75,9 @@ class Candidate:
     chat_model: str | None = None
     work_model: str | None = None
     provider_info: dict = field(default_factory=dict)
-    pool_key_id: int | None = None
+    pool_member_id: int | None = None
+    pool_profile_id: int | None = None
+    pool_concurrent_limit: int | None = None
     models: tuple[str, ...] = ()
     decrypt_failures: tuple[str, ...] = ()
 
@@ -98,7 +100,9 @@ class Resolution:
     work_model: str | None
     source: str                     # bound | pool | default | none
     credit_source: str              # 记账口径：profile | pool_key | user_key | none
-    pool_key_id: int | None
+    pool_member_id: int | None
+    pool_profile_id: int | None
+    pool_concurrent_limit: int | None
     provider_info: dict
     models: list[str]
     thinking_supported: bool
@@ -151,7 +155,8 @@ def _resolution(candidate: Candidate, chain: list[ChainStep],
     if not candidate.hit:
         return Resolution(
             base_url="", api_key=None, chat_model=None, work_model=None,
-            source="none", credit_source="none", pool_key_id=None,
+            source="none", credit_source="none", pool_member_id=None,
+            pool_profile_id=None, pool_concurrent_limit=None,
             provider_info={}, models=[], thinking_supported=False,
             system_layout="anywhere", needs_key=True, chain=chain,
             decrypt_failures=decrypt_failures,
@@ -165,7 +170,9 @@ def _resolution(candidate: Candidate, chain: list[ChainStep],
         work_model=candidate.work_model or (info.get("work_model") or None),
         source=candidate.level,
         credit_source=_credit_source_of(candidate.level),
-        pool_key_id=candidate.pool_key_id,
+        pool_member_id=candidate.pool_member_id,
+        pool_profile_id=candidate.pool_profile_id,
+        pool_concurrent_limit=candidate.pool_concurrent_limit,
         provider_info=info,
         models=list(candidate.models) or list(info.get("models") or []),
         thinking_supported=bool(info.get("thinking_supported")),

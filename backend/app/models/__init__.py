@@ -30,6 +30,7 @@ from app.models.conversation_log import ConversationLogConfig, ConversationLog
 from app.models.context_segment import ContextSegment
 from app.models.agent_metrics import AgentMetricsSnapshot
 from app.models.api_key_pool import ApiKeyPool, UserApiAssignment
+from app.models.api_pool import ApiPool, ApiPoolMember
 from app.models.api_usage_log import ApiUsageLog
 from app.models.usage_daily import UsageDaily
 from app.models.channel_token import ChannelTokenPolicy, ChannelConversationUsage

@@ -215,8 +215,8 @@ class User:   default: Config | None
 
 池（只有调度语义）
   api_pools             id / name / kind(llm|voice) / is_active / note
-  api_pool_members      pool_id / profile_id / priority / concurrent_limit
-  user_api_assignments  现有表：user_id / pool_id（原 pool_key_id 改指池）
+  api_pool_members      pool_id / profile_id / is_active / priority / concurrent_limit
+  user_api_assignments  现有表：user_id / pool_id（原 pool_key_id 只读保留）
 ```
 
 池成员是**引用**配置，不复制字段；因此「配置的形状只有一份」由结构本身保证，不需要 `scope` 列去标记谁是池里的。
@@ -248,15 +248,17 @@ class User:   default: Config | None
 
 给 `ai_conversation_logs` 补 `api_source`（profile / pool / default）、`api_base_url`、`api_profile_name`（快照字符串，配置档改名或删除后仍能看到当时用的是谁）。旧行留空 = 本次迁移前的记录。
 
-**0132 池改配置**（尚未实现）
+**0132 池改配置**（已实现为 0154 / 0155）
 
 1. 每条 `api_key_pool` → 一行平台厂商 + 一行平台配置档（`user_id = 0`），字段对应：
    `api_base_url → provider.base_url`、`api_key_encrypted → provider.default_api_key_encrypted`、
    `models → provider.options`、`default_model → provider.default_primary`、`name → 两者 name`。
-   `provider_name`（按名字模糊关联）→ `provider.preset_key`（有对应内置预设时），否则留空。
+   `provider_name` 到 `preset_key` 的模糊关联不做：迁移只搬确定的字段，猜错的代价比留空大。
 2. 一条 `api_pools` 记录承载这些成员的调度语义；`priority` / `concurrent_limit` / `is_active` 进 `api_pool_members`。
-3. `user_api_assignments.pool_key_id` → `pool_id`。
+3. `user_api_assignments` 新增 `pool_id` 并回填；`pool_key_id` 只读保留。
 4. `api_key_pool` 保留只读并标 deprecated，不立刻 drop。
+5. `api_usage_log` 新增 `pool_profile_id`（0155）：新记录按配置聚合，旧 `pool_key_id` 只读。
+   报表与解析链不再读 `api_key_pool`；该表在 0132e 清理前仅作回滚依据。
 
 **0131 清僵尸列**（已实现）
 

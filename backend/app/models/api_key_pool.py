@@ -35,6 +35,9 @@ class UserApiAssignment(Base):
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, unique=True)
-    pool_key_id = Column(Integer, ForeignKey("api_key_pool.id", ondelete="CASCADE"), nullable=False)
+    pool_key_id = Column(Integer, ForeignKey("api_key_pool.id", ondelete="CASCADE"), nullable=True)
+    # 迁移 0154 起绑定的是池（配置引用），不再绑定某一把 Key；旧列只读保留一个版本
+    pool_id = Column(Integer, ForeignKey("api_pools.id", ondelete="SET NULL"), nullable=True,
+                     comment="分到的池（api_pools.id）；NULL = 迁移前未分配")
     assigned_at = Column(DateTime, server_default=func.now())
     last_used_at = Column(DateTime, server_default=func.now())

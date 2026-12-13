@@ -14,6 +14,7 @@ import logging
 import re
 import time
 import uuid
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from sqlalchemy import func, select
 from app.config import settings
@@ -418,15 +419,32 @@ def _api_meta_of(res, base_url: str) -> dict:
     }
 
 
+@dataclass(frozen=True)
+class ApiCallConfig:
+    """这一次请求实际怎么打（兼容薄壳的返回形状）。
+
+    字段与 `Resolution` 中的对应项一一对应；单独成类是因为既有调用点按字段取用，
+    比七元组解包可读，也不会再出现「第几个是池成员」这种约定。
+    """
+
+    api_key: str | None
+    api_base: str
+    credit_source: str
+    pool_member_id: int | None
+    pool_profile_id: int | None
+    pool_concurrent_limit: int | None
+    provider_info: dict
+
+
 async def _get_api_config(
     db, agent,
-    exclude_pool_key_id: int | None = None,
+    exclude_pool_member_id: int | None = None,
     chatter_id: int | None = None,
     force_own_key: bool = False,
     conversation_type: str | None = None,
     excluded_sources: set[str] | None = None,
     bill_to_owner: bool = False,
-) -> tuple[str | None, str, str, int | None, dict]:
+) -> "ApiCallConfig":
     """兼容薄壳：算好账单人，然后交给唯一的解析入口。
 
     **这里不再判断「用哪一档」**——那件事只有
@@ -457,7 +475,7 @@ async def _get_api_config(
     }
     res = await resolve_llm(
         db, agent, bill_to=bill_user_id, exclude=exclude,
-        exclude_pool_key_id=exclude_pool_key_id, force_own_key=force_own_key,
+        exclude_pool_member_id=exclude_pool_member_id, force_own_key=force_own_key,
         scenario="agent_llm",
     )
 
@@ -478,7 +496,15 @@ async def _get_api_config(
     # 不要再各自猜「api_key is None 就是没配」——池里那条本地配置会被误判。
     provider_info["usable"] = res.usable
     provider_info["api_meta"] = _api_meta_of(res, api_base)
-    return res.api_key, api_base, res.credit_source, res.pool_key_id, provider_info
+    return ApiCallConfig(
+        api_key=res.api_key,
+        api_base=api_base,
+        credit_source=res.credit_source,
+        pool_member_id=res.pool_member_id,
+        pool_profile_id=res.pool_profile_id,
+        pool_concurrent_limit=res.pool_concurrent_limit,
+        provider_info=provider_info,
+    )
 
 
 async def _notify_key_degradation(db, agent, user, failures: list[str]) -> None:
@@ -658,7 +684,9 @@ async def _tool_call_loop(
     trigger_user_id: int | None = None,
     effective_cfg: dict | None = None,
     credit_source: str = "user_key",
-    pool_key_id: int | None = None,
+    pool_member_id: int | None = None,
+    pool_profile_id: int | None = None,
+    pool_concurrent_limit: int | None = None,
     provider_supports_thinking: bool | None = None,
     system_layout: str = "anywhere",
     trigger: str = "user",
@@ -680,7 +708,7 @@ async def _tool_call_loop(
 
     v0.1.3: trigger_user_id 传入工具上下文供 store_memory 做 per-user 隔离。
     effective_cfg 为 get_effective_config 的返回值，提供 per-user 定制的 LLM 参数。
-    v0.1.5: credit_source + pool_key_id 用于 LLM 调用后额度扣除。
+    v0.1.5: credit_source + pool_member_id 用于 LLM 调用后额度扣除。
     v0.1.5: stream=True 流式调用 + 工具格式校验 + trigger 字段（user/auto）。
     """
     if effective_cfg is None:
@@ -1040,13 +1068,15 @@ async def _tool_call_loop(
 
             MAX_SERVER_RETRIES = 2
             excluded_sources: set[str] = set()  # 已尝试失败的来源（tier 级别）
-            _excluded_pool_key_id: int | None = None  # 429 限流时排除特定池 Key
+            _excluded_pool_member_id: int | None = None  # 429 限流时排除特定池 Key
             last_error_type = None  # 追踪最后一个错误类型，用于系统通知
             last_error_detail = ""
             current_api_key = api_key
             current_api_base = api_base_url
             current_credit_source = credit_source
-            current_pool_key_id = pool_key_id
+            current_pool_member_id = pool_member_id
+            current_pool_profile_id = pool_profile_id
+            current_pool_concurrent_limit = pool_concurrent_limit
 
             response = None
             # 降级重试循环：逐 tier 尝试，KeyFatal → 排除来源 → 下一级
@@ -1054,10 +1084,16 @@ async def _tool_call_loop(
                 # 切换 Key 或 tier 时重新获取配置
                 if key_attempt > 0:
                     _prev_source = current_credit_source
-                    current_api_key, current_api_base, current_credit_source, current_pool_key_id, _ = \
-                        await _get_api_config(db, agent, excluded_sources=excluded_sources,
-                                              exclude_pool_key_id=_excluded_pool_key_id,
-                                              chatter_id=trigger_user_id)
+                    _next = await _get_api_config(
+                        db, agent, excluded_sources=excluded_sources,
+                        exclude_pool_member_id=_excluded_pool_member_id,
+                        chatter_id=trigger_user_id,
+                    )
+                    current_api_key, current_api_base = _next.api_key, _next.api_base
+                    current_credit_source = _next.credit_source
+                    current_pool_member_id = _next.pool_member_id
+                    current_pool_profile_id = _next.pool_profile_id
+                    current_pool_concurrent_limit = _next.pool_concurrent_limit
                     # 没有新 tier 可用 → 跳出
                     if not current_api_key:
                         break
@@ -1067,16 +1103,12 @@ async def _tool_call_loop(
 
                 # 获取并发槽位
                 acquired = False
-                if current_pool_key_id:
-                    # 获取 Key 的 concurrent_limit 用于并发判断
-                    from app.models.api_key_pool import ApiKeyPool as ApiKeyPoolModel
-                    key_result = await db.execute(
-                        select(ApiKeyPoolModel).where(ApiKeyPoolModel.id == current_pool_key_id)
-                    )
-                    key_row = key_result.scalar_one_or_none()
-                    db_limit = getattr(key_row, 'concurrent_limit', None) if key_row else None
-                    if not await concurrency_mgr.acquire(current_pool_key_id, model, db_limit):
-                        continue  # Key 已满，换下一个
+                if current_pool_member_id:
+                    # 并发上限由解析结果带回（池成员 → 配置），这里不再回查库
+                    if not await concurrency_mgr.acquire(
+                        current_pool_member_id, model, current_pool_concurrent_limit,
+                    ):
+                        continue  # 成员已满，换下一个
                     acquired = True
 
                 # 流式逐工具分发：回调在 SSE 解析到完整 tool_call 时即刻执行
@@ -1377,13 +1409,13 @@ async def _tool_call_loop(
                                 **_request.with_prompt(messages).request_body(),
                                 api_base_url=current_api_base,
                                 api_key=current_api_key,
-                                pool_key_id=current_pool_key_id,
+                                pool_member_id=current_pool_member_id,
                                 on_tool_call=_dispatch_one_tool,
                                 agent_id=agent.id,
                                 db=db,
                             )
                             # 更新池 Key ID（可能已切换）
-                            pool_key_id = current_pool_key_id
+                            pool_member_id = current_pool_member_id
                             credit_source = current_credit_source
                             api_key = current_api_key
                             api_base_url = current_api_base
@@ -1430,11 +1462,11 @@ async def _tool_call_loop(
                 except RateLimitError as e:
                     last_error_type = "rate_limited"
                     last_error_detail = e.message
-                    if current_pool_key_id:
-                        await concurrency_mgr.mark_rate_limited(current_pool_key_id)
-                        _excluded_pool_key_id = current_pool_key_id
+                    if current_pool_member_id:
+                        await concurrency_mgr.mark_rate_limited(current_pool_member_id)
+                        _excluded_pool_member_id = current_pool_member_id
                     logger.warning(
-                        f"AI {agent.name}({agent.id}) Key #{current_pool_key_id} 429，"
+                        f"AI {agent.name}({agent.id}) Key #{current_pool_member_id} 429，"
                         f"冷却 60s，换池 Key ({key_attempt + 1}/3)"
                     )
                     continue
@@ -1443,7 +1475,7 @@ async def _tool_call_loop(
                     fatal_type = "auth_error" if e.status_code == 401 else "insufficient_balance" if e.status_code == 402 else "key_fatal"
                     last_error_type = fatal_type
                     last_error_detail = e.message
-                    await _log_key_fatal(db, current_pool_key_id, e.status_code, e.message)
+                    await _log_key_fatal(db, current_pool_member_id, e.status_code, e.message)
                     excluded_sources.add(current_credit_source)
 
                     # ── 降级通知：当前 tier 不可用，尝试下一级 ──
@@ -1476,13 +1508,13 @@ async def _tool_call_loop(
                     last_error_type = "server_error"
                     last_error_detail = f"{e.status_code}: {e.message}"
                     logger.error(
-                        f"AI {agent.name}({agent.id}) Key #{current_pool_key_id} "
+                        f"AI {agent.name}({agent.id}) Key #{current_pool_member_id} "
                         f"{e.status_code} 重试耗尽，最终失败"
                     )
 
                 finally:
-                    if acquired and current_pool_key_id:
-                        await concurrency_mgr.release(current_pool_key_id)
+                    if acquired and current_pool_member_id:
+                        await concurrency_mgr.release(current_pool_member_id)
 
             # ── 全部重试失败 ──
             if response is None:
@@ -1831,7 +1863,8 @@ async def _tool_call_loop(
                 user_id=bill_user_id,
                 tokens_used=total_usage["total_tokens"],
                 source=credit_source,
-                pool_key_id=pool_key_id,
+                pool_member_id=pool_member_id,
+                pool_profile_id=pool_profile_id,
                 agent_id=agent.id,
                 model=model,
             )
@@ -1871,23 +1904,29 @@ def _check_rate_limit(agent_id: int) -> bool:
 # Key 致命错误日志
 # ============================================================
 
-async def _log_key_fatal(db, pool_key_id: int | None, status_code: int, message: str) -> None:
-    """记录 402/401 致命错误到系统日志，通知管理员"""
-    if pool_key_id is None:
+async def _log_key_fatal(db, pool_member_id: int | None, status_code: int, message: str) -> None:
+    """记录 402/401 致命错误到系统日志，通知管理员
+
+    池成员是配置引用：报出的名字取它指向的配置档，管理员据此去「配置池」里换 Key。
+    """
+    if pool_member_id is None:
         return
     try:
-        from app.models.api_key_pool import ApiKeyPool as ApiKeyPoolModel
-        key_result = await db.execute(
-            select(ApiKeyPoolModel).where(ApiKeyPoolModel.id == pool_key_id)
-        )
-        key_row = key_result.scalar_one_or_none()
-        key_name = key_row.name if key_row else f"#{pool_key_id}"
+        from app.models.api_pool import ApiPoolMember
+        from app.models.api_profile import UserApiProfile
+
+        member = await db.get(ApiPoolMember, pool_member_id)
+        key_name = f"#{pool_member_id}"
+        if member is not None:
+            profile = await db.get(UserApiProfile, member.profile_id)
+            if profile is not None:
+                key_name = profile.name
         logger.warning(
-            f"  ⚠️ 系统通知：API Key 池「{key_name}」({pool_key_id}) 发生致命错误："
+            f"  ⚠️ 系统通知：配置池成员「{key_name}」({pool_member_id}) 发生致命错误："
             f"{_key_fatal_reason(status_code)}，请管理员检查。详情: {message[:200]}"
         )
     except Exception as e:
-        logger.error(f"记录 Key 致命错误失败: {e}")
+        logger.error(f"记录配置致命错误失败: {e}")
 
 
 # ============================================================

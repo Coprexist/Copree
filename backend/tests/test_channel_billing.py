@@ -46,27 +46,32 @@ async def test_billing_person_for_group_and_external_dm(migrated_db):
         await db.refresh(agent)
 
         # 1) 群聊：文档说扣群主 → 拿到主人的 Key
-        key, _base, source, _pool, _info = await _get_api_config(
+        _call = await _get_api_config(
             db, agent, chatter_id=stranger.id, conversation_type="group")
+        key, source = _call.api_key, _call.credit_source
         assert key == "sk-owner" and source == "user_key", (key, source)
 
         # 2) 外部通道私聊（bill_to_owner）：同样落到主人
-        key, _base, source, _pool, _info = await _get_api_config(
+        _call = await _get_api_config(
             db, agent, chatter_id=stranger.id, conversation_type="dm", bill_to_owner=True)
+        key, source = _call.api_key, _call.credit_source
         assert key == "sk-owner" and source == "user_key", (key, source)
 
         # 3) 站内陌生人私聊：按文档扣聊天者，他没 Key 就该是空（原行为，别改坏）
-        key, _base, source, _pool, _info = await _get_api_config(
+        _call = await _get_api_config(
             db, agent, chatter_id=stranger.id, conversation_type="dm")
+        key, source = _call.api_key, _call.credit_source
         assert key is None and source == "none", (key, source)
 
         # 4) 不传 conversation_type：老写法 —— 群聊也会被当成私聊，这正是那个坑
-        key, _base, source, _pool, _info = await _get_api_config(db, agent, chatter_id=stranger.id)
+        _call = await _get_api_config(db, agent, chatter_id=stranger.id)
+        key, source = _call.api_key, _call.credit_source
         assert key is None, "不传 conversation_type 时群聊规则不生效（记录旧行为）"
 
         # 5) 非通用型 AI：无论如何都扣主人
         agent.ai_type = "resonance"
         await db.commit()
-        key, _base, source, _pool, _info = await _get_api_config(
+        _call = await _get_api_config(
             db, agent, chatter_id=stranger.id, conversation_type="dm")
+        key, source = _call.api_key, _call.credit_source
         assert key == "sk-owner", (key, source)

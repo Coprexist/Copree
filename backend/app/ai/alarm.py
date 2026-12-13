@@ -409,7 +409,11 @@ async def _process_alarm_event(db, event: InboundEvent):
         )
         await db.flush()
 
-    api_key, api_base, credit_source, pool_key_id, provider_info = await _get_api_config(db, agent)
+    _call = await _get_api_config(db, agent)
+    api_key, api_base = _call.api_key, _call.api_base
+    credit_source, pool_member_id = _call.credit_source, _call.pool_member_id
+    pool_profile_id, pool_concurrent_limit = _call.pool_profile_id, _call.pool_concurrent_limit
+    provider_info = _call.provider_info
 
     profile = getattr(agent, 'config_profile', 'chat') or 'chat'
     protocol = PROTOCOL_BY_PROFILE.get(profile, PROTOCOL_CHAT)
@@ -503,7 +507,9 @@ async def _process_alarm_event(db, event: InboundEvent):
             trigger_user_id=None,
             effective_cfg=effective_cfg,
             credit_source=credit_source,
-            pool_key_id=pool_key_id,
+            pool_member_id=pool_member_id,
+            pool_profile_id=pool_profile_id,
+            pool_concurrent_limit=pool_concurrent_limit,
             provider_supports_thinking=provider_info.get("thinking_supported"),
             system_layout=provider_info.get("system_layout"),
             api_meta=provider_info.get("api_meta"),
@@ -532,7 +538,11 @@ async def _standalone_agent_turn(db, agent, *, session_block: str, user_content:
     from app.services.agent.agent_service import get_effective_config as _get_eff_cfg
     from app.services.skill.skill_engine import _is_delay_reply_allowed
 
-    api_key, api_base, credit_source, pool_key_id, provider_info = await _get_api_config(db, agent)
+    _call = await _get_api_config(db, agent)
+    api_key, api_base = _call.api_key, _call.api_base
+    credit_source, pool_member_id = _call.credit_source, _call.pool_member_id
+    pool_profile_id, pool_concurrent_limit = _call.pool_profile_id, _call.pool_concurrent_limit
+    provider_info = _call.provider_info
     profile = getattr(agent, "config_profile", "chat") or "chat"
     protocol = PROTOCOL_BY_PROFILE.get(profile, PROTOCOL_CHAT)
     custom_prompt = agent.current_system_prompt or f"你是 {agent.name}，一个 AI 群聊参与者。"
@@ -566,7 +576,9 @@ async def _standalone_agent_turn(db, agent, *, session_block: str, user_content:
             max_loops=budget.max_loops,
             chain_depth=0, conversation_type=conversation_type, session_id=None,
             trigger_user_id=None, effective_cfg=effective_cfg,
-            credit_source=credit_source, pool_key_id=pool_key_id,
+            credit_source=credit_source, pool_member_id=pool_member_id,
+            pool_profile_id=pool_profile_id,
+            pool_concurrent_limit=pool_concurrent_limit,
             provider_supports_thinking=provider_info.get("thinking_supported"),
             system_layout=provider_info.get("system_layout"),
             api_meta=provider_info.get("api_meta"),
