@@ -490,6 +490,14 @@ export class EventLoop {
       ...(this.options.allowWakeFrame
         ? { wakeFrame: (args: unknown) => this.wakeFrame(args as WakeFrameArgs) }
         : {}),
+      // 改了人设/名字/状态：立刻刷新，别让事件前缀停在旧版等人等到下次轮询
+      onProfileMutated: (toolName: string) => {
+        this.refreshProfile()
+          .then(() => this.options.log.info(`${toolName} 改了资料，已刷新人设与展示字段`))
+          .catch((error: unknown) => {
+            this.options.log.warn(`${toolName} 之后刷新资料失败：${String(error)}`)
+          })
+      },
     }
     // 先释放旧注册，再装新的：否则同一会话里会出现两份同名工具。
     existing?.dispose()

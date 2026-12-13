@@ -58,7 +58,23 @@ export interface InstallOptions {
   log: (message: string) => void
   /** `copree_wake_frame` 的执行回调；不提供则不注册该工具（single 落点）。 */
   wakeFrame?: (args: unknown) => Promise<string>
+  /**
+   * 某个平台工具**成功执行后**的钩子，用于「这次调用可能改了我的资料」。
+   *
+   * 只有 PROFILE_MUTATING_TOOLS 里的工具会触发：人设、名字、状态这类东西改了之后，
+   * 宿主持有的事件前缀还停在旧版——等 5 分钟的资料轮询太迟，让调用方调用完就刷一次。
+   * 不抛错（刷新失败不该把工具结果变成失败），由实现自己记日志。
+   */
+  onProfileMutated?: (rawToolName: string) => void
 }
+
+/**
+ * 会改变「我是谁」的工具：执行成功后要立即刷新资料，否则走 5 分钟的轮询窗口。
+ *
+ * 只认 `update_self_config`：人设（system_prompt）、名字、状态、简介都在它手上。
+ * 别的工具（发言、写记忆、设闹钟）不碰资料，刷新它们只是白花一次请求。
+ */
+export const PROFILE_MUTATING_TOOLS: ReadonlySet<string> = new Set(['update_self_config'])
 
 /** 工具名映射：`send_message` → `copree_send_message`。 */
 export function dshToolName(rawName: string): string {
@@ -107,6 +123,8 @@ export function toToolDefinition(tool: McpToolInfo, options: InstallOptions): To
         // 业务失败回填模型（不是协议错误，不重试）。
         throw new Error(result.text.length > 0 ? result.text : `Copree 工具 ${tool.name} 返回失败`)
       }
+      // 改过资料就顺手刷一次：事件前缀读的是资料里那份人设，不该等下一次轮询
+      if (PROFILE_MUTATING_TOOLS.has(tool.name)) options.onProfileMutated?.(tool.name)
       return result.text
     },
   }

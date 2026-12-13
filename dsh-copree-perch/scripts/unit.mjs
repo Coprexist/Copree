@@ -208,6 +208,34 @@ test('DSH 工具定义沿用平台 inputSchema，业务失败抛错给模型', a
   )
 })
 
+test('改了资料的调用之后立刻刷新：别的工具不刷、失败也不刷', async () => {
+  const mutations = []
+  const options = {
+    sessionId: 's1',
+    endpointLabel: 'endpoint_id=2',
+    memory: 'platform',
+    log: () => undefined,
+    onProfileMutated: (name) => mutations.push(name),
+  }
+  const okCaller = { callTool: async () => ({ isError: false, text: 'ok' }) }
+  const exec = { agent: { session: { id: 's1' } }, signal: AbortSignal.timeout(1000) }
+
+  const selfConfig = toToolDefinition({ name: 'update_self_config', description: '改自己', inputSchema: {} }, { ...options, caller: okCaller })
+  await selfConfig.execute({}, exec)
+  assert.deepEqual(mutations, ['update_self_config'], '改资料后要刷新')
+
+  const sendMessage = toToolDefinition({ name: 'send_message', description: '发言', inputSchema: {} }, { ...options, caller: okCaller })
+  await sendMessage.execute({}, exec)
+  assert.deepEqual(mutations, ['update_self_config'], '普通工具不刷新')
+
+  const failing = toToolDefinition(
+    { name: 'update_self_config', description: '改自己', inputSchema: {} },
+    { ...options, caller: { callTool: async () => ({ isError: true, text: '被拒' }) } },
+  )
+  await assert.rejects(() => failing.execute({}, exec), /被拒/)
+  assert.deepEqual(mutations, ['update_self_config'], '失败不刷新')
+})
+
 test('清单指纹随 schema 变化', () => {
   assert.equal(catalogSignature(catalog), catalogSignature(catalog))
   assert.notEqual(catalogSignature(catalog), catalogSignature([...catalog, { name: 'x' }]))

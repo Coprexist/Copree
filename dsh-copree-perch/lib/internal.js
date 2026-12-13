@@ -742,6 +742,7 @@ var LOCAL_MEMORY_TOOLS = /* @__PURE__ */ new Set([
   "note_experience",
   "end_turn"
 ]);
+var PROFILE_MUTATING_TOOLS = /* @__PURE__ */ new Set(["update_self_config"]);
 function dshToolName(rawName) {
   return `${TOOL_PREFIX}${rawName}`;
 }
@@ -779,6 +780,7 @@ function toToolDefinition(tool, options) {
       if (result.isError) {
         throw new Error(result.text.length > 0 ? result.text : `Copree \u5DE5\u5177 ${tool.name} \u8FD4\u56DE\u5931\u8D25`);
       }
+      if (PROFILE_MUTATING_TOOLS.has(tool.name)) options.onProfileMutated?.(tool.name);
       return result.text;
     }
   };

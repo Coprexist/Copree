@@ -863,6 +863,7 @@ var LOCAL_MEMORY_TOOLS = /* @__PURE__ */ new Set([
   "note_experience",
   "end_turn"
 ]);
+var PROFILE_MUTATING_TOOLS = /* @__PURE__ */ new Set(["update_self_config"]);
 function dshToolName(rawName) {
   return `${TOOL_PREFIX}${rawName}`;
 }
@@ -900,6 +901,7 @@ function toToolDefinition(tool, options) {
       if (result.isError) {
         throw new Error(result.text.length > 0 ? result.text : `Copree \u5DE5\u5177 ${tool.name} \u8FD4\u56DE\u5931\u8D25`);
       }
+      if (PROFILE_MUTATING_TOOLS.has(tool.name)) options.onProfileMutated?.(tool.name);
       return result.text;
     }
   };
@@ -1353,7 +1355,13 @@ var EventLoop = class {
       caller: this.options.mcp,
       memory: this.options.memory,
       log: (message) => this.options.log.info(message),
-      ...this.options.allowWakeFrame ? { wakeFrame: (args) => this.wakeFrame(args) } : {}
+      ...this.options.allowWakeFrame ? { wakeFrame: (args) => this.wakeFrame(args) } : {},
+      // 改了人设/名字/状态：立刻刷新，别让事件前缀停在旧版等人等到下次轮询
+      onProfileMutated: (toolName) => {
+        this.refreshProfile().then(() => this.options.log.info(`${toolName} \u6539\u4E86\u8D44\u6599\uFF0C\u5DF2\u5237\u65B0\u4EBA\u8BBE\u4E0E\u5C55\u793A\u5B57\u6BB5`)).catch((error) => {
+          this.options.log.warn(`${toolName} \u4E4B\u540E\u5237\u65B0\u8D44\u6599\u5931\u8D25\uFF1A${String(error)}`);
+        });
+      }
     };
     existing?.dispose();
     const installer = new ToolInstaller(options);
