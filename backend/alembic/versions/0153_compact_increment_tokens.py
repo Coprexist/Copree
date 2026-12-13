@@ -1,7 +1,7 @@
-"""压缩配置再加一个旋钮：冷路径的增量门槛（token 绝对值）。
+"""压缩配置新增一项：冷路径的增量门槛，单位为 token。
 
-与 idle_threshold_percent / compress_target_percent 同一族：可空，NULL = 用代码默认
-（COMPACT_INCREMENT_TOKENS = 10K），管理员改过的才落库。
+与 idle_threshold_percent、compress_target_percent 同一组配置项：可空，NULL 表示使用代码
+默认值（COMPACT_INCREMENT_TOKENS = 10K），仅保存管理员改动过的值。
 
 Revision ID: 0153
 Revises: 0152

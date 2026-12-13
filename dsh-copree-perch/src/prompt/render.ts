@@ -132,11 +132,10 @@ export interface RenderOptions {
   /** 记忆归属：local 时不引导模型去用平台记忆工具。 */
   memory?: 'platform' | 'local'
   /**
-   * 平台持有的现役人设（`agents.current_system_prompt`）。
+   * 平台持有的现役人设（`agents.current_system_prompt`），置于事件提示最前，每轮携带。
    *
-   * 放在事件提示的最前面，每轮都带：它回答的是「我是谁」，而 DSH 会话里的模型并不
-   * 天然知道——这段一旦被压缩或漏掉，它会开始从名字和群名猜自己的性格。
-   * 每轮字节相同，所以不会破坏前缀缓存（位置在末尾这条消息内部，本来每轮就不同）。
+   * 它说明「我是谁」。宿主会话中的模型没有这份信息，缺少时只能从名字与群名推断身份。
+   * 该段每轮字节相同，不影响前缀缓存：它位于本轮新增消息内部，该消息本身每轮都不同。
    */
   persona?: string
 }
@@ -175,7 +174,7 @@ function replyHint(event: CopreeEvent): string | undefined {
 /** 把一条事件渲染成投给 DSH 会话的一轮 prompt。 */
 export function renderEventPrompt(event: CopreeEvent, options: RenderOptions = {}): string {
   const lines: string[] = []
-  // 人设在最前：先给身份，再给事件。空/空白时整段不出现，不占位置。
+  // 人设置于最前：先给身份，再给事件。为空时不输出该段。
   const persona = (options.persona ?? '').trim()
   if (persona !== '') lines.push(persona, '')
   lines.push(eventTitle(event))
