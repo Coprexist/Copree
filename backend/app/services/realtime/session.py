@@ -13,7 +13,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import AsyncIterator, Protocol
+from typing import AsyncIterator, Callable, Protocol
 
 # ── 会话项：写进会话的东西 ──
 
@@ -69,6 +69,23 @@ class SessionConfig:
     delegation: str = "client"          # client（应用执行）| responses（服务端后台模型）
     response_model: str = ""            # delegation=responses 时必填
     tools: tuple[dict, ...] = ()
+
+
+
+@dataclass(frozen=True)
+class ProviderAdapter:
+    """一家的完整映射：四个纯函数，供会话实现调用。
+
+    形状相同是「只换适配器」的前提：调用方永远只碰这四个入口，
+    不会因为换了一家模型而出现第二种分支。
+    """
+
+    name: str
+    session_update: Callable[[SessionConfig], dict]
+    audio_append: Callable[[bytes], dict]
+    item_event: Callable[[SessionItem], dict]
+    parse_event: Callable[[dict], "ServerEvent | None"]
+    close_event: Callable[[], "dict | None"]
 
 
 class RealtimeSession(Protocol):

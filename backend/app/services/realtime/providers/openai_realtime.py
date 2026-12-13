@@ -16,6 +16,7 @@ from app.services.realtime.session import (
     EV_TRANSCRIPT,
     EV_USER_TRANSCRIPT,
     ITEM_FUNCTION_OUTPUT,
+    ProviderAdapter,
     ServerEvent,
     SessionConfig,
     SessionItem,
@@ -106,4 +107,18 @@ def parse_event(payload: dict) -> ServerEvent | None:
     return None
 
 
-__all__ = ["audio_append", "item_event", "parse_event", "session_update"]
+def close_event() -> None:
+    """OpenAI 没有会话关闭事件：断开连接即结束。"""
+    return None
+
+
+ADAPTER = ProviderAdapter(
+    name="openai-realtime",
+    session_update=session_update,
+    audio_append=audio_append,
+    item_event=item_event,
+    parse_event=parse_event,
+    close_event=close_event,
+)
+
+__all__ = ["ADAPTER", "audio_append", "close_event", "item_event", "parse_event", "session_update"]
