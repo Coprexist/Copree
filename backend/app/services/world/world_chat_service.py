@@ -1243,11 +1243,14 @@ async def _prepare_world_chat(
                 _la_dt = _dt.fromisoformat(_la)
                 _now = _dt.now(_tz.utc)
                 if _now - _ensure_aware(_la_dt) > _td(hours=hours):
-                    from app.tools.world import run_world_tool
-                    await run_world_tool(world_repo, world, "compact_context", "{}")
+                    # 自动压缩走 force=False：涨得不够就不花这次摘要调用（与主站冷路径同一套门槛）
+                    from app.services.world.world_chat_compact import compact_session
+                    out = await compact_session(world_repo, world, force=False)
                     touch_session(world)
                     await world_repo.commit()
-                    logger.info(f"🌐 世界 #{world_id} 会话 {_key} 空闲 {hours}h 已自动压缩")
+                    logger.info(
+                        f"🌐 世界 #{world_id} 会话 {_key} 空闲 {hours}h 自动压缩："
+                        f"{'跳过（增量不足）' if out.get('skipped') else '已压缩'}")
     except Exception as e:
         logger.warning(f"🌐 世界 #{world_id} 空闲自动压缩失败: {e}")
 

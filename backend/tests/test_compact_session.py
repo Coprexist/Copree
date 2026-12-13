@@ -121,6 +121,39 @@ async def test_compact_summarizes_outside_window_and_merges_previous_summary():
     assert repo.flushed == 1                                     # 摘要落盘（调用方 commit）
 
 
+async def test_idle_auto_compact_respects_the_increment_gate():
+    """空闲自动压缩（force=False）涨得不够就不压：摘要调用一次约 1.5K 输出，门槛与主站同源"""
+    original = wcc.collect_real_messages
+    wcc.collect_real_messages = lambda repo, world: _async(_rows(13))
+    try:
+        got = await wcc.compact_session(_Repo(), _world(), force=False)
+    finally:
+        wcc.collect_real_messages = original
+    assert got["success"] and got["skipped"] and got["reason"] == "increment"
+    assert got["increment_tokens"] < got["increment_threshold"]
+    assert got["compressible"] == 3, "门槛判在窗口之后，报的数字仍是真实可压条数"
+
+
+async def test_explicit_compact_never_asks_the_increment_gate():
+    """显式压缩（用户 /compact、AI 调 compact_context）不问增量：要的就是现在压"""
+    original_rows, original_cred, original_model = wcc.collect_real_messages, wcs._resolve_world_credentials, wcs.resolve_world_chat_model
+    original_compress = ccs.compress_messages
+
+    async def fake_compress(messages, **kw):
+        return (messages, {"compressed": False, "reason": "摘要生成失败: 超时"})
+
+    wcc.collect_real_messages = lambda repo, world: _async(_rows(13))
+    wcs._resolve_world_credentials = lambda repo, world: _async(("key", "https://api"))
+    wcs.resolve_world_chat_model = lambda repo, world, base, wai: _async("m")
+    ccs.compress_messages = fake_compress
+    try:
+        got = await wcc.compact_session(_Repo(), _world(), force=True)
+    finally:
+        wcc.collect_real_messages, wcs._resolve_world_credentials = original_rows, original_cred
+        wcs.resolve_world_chat_model, ccs.compress_messages = original_model, original_compress
+    assert got.get("reason") != "increment", "显式压缩不能被增量门槛挡下"
+
+
 async def test_compact_reports_failure_instead_of_pretending():
     original_rows, original_cred, original_model = wcc.collect_real_messages, wcs._resolve_world_credentials, wcs.resolve_world_chat_model
     original_compress = ccs.compress_messages

@@ -63,11 +63,29 @@ async def collect_real_messages(world_repo, world) -> list[dict]:
     return [{"id": r["id"], "role": r["role"], "content": r["content"] or ""} for r in rows]
 
 
-async def compact_session(world_repo, world) -> dict:
+def _increment_since_last_compact(world, rows: list[dict]) -> int:
+    """自上次 compact 之后新增了多少 token（没有边界 = 整份都算新增）。
+
+    与主站同一个基准口径：边界之后的消息都属于"压缩之后新增"，窗口内保留的那几条也在其中——
+    它们同样会在缓存过期后按未命中付费。老会话没有边界（从没压过）时按 0 算，宁可多压一次，
+    也不因缺基准让门槛永不触发。
+    """
+    from app.services.memory.context_compression_service import estimate_tokens
+    from app.services.world.world_chat_service import session_key
+
+    base = ((world.config or {}).get("chat_summary_bounds") or {}).get(session_key(world))
+    fresh = [r for r in rows if base is None or int(r["id"]) > int(base)]
+    return estimate_tokens([{"role": r["role"], "content": r["content"]} for r in fresh])
+
+
+async def compact_session(world_repo, world, *, force: bool = True) -> dict:
     """把窗口外的对话收进摘要（唯一实现）。返回结果字典（工具与命令共用同一套字段）。
 
     字段：success / skipped / reason / real_messages / keep_last / compressible / merged_previous /
     before_tokens / after_tokens / compression_ratio_pct
+
+    force：显式要求（用户 /compact、AI 调 compact_context）不问增量门槛；空闲自动压缩传 False，
+    涨得不够就不花这次摘要调用（与主站冷路径同一套门槛，见 cold_compaction_due）。
     """
     from app.services.world.world_chat_service import WORLD_CHAT_KEEP_LAST
 
@@ -77,6 +95,21 @@ async def compact_session(world_repo, world) -> dict:
         # 没到窗口就别花一次 LLM 调用（也压不出东西：窗口内本来就会原样带上）
         logger.info(f"🌐 世界 #{world.id} 无需压缩：{plan}")
         return {"success": True, "skipped": True, "reason": "window", **plan}
+
+    if not force:
+        from app.services.memory.context_compression_service import (
+            COMPRESSION_THRESHOLD, compression_thresholds, get_compression_thresholds,
+        )
+
+        thresholds = (await get_compression_thresholds(world_repo.session)
+                      if getattr(world_repo, "session", None) is not None
+                      else compression_thresholds(COMPRESSION_THRESHOLD))
+        added = _increment_since_last_compact(world, rows)
+        if added < thresholds.increment:
+            logger.info(
+                f"🌐 世界 #{world.id} 无需压缩：增量 {added} < {thresholds.increment} tokens")
+            return {"success": True, "skipped": True, "reason": "increment",
+                    "increment_tokens": added, "increment_threshold": thresholds.increment, **plan}
 
     try:
         from sqlalchemy import select
