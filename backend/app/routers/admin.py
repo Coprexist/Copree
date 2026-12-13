@@ -777,6 +777,10 @@ class UpdatePoolKeyRequest(BaseModel):
     default_model: str | None = None
 
 
+# ── 旧池接口（deprecated，只读保留一个版本）──
+# 迁移 0154 把池改成配置引用；新代码一律用下面的 /config-pool。
+# 这一组仍能读旧表，供回滚与对账，前端已不再调用。
+
 @router.get("/api-key-pool")
 async def list_pool_keys(
     admin: dict = Depends(require_admin),

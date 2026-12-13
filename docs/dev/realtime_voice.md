@@ -144,3 +144,66 @@ Qwen 的 `delegation` 对应 OpenAI 的函数调用：前者由应用执行并�
 | 一 | 契约、`render/session.py`、Qwen 与 OpenAI 两个适配器 | 后端测试通过；事件样本全部映射正确 |
 | 二 | 前端录音与播放、预设页、安全上下文降级 | 一对一语音通话可用 |
 | 三 | 群聊语音 | 媒体层接现成服务（SFU），AI 作为参与者入会 |
+
+## 11 下一阶段：接口设计（待评审）
+
+本页 §1–§10 是已实现的部分（契约、渲染器、两家映射、会话状态机）。
+下面这一节描述把语音接到界面上的形态，**尚未实现**，留作评审。
+
+### 11.1 连接路径
+
+```mermaid
+sequenceDiagram
+    participant B as 浏览器
+    participant S as Copree 后端
+    participant M as 模型服务
+    B->>S: WS /ws/voice/{agent_id}（登录态）
+    S->>M: WSS（服务端持有厂商 Key）
+    M-->>S: session.created / session.updated
+    S-->>B: state=ready
+    B->>S: audio（16 kHz PCM16LE）
+    S->>M: session.input_audio.append
+    M-->>S: 字幕与音频分片
+    S-->>B: audio / transcript
+    B->>S: close
+    S->>M: session.close
+```
+
+后端是代理，不是转发器：浏览器不接触厂商 Key，也不直接连厂商域名。
+
+### 11.2 浏览器与后端之间的事件
+
+| 方向 | 事件 | 载荷 |
+|---|---|---|
+| 上行 | `audio` | Base64 的 16 kHz / 16-bit / 单声道 PCM16LE，20 毫秒一帧 |
+| 上行 | `item` | `{kind, text, call_id?, output?}`，对应 `SessionItem` |
+| 上行 | `close` | 无 |
+| 下行 | `state` | `connecting` / `ready` / `closed` / `error` |
+| 下行 | `audio` | Base64 的 24 kHz PCM16LE 分片 |
+| 下行 | `transcript` | `{role: "user"\|"assistant", text, final?}` |
+
+### 11.3 计费（待定）
+
+现有额度按 token 计，实时语音按时长计。两种口径并存会让人分不清这一轮为什么扣钱。
+
+候选方案：
+
+1. **按秒折算 token**：会话时长 × 每秒折算系数，记进现有 `api_usage_log`。改动小，口径统一，但折算系数要定。
+2. **独立的语音额度**：新增一张表按秒记账。口径清楚，但多一套额度与前端展示。
+
+未定，不在实现范围。
+
+### 11.4 空闲挂断
+
+连续 N 秒既无上行音频也无服务端事件时主动关闭会话。N 由部署方配置，默认 120 秒。
+没有这条策略，一个挂着的通话会持续计费（Qwen 至少计费 3 秒，按实际时长累计）。
+
+### 11.5 预设字段
+
+在 API 预设里新增 `transport=realtime` 的配置类型，字段：协议族、地址、Key、前台模型、
+音色、双工或轮次、任务模式（client / responses）。与文本配置共用「用全局的 / 单独写一个」的选择器。
+
+### 11.6 权限（待定）
+
+语音入口允许谁发起：AI 的 owner、群成员、还是所有人？与现有「谁能让 AI 说话」的规则对齐，
+未定。

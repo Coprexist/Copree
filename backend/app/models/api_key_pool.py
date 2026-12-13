@@ -1,6 +1,8 @@
-"""
-API Key 池模型
-管理员可管理系统级共享 API Key 池，用户通过兑换码获取额度后从池中分配 Key。
+"""旧池表（deprecated，只读）。
+
+迁移 0154 之后，池与成员在 `api_pools` / `api_pool_members`：池只保存调度语义，
+成员引用配置档（Key、地址、模型都在配置档 → 厂商）。本表的行由迁移搬过去后
+不再写入，保留只读一个版本，供回滚与对账；`UserApiAssignment.pool_key_id` 同理。
 """
 from sqlalchemy import Column, Integer, String, Text, Boolean, DateTime, ForeignKey, func
 from app.database import Base
