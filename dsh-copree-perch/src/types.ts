@@ -81,6 +81,15 @@ export interface AgentState {
   agentUserId?: number
   /** 这个 AI 所在的群（面板展示「它在哪活动」）。 */
   agentGroups?: { id: number; name: string }[]
+  /**
+   * 平台持有的现役人设原文（`agents.current_system_prompt`）。
+   *
+   * 持久化在 agent.json 里：宿主重启后第一条事件就该知道「自己是谁」，不能等下一次
+   * 资料轮询。人设变了由 `personaEtag` 判出来再整体替换。
+   */
+  personaSystemPrompt?: string
+  /** 人设版本：平台给人设也算 etag，变了才替换，免得每轮重写同一段。 */
+  personaEtag?: string
   /** 平台事件游标。 */
   cursor: number
   /** 工作区：id 与目录都由宿主返回。 */

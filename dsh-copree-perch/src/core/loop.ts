@@ -326,9 +326,11 @@ export class EventLoop {
     const frame = eventFrame(event)
     const key = this.options.landings.keyFor(frame?.ref)
     const frameType: FrameRecord['frameType'] = frame === undefined ? 'ai' : frame.type
+    const persona = this.options.landings.agentState.personaSystemPrompt
     const text = renderEventPrompt(event, {
       presetId: this.options.presetId,
       memory: this.options.memory,
+      ...(persona === undefined || persona.trim() === '' ? {} : { persona }),
     })
     this.options.log.info(
       `事件 ${summarizeEvent(event)} → 落点 ${key}：${text.split('\n')[0]}`,
@@ -460,6 +462,13 @@ export class EventLoop {
       ...(profile.avatar.url ? { avatarEtag: profile.avatar.etag } : {}),
       ...(state.endpointId === undefined ? { endpointId: profile.endpoint.id } : {}),
       ...(state.agentId === undefined ? { agentId: profile.identity.id } : {}),
+      // 人设只在换版时替换：同一份人设每轮重写一次上下文，只会白占 token
+      ...(profile.persona === undefined || profile.persona.etag === state.personaEtag
+        ? {}
+        : {
+            personaSystemPrompt: profile.persona.system_prompt,
+            personaEtag: profile.persona.etag,
+          }),
     }
     this.profileAt = Date.now()
     await this.options.landings.saveAgent(next)

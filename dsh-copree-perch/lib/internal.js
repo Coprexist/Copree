@@ -606,7 +606,10 @@ function replyHint(event) {
   return void 0;
 }
 function renderEventPrompt(event, options = {}) {
-  const lines = [eventTitle(event)];
+  const lines = [];
+  const persona = (options.persona ?? "").trim();
+  if (persona !== "") lines.push(persona, "");
+  lines.push(eventTitle(event));
   const at = text(event.at);
   if (at !== void 0) lines.push(`\u5E73\u53F0\u65F6\u95F4\uFF1A${at}`);
   const frame = eventFrame(event);

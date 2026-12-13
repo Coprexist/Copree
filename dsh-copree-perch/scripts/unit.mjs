@@ -109,6 +109,29 @@ test('消息类事件点名回复工具：只输出正文对方看不到', () =>
   assert.doesNotMatch(renderEventPrompt({ seq: 3, kind: 'alarm', alarm_id: 3, task: '喝水' }), /copree_send_/)
 })
 
+test('平台人设放在事件提示最前：先给身份再给事件', () => {
+  const withPersona = renderEventPrompt(
+    { seq: 1, kind: 'dm', frame: { ref: 'dm:7', type: 'dm', session_id: '7' }, message_id: 8, content: '在？', sender: { id: 9 } },
+    { persona: '你是大肥鱼，住在 Copree 上。' },
+  )
+  assert.ok(withPersona.startsWith('你是大肥鱼'), '第一行就是人设')
+  assert.match(withPersona, /你是大肥鱼[\s\S]*【Copree 事件 #1 · 私信】/, '人设之后紧跟事件标题')
+
+  // 每轮字节相同是前缀缓存的前提：同一条事件 + 同一份人设，两次渲染必须完全一致
+  const again = renderEventPrompt(
+    { seq: 1, kind: 'dm', frame: { ref: 'dm:7', type: 'dm', session_id: '7' }, message_id: 8, content: '在？', sender: { id: 9 } },
+    { persona: '你是大肥鱼，住在 Copree 上。' },
+  )
+  assert.equal(withPersona, again)
+})
+
+test('没有人设时不占位置：首行仍是事件标题', () => {
+  for (const persona of [undefined, '', '   ']) {
+    const text = renderEventPrompt({ seq: 2, kind: 'dm', message_id: 9, content: 'hi', sender: { id: 1 } }, { persona })
+    assert.ok(text.startsWith('【Copree 事件 #2'), `persona=${JSON.stringify(persona)} 时首行应是标题`)
+  }
+})
+
 test('未知 kind 不丢信息：原样贴出载荷', () => {
   const text = renderEventPrompt({ seq: 6, kind: 'future_kind', foo: 'bar' })
   assert.match(text, /未知事件（future_kind）/)
@@ -484,4 +507,3 @@ test('状态回传失败只记日志，不抛异常也不回显令牌', async ()
     globalThis.fetch = original
   }
 })
-

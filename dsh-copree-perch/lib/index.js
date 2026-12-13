@@ -727,7 +727,10 @@ function replyHint(event) {
   return void 0;
 }
 function renderEventPrompt(event, options = {}) {
-  const lines = [eventTitle(event)];
+  const lines = [];
+  const persona = (options.persona ?? "").trim();
+  if (persona !== "") lines.push(persona, "");
+  lines.push(eventTitle(event));
   const at = text(event.at);
   if (at !== void 0) lines.push(`\u5E73\u53F0\u65F6\u95F4\uFF1A${at}`);
   const frame = eventFrame(event);
@@ -1207,9 +1210,11 @@ var EventLoop = class {
     const frame = eventFrame(event);
     const key = this.options.landings.keyFor(frame?.ref);
     const frameType = frame === void 0 ? "ai" : frame.type;
+    const persona = this.options.landings.agentState.personaSystemPrompt;
     const text2 = renderEventPrompt(event, {
       presetId: this.options.presetId,
-      memory: this.options.memory
+      memory: this.options.memory,
+      ...persona === void 0 || persona.trim() === "" ? {} : { persona }
     });
     this.options.log.info(
       `\u4E8B\u4EF6 ${summarizeEvent(event)} \u2192 \u843D\u70B9 ${key}\uFF1A${text2.split("\n")[0]}`
@@ -1326,7 +1331,12 @@ var EventLoop = class {
       // etag 是「换头像」的唯一判据：既决定代理要不要重新取字节，也拼进前端 URL 做缓存失效
       ...profile.avatar.url ? { avatarEtag: profile.avatar.etag } : {},
       ...state.endpointId === void 0 ? { endpointId: profile.endpoint.id } : {},
-      ...state.agentId === void 0 ? { agentId: profile.identity.id } : {}
+      ...state.agentId === void 0 ? { agentId: profile.identity.id } : {},
+      // 人设只在换版时替换：同一份人设每轮重写一次上下文，只会白占 token
+      ...profile.persona === void 0 || profile.persona.etag === state.personaEtag ? {} : {
+        personaSystemPrompt: profile.persona.system_prompt,
+        personaEtag: profile.persona.etag
+      }
     };
     this.profileAt = Date.now();
     await this.options.landings.saveAgent(next);
@@ -1514,7 +1524,8 @@ var ProfileClient = class {
   }
   /** 取一次资料。网络/HTTP 失败抛错，由调用方决定要不要再试。 */
   async fetch() {
-    const response = await fetch(`${this.options.baseUrl}/agent-endpoint/profile?fields=all`, {
+    const fields = "identity,avatar,groups,endpoint,persona";
+    const response = await fetch(`${this.options.baseUrl}/agent-endpoint/profile?fields=${fields}`, {
       headers: {
         accept: "application/json",
         Authorization: `Bearer ${this.options.token}`

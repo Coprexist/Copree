@@ -74,6 +74,12 @@ export interface AgentProfile {
     /** URL 变了它就变：换头像后不必靠时间猜缓存有没有过期 */
     etag: string
   }
+  /** 现役人设（只有显式 `fields=persona` 才返回）：驻外靠它知道自己是谁。 */
+  persona?: {
+    system_prompt: string
+    /** 人设变了它就变：免得每轮都重写一遍上下文里的同一段。 */
+    etag: string
+  }
   endpoint: {
     id: number
     name: string
@@ -93,7 +99,10 @@ export class ProfileClient {
 
   /** 取一次资料。网络/HTTP 失败抛错，由调用方决定要不要再试。 */
   async fetch(): Promise<AgentProfile> {
-    const response = await fetch(`${this.options.baseUrl}/agent-endpoint/profile?fields=all`, {
+    // `fields=all` 不含 persona（它不进默认分组），所以这里显式点名：
+    // 宿主必须知道「自己是谁」，否则模型只能从名字猜。
+    const fields = 'identity,avatar,groups,endpoint,persona'
+    const response = await fetch(`${this.options.baseUrl}/agent-endpoint/profile?fields=${fields}`, {
       headers: {
         accept: 'application/json',
         Authorization: `Bearer ${this.options.token}`,
