@@ -2904,6 +2904,8 @@ class ConvLogConfigBody(PydanticBaseModel):
     compression_threshold: int | None = Field(None, ge=1, le=100)
     idle_threshold_percent: int | None = Field(None, ge=1, le=99)
     compress_target_percent: int | None = Field(None, ge=1, le=99)
+    # 增量门槛量纲是 token，不是比例：1K 以下不如一次摘要的输出多，200K 已超 128K 模型的窗口
+    compact_increment_tokens: int | None = Field(None, ge=1000, le=200000)
     # 保留策略旋钮：None = 不改（要回代码默认就直接清库里的值）
     idle_keep: int | None = Field(None, ge=1, le=500)
     aged_keep: int | None = Field(None, ge=1, le=500)
@@ -2948,6 +2950,7 @@ async def update_conv_log_config(
             compression_threshold=req.compression_threshold,
             idle_threshold_percent=req.idle_threshold_percent,
             compress_target_percent=req.compress_target_percent,
+            compact_increment_tokens=req.compact_increment_tokens,
             knobs=knobs,
         )
         await _log_admin_action(

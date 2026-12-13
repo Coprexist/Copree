@@ -15,6 +15,8 @@ interface GlobalConfig {
   compression_threshold: number
   idle_threshold_percent: number | null
   compress_target_percent: number | null
+  // 增量门槛：量纲是 token（不是比例）。null = 用后端默认（10000）
+  compact_increment_tokens: number | null
   // 保留策略旋钮：null = 用后端代码默认（占位提示「留空 = 用默认」）
   idle_keep: number | null
   aged_keep: number | null
@@ -116,6 +118,7 @@ export default function ConversationLogTab() {
         compression_threshold: config.compression_threshold,
         idle_threshold_percent: config.idle_threshold_percent,
         compress_target_percent: config.compress_target_percent,
+        compact_increment_tokens: config.compact_increment_tokens,
       })
       setConfig(updated)
     } catch (err: any) { alert(err.message) }
@@ -239,6 +242,27 @@ export default function ConversationLogTab() {
                 onChange={v => setConfig({ ...config, compress_target_percent: v })}
               />
               <p className="text-3xs text-textMuted mt-0.5">{t('admin:convlogTargetPercentDesc')}</p>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-textSecondary mb-1">
+                {t('admin:convlogIncrement')}
+              </label>
+              {/* 量纲是 token，不是百分比：与上面三个滑块不同族，用数字框
+                  （滑块 1K-200K 的粒度会把 1 万这种常用值划得没法选） */}
+              <input
+                type="number"
+                min={1000}
+                max={200000}
+                step={1000}
+                placeholder="10000"
+                value={config.compact_increment_tokens ?? ''}
+                onChange={e => setConfig({
+                  ...config,
+                  compact_increment_tokens: e.target.value === '' ? null : parseInt(e.target.value, 10),
+                })}
+                className="field"
+              />
+              <p className="text-3xs text-textMuted mt-0.5">{t('admin:convlogIncrementDesc')}</p>
             </div>
             <button
               onClick={saveConfig}

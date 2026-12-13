@@ -271,6 +271,8 @@ async def get_config_dict(content_repo: ContentRepository) -> dict:
         # 两个系数旋钮：None = 未设置（用代码默认），前端据此显示占位
         "idle_threshold_percent": getattr(config, "idle_threshold_percent", None),
         "compress_target_percent": getattr(config, "compress_target_percent", None),
+        # 增量门槛（token 绝对值）：None = 用代码默认（COMPACT_INCREMENT_TOKENS）
+        "compact_increment_tokens": getattr(config, "compact_increment_tokens", None),
         # 保留策略的旋钮（同上：None = 用代码默认）
         **{knob: getattr(config, knob, None) for knob in _KEEP_KNOBS},
     }
@@ -286,6 +288,7 @@ async def update_config(
     compression_threshold: int | None = None,
     idle_threshold_percent: int | None = None,
     compress_target_percent: int | None = None,
+    compact_increment_tokens: int | None = None,
     knobs: dict[str, int | None] | None = None,
 ) -> dict:
     """更新全局配置
@@ -323,6 +326,12 @@ async def update_config(
         if value < 1 or value > 99:   # 0/100 会贴到区间端点，等于没有这一档
             raise ValueError(f"{label}必须在 1-99 之间")
         setattr(config, field, value)
+    # 增量门槛量纲是 token（不是比例）：下限 1K 小于一次摘要的输出量就没意义，
+    # 上限 200K 已超过 128K 模型的窗口——再大等于永久关闭这道门槛。
+    if compact_increment_tokens is not None:
+        if compact_increment_tokens < 1000 or compact_increment_tokens > 200000:
+            raise ValueError("增量门槛必须在 1000-200000 之间")
+        config.compact_increment_tokens = compact_increment_tokens
 
     # 保留策略的旋钮（条数上限 500、天数上限 365，与前端输入框一致）
     for field, label in _KEEP_KNOBS.items():

@@ -34,6 +34,9 @@ class ConversationLogConfig(Base):
     # 默认值只留在常量里一处，管理员改过的才落库 —— 免得同一个默认值抄两遍
     idle_threshold_percent = Column(Integer, nullable=True)   # T_idle 插值系数（1-99）
     compress_target_percent = Column(Integer, nullable=True)  # T_post = T_hot × 这个比例（1-99）
+    # 冷路径的第二道门槛：自上次压缩以来的**增量**（token，绝对值；NULL = 用代码默认 10K）。
+    # 它与上面两个是同一族旋钮，但量纲不同——那两个是比例，这个是 token 数量。
+    compact_increment_tokens = Column(Integer, nullable=True)
 
     updated_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"))
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())

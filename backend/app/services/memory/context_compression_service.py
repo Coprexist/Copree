@@ -45,6 +45,13 @@ SUMMARY_MAX_TOKENS = 1500
 SUMMARY_RETRY_MAX_TOKENS = 6000
 # messages 总数低于此值不压缩
 MIN_MESSAGES_FOR_COMPRESSION = 8
+# 冷路径的第二道门槛：自上次压缩以来的**增量**（token 绝对值，管理员可覆盖）。
+# 为什么需要它：压完地板约 7.5K，若之后只涨到 18K（离 T_idle 的 38K 还差一半），
+# 缓存过期后那 10K 增量每次唤醒都要重新按未命中付费，而它永远触发不了体积门槛。
+# 10K 来自实测（2026-12-13，近 30 天里 12h+ 空档的 17 个样本）：增量 p50 = 10.8K、
+# p75 = 62K；取 p50 意味着「空档里涨过一屏对话」才值得压一次，再低就变成每次空档
+# 都为几千 token 白跑一次摘要（摘要本身约 1.5K 输出）。
+COMPACT_INCREMENT_TOKENS = 10_000
 
 # 压缩指令：追加在**同一份已拼好的上下文**末尾，不把待压内容重新拼成一段。
 # 前缀缓存按字节匹配。把内容重新拼成一段，请求开头每次不同，命中率为 0。
@@ -60,11 +67,17 @@ COMPACT_INSTRUCTION = (
 
 
 class CompressionThresholds(NamedTuple):
-    """三档阈值（占同一个上下文窗口的比例）——都从热阈值推出，见 docs/dev/conversation_history.md §6"""
+    """四档阈值——三个比例从热阈值推出，增量是**独立的 token 绝对值**，见 §6。
+
+    前三个同量纲（占上下文窗口的比例），增量不是：它的量纲是 token 数，回答的是
+    「涨了多少才值得再压一次」，与窗口大小无关。放进同一个对象是为了只有一个读取入口
+    （get_compression_thresholds），不是为了让它们能互相换算。
+    """
 
     post: float  # T_post：压完能落到多小的地板（摘要 ≤ 热阈值 × COMPRESSION_TARGET_MAX）
     idle: float  # T_idle：久未活跃（缓存经济）触发线，取在 (T_post, T_hot) 内部
     hot: float   # T_hot：热触发线，到了必须压（不压迟早爆窗口）
+    increment: int = COMPACT_INCREMENT_TOKENS  # 冷路径的增量门槛（token 绝对值）
 
 
 # T_idle 在 [T_post, T_hot] 上的插值系数 = 1/e：从 T_post 起覆盖带宽 63.2%，一个单位衰减尺度。
@@ -86,15 +99,35 @@ def _fraction(percent, *, default: float, lo: int, hi: int) -> float:
     return value / 100.0
 
 
-def compression_thresholds(hot: float, *, idle_fraction: float = IDLE_THRESHOLD_FRACTION,
-                           post_fraction: float = COMPRESSION_TARGET_MAX) -> CompressionThresholds:
-    """由热阈值 + 两个系数推出三档：压后地板 / 冷触发线 / 热触发线。
+def _increment(tokens, *, default: int, lo: int = 1_000, hi: int = 200_000) -> int:
+    """增量门槛（token 绝对值）配置 → int：空值/越界回默认。
 
-    系数是**参数**不是全局状态：默认值由常量给（1/e、20%），配置值由
+    与比例旋钮用两套校验：它的量纲是 token，写 60 不可能是「60%」，只会是「60 token」——
+    那样每次唤醒都压，等于关掉所有门槛。所以小于一次摘要的输出量、或大过窗口的，都回默认。
+    """
+    try:
+        value = int(tokens)
+    except (TypeError, ValueError):
+        return default
+    if value < lo or value > hi:
+        logger.warning(f"增量门槛 {value} 越界（应在 {lo}-{hi} token），回退默认 {default}")
+        return default
+    return value
+
+
+def compression_thresholds(hot: float, *, idle_fraction: float = IDLE_THRESHOLD_FRACTION,
+                           post_fraction: float = COMPRESSION_TARGET_MAX,
+                           increment: int = COMPACT_INCREMENT_TOKENS) -> CompressionThresholds:
+    """由热阈值 + 两个系数推出三档，外加一个独立的增量门槛。
+
+    系数是**参数**不是全局状态：默认值由常量给（1/e、20%、10K），配置值由
     get_compression_thresholds 读库后传进来——纯函数保持可测，也没有「谁先跑谁生效」的污染。
     """
     post = hot * post_fraction
-    return CompressionThresholds(post=post, idle=post + idle_fraction * (hot - post), hot=hot)
+    return CompressionThresholds(
+        post=post, idle=post + idle_fraction * (hot - post), hot=hot,
+        increment=int(increment),
+    )
 
 
 # 中文（CJK/假名/全角）与其它字符的 token 密度差 2~3 倍：一律按 4 字符/token 会把
@@ -140,13 +173,15 @@ def estimate_tokens(messages: list[dict]) -> int:
 
 
 async def get_compression_thresholds(db) -> CompressionThresholds:
-    """读配置 → 三档阈值（**唯一入口**：调用点不再自己乘系数、也不再各读一次配置）。
+    """读配置 → 四档阈值（**唯一入口**：调用点不再自己乘系数、也不再各读一次配置）。
 
-    三列都可空：空 = 用常量默认；越界也回默认。idle 系数必须落在 (0, 1) 内，否则退回 1/e
+    四列都可空：空 = 用常量默认；越界也回默认。idle 系数必须落在 (0, 1) 内，否则退回 1/e
     ——贴 0/1 两端就退化成没有冷阈值（docs/dev/conversation_history.md §6）。
+    增量那一列量纲不同（token 数），有自己的一对上下界，见 _increment。
     """
     db = _ensure_repo(db)
     hot, post_fraction, idle_fraction = COMPRESSION_THRESHOLD, COMPRESSION_TARGET_MAX, IDLE_THRESHOLD_FRACTION
+    increment = COMPACT_INCREMENT_TOKENS
     try:
         from sqlalchemy import select
         from app.models.conversation_log import ConversationLogConfig
@@ -154,14 +189,18 @@ async def get_compression_thresholds(db) -> CompressionThresholds:
             ConversationLogConfig.compression_threshold,
             ConversationLogConfig.compress_target_percent,
             ConversationLogConfig.idle_threshold_percent,
+            ConversationLogConfig.compact_increment_tokens,
         ).where(ConversationLogConfig.id == 1))).one_or_none()
         if row:
             hot = _fraction(row[0], default=hot, lo=1, hi=100)
             post_fraction = _fraction(row[1], default=post_fraction, lo=1, hi=99)
             idle_fraction = _fraction(row[2], default=idle_fraction, lo=1, hi=99)
+            increment = _increment(row[3], default=increment)
     except Exception as e:
         logger.warning(f"读取压缩配置失败，用默认值: {e}")
-    return compression_thresholds(hot, idle_fraction=idle_fraction, post_fraction=post_fraction)
+    return compression_thresholds(
+        hot, idle_fraction=idle_fraction, post_fraction=post_fraction, increment=increment,
+    )
 
 
 def should_compress(
@@ -175,15 +214,6 @@ def should_compress(
         return False
     estimated = estimate_tokens(messages)
     return estimated >= int(context_window * threshold)
-
-
-# 冷路径的第二个入口：体积还没到 T_idle，但「自上次压缩以来涨得够多」也压。
-# 为什么需要它：压完地板约 7.5k，若之后只涨到 18k（离 T_idle 的 38k 还差一半），
-# 缓存过期后的每一次唤醒都要为这 10k 增量重复付费，而它永远不会触发体积门槛。
-# 10k 这个数来自实测（2026-12-13，近 30 天里 12h+ 空档的 17 个样本）：增量
-# p50 = 10.8k、p75 = 62k，取 p50 意味着「空档里涨过一屏对话」才值得压一次；
-# 再低就变成每次空档都为几千 token 白跑一次摘要（摘要本身约 1.5k 输出）。
-COMPACT_INCREMENT_TOKENS = 10_000
 
 
 def should_compact_by_increment(
@@ -220,7 +250,7 @@ def cold_compaction_due(
     """
     return should_compress(
         messages, context_window=context_window, threshold=thresholds.idle
-    ) or should_compact_by_increment(messages, base_tokens)
+    ) or should_compact_by_increment(messages, base_tokens, increment=thresholds.increment)
 
 
 def _not_compressed(messages: list[dict], reason: str) -> dict:

@@ -161,3 +161,48 @@ async def test_segment_write_uses_canonical_ref_and_stores_after_tokens(migrated
         await db.commit()
 
         assert await latest_after_tokens(db, agent_id=914, context_ref="1_253") == 7_400
+def test_cold_gate_reads_the_increment_from_thresholds():
+    """增量门槛随阈值对象走（不再是函数里的常量）——面板改的就是这个数。"""
+    from app.services.memory.context_compression_service import (
+        cold_compaction_due, compression_thresholds, estimate_tokens,
+    )
+
+    window = 128_000
+    messages = _msgs(10, "上下文增量门槛测试" * 300)      # ≈18K：体积远不到 T_idle
+    base = estimate_tokens(messages) - 6_000              # 自上次压缩涨了 6K
+
+    loose = compression_thresholds(0.60, increment=5_000)
+    tight = compression_thresholds(0.60, increment=50_000)
+    assert cold_compaction_due(messages, context_window=window, thresholds=loose,
+                               base_tokens=base) is True
+    assert cold_compaction_due(messages, context_window=window, thresholds=tight,
+                               base_tokens=base) is False
+
+
+async def test_db_knob_overrides_increment_and_clamps(migrated_db):
+    """增量门槛是库里的一列：设了就用它；写坏了（越界）回默认，不能变成每次唤醒都压。"""
+    from sqlalchemy import text
+
+    from app.database import async_session
+    from app.services.memory.context_compression_service import (
+        COMPACT_INCREMENT_TOKENS, get_compression_thresholds,
+    )
+
+    async with async_session() as db:
+        await db.execute(text(
+            "INSERT INTO conversation_log_config (id, compression_threshold, compact_increment_tokens) "
+            "VALUES (1, 60, 5000) ON CONFLICT (id) DO UPDATE SET "
+            "compression_threshold=60, compact_increment_tokens=5000"
+        ))
+        await db.commit()
+        assert (await get_compression_thresholds(db)).increment == 5_000
+
+        # 60 只可能是「60 token」——那是每次唤醒都压，必须回默认
+        await db.execute(text("UPDATE conversation_log_config SET compact_increment_tokens=60 WHERE id=1"))
+        await db.commit()
+        assert (await get_compression_thresholds(db)).increment == COMPACT_INCREMENT_TOKENS
+
+        # NULL = 用代码默认（管理员没改过）
+        await db.execute(text("UPDATE conversation_log_config SET compact_increment_tokens=NULL WHERE id=1"))
+        await db.commit()
+        assert (await get_compression_thresholds(db)).increment == COMPACT_INCREMENT_TOKENS
