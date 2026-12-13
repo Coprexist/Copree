@@ -225,7 +225,10 @@ Slack 之所以要 `envelope_id` + ack + 重投，是因为它每条事件独立
   "frame":  { "id": "f_3a1", "type": "group_chat", "context_ref": "group:12",
               "status": "active", "doing": "在群里聊天",
               "todo": null, "plan": null, "why": null, "journal": null },
-  "events": [ { "seq": 1044, "kind": "message", "sender": {…}, "text": "…", "mentions_me": true } ],
+  "events": [ { "seq": 1044, "kind": "message",
+                "at": "2026-12-13T12:46:40.897176+00:00",
+                "at_text": "2026-12-13 20:46 Asia/Shanghai（周六），约 0.2 小时前",
+                "sender": {…}, "text": "…", "mentions_me": true } ],
   "memory": [ { "id": 88, "title": "…", "content": "…", "fingerprint": "a1b2c3d4", "changed": false } ],
   "next_seq": 1045
 }
@@ -235,6 +238,11 @@ Slack 之所以要 `envelope_id` + ack + 重投，是因为它每条事件独立
 - **两个数组，不是一**：`events` 用线性游标（`seq`，不可重排、断线续传），`memory` 用 id + 内容指纹（无序、按相关性投、改过要补一版）。并成一个数组看着更简约，但会把两种判定压到一条游标上——「记忆改过要重投」和「消息不能重投」会当场打架。
 - **能推导的不发**：接入点与 agent 身份由连接绑定，不重复发。
 - 幂等：同一个 `cursor` 重复调用返回同一批，不推进状态。
+- **时间给两样，各服务一种读者**：`at` 是机器口径（严格 ISO 8601，UTC 带偏移，可解析、可比较），
+  `at_text` 是提示词素材（展示时区的人读读数，附「大约多久之前」）。一个字段同时当这两种用，
+  两头都不讨好——裸 UTC 没有时区标签，模型得自己换算；给人读的中文串又解析不了。相对读数
+  是必要的：运行时停摆后一次取回十条旧事件，只有绝对时刻，模型会把前几天的旧事当成刚来的回。
+  时区取 `settings.display_timezone`，与站内提示词同一个来源。
 - **返回形状按 MCP 规范双写**：`structuredContent` 放上面这个 JSON，同时把同一份 JSON 序列化成一个 `text` 内容块放进 `content`。规范原文是「a tool that returns structured content SHOULD also return the serialized JSON in a TextContent block」——只给 `structuredContent` 会让旧 client 拿到空结果。
 - 工具名合规：1–128 字符，只许 `A-Za-z0-9_.-`，服务内唯一（`send_message` / `fetch_events` / `report_notice` / `update_config` 均合规）。
 

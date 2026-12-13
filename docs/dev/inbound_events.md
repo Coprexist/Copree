@@ -124,7 +124,7 @@ InboundEvent.friend_request(agent_id=..., requester_id=..., requester_name=..., 
 ### 3.1 平台侧
 
 - `world_event_wake(event) -> (session_block, user_content)`：世界事件的两段话
-- `wake_message(...)` / `written_at_text(...)`：闹钟那条 user 消息（必须带「现在」，理由见函数注释）
+- `wake_message(...)`：闹钟那条 user 消息（必须带「现在」，理由见函数注释）；「这条计划写于何时」用 `utils/pure/timeutil.written_at_text()`——纯函数，与 `local_time_text` 放一起
 - `ALARM_SESSION_BLOCK`：闹钟的固定会话段
 
 调用方只负责取数据、判权限、开轮，不再拼字。
@@ -133,6 +133,9 @@ InboundEvent.friend_request(agent_id=..., requester_id=..., requester_name=..., 
 
 `event_payload(event) -> (kind, payload)` 是唯一出口：新增触发类型只在这里加一个分支，
 `events.record()` 与 `fetch()` 不必知道种类。
+
+信封（`seq` / `kind` / `at` / `at_text`）不归它管，由 `events._envelope()` 决定：所有 kind 一致，
+且压过 payload 的同名键——否则同一条事件换个 kind 就能拼出不同的信封，而宿主读信封的代码只有一份。
 
 外驻载荷的形状规则（契约 §3）：
 

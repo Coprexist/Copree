@@ -10,7 +10,8 @@
   `next_cursor`。平台不替运行时记进度——它崩溃重启后从自己的游标续上（规范 D3）。
 
 事件的**形状**不在这里：第一层是 `app/services/inbound/event.py`（`InboundEvent`），
-外驻这一侧的载荷由 `inbound/render/transport.py` 渲染。本模块只认 `InboundEvent`。
+外驻这一侧的**内容**由 `inbound/render/transport.py` 渲染。本模块只认 `InboundEvent`，
+另外负责**信封**——游标、种类、时刻由 `_envelope()` 统一拼（判据见那里的注释）。
 """
 from __future__ import annotations
 
@@ -19,6 +20,7 @@ from typing import Iterable
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings
 from app.database import on_commit
 from app.models.agent import Agent
 from app.models.agent_endpoint import AgentEndpoint
@@ -33,6 +35,7 @@ from app.services.inbound.event import (
     InboundEvent,
 )
 from app.services.inbound.render.transport import event_payload
+from app.utils.pure.timeutil import to_iso, written_at_text
 
 DEFAULT_FETCH_LIMIT = 50
 MAX_FETCH_LIMIT = 200
@@ -162,6 +165,29 @@ async def handoff_wake(db: AsyncSession, event: InboundEvent) -> bool:
     return True
 
 
+def _envelope(row: AgentEvent) -> dict:
+    """一条事件在外驻一侧的信封：游标、种类、时刻。
+
+    与 `inbound/render/transport.event_payload` 分工：那里决定「事件内容长什么样」
+    （按 kind 分支），这里决定「信封长什么样」（所有 kind 一致）。信封字段不由 payload
+    自带——否则同一条事件换个 kind 就会拼出不同的信封，而宿主读信封的代码只有一份。
+
+    时间给两样，因为服务两种读者：
+    - `at` 是机器口径，严格 ISO 8601（UTC，带偏移），走 `to_iso` 这个唯一序列化出口；
+    - `at_text` 是提示词素材，展示时区的人读读数并附「大约多久之前」，宿主直接粘贴。
+    一个字段同时当这两种用，两头都不讨好：裸 UTC 没有时区标签，模型得自己换算；
+    而给人读的中文串，机器解析不了。
+    """
+    created = row.created_at
+    return {
+        **(row.payload or {}),
+        "seq": row.id,
+        "kind": row.kind,
+        "at": to_iso(created),
+        "at_text": written_at_text(created, settings.display_timezone),
+    }
+
+
 async def fetch(
     db: AsyncSession, agent_id: int, *, after: int = 0, limit: int = DEFAULT_FETCH_LIMIT,
 ) -> dict:
@@ -195,15 +221,7 @@ async def fetch(
         if agent is not None:
             etag = profile_version(agent)
     return {
-        "events": [
-            {
-                "seq": row.id,
-                "kind": row.kind,
-                "at": row.created_at.isoformat() if row.created_at else None,
-                **(row.payload or {}),
-            }
-            for row in rows
-        ],
+        "events": [_envelope(row) for row in rows],
         "next_cursor": rows[-1].id if rows else after,
         "profile_etag": etag,
     }

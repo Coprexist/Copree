@@ -114,6 +114,49 @@ async def test_fetch_carries_profile_version(migrated_db):
         assert third["profile_etag"] == second["profile_etag"]
 
 
+async def test_fetch_splits_time_into_machine_and_prompt_forms(migrated_db):
+    """时间给两样：`at` 是机器口径，`at_text` 是提示词素材。
+
+    一个字段同时当这两种用，两头都不讨好：裸 UTC（无时区、带微秒）没有时区标签，模型得
+    自己换算；而给人读的中文串机器解析不了。所以 `at` 走 `to_iso`（带偏移、可还原），
+    另给一份展示时区的读数，宿主直接粘贴。
+    """
+    agent_id = await _seed_agent()
+    from datetime import datetime
+
+    from app.config import settings
+    from app.database import async_session
+    from app.models.agent_event import AgentEvent
+    from app.services.agent_endpoint import events, service
+    from app.services.agent_endpoint.events import _envelope
+    from app.services.inbound.event import InboundEvent
+
+    async with async_session() as db:
+        await service.create_endpoint(db, agent_id=agent_id, name="我的 DSH")
+        await events.publish(
+            db, InboundEvent.message(group_id=7, message_id=100, content="早"), agent_id=agent_id,
+        )
+        await db.commit()
+
+        event = (await events.fetch(db, agent_id))["events"][0]
+
+        # 机器口径：严格 ISO 8601 带偏移，能原样还原成同一个时刻
+        assert event["at"].endswith("+00:00")
+        restored = datetime.fromisoformat(event["at"])
+        assert restored.tzinfo is not None
+
+        # 提示词素材：展示时区的人读读数，且刚写下的事件必然落在「几小时前」里
+        assert settings.display_timezone in event["at_text"]
+        assert "小时前" in event["at_text"]
+
+    # 信封压过载荷：payload 里混进同名键也不会假扮游标/种类
+    row = AgentEvent(agent_id=agent_id, kind="message", payload={"seq": 999, "kind": "spoofed"})
+    row.id = 5
+    row.created_at = datetime(2026, 12, 13, 12, 46, 40)   # 库里就是这个形状：无时区 UTC
+    envelope = _envelope(row)
+    assert envelope["seq"] == 5 and envelope["kind"] == "message"
+
+
 async def test_revoke_stops_recording(migrated_db):
     agent_id = await _seed_agent()
     from app.database import async_session
