@@ -493,6 +493,19 @@ export default function ChannelCard({ agentId, showTitle = true }: { agentId: nu
     return api.put(base, { values })
   }, t('tool:channel.saved'))
 
+  /** 删除通道：配置、期望运行态与插件侧账号绑定一起清。
+   *  重建要重新填凭据，所以先确认；这也是"这条通道不要了"的唯一出口。 */
+  const remove = async () => {
+    const ok = await confirmAsync({
+      title: t('tool:channel.removeTitle'),
+      message: t('tool:channel.removeConfirm', { label: pick(lang, view?.label, view?.label_en, view?.label_ja) || '' }),
+      confirmText: t('tool:channel.remove'),
+      danger: true,
+    })
+    if (!ok) return
+    await act('remove', () => api.delete(base), t('tool:channel.removed'))
+  }
+
   /** 给某个 QQ 群指定落点 = 合并到这个群：走后端一处收尾（AI 入群 + 源落点群归档）。
    *  只有"选回默认落点"才是纯配置动作（把这个群从映射表里删掉，不涉及成员）。 */
   const saveLanding = (origin: string, value: string) => {
@@ -613,6 +626,12 @@ export default function ChannelCard({ agentId, showTitle = true }: { agentId: nu
       items: { at: string; action: string; raw: string; ok: boolean; ms: number }[]
     } | null
   const filled = Object.values(draft).some(v => v.trim()) || Object.values(secretDraft).some(v => v.trim())
+  // 连接状态由后端的连接状态机给（见 utils/pure/connection_fsm）：
+  // 界面读状态，不读日志——废弃通道空转 26 天那种事，靠翻日志是发现不了的。
+  const channelState = String(view.detail?.channel_state || '')
+  const failures = Number(view.detail?.consecutive_failures || 0)
+  const lastSuccess = Number(view.detail?.last_success_at || 0)
+  const staleDays = lastSuccess ? Math.floor((Date.now() / 1000 - lastSuccess) / 86400) : null
 
   /** 插件字典里的三语文案：缺项退回 fallback（不猜、不翻译机器名） */
   const trailText = (dict: Record<string, TrailText> | undefined, key: string, fallback: string) => {
@@ -1204,6 +1223,24 @@ export default function ChannelCard({ agentId, showTitle = true }: { agentId: nu
         </Card>
       )}
 
+      {/* 连接状态：连不上时把"试了多少次、多久没连上"直接写出来，不让人去翻日志 */}
+      {channelState !== 'connected' && (
+        <div className="flex items-center gap-2 flex-wrap text-3xs rounded-card border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-amber-600 dark:text-amber-400">
+          <AlertTriangle size={13} className="shrink-0" />
+          <span>
+            {channelState === 'degraded'
+              ? t('tool:channel.stateDegraded', { n: failures })
+              : t('tool:channel.stateConnecting')}
+          </span>
+          <span className="opacity-60">·</span>
+          <span>
+            {lastSuccess
+              ? t('tool:channel.lastSuccessDays', { n: Math.max(0, staleDays ?? 0) })
+              : t('tool:channel.neverConnected')}
+          </span>
+        </div>
+      )}
+
       {/* 动作条：保存 + 缺口 / 报错，都在按钮这一行，视线不用来回跳 */}
       <div className="flex items-center gap-3 flex-wrap">
         <Button
@@ -1217,6 +1254,11 @@ export default function ChannelCard({ agentId, showTitle = true }: { agentId: nu
         </Button>
         {missingText && <span className="text-3xs text-amber-600 dark:text-amber-400">{t('tool:channel.missing', { fields: missingText })}</span>}
         {!!view.detail?.last_error && <span className="text-3xs text-rose-400">{t('tool:channel.lastError', { error: String(view.detail.last_error) })}</span>}
+        {view.configured && (
+          <Button size="sm" variant="ghost" className="ml-auto" loading={busy === 'remove'} onClick={remove}>
+            {t('tool:channel.remove')}
+          </Button>
+        )}
       </div>
 
       {msg && (

@@ -120,7 +120,9 @@ async def test_format_notice_is_delivered_once_per_ledger(migrated_db):
         assert event["ref"] == NOTICE_REF and "compress_context" in event["content"]
 
         assert await append_events(db, _Agent(), GROUP_REF, [event]), "第一次要落账"
-        assert await append_events(db, _Agent(), GROUP_REF, [event]) == [], "投过不再投"
+        # 投过之后：幂等由「账本里已有这个 ref」判定，不再靠写入侧按正文去重
+        ledger = await history_service.read(db, 47, GROUP_REF)
+        assert _render_migration_notice(ledger) is None, "这段账本已经提示过，不再产生"
 
 
 async def test_compact_rerenders_the_kept_messages(migrated_db):

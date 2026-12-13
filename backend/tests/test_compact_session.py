@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+from app.ai.llm_request import LlmRequest
 from app.services.memory import context_compression_service as ccs
 from app.services.world import world_chat_compact as wcc
 from app.services.world import world_chat_service as wcs
@@ -156,12 +157,17 @@ async def test_command_and_tool_share_one_summary_text():
     assert "6 条" in out.text and "工具卡片与思考不进模型上下文" in out.text
 
 
-async def test_summary_call_disables_thinking_and_retries_when_budget_is_eaten():
+async def test_summary_call_inherits_round_params_and_retries_when_budget_is_eaten():
     """2026-09-17 用户报「上下文压缩失败：摘要生成失败: LLM 返回空摘要」的契约守卫。
 
     病根：DeepSeek v4 默认思考，思考 token 与正文抢**同一个** max_tokens 预算——同一份 22k tokens
     输入实测 budget=800 时 completion=800/reasoning=800/finish_reason=length/content 空。
-    契约：① 摘要调用必须**显式关思考**；② 首答为空要**加大预算重试**；③ 两次都空才报错（带 finish_reason）。
+
+    契约（2026-12-13 调整）：
+    ① 参数沿用本轮正常请求（temperature / thinking / system_layout）——压缩是「同一份上下文 +
+       末尾一条指令」的普通调用，自带一套参数会让请求指纹不同、前缀缓存不命中；
+    ② 首答为空要**加大预算重试**；
+    ③ 两次都空才报错（带 finish_reason）。
     """
     import app.ai.llm as llm
 
@@ -176,15 +182,23 @@ async def test_summary_call_disables_thinking_and_retries_when_budget_is_eaten()
     original = llm.chat_completion
     llm.chat_completion = fake_chat_completion
     try:
-        summary = await ccs._request_summary(
-            [{"role": "user", "content": "请总结"}],
-            model="m", api_base_url="https://api", api_key="k",
+        summary, usage = await ccs._request_summary(
+            LlmRequest(
+                model="m", temperature=0.8, thinking_enabled=True,
+                system_layout="leading",
+            ).with_prompt([{"role": "user", "content": "请总结"}]),
+            api_base_url="https://api", api_key="k",
         )
     finally:
         llm.chat_completion = original
 
     assert summary == "摘要正文"
-    assert [c["thinking_enabled"] for c in calls] == [False, False]       # 每次都显式关思考
+    # 摘要的真实大小随摘要一起返回：压缩调用必须能落真数，不许再估算
+    assert usage["completion_tokens"] == 200
+    # 参数跟随本轮正常请求：thinking / temperature / 布局都不另起一套
+    assert [c["thinking_enabled"] for c in calls] == [True, True]
+    assert calls[0]["temperature"] == 0.8
+    assert calls[0]["system_layout"] == "leading"
     assert calls[1]["max_tokens"] > calls[0]["max_tokens"]                # 空摘要 → 加大预算
 
 
@@ -198,8 +212,9 @@ async def test_summary_call_reports_finish_reason_when_still_empty():
     llm.chat_completion = always_empty
     try:
         try:
-            await ccs._request_summary([{"role": "user", "content": "请总结"}],
-                                       model="m", api_base_url="https://api", api_key="k")
+            await ccs._request_summary(
+                LlmRequest(model="m").with_prompt([{"role": "user", "content": "请总结"}]),
+                api_base_url="https://api", api_key="k")
             raise AssertionError("空摘要必须报错，不能当成压缩成功")
         except ValueError as e:
             assert "空摘要" in str(e) and "finish_reason=length" in str(e)   # 报错要能诊断

@@ -60,7 +60,6 @@ class CompressContext(ToolPlugin):
         api_base_url = context.get("api_base_url", "")
         model = context.get("_model", "deepseek-v4-pro")
         agent = context.get("_agent")
-        user_id = str(agent.id) if agent else None
 
         if not api_key or not api_base_url:
             return {"error": True, "message": "缺少 API 配置，无法执行压缩"}
@@ -78,13 +77,20 @@ class CompressContext(ToolPlugin):
                 model=model,
                 keep_system=True,
                 keep_last_n=keep_last_n,
-                user_id=user_id,
+                # 压缩是「同一份上下文 + 末尾一条指令」的普通调用：
+                # 请求体从本轮请求派生，请求指纹才一致，前缀缓存才认（2026-12-13）
+                request=context.get("_request"),
             )
 
             if stats.get("compressed"):
                 # 更新 context 中的消息引用（原地替换）
                 messages.clear()
                 messages.extend(new_messages)
+                # 这次压缩是真实计费调用：累加进本轮总账，否则它的 tokens 不落任何一张表
+                total_usage = context.get("_total_usage")
+                if isinstance(total_usage, dict):
+                    from app.utils.pure.llm_usage import add_usage
+                    add_usage(total_usage, stats.get("usage"))
                 # 解锁点：只换内存里的数组等于没压——下一轮 build_messages 又从账本把原文端回来。
                 # 线上实测（2026-10-04 群 69）：AI 自己 compact 完当轮 13 条，下一轮弹回 120 条。
                 if agent is not None:
@@ -119,18 +125,25 @@ class CompressContext(ToolPlugin):
                 "message": f"上下文未压缩：{reason}。如确需压缩可调小 keep_last_n 或换更长的对话",
             }
 
+        usage = stats.get("usage") or {}
         return {
             "success": True,
             "compressed": True,
+            # 真数：这次压缩请求的输入与摘要
             "before_tokens": stats.get("before_tokens", 0),
+            "summary_tokens": stats.get("summary_tokens", 0),
+            "cached_tokens": int(usage.get("cached_tokens") or 0),
+            # 估算：压缩后整份上下文多大，只有下一次真实调用才报得出来
             "after_tokens": stats.get("after_tokens", 0),
+            "after_tokens_estimated": True,
             "compression_ratio_pct": stats.get("compression_ratio_pct", 0),
             "compressed_count": stats.get("compressed_count", 0),
             "after_count": stats.get("after_count", 0),
             "message": (
-                f"上下文压缩完成：{stats.get('before_tokens', '?')} → "
-                f"{stats.get('after_tokens', '?')} tokens"
-                f"（{stats.get('compression_ratio_pct', '?')}%），"
+                f"上下文压缩完成：输入 {stats.get('before_tokens', '?')} tok"
+                f"（命中 {int(usage.get('cached_tokens') or 0)}）、"
+                f"摘要 {stats.get('summary_tokens', '?')} tok；"
+                f"上下文现在约 {stats.get('after_tokens', '?')} tok（估算，下一次真实调用确认），"
                 f"保留了最近 {keep_last_n} 条消息"
             ),
         }

@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
+from app.ai.llm_request import LLM_MAX_TOKENS_DEFAULT   # 请求体参数的唯一出处，与 LlmRequest 同源
 from app.ai.prefix import guard as prefix_guard, locked as prefix_locked
 from app.models.group import Group as GroupModel
 from app.models.context_config import ContextConfig
@@ -31,7 +32,7 @@ from app.utils.pure.tool_text_protocol import (
 )
 from app.utils.pure.llm_usage import normalize_usage
 from app.utils.pure.prompting import (
-    resolve_model, build_personality_segment, format_time_shanghai,
+    resolve_model, build_personality_segment, format_message_time,
     format_message, format_context_for_ai, assemble_system_prompt,
     chronological,
 )
@@ -92,7 +93,7 @@ LLM_REQUEST_TIMEOUT_SECONDS = 120.0  # httpx 请求超时（云端）
 # 2026-11-22 实测 deepseek-r1:7b 在 CPU 上回一条私信用了 181 秒，120 秒的云端口径
 # 把它判成 ReadTimeout，用户看到的却是"AI 永远不回"。
 LLM_LOCAL_TIMEOUT_SECONDS = 600.0
-LLM_MAX_TOKENS_DEFAULT = 64000     # 默认最大 token 数
+
 
 
 # ══════════════════════════════════════════════════════════════
@@ -821,8 +822,8 @@ def _render_migration_notice(entries: list[dict]) -> dict | None:
 
     **只读判定**：不改任何旧条目、不补写 flags、不触发压缩。旧排版可读，所以通知只是
     "方便时下次 compact 顺手收敛"，不逼 AI 为格式单独烧一轮。
-    幂等靠账本自己的 (kind=notice, ref=render:vN)：同 ref 同内容的事件在写入时就被折叠
-    （context_sync._fold_repeats），投过一次就不再投；compact 重写后旧消息已是新排版，
+    幂等靠账本自己的 ref：`migration_notice` 先看这段账本里有没有 `ref=NOTICE_REF` 的条目，
+    有就不再产生事件（不是靠写入侧比对正文——那层已删）。compact 重写后旧消息已是新排版，
     这条通知也跟着 drop_on_unlock 一起离场。
     """
     from app.utils.pure.history import make_entry
@@ -1498,7 +1499,10 @@ async def _dm_session_list_block(
                 DMMessage.read_at.is_(None),
             )
         )).scalar() or 0
-        last_t = ds.last_message_at.strftime("%m-%d %H:%M") if ds.last_message_at else "—"
+        # 时间必须带时区名：这一行是给 AI 看的，与账本消息行的 [Shanghai 11-30 23:19]
+        # 同一口径。裸的 11:47 它无法判断是哪个时区，跨天时会算错「多久没联系」。
+        last_t = (format_message_time(ds.last_message_at, settings.display_timezone or "UTC")
+                  if ds.last_message_at else "—")
         unread_str = f"，{unread} 条未读" if unread else ""
         lines.append(f"- 私信「{oname}」(会话 {ds.session_id})：最后消息 {last_t}{unread_str}")
     return "\n".join(lines)

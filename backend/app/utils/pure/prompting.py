@@ -175,11 +175,19 @@ def build_personality_segment(
 # 时间格式化
 # ═══════════════════════════════════════════════════════════════
 
-def format_time_shanghai(dt: datetime) -> str:
-    """UTC → 上海时间 (UTC+8)，标注时区让 AI 理解每个用户的时间（纯函数）。"""
-    shanghai = timezone(timedelta(hours=8))
-    local = dt.replace(tzinfo=timezone.utc).astimezone(shanghai)
-    return f"Shanghai {local.strftime('%m-%d %H:%M')}"
+def format_message_time(dt: datetime, tz_name: str) -> str:
+    """消息行里的时间：`MM-DD HH:MM`，**不带时区名**（纯函数）。
+
+    时区由环境段统一声明一次（utils/pure/plugin_env.ENV_TIMEZONE_KEY），此处只换算。
+    旧实现固定 UTC+8 并把 "Shanghai" 拼进每一行：display_timezone 改为 UTC 时，
+    声明的时区与实际换算不一致；每条消息另付约 3 token。
+
+    时区名由调用方传入：纯函数不读配置，测试能钉住任意时区。
+    """
+    from app.utils.pure.timeutil import get_zoneinfo   # 缺 tzdata 时降级，不抛
+
+    local = dt.replace(tzinfo=timezone.utc).astimezone(get_zoneinfo(tz_name))
+    return local.strftime("%m-%d %H:%M")
 
 
 # ═══════════════════════════════════════════════════════════════

@@ -12,6 +12,7 @@ import logging
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings
 from app.models.alarm import AgentAlarm
 from app.utils.pure.plan_entry import board_of, make_plan_entry, plan_board, plan_ref
 
@@ -52,6 +53,7 @@ async def deliver_plans(db: AsyncSession, agent, context_ref: str) -> list[dict]
             alarms, context_ref=context_ref,
             current_frame_id=str((frames[-1] if frames else {}).get("id") or ""),
             frames=frames, was_delivered=bool(delivered),
+            tz_name=settings.display_timezone or "UTC",
         )
         if board == delivered:
             return []

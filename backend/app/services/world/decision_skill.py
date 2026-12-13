@@ -696,10 +696,11 @@ async def leave_ledger_notice(db, agent_id: int, group_id: int, note: str) -> No
     两种来源：notify=true 的执行结果；以及"没人叫它"的失败——入群退群没有唤醒链路，
     群消息被触发模式拦下时同样没有，不记进账本它就永远不会知道技能没办成。
 
-    条目带 drop_on_unlock，**投递过才离场**（flags.seen 由 executor 在 LLM 响应回来时打）：
-    "看过一次就不再重复"由它保证，而"还没投出去"的条目在解锁重写时原样搬进新账本——
-    本函数正是落在轮次之外（被拦下 / 入群退群都没有唤醒链路），所以原来"解锁即丢"会让
-    这条通知在 AI 看见之前就没了。
+    条目带 drop_on_unlock：离场只发生在下一次解锁，且只丢弃已投递（flags.seen 为真）的条目。
+    flags.seen 由 executor 在 LLM 响应返回后写入，写入它不删除条目——账本因此保证
+    「投递过一次就不再重复」，同时未投递的条目在解锁重写时原样搬进新账本。
+    本函数落在轮次之外（被拦下、入群退群均无唤醒链路），若按「解锁即丢弃」处理，
+    通知会在 AI 看见之前消失。
     """
     from app.models.agent import Agent
     from app.services.history.context_sync import append_events, context_ref

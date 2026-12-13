@@ -12,9 +12,11 @@ import logging
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings
 from app.utils.pure.plugin_env import (
     ENV_CAPS_KEY,
     ENV_RULES_KEY,
+    ENV_TIMEZONE_KEY,
     EnvContractError,
     canonical,
     changed,
@@ -84,12 +86,15 @@ async def environment_snapshot(db: AsyncSession, group_id: int, *, served: list 
 
     found = served if served is not None else await served_instances(db, group_id)
     env = await current_environment(db, group_id, served=found)
+    # 时区是平台事实，与有没有外部通道无关：站内群也必须有这一条，
+    # 否则账本行里那些只剩 MM-DD HH:MM 的时间戳就没有读取口径（见 ENV_TIMEZONE_KEY）。
+    base = {**(env or {}), ENV_TIMEZONE_KEY: settings.display_timezone or "UTC"}
     if not found:
-        return env                     # 站内群：既没有通道规矩，也没有通道能力这回事
+        return base                    # 站内群：既没有通道规矩，也没有通道能力这回事
     rules = await channel_rules(db, group_id, served=found)
     caps = await channel_caps(db, group_id, served=found)
     return {
-        **(env or {}),
+        **base,
         ENV_RULES_KEY: rules,
         ENV_CAPS_KEY: "manage" if CAP_CHANNEL_MANAGE in caps else "",
     }
@@ -102,14 +107,21 @@ def _change_text(locked: dict | None, current: dict | None) -> str:
     就不知道是群名人数在动还是"这个群不再接 QQ 了"这种要改行为的事。通知是账本条目，只付一次。
     """
 
-    # 平台自己塞的两条事实各有各的渲染出口（环境句 / 通道规矩段 / 能力变化段），
+    # 平台自己塞的三条事实各有各的渲染出口（环境句 / 通道规矩段 / 能力变化段 / 时区段），
     # 都不该混进「环境变化」那一句里。
-    platform_keys = {ENV_RULES_KEY, ENV_CAPS_KEY}
+    platform_keys = {ENV_RULES_KEY, ENV_CAPS_KEY, ENV_TIMEZONE_KEY}
 
     def facts(value: dict | None) -> dict | None:
         return {k: v for k, v in (value or {}).items() if k not in platform_keys} or None
 
     lines: list[str] = []
+    tz_before = (locked or {}).get(ENV_TIMEZONE_KEY) or ""
+    tz_now = (current or {}).get(ENV_TIMEZONE_KEY) or ""
+    if tz_before != tz_now:
+        # 时区变化单独成句：它决定此前所有时间戳的换算基准，不是普通环境字段
+        lines.append(
+            f"【时区变化】当前时区改为 {tz_now or 'UTC'}（此前按 {tz_before or 'UTC'} 理解）。"
+        )
     if canonical(facts(locked)) != canonical(facts(current)):
         lines.append(f"【环境变化】{render_environment(facts(current))}")
     rules_before, rules_now = render_channel_rules(locked), render_channel_rules(current)

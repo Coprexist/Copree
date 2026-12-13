@@ -67,13 +67,14 @@
 - **一次性事件一律落成条目**：便签投递、便签撤下（原文保留 + "不要再执行"）、能力变更通知、好友申请、建议回复。
   - 便签从此**没有** `retired` / `notified` 标记，也**不再每轮对账**——投递就是写一条，撤下就是再写一条。
   - 建议回复条目化后，UI 的建议按钮**从条目读**，`ui.suggestions` 退场（避免两份真相）。
-- **同一句话不落第二遍**：`tool`（`[本轮工具]` 总账）与 `notice`（能力变更、模式切换这类平台通知——
-  即策略表里 `fold=True` 的那两类）
-  落账前先跟「同 `kind`、同 `ref` 的上一条」逐字节比，一样就不再落（`context_sync._fold_repeats`
-  → `history_service.last_of`，纯逻辑在 `pure/history.fold_repeats`）。压缩时事件条目**原样搬运**、
-  折不掉，所以这类重复只增不减：线上单段会话里同一条工具总账积了 59 条、`channel_mode` 通知同 ref 积了 9 条。
-  判据只在**写入侧**——账本只追加，回头清理等于改中段，把它后面的前缀缓存全废。
-  `message` / `gap` / `handoff` 这类重复就是内容真的重复，不许折。
+- **写入不按内容去重**：账本回答「发生过什么」。曾经有过一层 `fold_repeats`——落账前把
+  「同 `kind`、同 `ref`、一字不差」的条目直接丢掉。已删除：它只有「字面一样」一个判据，
+  分不出「同一条被投递了两遍」和「两件不同的事碰巧写成一样」，会把真实发生的事件抹掉
+  （两次同样内容的能力变更、两轮各自的工具记录都会被吞成一条）。
+  - 「哪些不值得记」由**生产侧**决定：工具那侧是 `ledger_worthy_tools`（成功只回 `ok` 的
+    读类调用不进账本；失败与 6 个声明 `persistent_effect` 的工具进），见 `executor` 轮末结算；
+  - 「太长怎么办」由**压缩**负责：`tool` 道 `compressible=True`，解锁时揉进摘要；
+  - 写入侧只做一件事：发生过就落一条，不再做第二道内容判断。
 
 #### 投递道（`delivery_lane`）
 
@@ -81,9 +82,8 @@
 它们的**共存规则**不同——能不能合并、压缩时怎么处理、算不算"人在说话"。这些规则原先散在四处按
 `kind` 白名单判断：
 
-- `NEVER_COMPRESSIBLE`（[utils/pure/history.py](../../backend/app/utils/pure/history.py)）——压缩时原样搬运哪几类；
+- 可压缩性（`compressible`，[utils/pure/history.py](../../backend/app/utils/pure/history.py) 的策略表）——压缩时原样搬运哪几类；
 - `flags.drop_on_unlock`——解锁时直接丢哪几类；
-- `last_of(kind, ref)`——同类合并/覆盖；
 - `proxy_judge` 只认 `kind="message"`——"他们在聊什么"的判据。
 
 每加一个 `kind` 就要回来把这四处各想一遍。`delivery_lane` 是它们共用的那层归类：
@@ -97,36 +97,33 @@
 两个字段都能被调用方指定，就会出现「kind 说这是便签、lane 说这是通知」的自相矛盾。
 换道只改 `LANE_OF_KIND`，历史数据一个字不动。
 
-**策略表**（`LANE_POLICY`）给每条道三个默认答案，判断点直接查表：
+**策略表**（`LANE_POLICY`）给每条道两个默认答案，判断点直接查表：
 
-| 道 | `compressible` | `fold` | `proxy_visible` | 谁在里面 |
-|---|---|---|---|---|
-| `message` | 是 | 否 | 否 | `message` / `gap` / `suggestion` / `summary` |
-| `tool` | 是 | 是 | 否 | `tool` / `thinking` |
-| `note` | 否 | 否 | 否 | `note` / `memory` / `experience` / `handoff` |
-| `notice` | 否 | 是 | 否 | `notice` |
-| `plan` | 否 | 否 | 否 | `plan` |
+| 道 | `compressible` | `proxy_visible` | 谁在里面 |
+|---|---|---|---|
+| `message` | 是 | 否 | `message` / `gap` / `suggestion` / `summary` |
+| `tool` | 是 | 否 | `tool` / `thinking` |
+| `note` | 否 | 否 | `note` / `memory` / `experience` / `handoff` |
+| `notice` | 否 | 否 | `notice` |
+| `plan` | 否 | 否 | `plan` |
 
 `KIND_EXCEPTIONS` 只登记与所在道**不同**的那几项，每条都要写清为什么不能跟随所在的道：
 
 | `kind` | 例外 | 理由 |
 |---|---|---|
 | `gap` | `compressible=False` | 「之前还有 N 条没列出来」揉进摘要就丢了 |
-| `thinking` | `fold=False` | 同一段推理再说一遍仍是记录，不是噪声 |
 | `message` | `proxy_visible=True` | 代理只认消息本身，同道的缺口/建议/摘要都不算"人在说话" |
 
-三份清单由策略表派生——`NEVER_COMPRESSIBLE` / `FOLD_KINDS` / `PROXY_VISIBLE_KINDS`——
+派生清单只留一份（`PROXY_VISIBLE_KINDS`，`proxy_judge` 的 SQL 要用）——
 判断点读派生结果，不再各自维护白名单。加 `kind` 时在 `LANE_OF_KIND` 登记一次，策略自动继承；
-文件头有两条断言拦「kind 没登记道」与「例外里出现认不出的 kind」。
-`tests/test_history_delivery_lane.py` 钉住这三份清单与切换前逐项相等，改策略表若动了既有
-`kind` 的行为，先红的就是它。
+完整性由 `tests/test_history_delivery_lane.py` 守着（每个 kind 都登记了道、例外里没有认不出的 kind）。
 
 **`drop_on_unlock` 不进策略表**：它由写入方在 `flags` 里显式给，不按道推导。`notice` 道既有
 只活到解锁的（能力变更、好友申请、决策技能失败提示），也有要长期留着的
 （`report_notice(transient=False)`）——用"道"去猜会把长期通知误判成只活到解锁。
 
 **`kind` 不删**：`lane` 替代不了它。策略表要靠 `kind` 才表达得出例外——`gap` 在 `message` 道
-却不可压缩、`thinking` 在 `tool` 道却不可折叠；代理判定也要排除同道的 `gap` / `suggestion` /
+却不可压缩；代理判定也要排除同道的 `gap` / `suggestion` /
 `summary`。删 `kind` 等于把这些例外一起抹平。
 
 **解锁语义别写成「一次性」**：账本只在解锁点（compact / 超时压缩 / clear）重写，**所有条目
@@ -134,14 +131,14 @@
 
 - `drop_on_unlock`：直接丢，不进摘要（便签、记忆、经历、交接、缺口、能力变更通知…）；
 - 可压缩：揉进摘要（普通消息、工具总账、思考…）；
-- 不可压缩：原样搬运（`NEVER_COMPRESSIBLE` 那批）。
+- 不可压缩：原样搬运（策略表里 `compressible=False` 的那几类）。
 
 「一次性」容易被读成「一轮」，而这里的单位是整个账本段。本文旧称的「一次性条目」指的就是
 第一类（解锁时离场、投递过的才离场），不是指它只活一轮。
 
 **落地分两步**：第一步只写不读——加列、回填、`make_entry` 自动带道，四处判断继续按 `kind`
 走（行为零变化，迁移见 `alembic/versions/0151_agent_history_delivery_lane.py`）；第二步把
-`is_compressible` / `fold_repeats` / `_fold_repeats` / `proxy_judge.recent_ledger` 改成查策略表，
+`is_compressible` / `proxy_judge.recent_ledger` 改成查策略表，
 三份白名单退化成派生清单。
 
 ### 4.1 轮内注入：账本之外的「临时读数」
@@ -169,7 +166,7 @@ messages、**不落库**、随轮消失（决策技能那条没人被唤醒时�
 
 附件（图片 / 文件）走两层，收口都在渲染层（`app/utils/multimodal.py`）：
 
-- **形态**：账本条目里是**段行**——`- 图片 [编号]` / `- 文件 [编号] 名（大小）`——群聊与私信同一口径
+- **形态**：账本条目里是**段行**——`- 图片 1〔file_id=613〕` / `- 文件 1 名（大小）〔file_id=N〕`——群聊与私信同一口径
   （装配点 `chat/entry.py`；两边只各自负责查名字与折正文）。这是"这条消息带了个文件"的长期记录，
   便宜、每轮可见。
 - **内容**：**本轮所有带图消息**都注入真实图片（范围见 §7.1）；文本文件（`text/*`、
@@ -200,11 +197,13 @@ messages、**不落库**、随轮消失（决策技能那条没人被唤醒时�
 **骨架**
 
 ```text
-[Shanghai 11-30 23:19] 书爱（id=243）〔msg_id=5909〕: openAI是国内？
+[11-30 23:19] 书爱（id=243）〔msg_id=5909〕: openAI是国内？
   〔/5909〕
 ```
 
 - **header**：`[时间] 说话人〔msg_id=N〕`——时间、说话人、编号三样恒在此行。
+  时间只写 `MM-DD HH:MM`；时区由环境段声明一次（`当前时区：Asia/Shanghai`，见 §6 环境段），
+  不逐条拼时区名——每条消息省约 3 token。存量条目仍带 `[Shanghai …]`，随下一次 compact 自然消失。
 - **收尾**：缩进两格 `〔/N〕`，与 header 的 N 配对。**配对是结构自证**：看到 `/5909`
   却找不到 `5909`，就知道有东西漏出去了。
 - 缩进两格只用于**段内续行**和**收尾**，所以正文写不出顶格的段头或 header。
@@ -214,7 +213,7 @@ messages、**不落库**、随轮消失（决策技能那条没人被唤醒时�
 单个文字段：正文接在 header 的冒号后（省 token）。多行正文的续行缩进两格。
 
 ```text
-[Shanghai 11-30 23:19] 你（D老师）〔msg_id=5911〕: 第一行
+[11-30 23:19] 你（D老师）〔msg_id=5911〕: 第一行
   第二行
   〔/5911〕
 ```
@@ -222,7 +221,7 @@ messages、**不落库**、随轮消失（决策技能那条没人被唤醒时�
 其余（有回复段 / 附件段，或没有正文）：header 行不带冒号，段行在下。
 
 ```text
-[Shanghai 11-30 23:19] 你（D老师）〔msg_id=5910〕
+[11-30 23:19] 你（D老师）〔msg_id=5910〕
 - 回复 5912｜书爱（id=243）：「你看得到你语音发出的…」
 - 语音 4"：OpenAI 是美国的，上一条我归错了。
 - 图片 1
@@ -281,7 +280,7 @@ messages、**不落库**、随轮消失（决策技能那条没人被唤醒时�
 
 **版本与迁移（2026-12-01 定）**
 
-旧排版是 v1——形态写在正文里、编号挂在行尾：
+旧排版是 v1——形态写在正文里、编号挂在行尾（时间戳带时区名；v2 起只写 `MM-DD HH:MM`）：
 
 ```text
 [Shanghai 11-30 23:19] 书爱（id=243）: [语音] openAI是国内？ [msg_id=5909]
@@ -298,7 +297,7 @@ messages、**不落库**、随轮消失（决策技能那条没人被唤醒时�
 每个会话构建请求时顺手**只读**检查一次（`ai/llm._render_migration_notice`，挂在
 一次性事件的同一出口上）：账本里还有没有 `kind=message` 且
 `flags.get("render_version", 0) < RENDER_VERSION` 的条目。有就投一条账本条目
-（`kind=notice`、`ref=render:v2`，同 kind 同 ref 天然幂等——写入时按 ref 折叠，投过就不再投；
+（`kind=notice`、`ref=render:v2`，`migration_notice` 先看账本里有没有这个 ref，有就不再产生；
 v3 时 ref 跟着变）：
 
 ```text
@@ -415,6 +414,33 @@ compact 重渲染与坏数据降级）。
 1. **确定性修剪**（不调模型）：超长工具输出换成"头部 + 中间标记 + 尾部"，保留工具调用、步骤、错误与元数据；原件留档可回放。
 2. **摘要**（一次模型调用）：把最旧的一段换成摘要，最近的内容逐字保留。
 
+**压缩请求的拼法**
+
+压缩指令追加在**同一份已拼好的上下文**末尾（`COMPACT_INSTRUCTION`），不把待压内容重新拼成一段。
+前缀缓存按字节匹配：重拼后的请求开头与正常请求不同，命中率为 0。
+2026-12-13 实测（agent 49 / `1_120`，350 条上下文）：切段重拼输入 37202 tokens、命中 0；复用前缀输入
+44072 tokens、命中 43904，等效成本约为前者 1/8。复用前缀时请求包含 system（人格、场景、当前任务），
+模型据此判断哪些内容需要保留；重拼后的请求没有 system。
+
+**参数也走派生，不手抄**：请求体由 `ai/llm_request.LlmRequest` 承载，正常对话与压缩都从
+`request_body()` 取（唯一出口）。压缩只调 `with_prompt()`（末尾追加指令）与 `with_max_tokens()`
+（放大摘要预算），其余字段逐项相同。手抄字段清单会漏——2026-12-13 之前漏过 6 个，改完仍漏着
+`provider_supports_thinking`（它决定 `thinking` 字段发不发，漏了在非 DeepSeek 通道上就是另一份
+请求体）。`tests/test_llm_request.py` 钉住三件事：`request_body` 覆盖全部字段、派生只差一处、
+每个键都是 `chat_completion` 的形参。
+
+**用量的三个量**
+
+| 量 | 来源 | 何时有 |
+|---|---|---|
+| 压缩输入 | 该次请求 `prompt_tokens` | 压缩返回即有 |
+| 摘要本身 | 该次请求 `completion_tokens` | 压缩返回即有 |
+| 压缩后整份上下文 | 下一次真实调用的 `prompt_tokens` | 下一次 |
+
+`stats` 的 `before_tokens`、`summary_tokens`、`usage` 是真数；`after_tokens` 是估算，并带
+`after_tokens_estimated: true`。累加只有一个入口 `utils/pure/llm_usage.add_usage`：压缩调用与普通调用
+都进本轮 `total_usage`，最终写入 `ai_conversation_logs.token_usage`。
+
 **摘要的输入与产物**
 
 - **输入必须带思考**（不许剃）：剃了摘要就只剩"做了什么"、丢了"为什么"，压缩后的 AI 立刻变笨。
@@ -447,15 +473,17 @@ compact 重渲染与坏数据降级）。
       「自然常数 + 不贴两端 + 一眼可算」。缓存经济学解不出 e 来，**唯一的定盘星是 §6.1 末尾的
       `cached_tokens` 实测**。顺带一个巧合：`T_post = 0.2 × T_hot` 时它 ≈ `0.494 × T_hot`，约等于「热阈值的一半」。
 - **两条路各自判**：
-  `压 = (本轮已发过消息 AND size ≥ T_hot) OR (久未活跃到点 AND size ≥ T_idle)`
+  `压 = (本轮已发过消息 AND size ≥ T_hot) OR (空闲 AND size ≥ T_idle)`
   热那路超了就压，只是**等本轮发完消息**再压（保全操作链）；冷那路门槛更低，因为省下的是整段冷前缀。
-  三档数值（以及 12h/18h）都要用 `cached_tokens` 实测标定（见下），现在给的是起点不是结论。
-  > 现状 `executor.py:641` 是 `stale or (_has_sent_message and should_compress(...))`——**两路共用同一个阈值**，
-  > 且 `stale` 那路根本没有体积门槛。目标：`stale` 用 `T_idle`、`_has_sent_message` 用 `T_hot`。
+  `executor.py` 的两处 `stale` 判断（调用前空闲压缩、轮内自动压缩）均按此分档，体积是必要条件。
+- **「空闲」的判据是最后一次真实模型调用**（2026-12-13 定）：读 `ai_conversation_logs` 中该 agent、该会话
+  最近一条 `origin='call'` 的 `created_at`，入口 `executor._last_call_at`。
+  不用账本消息行的时间戳：收到消息不等于模型被调用。agent 49 的 `group:81` 在 11-06 之后持续收消息，
+  下一次调用发生在 12-08，按消息时间判断该会话始终显示为活跃。旧实现为此增加「对话跨度」作为第二条判据，
+  该判据对所有多天会话都成立，已删除。
 - **超时压缩 = 解锁点，目的是缓存经济**：缓存被清后少付未命中的钱（见 §6.1）。主站 12h、世界 `compact_idle_hours`（默认 18，0=关）。
-  判定改用**会话最后活跃时间**（别依赖消息正文里的时间戳）；**对齐缓存寿命、用数据定阈值**——DeepSeek 没公开 TTL，
-  用我们已经在记的 `cached_tokens`（主站 `llm.py:283/373`；世界侧 `WorldLLMUsage.cached_tokens` +
-  `routers/worlds.py` 的 `cache_hit_rate_pct`）看命中率随空闲时长怎么衰减，再定 12h/18h 还是别的值。
+  **对齐缓存寿命、用数据定阈值**：DeepSeek 未公开 TTL，用已记录的 `cached_tokens`（主站 `llm.py:283/373`；
+  世界侧 `WorldLLMUsage.cached_tokens` + `routers/worlds.py` 的 `cache_hit_rate_pct`）观察命中率随空闲时长的衰减。
 - **解锁必须"整套"**：重写历史（摘要 + 最近 N 条）+ 卸载该会话登记的远端图引用 + 复位触发规则状态 + 复位思考保留标记 + 清便签副本/条目。
   少做一样就是半解锁（上次便签就是只清了一类）。
   **纪律做成了契约**（第四批 d）：`UNLOCK_STEPS` 是唯一清单（新增动作只加一行、顺序也在这；2026-10-05 迁到 `services/history/context_unlock.py`，`executor` 只转发），
@@ -472,9 +500,9 @@ compact 重渲染与坏数据降级）。
 缓存一没，下一次请求的整段前缀都按未命中计费——上下文越大，白花的钱越多。
 所以要**趁空闲先压小**：等下一次真有人说话时，未命中的只剩"摘要 + 最近 N 条"这么点，
 而且这份新前缀很快又能重新命中。压缩时机对着**缓存寿命**，不是对着"用户体感"（体感变好只是顺带）。
-代码里本来就写着这个理由：`executor.py:1161`「检查对话是否闲置——**缓存大概率已过期，应强制压缩**」、
-`world_chat_service.py:1252`「空闲超时先压缩再继续，**趁缓存最大化利用**」、
+同一条理由在别处也写着：`world_chat_service.py:1252`「空闲超时先压缩再继续」、
 `docs/group_world/implementation.md:102`「一次压缩一次 miss，之后稳定命中」。
+主站空闲判定的原注释「缓存大概率已过期，应强制压缩」随 2026-12-13 改按调用时间判定而重写。
 
 **现状与它解决什么**：
 
@@ -510,9 +538,8 @@ compact 重渲染与坏数据降级）。
   此前这里写过「上一轮的图下一轮变历史就降级 → 那段前缀变 → 从那图起全部 miss」，写错了，已订正。
 - **确定性表示**：同一轮内（工具循环重发请求）同一张图始终渲染成同一个引用（同一个 `file_id`）。
 - **卸载只在 compact / 超预算时做**：解锁点删该会话登记的远端图引用（§7.3）；删掉之后历史里只剩图片段。
-- **历史里只有图片段的代价**：AI 事后想回看旧图时，上下文里只剩图片段，且段里不带 `file_id`，
-  `file_fetch` 只能在"最近一条带附件的消息"范围内挑（`indexes` 挑第几个、`file_ids` 按 id 收、
-  不传收全部）——已知缺口，见 §7.4。
+- **历史里的图片段**：段里带 `〔file_id=N〕`，要看或转发都用它直接指认；`file_fetch` 的
+  `message_id` + `indexes` 是另一条路（按消息挑第几个），见 §7.4。
 - **世界侧未跟进**：`world_chat_service.py` 仍是旧口径（只有最后一条带真实图片字节），第三/四批跟进。
 
 ### 7.1 注入口径（2026-11-25 重定）
@@ -558,16 +585,35 @@ compact 重渲染与坏数据降级）。
 - **失效兜底**：请求 400 且文案指向 file 不存在/过期/已删 → 把 file 块就地降级成
   图片段占位、**只重发一次**；同时把这些 id 标进进程内失效集，下一轮重新上传。
 
-### 7.4 回看旧图（2026-11-29 补上「按消息取」）
+### 7.4 取回旧图（2026-11-29 按消息取，2026-12-13 段内带 `file_id`）
 
-- 上下文里的图片段**不带 `file_id`**，但每个消息块的 header 带 `〔msg_id=N〕`。
-  `file_fetch` 因此支持 `message_id`：给 `〔msg_id=N〕` 就是「收那条消息里的附件」，再配
-  `indexes` 挑第几个、或直接给 `file_ids`，可一次收多个。这条补上了「用户引用着一条旧消息说：
-  把那张图再发一遍」——不传 `message_id` 时仍是「最近一条带附件的消息」。
+- **段里带 `〔file_id=N〕`**（`RENDER_VERSION=3` 起）：附件段的尾巴是这份文件的全局唯一编号，
+  跨群、跨私信都认。AI 要再发一遍某张旧图时直接用它，不必先认出消息 id。
+- 消息块 header 的 `〔msg_id=N〕` 仍可用：`file_fetch` 支持 `message_id` + `indexes` 按条取；
+  不给 `message_id` 时是「最近一条带附件的消息」这个兜底口径。
+- `file_id` 进段不会让前缀随旧消息变化：段是**进账本那一刻**定下的字节，此后不再改写
+  （账本段内只追加，§0）。
 - **这条旧语义在 2026-11-29 之前其实是坏的**：无附件消息存的是 JSON null，`attachments IS NOT NULL`
   把它们全算成"有附件"，于是"最近一条"永远是最新那句文字（见 [存储口径](./message_storage_and_cleanup.md) §3.4.1）。
-- 仍缺：段里没有 `file_id`，AI 得先认出消息 id 才能按条取；把 `file_id` 写进历史段会让前缀
-  随旧消息变化，得先算清缓存代价再动。`read_conversation` 翻到的同样只是图片段。
+
+### 7.5 转发图片（2026-12-13）
+
+- **看见就能发，不必先收**：`send_file` 收 `file_ids`，校验的是 `check_file_access(..., "read")`
+  ——"这份文件在你看得到的消息里"。转发不需要所有权：消息附件快照本来就只存 `file_id`，
+  跨 owner 共用同一份字节是既有能力。
+- **"先收再发"会毁掉来源**：`file_fetch` 收进来的副本记在 `agents/{id}/inbox/`，owner 变成 AI 自己，
+  从那一行看不出原件是谁发的（线上 2026-12-10：`agents/49/inbox/…jpg` 追不到 QQ 用户 174）。
+  转发只记 `file_references` 的 `forward` 行，来源一直在。
+- **两层回执，落点不同**：
+  - 转发者自己：`send_file` 声明 `persistent_effect` 并回 `__note`，于是落进 `[本轮工具]` 总账
+    （`send_file(转发了 file 613 到私信 1_120)`），解锁时随 tool 道进摘要；
+  - 来源帧：`services/content/forward_receipt.py` 按 `file_id` 反查这张图最早出现在哪个私信会话，
+    往那个帧的账本追加一条 notice。**不唤醒**——回执不值得叫醒一个休眠的帧；条目带
+    `drop_on_unlock`，离场跟随下一次解锁（见 `context_sync._survives`），`seen` 只是投递信号。
+- **只认私信来源**：群里同一张图对所有成员可见，"被转发的那个帧"不唯一，给每个看过它的 AI
+  各写一条只是噪声。私信里受众只有一个 AI，通知对象唯一。
+- **来源只按 `file_id` 反查**，不接受调用方传 `context_ref`：那是模型可控的入参，能传就能往任意
+  帧里塞通知。
 
 ## 8. 快照检测（保留，两件事都干）
 
@@ -613,13 +659,12 @@ compact 重渲染与坏数据降级）。
 **已知风险**
 
 - 世界 AI 思考进上下文后历史变重（token 与窗口）。
-- **主站压缩触发有两路，互不依赖，别把空闲那路当唯一**（2026-09-25 修正）：
-  ① 空闲 12h：`_is_conversation_idle`，在 `executor.py:455`（LLM 调用前）与 `:640`（工具循环里）**两处检查点**；
-  函数内**两种判定**：最后一条消息距今 > 12h、对话跨度 > 12h；
-  ② **体积阈值**：`:641` `stale or (_has_sent_message and should_compress(...))`；要求本轮发过消息（保全操作链），
-  且**两条路要分用 `T_hot` / `T_idle`**（见 §6）——现在两路共用同一个阈值。
-  隐患只在①：它读消息正文里的时间戳（`_parse_ts`），历史被压成摘要 / 格式变了 / 窗口里没有可解析时间戳时失效——
-  **后果是少一层保护，不是永不压缩**（② 仍会触发）。建议①改用**会话最后活跃时间**（DB 现成）判定，与②互不依赖。
+- **主站压缩触发分两路，互不依赖**（2026-12-13 收口）：
+  ① 空闲：`_last_call_at` 取该会话最后一次真实模型调用（`ai_conversation_logs.origin='call'` 的
+  `created_at`），超过 12 小时记为空闲；检查点在 `executor.py` 两处（LLM 调用前、工具循环里）。
+  旧实现读消息正文时间戳，并用「对话跨度 > 12h」兜底；跨度对所有多天会话都成立，已与正文解析一并删除。
+  ② **体积阈值**：`stale or (_has_sent_message and should_compress(...))`；要求本轮发过消息（保全操作链），
+  冷/热两路分用 `T_idle` / `T_hot`（见 §6）。空闲只决定用哪档阈值，不单独触发压缩。
 - 用途不同、**不负责压缩**的其它超时（别和上面混）：免打扰到期（`group_members.dnd_until` / `dm.user*_dnd_until`）、
   主动发言意愿（`ai/decider.py:63 idle_seconds` → `utils/pure/willingness.py` 的 `hours_idle`）、
   聊天链深度（`chain_depth`）。世界里另有 `compact_idle_hours`(18) / `auto_new_time`(04:00) / `retention_days`(90)。
@@ -642,7 +687,7 @@ compact 重渲染与坏数据降级）。
   `id / agent_id(FK agents CASCADE) / context_ref / seq / kind / actor / content / ref / flags / created_at`；
   唯一约束 `uq_agent_history_seq(agent_id, context_ref, seq)`，索引 `ix_agent_history_ctx_seq`。
 - **模型** `app/models/agent.py: AgentHistoryEntry`（注释里写了"为什么要这张表"）。
-- **纯函数** `app/utils/pure/history.py`：`ACTORS` / `KINDS` / `ROLE_BY_ACTOR` / `NEVER_COMPRESSIBLE`、
+- **纯函数** `app/utils/pure/history.py`：`ACTORS` / `KINDS` / `ROLE_BY_ACTOR`、
   `make_entry` / `gap_text` / `gap_entry` / `is_compressible` / `entries_to_messages`。
   `gap_text` 是**唯一文案来源**（主站群聊截断提示将来也读它，避免两处各写一遍）。
 - **服务** `app/services/history/history_service.py`：`append`（统一分配 seq，批次顺序即传入顺序，
@@ -786,7 +831,7 @@ compact 重渲染与坏数据降级）。
 
 - `utils/pure/history.py` 新增三个条目构造器（文案唯一来源）：`tools_entry`（**一条**本轮工具总账：
   `send_gm(ok)；view_unread(失败：超时)`——逐个调用落账本会被工具淹没，细节本来在 ConversationLog）、
-  `handoff_entry`（`end_turn.key_note` → kind `handoff`，**加入 NEVER_COMPRESSIBLE**：留给后面自己的不能揉进摘要）、
+  `handoff_entry`（`end_turn.key_note` → kind `handoff`，**不可压缩**：留给后面自己的不能揉进摘要）、
   `thinking_entry`（`keep_thinking=true` 时的整段推理 → kind `thinking`）。新增 kind `handoff`。
 - `executor._seal_turn(...)`：轮末把工具总账 + 交接 + 保留的思考按序写进账本；三个出口
   （`end_turn` 工具 / `intent=end_turn` / 循环走完）共用一次 `_seal(...)` 闭包，失败只告警不致命。
@@ -834,7 +879,8 @@ compact 重渲染与坏数据降级）。
   撤下通知同批返回（也标 `drop_on_unlock`）。文案唯一来源：`pure/cross_state_note.format_note_delivery`。
 - 群聊 / 私信两个调用点都挪到「读完账本之后」并并入 `events`（与能力变更通知同一批、同一位置）。
 - **解锁丢弃（已投递的才丢）**：`rewrite_context` 的通用规则——带 `flags.drop_on_unlock` 的条目
-  **投递过就离场**，哪怕落在「保留最近 N 条」窗口里也走（解锁是便签唯一的退出点）。`seen` 由
+  **在下一次解锁时丢弃已投递的**，即使落在「保留最近 N 条」窗口内也走（解锁是便签唯一的退出点）。
+  `flags.seen` 是投递信号，写入它不删除条目：条目被投递后仍留在账本里，直到下一次解锁。`seen` 由
   executor 在 LLM 响应回来之后写（`history_service.mark_seen`）：渲染进请求 ≠ 看过，请求真的发出去
   才算；没投出去的原样搬进新账本。
 - **便签的投递语义**：40 次调用有效期内，**每进一个会话各投一份**——

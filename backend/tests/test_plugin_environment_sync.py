@@ -65,7 +65,9 @@ async def test_first_read_establishes_baseline_without_notice(migrated_db):
             await db.commit()
         have, locked, notified = await read_frame_env(db, 47, REF)
         assert have, "首次取值要把基线写进会话帧"
-        assert locked == notified == seen
+        from app.config import settings
+        # 平台键 timezone 由 environment_snapshot 无条件并入，基线里必然带它
+        assert locked == notified == {**seen, "timezone": settings.display_timezone or "UTC"}
         assert await history_service.read(db, 47, REF) == [], "建立基线不该发通知"
 
 
@@ -96,8 +98,10 @@ async def test_change_lands_a_notice_and_keeps_the_locked_copy(migrated_db):
             assert (await env_mod.environment_turn(db, agent, 7))[1] is None, "同一份值不再重复投递"
             await db.commit()
         have, locked, notified = await read_frame_env(db, 47, REF)
-        assert notified == {"channel": "qq", "member_num": 28}, "已告知值要推进（去重依据）"
-        assert locked == {"channel": "qq", "member_num": 27}, "锁定那份要等解锁点才换"
+        from app.config import settings
+        tz = settings.display_timezone or "UTC"
+        assert notified == {"channel": "qq", "member_num": 28, "timezone": tz}, "已告知值要推进（去重依据）"
+        assert locked == {"channel": "qq", "member_num": 27, "timezone": tz}, "锁定那份要等解锁点才换"
 
 
 async def test_environment_disappearing_is_a_change(migrated_db):

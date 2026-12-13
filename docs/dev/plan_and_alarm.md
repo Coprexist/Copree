@@ -48,7 +48,8 @@
   板子里只出现绝对时间（本地时区），不出现"还有 N 分钟"这类相对量，所以"没变"就是真的没变。
 - AI 主动调 `list_alarms` / `check_workspace` 看到的就是完整列表；比文本的机制下不需要额外「标记已投」——
   板子没变就不投，变了才投（那点重复的内容它刚从工具结果里看过，无害）。
-- 条目带 `drop_on_unlock`（compact 后重投一轮）并进 `NEVER_COMPRESSIBLE`（与 `handoff` 同款）。
+- 条目带 `drop_on_unlock`，compact 之后计划板重新投一轮：解锁点只按 `flags.seen` 决定去留，
+  不参与可压缩性判断。
 
 ### 3.3 渲染口径（四栏，一起出现）
 
@@ -145,7 +146,7 @@
 | `backend/app/models/agent.py` | `state_stack` / `cross_state_notes` / `foci` / `state_stack_max_chars` / `frame_capacity` / `retire_handover_self` |
 | `backend/app/ai/llm.py` | 群聊路径：锁定段 + 尾部读数(`tail_blocks`) + 账本段（记忆投递在 `sync_group_history` 之前）；私信路径同形。`message 0` 之后**直接进历史**，开头没有注入插槽 |
 | `backend/app/services/history/context_sync.py` | `sync_group_history`(131) / `sync_dm_history` / `append_events`(40) / `rewrite_context`(52) |
-| `backend/app/utils/pure/history.py` | `KINDS` / `NEVER_COMPRESSIBLE` / `make_entry` / `entries_to_messages` / `latest_message_ref` |
+| `backend/app/utils/pure/history.py` | `KINDS` / `make_entry` / `entries_to_messages` / `latest_message_ref` |
 | `backend/app/utils/pure/memory_entry.py`、`services/memory/memory_delivery.py` | 记忆那一半（指纹 + id 去重）；计划的形状更薄：会话键 + 文本比对 |
 | `backend/app/services/agent/workspace_service.py` | `get_current_task_text` / `set_workspace_file`（写 plan/todo 的地方）；零调用的 `get_recovery_context`（“中断恢复提醒”那条路）已删除，任务块仍走尾部读数、被中断只在尾部块里如实呈现 |
 | `backend/app/tools/self_management/` | `set_alarm` / `list_alarms` / `update_alarm` / `cancel_alarm` / `check_workspace` / `manage_workspace` |

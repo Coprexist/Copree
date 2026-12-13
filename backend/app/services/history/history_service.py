@@ -32,22 +32,6 @@ def _row_to_dict(row: AgentHistoryEntry) -> dict:
     }
 
 
-async def last_of(db: AsyncSession, agent_id: int, context_ref: str, *,
-                   kind: str, ref: str = "") -> dict | None:
-    """同 kind、同 ref 的**最近一条**——写入时判「这句是不是刚说过」的唯一查询。
-
-    按 (kind, ref) 一起定位：通知、计划板都靠 ref 归属，同 kind 不同 ref 是两件不同的事。
-    """
-    row = (await db.execute(
-        select(AgentHistoryEntry).where(
-            AgentHistoryEntry.agent_id == agent_id,
-            AgentHistoryEntry.context_ref == context_ref,
-            AgentHistoryEntry.kind == kind,
-            func.coalesce(AgentHistoryEntry.ref, "") == (ref or ""),
-        ).order_by(AgentHistoryEntry.seq.desc()).limit(1)
-    )).scalars().first()
-    return _row_to_dict(row) if row else None
-
 
 # 领号：一次把这一批要用的 seq 区间领走，返回区间起点（条目从 base+1 开始排）。
 # 首写自播种：计数行不存在时按账本现有的 MAX(seq) 起算，所以迁移不回填、老库也接得上。

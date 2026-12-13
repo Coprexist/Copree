@@ -13,7 +13,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 from app.utils.pure.history import make_entry
-from app.utils.pure.prompting import format_time_shanghai
+from app.utils.pure.prompting import format_message_time
 
 PLAN_KIND = "plan"
 PLAN_REF_PREFIX = "plan:"
@@ -57,7 +57,7 @@ def make_plan_entry(context_ref: str, board: str, *, changed: bool = False) -> d
 
 
 def plan_board(alarms, *, context_ref: str, current_frame_id: str = "",
-               frames=None, was_delivered: bool = False) -> str:
+               frames=None, was_delivered: bool = False, tz_name: str = "UTC") -> str:
     """渲染计划板；无内容可显示时返回空串（曾经投过则回一句"已经没有了"）。
 
     was_delivered：这个会话之前投过板子。没有计划时也得说一声，否则 AI 会以为旧计划还算数。
@@ -96,10 +96,11 @@ def plan_board(alarms, *, context_ref: str, current_frame_id: str = "",
     lines = [PLAN_HEADER]
     if mine:
         lines.append("本会话：")
-        lines += [_plan_line(a, frames_by_id) for a in _by_wake(mine)]
+        lines += [_plan_line(a, frames_by_id, tz_name=tz_name) for a in _by_wake(mine)]
     if elsewhere:
         lines.append("排给别处（到点会在那个状态里叫醒你）：")
-        lines += [_plan_line(a, frames_by_id, with_target=True) for a in _by_wake(elsewhere)]
+        lines += [_plan_line(a, frames_by_id, with_target=True, tz_name=tz_name)
+                  for a in _by_wake(elsewhere)]
     if others:
         parts = [f"{_frame_label(frames_by_id.get(key), key)} {count} 条"
                  for key, count in sorted(others.items())]
@@ -110,7 +111,7 @@ def plan_board(alarms, *, context_ref: str, current_frame_id: str = "",
     if fired:
         lines.append("已执行：")
         for alarm in _recent_fired(fired):
-            lines.append(f"- ✅ {_wake_text(_get(alarm, 'fired_at') or _get(alarm, 'wake_at'))} "
+            lines.append(f"- ✅ {_wake_text(_get(alarm, 'fired_at') or _get(alarm, 'wake_at'), tz_name)} "
                          f"{_task_text(_get(alarm, 'task'), PLAN_FIRED_CHARS)} #{_get(alarm, 'id')}")
     lines.append(PLAN_FOOTER)
     return "\n".join(lines)
@@ -149,12 +150,15 @@ def _recent_fired(alarms: list) -> list:
                   or datetime.min.replace(tzinfo=timezone.utc), reverse=True)[:PLAN_FIRED_KEEP]
 
 
-def _wake_text(value) -> str:
-    """绝对时间（本地时区）——板子上不许出现相对量，否则每轮都"变"。"""
+def _wake_text(value, tz_name: str) -> str:
+    """绝对时间（展示时区，不带时区名）——板子上不许出现相对量，否则每轮都"变"。
+
+    时区由环境段统一声明（plugin_env.ENV_TIMEZONE_KEY），板子只写 MM-DD HH:MM。
+    """
     dt = _as_dt(value)
     if dt is None:
         return str(value or "")
-    return format_time_shanghai(dt.astimezone(timezone.utc).replace(tzinfo=None))
+    return format_message_time(dt.astimezone(timezone.utc).replace(tzinfo=None), tz_name)
 
 
 def _task_text(task, limit: int = PLAN_TASK_CHARS) -> str:
@@ -176,8 +180,9 @@ def _frame_label(frame, key: str = "") -> str:
     return f"其他会话({key})" if key else "已关闭的状态"
 
 
-def _plan_line(alarm, frames_by_id: dict, *, with_target: bool = False) -> str:
-    line = (f"- ({_wake_text(_get(alarm, 'wake_at'))}) {_task_text(_get(alarm, 'task'))} "
+def _plan_line(alarm, frames_by_id: dict, *, with_target: bool = False,
+               tz_name: str = "UTC") -> str:
+    line = (f"- ({_wake_text(_get(alarm, 'wake_at'), tz_name)}) {_task_text(_get(alarm, 'task'))} "
             f"#{_get(alarm, 'id')}")
     if with_target:
         line += " → " + _frame_label(frames_by_id.get(str(_get(alarm, "frame_id") or "")),

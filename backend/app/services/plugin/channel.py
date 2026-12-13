@@ -21,11 +21,12 @@ from app.services.plugin import catalog
 from app.services.plugin import config as plugin_config
 from app.services.channel import identity
 from app.services.plugin import runtime_control
+from app.utils.pure import instance_name
 from app.services.plugin.runtime_control import StartFailed, UnknownInstance
 
 logger = logging.getLogger(__name__)
 
-INSTANCE_PREFIX = "agent-"
+INSTANCE_PREFIX = instance_name.INSTANCE_PREFIX
 
 # ── 通道能力标签 ─────────────────────────────────────────────
 # 「这条通道现在确实具备某个能力」的标签集合：工具可见性（ToolPlugin.requires）与前端
@@ -66,15 +67,11 @@ class NoSelfTest(NotImplementedError):
     """这条通道没有可自测的出口（插件没实现 self_test）"""
 
 
-def instance_of(agent_id: int) -> str:
-    return INSTANCE_PREFIX + str(agent_id)
-
-
-def agent_id_of(instance: str) -> int | None:
-    if not instance.startswith(INSTANCE_PREFIX):
-        return None
-    tail = instance[len(INSTANCE_PREFIX):]
-    return int(tail) if tail.isdigit() else None
+# 实例名的解析只有一处实现（utils/pure/instance_name.py）：生命周期清理也要用它，
+# 两个模块各写一份前缀判断，口径分叉时出的事故只会在线上出现。这里保留原名转发，
+# 调用方一行不用改。
+instance_of = instance_name.instance_of_agent
+agent_id_of = instance_name.agent_id_of
 
 
 def declared(plugin_id: str) -> dict[str, Any]:
@@ -923,6 +920,21 @@ async def stop(db: AsyncSession, *, plugin_id: str, agent_id: int) -> dict[str, 
 
     declared(plugin_id)
     return await runtime_control.stop_instance(db, registry_key(plugin_id, instance_of(agent_id)))
+
+
+async def remove(db: AsyncSession, *, plugin_id: str, agent_id: int) -> dict[str, Any]:
+    """删掉这个 AI 在这条插件上的通道：配置、期望运行态、插件自有数据一起清。
+
+    和 stop 的区别是意图：stop 是"先不连着"，配置留着下次直接 start；remove 是
+    "不再要这条通道"——清理后要重新配置、凭据从头填，所以前端必须二次确认。
+    """
+    from app.services.plugin import lifecycle
+
+    ch = declared(plugin_id)
+    instance = instance_of(agent_id)
+    await lifecycle.purge_instance(db, plugin_id, instance)
+    await db.commit()
+    return {"message": f"{ch['label']}通道已删除", "instance": instance}
 
 
 async def self_test(*, plugin_id: str, agent_id: int) -> dict[str, Any]:

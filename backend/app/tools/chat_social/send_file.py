@@ -1,8 +1,19 @@
 """
-send_file 工具 — AI 将已有文件作为附件引用发送（不复制存储）
+send_file 工具 — AI 把文件作为附件发出去
+
+两条入参，两条语义：
+- file_ids：上下文里看到的附件〔file_id=N〕，看得见就能发（零拷贝引用，不必先收进自己的空间）；
+- file_path / file_paths：自己文件空间里的路径。
+
+转发是有持久副作用的动作：消息发出去就撤不回，而"发的是哪一个文件"只在这句
+工具结果里出现过。所以它声明 persistent_effect，并用 __note 把去向写进账本的那条总账
+（[本轮工具] send_file(转发了 file 613 到私信 1_120)）——下一个自己才答得上来。
 """
 import logging
+import os
+
 from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.services.inbound.event import InboundEvent
 from app.tools.base import ToolPlugin, ToolRegistry
 from app.utils.text import COLOR_SYNTAX_HINT, sent_history_hint
@@ -10,56 +21,109 @@ from app.utils.text import COLOR_SYNTAX_HINT, sent_history_hint
 logger = logging.getLogger(__name__)
 
 
+def _as_list(value) -> list:
+    """入参归一成列表：可空、单值、数组三种写法都收。"""
+    if value is None:
+        return []
+    if isinstance(value, list):
+        return [v for v in value if v is not None and v != ""]
+    return [value]
+
+
+async def _collect_attachments(db: AsyncSession, agent_id: int, *,
+                               paths: list, file_ids: list) -> tuple[list[dict], list[str]]:
+    """把路径与 file_id 收成同一份附件快照（按 file_id 去重），返回 (attachments, problems)。
+
+    两条入参的校验不同：
+    - file_path(s)：自己文件空间里的路径，解析不出来就是不存在；
+    - file_ids：看得见就能发。消息附件本来就是按 file_id 共用同一份字节，转发不需要先把
+      它收进自己的空间——收进来反而丢掉来源（副本的 owner 变成自己，追不到原件是谁发的）。
+    """
+    from app.services.content.file_service import ai_file, attachment_snapshot, check_file_access
+
+    attachments: list[dict] = []
+    problems: list[str] = []
+    seen: set[int] = set()
+
+    for raw in paths:
+        path = str(raw).strip()
+        if not path:
+            continue
+        meta = await ai_file(db, agent_id, path)
+        if meta is None or meta.owner_type != "ai" or int(meta.owner_id or 0) != int(agent_id):
+            problems.append(f"{path} 不在你的文件空间里")
+            continue
+        if int(meta.id) in seen:
+            continue
+        seen.add(int(meta.id))
+        attachments.append(attachment_snapshot(meta))
+
+    for raw in file_ids:
+        try:
+            file_id = int(raw)
+        except (TypeError, ValueError):
+            problems.append(f"{raw!r} 不是合法的 file_id")
+            continue
+        if file_id in seen:
+            continue
+        src = await check_file_access(db, file_id, "ai", agent_id, "read")
+        if src is None:
+            problems.append(f"file_id={file_id} 不在你看得到的消息里")
+            continue
+        seen.add(file_id)
+        attachments.append(attachment_snapshot(src))
+
+    return attachments, problems
+
+
 class SendFile(ToolPlugin):
     name = "send_file"
     description = (
-        "将文件空间中已有的一个或多个文件作为附件发送到群聊或私信。"
-        "文件必须先通过 file_write 创建（会自动注册到文件系统）。"
+        "把一个或多个文件作为附件发送到群聊或私信。"
+        "**转发别人发来的文件、或转发上下文里出现过的图，用 file_ids**：附件段后面写着 "
+        "〔file_id=N〕，填那个 N 即可，不需要先用 file_fetch 收进自己的文件空间。"
+        "发自己文件空间里的文件用 file_path / file_paths（先由 file_write 创建）。"
         "群聊用 group_id，私信用 target_user_id（二选一）。"
-        "发送多个文件用 file_paths（数组），单个文件用 file_path（字符串）。"
         "可选附带文字说明 content（支持 Markdown 和彩色文字）。"
         + sent_history_hint("文件消息")
     )
     segment = "chat_social"
+    # 消息发出去就撤不回，而"发的是哪一个文件"只在这句结果里出现过：这条调用要进账本。
+    persistent_effect = True
     parameters = {
-        "file_path": {"type": "string", "nullable": True, "description": "单文件路径（如 workspace/report.md）。与 file_paths 二选一。"},
-        "file_paths": {"type": "array", "items": {"type": "string"}, "nullable": True, "description": "多文件路径数组（如图片列表 [img1.png, img2.jpg]）。与 file_path 二选一。"},
+        "file_ids": {
+            "type": "array", "items": {"type": "integer"}, "nullable": True,
+            "description": "要发送的附件 id，就是附件段后面的 〔file_id=N〕，可一次给多个。"
+                           "跨群、跨私信都认，且不要求先把文件收进自己的空间。",
+        },
+        "file_path": {"type": "string", "nullable": True, "description": "自己文件空间里的单个文件路径（如 workspace/report.md）。与 file_paths / file_ids 三选一。"},
+        "file_paths": {"type": "array", "items": {"type": "string"}, "nullable": True, "description": "自己文件空间里的多个文件路径。与 file_path / file_ids 三选一。"},
         "group_id": {"type": "integer", "nullable": True, "description": "目标群聊 ID（群聊时填写）"},
         "target_user_id": {"type": "integer", "nullable": True, "description": "目标用户 ID（私信时填写）"},
         "content": {"type": "string", "nullable": True, "description": f"附带的文字说明（可选，支持 Markdown 和彩色文字）。{COLOR_SYNTAX_HINT}"},
     }
-    required = ["file_path"]
+    required = []
     states = ["active"]
-    admin_description = "在群聊中发送文件。AI 分享工作成果、资料或图片时调用，支持引用已有文件。"
+    admin_description = "在群聊或私信中发送文件。AI 分享工作成果、资料或图片时调用；可以直接引用上下文里的附件，不必先收进自己的空间。"
     trigger_condition = "AI 需要分享文件到群聊时"
 
     async def execute(self, db: AsyncSession, agent_id: int, group_id: int | None,
                       arguments: dict, context: dict) -> dict:
-        from app.services.content.file_service import ai_file
-        from app.utils.mime import effective_mime
         from app.chat.dm import get_or_create_dm_session
         from app.models.agent import Agent as AgentModel
 
-        file_path = arguments.get("file_path")
-        file_paths = arguments.get("file_paths")
+        arguments = arguments or {}
+        paths = _as_list(arguments.get("file_paths") or arguments.get("file_path"))
+        file_ids = _as_list(arguments.get("file_ids"))
         target_group = arguments.get("group_id", group_id)
         target_user = arguments.get("target_user_id")
         caption = (arguments.get("content") or "").strip()
 
-        # ── 收集文件路径 ──
-        paths = []
-        if file_paths:
-            if isinstance(file_paths, list):
-                paths = file_paths
-            else:
-                paths = [str(file_paths)]
-        elif file_path:
-            paths = [file_path]
-        else:
-            return {"error": True, "message": "请提供 file_path（单个文件）或 file_paths（数组，多个文件）"}
-        if not paths:
-            return {"error": True, "message": "文件路径列表为空"}
-        paths = [p.strip() for p in paths if p.strip()]
+        if not paths and not file_ids:
+            return {"error": True, "message": (
+                "请给出要发送的文件：转发别人发来的文件用 file_ids（填附件段后面的 〔file_id=N〕），"
+                "发自己文件空间里的文件用 file_path 或 file_paths。"
+            )}
 
         # ── 校验：group_id 和 target_user_id 二选一 ──
         if target_group is not None and target_user is not None:
@@ -69,33 +133,12 @@ class SendFile(ToolPlugin):
         if target_group is None:
             target_group = group_id
 
-        # ── 批量查找文件元数据（AI 自己的文件，零拷贝引用） ──
-        attachments = []
-        missing = []
-        for fp in paths:
-            # 路径→元数据只在 file_service.ai_file 一处；这里额外要求"确实归这个 AI 所有"
-            # （send_file 发的是它自己的文件，共享给别人的不算）
-            meta = await ai_file(db, agent_id, fp)
-            if meta is None or meta.owner_type != "ai" or int(meta.owner_id or 0) != int(agent_id):
-                missing.append(fp)
-            else:
-                attachments.append({
-                    "file_id": meta.id,
-                    "name": fp.rsplit("/", 1)[-1].rsplit("\\", 1)[-1],
-                    "path": meta.path,
-                    "size": meta.size,
-                    # 存量行的类型可能是 text/plain（旧 ai_write_file 写死的），
-                    # 这里按扩展名兜底：消息附件快照是前端渲染的唯一依据，错了图就变卡片
-                    "mime_type": effective_mime(meta.path, meta.mime_type),
-                })
-
-        if missing:
-            return {
-                "error": True,
-                "message": (
-                    f"以下文件不存在，请先用 file_write 创建: {', '.join(missing)}"
-                ),
-            }
+        attachments, problems = await _collect_attachments(
+            db, int(agent_id), paths=paths, file_ids=file_ids)
+        if problems:
+            return {"error": True, "message": "；".join(problems) + "。"}
+        if not attachments:
+            return {"error": True, "message": "没有可发送的文件"}
 
         # ── AI 统一用户 ID：建私信会话要用（头像与显示名由受理层认定，这里不再取） ──
         agent_name = context.get("agent_name", f"AI:{agent_id}")
@@ -138,10 +181,12 @@ class SendFile(ToolPlugin):
             if session is None:
                 return {"error": True, "message": "无法创建 DM 会话"}
             address = Address.dm(session["session_id"])
+            where = f"私信 {session['session_id']}"
             # 私信侧的落库原语要求正文非空，纯附件用一个空格占位（沿用原来的形状）
             content = caption if caption else " "
         else:
             address = Address.group(int(target_group))
+            where = f"群 {target_group}"
             content = caption
 
         try:
@@ -163,11 +208,28 @@ class SendFile(ToolPlugin):
             logger.error(f"send_file 投递失败: {e}", exc_info=True)
             return {"error": True, "message": f"发送失败: {str(e)}"}
 
+        sent_ids = "、".join(str(a["file_id"]) for a in attachments)
+        note = f"转发了 file {sent_ids} 到{where}"
+
+        # ── 来源帧回执：图被转走了，让它原来所在的帧知道（不唤醒，写账本） ──
+        try:
+            from app.services.content.forward_receipt import notify_forward_source
+            await notify_forward_source(
+                db,
+                file_ids=[int(a["file_id"]) for a in attachments],
+                from_agent_id=int(agent_id),
+                current_session_id=context.get("session_id"),
+                target_label=where,
+            )
+        except Exception as e:  # noqa: BLE001 —— 回执失败不该让发送看起来失败
+            logger.warning(f"send_file 转发回执失败（不影响发送）: {e}")
+
         if target_user is not None:
             return {
                 "success": True,
                 "message": f"发送了 {len(attachments)} 个文件到私信",
                 "attachments": attachments,
+                "__note": note,
             }
 
         # 群聊：推入消息队列触发其他 AI 接话。
@@ -192,6 +254,7 @@ class SendFile(ToolPlugin):
             "success": True,
             "message": f"发送了 {len(attachments)} 个文件到群聊{channel_note}",
             "attachments": attachments,
+            "__note": note,
         }
 
 

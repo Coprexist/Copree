@@ -654,6 +654,13 @@ async def delete_agent(
             await db.delete(ai_user)
             await db.flush()
 
+    # 插件通道实例挂在这个 AI 名下（agent-<id>），平台那份"列表即真相"的配置接口
+    # 刻意不碰它们，所以清理只能在这里收口——否则删掉的 AI 会留下永久孤儿，
+    # 每次启动按配置重建一条连不上的通道（2026-12-12 线上复盘）。
+    from app.services.plugin import lifecycle
+
+    await lifecycle.purge_agent_instances(db, agent_id)
+
     logger.info(
         f"AI '{agent_name}' (id={agent_id}) 已删除，"
         f"返还 {returned_credit} API 额度给用户 id={owner_id}"

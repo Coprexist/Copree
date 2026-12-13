@@ -84,8 +84,8 @@ def test_emoji_attachments_stay_out_of_vision():
     """
     assert image_attachments([EMOJI]) == []
     assert image_attachments([EMOJI, IMG]) == [IMG], "同一消息里的真图片仍要进多模态"
-    assert render_segments(attachment_segments([EMOJI])) == ["- 表情：微笑"]
-    assert render_segments(attachment_segments([IMG])) == ["- 图片"], "普通图片不是表情"
+    assert render_segments(attachment_segments([EMOJI])) == ["- 表情：微笑〔file_id=3〕"]
+    assert render_segments(attachment_segments([IMG])) == ["- 图片〔file_id=1〕"], "普通图片不是表情"
 
 
 def test_is_image_looks_at_mime_type_only():
@@ -242,11 +242,11 @@ def test_voice_segment_shows_the_transcript():
         "file_id": 199, "name": "voice_20261114033204_49.mp3", "size": 103296,
         "mime_type": "audio/mpeg", "transcript": "晚自习别熬太晚。", "duration_ms": 4100,
     }]))
-    assert said == ['- 语音 4"：晚自习别熬太晚。'], said
+    assert said == ['- 语音 4"：晚自习别熬太晚。〔file_id=199〕'], said
 
     bare = render_segments(attachment_segments(
         [{"file_id": 200, "name": "voice_x.mp3", "mime_type": "audio/mpeg"}]))
-    assert bare == ["- 语音"], bare
+    assert bare == ["- 语音〔file_id=200〕"], bare
     assert "voice_x.mp3" not in bare[0], "语音段里不该出现文件名"
 
     long = render_segments(attachment_segments(
@@ -267,18 +267,29 @@ def test_is_vision_unsupported_error_matches_real_wording():
 # 多附件编号：file_fetch(indexes=[2]) 的号必须和 AI 在上下文里看到的一致
 
 def test_single_attachment_is_not_numbered():
-    assert render_segments(attachment_segments([IMG])) == ["- 图片"]
-    assert render_segments(attachment_segments([EMOJI])) == ["- 表情：微笑"]
+    assert render_segments(attachment_segments([IMG])) == ["- 图片〔file_id=1〕"]
+    assert render_segments(attachment_segments([EMOJI])) == ["- 表情：微笑〔file_id=3〕"]
 
 
 def test_multiple_attachments_are_numbered():
     """一条消息带多个附件时每项都带号，AI 才能指认「第 2 个」。"""
-    assert render_segments(attachment_segments([IMG, TXT])) == ["- 图片 1", "- 文件 2 a.txt（1 B）"]
+    assert render_segments(attachment_segments([IMG, TXT])) == [
+        "- 图片 1〔file_id=1〕", "- 文件 2 a.txt（1 B）〔file_id=2〕"]
+
+
+def test_attachment_without_file_id_has_no_suffix():
+    """老快照没有 file_id：段照旧渲染，不能多出一个空 `〔file_id=〕`。
+
+    账本只追加，翻到几年前的条目也会走这套渲染——多一个空尾巴等于改写了历史字节。
+    """
+    legacy = [{"name": "old.png", "mime_type": "image/png"}]
+    assert render_segments(attachment_segments(legacy)) == ["- 图片"]
 
 
 def test_emoji_takes_a_number_too():
     """表情不占号的话，AI 数出来的附件数会比实际少一个。"""
-    assert render_segments(attachment_segments([EMOJI, IMG])) == ["- 表情 1：微笑", "- 图片 2"]
+    assert render_segments(attachment_segments([EMOJI, IMG])) == [
+        "- 表情 1：微笑〔file_id=3〕", "- 图片 2〔file_id=1〕"]
 
 
 def test_is_vision_unsupported_error_ignores_unrelated_failures():

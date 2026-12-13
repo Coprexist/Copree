@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import async_session
 from app.models.plugin import PluginConfig, PluginServiceState
+from app.utils.pure import instance_name
 from app.utils.crypto import decrypt_secret, encrypt_secret
 
 logger = logging.getLogger(__name__)
@@ -218,11 +219,8 @@ async def list_instances(plugin_id: str, *, db: AsyncSession | None = None) -> l
 
 # 用户为自己的 AI 建的实例（agent-<id>）归 AI 的所有者管，不归管理台那份"列表即真相"管：
 # 管理员重扫/保存插件配置时若把它们当成"没提交 = 删除"，用户刚配好的通道就会凭空消失。
-OWNER_SCOPED_PREFIX = "agent-"
-
-
-def is_owner_scoped(instance: str) -> bool:
-    return instance.startswith(OWNER_SCOPED_PREFIX)
+# 形状判断只有一处实现（utils/pure/instance_name.py）——生命周期清理也读它。
+is_owner_scoped = instance_name.is_agent_instance
 
 
 async def replace_instances(
@@ -290,6 +288,29 @@ async def replace_instances(
     if any(summary.values()):
         logger.info(f"插件实例已更新: {plugin_id} → {summary}（操作者 {actor or 'system'}）")
     return summary
+
+
+async def delete_instance(db: AsyncSession, plugin_id: str, instance: str) -> bool:
+    """删掉一个实例的配置与期望运行态，返回是否真的删到了配置。
+
+    只动库里的这两处：停运行时、清插件自有数据由调用方（plugin/lifecycle）在它之前做完。
+    顺序反过来会留下"配置没了、实例还在跑"的窗口——那个实例之后再没有任何人管得到。
+    """
+    instance = validate_instance(instance)
+    removed = (await db.execute(
+        delete(PluginConfig).where(
+            PluginConfig.plugin_id == plugin_id,
+            PluginConfig.instance == instance,
+        )
+    )).rowcount
+    await db.execute(
+        delete(PluginServiceState).where(
+            PluginServiceState.plugin_id == plugin_id,
+            PluginServiceState.instance == instance,
+        )
+    )
+    await db.flush()
+    return bool(removed)
 
 
 # ── 服务插件的期望运行状态（按实例）─────────────────────────────

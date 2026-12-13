@@ -406,6 +406,15 @@ def attachment_sequence(attachments) -> list[tuple[int, dict]]:
     return list(enumerate(body, start=1))
 
 
+def _file_id(att: dict) -> int | None:
+    """附件快照里的 file_id（老数据可能是字符串、也可能没有）。"""
+    try:
+        value = int(att.get("file_id") or 0)
+    except (TypeError, ValueError):
+        return None
+    return value or None
+
+
 def attachment_segments(attachments, *, transcripts: dict[int, str] | None = None) -> list[Segment]:
     """附件 → 段（形态的唯一来源，文档 §4.2/§4.3）。
 
@@ -423,17 +432,19 @@ def attachment_segments(attachments, *, transcripts: dict[int, str] | None = Non
     out: list[Segment] = []
     for idx, att in seq:
         num = idx if numbered else None
+        # file_id 跟着段走：它是 AI 唯一可靠的"取哪一个"的指认，见 render_segment 的注释。
+        fid = _file_id(att)
         if is_image(att):
             face = emoji_name(att)
-            out.append(emoji_segment(face, num) if face is not None else image_segment(num))
+            out.append(emoji_segment(face, num, fid) if face is not None else image_segment(num, fid))
         elif is_audio(att):
             said = " ".join(str(att.get("transcript") or "").split())
             if len(said) > TRANSCRIPT_MAX:
                 said = said[: TRANSCRIPT_MAX - 1] + "…"
-            out.append(voice_segment(att.get("duration_ms"), said, num))
+            out.append(voice_segment(att.get("duration_ms"), said, num, fid))
         else:
             out.append(file_segment(
-                str(att.get("name") or att.get("path") or "文件"), att.get("size"), num))
+                str(att.get("name") or att.get("path") or "文件"), att.get("size"), num, fid))
     return out
 
 

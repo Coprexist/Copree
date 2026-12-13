@@ -48,33 +48,27 @@ def test_unknown_kind_falls_back_to_message():
 
 
 def test_policy_matches_the_pre_lane_whitelists():
-    """三份派生清单必须与切换前的白名单逐项相等。
+    """策略的既有结论不许悄悄变。
 
-    这是"重构不改变行为"的钉子：策略表可以改，但那三处判断的既有结论不许悄悄变。
-    真要改（比如 gap 改成可压缩、thinking 改成可折叠），先改这里并说明理由。
+    删掉的那份 `NEVER_COMPRESSIBLE` 清单原来只给测试和文档看，真正的判断一直由
+    `is_compressible` 逐条查表；所以这里直接钉"哪些 kind 不可压缩"这个结论本身。
     """
-    from app.utils.pure.history import (
-        FOLD_KINDS, NEVER_COMPRESSIBLE, PROXY_VISIBLE_KINDS,
-    )
+    from app.utils.pure.history import KINDS, PROXY_VISIBLE_KINDS, policy_of
 
-    assert NEVER_COMPRESSIBLE == (
-        "gap", "note", "notice", "handoff", "memory", "experience", "plan")
-    assert FOLD_KINDS == ("tool", "notice")
     assert PROXY_VISIBLE_KINDS == ("message",)
+    assert tuple(k for k in KINDS if not policy_of(k).compressible) == (
+        "gap", "note", "notice", "handoff", "memory", "experience", "plan")
 
 
 def test_policy_lands_on_the_lane_default_with_kind_exceptions():
-    """策略 = 道默认 + kind 例外：例外只有三处，且都写清了理由。"""
+    """策略 = 道默认 + kind 例外：例外只有两处，且都写清了理由。"""
     from app.utils.pure.history import KIND_EXCEPTIONS, KINDS, LANE_POLICY, policy_of
 
-    assert set(KIND_EXCEPTIONS) == {"gap", "thinking", "message"}
+    assert set(KIND_EXCEPTIONS) == {"gap", "message"}
     assert set(KIND_EXCEPTIONS) <= set(KINDS), "例外里出现了认不出的 kind"
     # 缺口在 message 道里却不可压缩
     assert LANE_POLICY["message"].compressible is True
     assert policy_of("gap").compressible is False
-    # 思考在 tool 道里却不可折叠
-    assert LANE_POLICY["tool"].fold is True
-    assert policy_of("thinking").fold is False
     # 代理只认消息本身，不含同道的缺口/建议/摘要
     assert policy_of("message").proxy_visible is True
     assert policy_of("suggestion").proxy_visible is False
@@ -99,22 +93,6 @@ def test_is_compressible_prefers_explicit_flag():
     assert is_compressible(forced) is True
     kept = make_entry("message", "临时不许揉", flags={"compressible": False})
     assert is_compressible(kept) is False
-
-
-def test_fold_repeats_follows_policy():
-    """折叠只看策略：tool/notice 折，thinking 例外不折，两条便签是两件事。"""
-    from app.utils.pure.history import fold_repeats, make_entry
-
-    batch = [
-        make_entry("tool", "[本轮工具] a(ok)"),
-        make_entry("tool", "[本轮工具] a(ok)"),
-        make_entry("thinking", "[本轮思考] 同一段推理"),
-        make_entry("thinking", "[本轮思考] 同一段推理"),
-        make_entry("note", "便签：同一句话", ref="note:1"),
-        make_entry("note", "便签：同一句话", ref="note:1"),
-    ]
-    kept = fold_repeats(batch, {})
-    assert [e["kind"] for e in kept] == ["tool", "thinking", "thinking", "note", "note"]
 
 
 def test_make_entry_carries_lane_for_every_kind():

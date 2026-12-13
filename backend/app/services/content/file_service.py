@@ -17,7 +17,7 @@ from app.config import settings
 from app.db_providers import get_provider
 from app.repositories.content_repo import ContentRepository, SQLAlchemyContentRepository
 from app.utils.message_serializer import normalize_attachments
-from app.utils.mime import guess_mime, is_generic
+from app.utils.mime import effective_mime, guess_mime, is_generic
 from app.utils.pure.paths import unique_sibling
 from app.services.content.file_budget import (
     announce_cleanup_failed, announce_quota_exceeded, charge_file_op, charge_file_write,
@@ -1373,6 +1373,28 @@ async def notify_file_changed(db: AsyncSession, file_id: int, change_type: str,
     logger.info(f"文件 {file_id} 变更通知已发送给 {len(notified)} 个引用方")
 
 
+def attachment_snapshot(meta: FileMetadata, *, path: str | None = None, **extra) -> dict:
+    """一条消息附件快照（**唯一构造入口**）。
+
+    快照只说"这条消息引了哪把文件"：字节、文稿、时长都不复制，前端按 file_id 取，
+    跨 owner 共用同一份。形状只有这一处定义——send_file / send_voice / 表情落图 / API
+    响应各自拼一份的结果是字段漂移（mime 一处用存量值、一处猜扩展名，历史消息就渲染成
+    卡片，见 2026-12-01 的 attachment_mime 修复）。
+
+    extra 用于类别自己的附加字段（语音的 duration_ms、表情的 emoji），与基础字段重名时
+    以后者为准。
+    """
+    rel = str(path or meta.path or "")
+    return {
+        "file_id": int(meta.id),
+        "name": os.path.basename(rel) or f"file-{int(meta.id)}",
+        "path": rel,
+        "size": int(meta.size or 0),
+        "mime_type": effective_mime(rel, meta.mime_type),
+        **extra,
+    }
+
+
 # ============================================================
 # AI 文件操作工具辅助函数
 # ============================================================
@@ -1413,6 +1435,20 @@ async def ai_read_file(db: AsyncSession, agent_id: int, file_path: str) -> str:
     return content
 
 
+def _same_bytes(a: FileMetadata, b: FileMetadata) -> bool:
+    """两行是不是同一份字节：优先 content_hash，两边都缺时才比物理键。
+
+    只用于「目标路径上已有的那一行，能不能当作这次要收的这份内容」。都判不出来时返回
+    False（当作不同内容，另起一个后缀）——误判成不同只会多一份目录项，误判成相同会让
+    调用方拿到错误的字节，后者的代价大得多。
+    """
+    if a.content_hash and b.content_hash:
+        return a.content_hash == b.content_hash
+    if a.physical_key and b.physical_key:
+        return a.physical_key == b.physical_key
+    return False
+
+
 async def _adopt_into(
     db: AsyncSession,
     src: FileMetadata,
@@ -1436,9 +1472,12 @@ async def _adopt_into(
     existing = (await db.execute(
         select(FileMetadata).where(FileMetadata.path == target_rel)
     )).scalar_one_or_none()
-    # physical_key 非空 ⟺ 这一行的字节确实躺在它的 path 上（见 _claim_bytes），所以复用它
-    # 不用再碰盘
-    if existing is not None and existing.physical_key is not None:
+    # 幂等的判据是**同一份字节**，不是同一个路径：同名文件很常见（私信里的图片大多叫
+    # image.png），只按路径复用会把第二张图认成第一张——调用方拿到的 file_id 与路径都
+    # 指向旧内容，而它无从分辨（图片被换成另一张时，前后两个 file_id 指的是同一行）。
+    # physical_key 非空 ⟺ 这一行的字节确实躺在它的 path 上（见 _claim_bytes），不用碰盘。
+    if (existing is not None and existing.physical_key is not None
+            and _same_bytes(existing, src)):
         return _adopt_receipt(existing, target_rel, already=True)
 
     if not os.path.isfile(src_physical):

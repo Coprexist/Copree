@@ -15,14 +15,15 @@ import re
 import time
 import uuid
 from datetime import datetime, timezone
-from sqlalchemy import select
+from sqlalchemy import func, select
 from app.config import settings
 from app.database import async_session
 from app.chat import chat_api
 from app.utils.pure.history import tool_ledger_note
 from app.utils.pure.llm_endpoint import thinking_supported_for
 from app.utils.pure.provider_config import channel_provider_info
-from app.utils.pure.timeutil import get_zoneinfo
+from app.utils.pure.llm_usage import add_usage
+from app.utils.pure.timeutil import as_utc, get_zoneinfo
 from app.utils.pure.tool_chain import heal_tool_chain
 
 # ── 中断消息注入：AI 忙碌时，新消息不另起 executor，注入当前循环（链路见 docs/dev/conversation_history.md §4.2）──
@@ -693,6 +694,30 @@ async def _tool_call_loop(
     from app.ai.llm import chat_completion, set_round_budget
     from app.services.tool_registry import dispatch_tool_call
 
+    # 累积 token 消耗（跨多轮工具调用）：定义在 context 之前——工具（compress_context）
+    # 通过 context["_total_usage"] 把自己发起的真实调用也累加进来
+    total_usage: dict[str, int] = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0, "reasoning_tokens": 0, "cached_tokens": 0, "api_calls": 0}
+
+    from app.ai.llm_request import LlmRequest
+
+    # 本轮请求的基座：正常对话与压缩**共用这一个对象**。
+    # 压缩不是另一种请求，它只改两样——messages 末尾追加指令、max_tokens 放大到够写摘要，
+    # 所以只能从基座派生（with_prompt / with_max_tokens）。手抄字段清单一定会漏：2026-12-13
+    # 之前漏过 user_id / temperature / thinking / stream / system_layout / tools，之后仍漏着
+    # provider_supports_thinking。
+    _request = LlmRequest(
+        model=model,
+        tools=tools or None,
+        temperature=effective_cfg["temperature"] or 0.8,
+        top_p=effective_cfg["top_p"] or 0.9,
+        presence_penalty=effective_cfg["presence_penalty"] or 0.5,
+        frequency_penalty=effective_cfg["frequency_penalty"] or 0.5,
+        thinking_enabled=effective_cfg["thinking_enabled"],
+        provider_supports_thinking=provider_supports_thinking,
+        system_layout=system_layout,
+        stream=True,
+    )
+
     context = {
         "api_key": api_key,
         "api_base_url": api_base_url,
@@ -706,12 +731,12 @@ async def _tool_call_loop(
         "_messages": messages,       # compress_context 工具需要读写
         "_agent": agent,             # compress_context 需要 agent.id 做 user_id
         "_model": model,             # 压缩用的模型
+        "_total_usage": total_usage,  # 工具自己发起的真实调用（如 compress_context）也要计入本轮总账
+        "_request": _request,        # 与正常请求同一个对象，压缩只能从它派生（见上）
     }
 
     # 追踪 AI 在做什么（用于中断恢复）
     last_task = None
-    # 累积 token 消耗（跨多轮工具调用）
-    total_usage: dict[str, int] = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0, "reasoning_tokens": 0, "cached_tokens": 0, "api_calls": 0}
     # system_reminder 额外轮次：AI 返回文字但忘了调 send_message 时，提醒不消耗配额
     _reminder_extra = 0
     # 上下文压缩：每轮工具调用循环最多自动压缩一次
@@ -885,7 +910,8 @@ async def _tool_call_loop(
         thresholds = await get_compression_thresholds(db)
         window = context_window_for(model, api_base_url)  # 窗口按模型与部署取，别拿全局常量套所有模型
         stale = (
-            _is_conversation_idle(messages, hours=12)
+            _is_conversation_idle(await _last_call_at(
+                db, agent, group_id=group_id, session_id=session_id))
             and should_compress(messages, context_window=window, threshold=thresholds.idle)
         )
         if stale and not getattr(context, "_precompressed", False):
@@ -902,19 +928,25 @@ async def _tool_call_loop(
                         api_base_url=api_base_url,
                         api_key=api_key,
                         model=model,
-                        user_id=str(agent.id),
+                        # 请求体从本轮请求派生：压缩不是另一种请求，见 context["_request"]
+                        request=context["_request"],
                         segment_ref=seg_ref,
                     )
                     if compress_stats.get("compressed"):
                         compressed_ok = True
+                        # 压缩是真实计费调用：tokens 归入本轮总账（含 cached），
+                        # 否则这次调用的用量不出现在 ai_conversation_logs。
+                        add_usage(total_usage, compress_stats.get("usage"))
                         await _save_compressed_segment(
                             db, agent, conversation_type=conversation_type,
                             group_id=group_id, session_id=session_id,
                             before=before_compress, segment_ref=seg_ref,
                         )
                         logger.info(
-                            f"AI {agent.name}({agent.id}) 空闲>12h LLM 总结压缩: "
-                            f"{compress_stats.get('before_tokens')}→{compress_stats.get('after_tokens')} tok"
+                            f"AI {agent.name}({agent.id}) 空闲压缩：输入 "
+                            f"{compress_stats.get('before_tokens')} tok"
+                            f"（命中 {compress_stats.get('usage', {}).get('cached_tokens', 0)}）、"
+                            f"摘要 {compress_stats.get('summary_tokens')} tok"
                         )
                 except Exception as e:
                     logger.warning(f"空闲 LLM 压缩失败，回退内联截断: {e}")
@@ -1192,7 +1224,8 @@ async def _tool_call_loop(
                     window = context_window_for(model, api_base_url)
                     # 两条路各自的体积门槛（§6）：冷（久未活跃）用更低的 T_idle，
                     # 热（本轮已发过消息）用 T_hot；都不满足就不压——体积是必要条件，空闲只决定时机
-                    stale = _is_conversation_idle(messages, hours=12) and should_compress(
+                    stale = _is_conversation_idle(await _last_call_at(
+                        db, agent, group_id=group_id, session_id=session_id)) and should_compress(
                         messages, context_window=window, threshold=thresholds.idle)
                     if stale or (_has_sent_message and should_compress(
                             messages, context_window=window, threshold=thresholds.hot)):
@@ -1218,12 +1251,14 @@ async def _tool_call_loop(
                                 api_base_url=current_api_base,
                                 api_key=current_api_key,
                                 model=model,
-                                user_id=str(agent.id),
+                                # 同上：从本轮请求派生，请求指纹才与正常请求一致
+                                request=context["_request"],
                                 segment_ref=seg_ref,
                             )
                             if compress_stats.get("compressed"):
                                 messages = new_messages
                                 _auto_compressed = True
+                                add_usage(total_usage, compress_stats.get("usage"))
                                 await _save_compressed_segment(
                                     db, agent, conversation_type=conversation_type,
                                     group_id=group_id, session_id=session_id,
@@ -1246,8 +1281,10 @@ async def _tool_call_loop(
                                     )
                         if _auto_compressed:
                             logger.info(
-                                f"AI {agent.name}({agent.id}) 上下文压缩完成："
-                                f"{compress_stats['before_tokens']} → {compress_stats['after_tokens']} tokens"
+                                f"AI {agent.name}({agent.id}) 上下文压缩完成：输入 "
+                                f"{compress_stats['before_tokens']} tok"
+                                f"（命中 {compress_stats.get('usage', {}).get('cached_tokens', 0)}）、"
+                                f"摘要 {compress_stats.get('summary_tokens')} tok"
                             )
                             try:
                                 await _unlock_context(
@@ -1306,25 +1343,24 @@ async def _tool_call_loop(
                     logger.warning(f"🔧 AI {agent.name}({agent.id}) 补齐悬空 tool_calls（避免 400）")
                 # 请求前同样先提交：模型这一趟要等几十秒，别带着未提交的写干等（同上）。
                 await db.commit()
+                # 发过话之后前端状态已被清（收到消息就清），而这一轮还在继续推理/调工具：
+                # 每次真正发请求前补一条「思考中」，否则压缩、等任务、继续想这几段在前端是静止的。
+                # 只在还没收尾、且确实说过话时补——轮开始的 ai_thinking 已经覆盖了头一段。
+                if _has_sent_message and trigger == "user":
+                    await _emit_thinking(
+                        chat_api, agent, conversation_type=conversation_type,
+                        group_id=group_id, session_id=session_id, trigger=trigger,
+                    )
                 try:
                     # 内层：同 Key 重试（500/503）
                     for server_retry in range(MAX_SERVER_RETRIES + 1):
                         try:
                             response = await chat_completion(
-                                messages=messages,
-                                model=model,
+                                # 请求体只从这一个出口取：与压缩同一份字段，漏不了
+                                **_request.with_prompt(messages).request_body(),
                                 api_base_url=current_api_base,
                                 api_key=current_api_key,
-                                tools=tools if tools else None,
-                                temperature=effective_cfg["temperature"] or 0.8,
-                                top_p=effective_cfg["top_p"] or 0.9,
-                                presence_penalty=effective_cfg["presence_penalty"] or 0.5,
-                                frequency_penalty=effective_cfg["frequency_penalty"] or 0.5,
-                                thinking_enabled=effective_cfg["thinking_enabled"],
-                                stream=True,
                                 pool_key_id=current_pool_key_id,
-                                provider_supports_thinking=provider_supports_thinking,
-                                system_layout=system_layout,
                                 on_tool_call=_dispatch_one_tool,
                                 agent_id=agent.id,
                                 db=db,
@@ -1478,8 +1514,7 @@ async def _tool_call_loop(
             tool_calls = response.get("tool_calls")
             finish_reason = response.get("finish_reason", "stop")
 
-            # 累积 token 消耗 + API 调用计数
-            total_usage["api_calls"] += 1
+            # 累积 token 消耗 + API 调用计数（唯一入口：utils/pure/llm_usage.add_usage）
             usage = response.get("usage", {})
             # 被输出额度/上下文截断、正文一个字都没有的一轮：思考把名额写满了。
             # 本地通道开着思考时已经不发 max_tokens（见 llm._build_chat_payload），这里只留证据——
@@ -1490,9 +1525,7 @@ async def _tool_call_loop(
                     f"⚠️ AI {agent.name}({agent.id}) 本轮被截断：finish_reason=length、正文为空，"
                     f"model={model}、usage={usage}"
                 )
-            if usage:
-                for k in ("prompt_tokens", "completion_tokens", "total_tokens", "reasoning_tokens", "cached_tokens"):
-                    total_usage[k] += usage.get(k, 0)
+            add_usage(total_usage, usage)
 
             # ── 解析 JSON intent（轻量方案：提示词引导 + 后端解析，不用 response_format）──
             parsed_intent = None
@@ -2048,62 +2081,74 @@ async def _unlock_context(db, agent, *, group_id, session_id, conversation_type,
     )
 
 
-def _is_conversation_idle(messages: list[dict], hours: int = 12) -> bool:
-    """检查对话是否闲置——缓存大概率已过期，应强制压缩。
+# 空闲判定的阈值（小时）：它只决定走冷阈值还是热阈值，不单独触发压缩（§6）
+IDLE_HOURS = 12
 
-    两种判定（2026-08-13 补：对话跨度）：
-    1. 最后一条消息距现在超过 N 小时（原逻辑：长时间没对话）
-    2. 对话跨度超过 N 小时（首条 user 消息到最后一条，跨天堆积也触发）——
-       修复场景：12 天没对话但今天刚发消息，历史堆积 138 条不压缩，直接带全量硬跑
+
+async def _emit_thinking(chat_api, agent, *, conversation_type, group_id, session_id, trigger) -> None:
+    """补一条「思考中」——本轮发过话之后前端状态被清，继续推理与调工具时重新亮起来。
+
+    为什么需要：前端收到 AI 的消息就把这条从 thinking/typing 里移除（ChatView 收消息分支），
+    而 ai_thinking 只在轮开始广播一次。没有这一步，发言之后到本轮收尾之间的整段
+    （压缩、等任务、继续推理）在前端都是静止的。
+    形状与轮开始那条 ai_thinking 一致，前端同一个分支处理；顺便同步恢复接口读的内存状态，
+    否则刷新/切回来又会只剩「思考中」或干脆空白。
     """
-    # 消息内容里的时间戳是**北京时间**（format_time_shanghai）：以前当 UTC 裸时间比，
-    # 只要"上海时刻 > 当前 UTC 时刻"（东八区，一天里大半时间成立）就被判成"未来"、
-    # 走年-1 兜底 → 变成去年 → 空闲判定恒真、每轮都压缩（2026-09-25 用户实测）
-    tz_cn = get_zoneinfo("Asia/Shanghai")
-    now = datetime.now(tz_cn)
+    try:
+        from app.ai.response_worker import activity_key, mark_activity_state
 
-    def _parse_ts(content: str):
-        m2 = re.search(r'\[([A-Za-z_]+) (\d{2}-\d{2} \d{2}:\d{2})\]', content)
-        if not m2:
-            return None
-        time_str = m2.group(2)
-        for offset in (0, -1):
-            try:
-                year = now.year + offset
-                msg_time = datetime.strptime(f"{year}-{time_str}", "%Y-%m-%d %H:%M").replace(tzinfo=tz_cn)
-                if msg_time > now:
-                    continue          # 真·未来：只可能是跨年，退一年再看
-                return msg_time
-            except ValueError:
-                pass
-        return None
+        mark_activity_state(
+            activity_key(conversation_type, group_id=group_id, session_id=session_id),
+            agent.user_id, "thinking",
+        )
+        data = {
+            "user_id": agent.user_id,
+            "agent_id": agent.id,
+            "agent_name": agent.name,
+            "agent_avatar_url": agent.avatar_url,
+            "trigger": trigger,
+        }
+        if conversation_type == "dm" and session_id:
+            data["session_id"] = session_id
+        elif group_id is not None:
+            data["group_id"] = group_id
+        event = {"type": "ai_thinking", "conversation_type": conversation_type, "data": data}
+        if conversation_type == "dm" and session_id:
+            await chat_api.broadcast_to_dm(session_id, event)
+        elif group_id is not None:
+            await chat_api.broadcast_to_group(group_id, event)
+    except Exception:
+        pass
 
-    first_ts = None
-    for m in messages:
-        content = m.get("content", "")
-        if not isinstance(content, str):
-            continue
-        ts = _parse_ts(content)
-        if ts is not None:
-            first_ts = ts
-            break
 
-    last_ts = None
-    for m in reversed(messages):
-        content = m.get("content", "")
-        if not isinstance(content, str):
-            continue
-        ts = _parse_ts(content)
-        if ts is not None:
-            last_ts = ts
-            break
+async def _last_call_at(db, agent, *, group_id: int | None, session_id: str | None):
+    """这个会话最后一次**真实模型调用**的时刻（naive UTC）。
 
-    # 判定 1：最后消息距今超过 N 小时
-    if last_ts is not None and (now - last_ts).total_seconds() > hours * 3600:
-        return True
-    # 判定 2：对话跨度超过 N 小时（历史堆积跨天也压缩）
-    if first_ts is not None and last_ts is not None:
-        span = (last_ts - first_ts).total_seconds()
-        if span > hours * 3600:
-            return True
-    return False
+    「账本里最后一条消息的时间」不是等价指标：收到消息不等于模型被调用。
+    agent 49 的 group:81 在 11-06 之后持续收到消息，下一次调用发生在 12-08。
+    按消息时间判断时该会话始终显示为活跃，空闲判定不成立；旧实现因此增加「对话跨度」
+    作为第二条判据，而该判据对所有多天会话都成立，不能替代调用时间（2026-12-13 查证）。
+    """
+    from app.models.conversation_log import ConversationLog
+    stmt = select(func.max(ConversationLog.created_at)).where(
+        ConversationLog.agent_id == agent.id,
+        ConversationLog.origin == "call",
+    )
+    if session_id:
+        stmt = stmt.where(ConversationLog.session_id == session_id)
+    elif group_id:
+        stmt = stmt.where(ConversationLog.group_id == group_id)
+    return (await db.execute(stmt)).scalar()
+
+
+def _is_conversation_idle(last_call_at, hours: int = IDLE_HOURS) -> bool:
+    """最后一次真实调用距今是否超过 hours 小时。
+
+    没调用过（None）不算空闲：没有上下文可压。
+    判据换过一次：以前读账本消息行里的时间戳（还要正则 + 跨年兜底），那是代理指标，
+    现在直接看 ai_conversation_logs 的最近一次真实调用。
+    """
+    if last_call_at is None:
+        return False
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    return (now - as_utc(last_call_at).replace(tzinfo=None)).total_seconds() > hours * 3600

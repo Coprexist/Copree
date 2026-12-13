@@ -49,29 +49,12 @@ async def append_events(db: AsyncSession, agent, context_ref: str, events: list[
     events = [e for e in (events or []) if (e.get("content") or "").strip()]
     if not events:
         return []
-    events = await _fold_repeats(db, agent.id, context_ref, events)
-    if not events:
-        return []
     return await history_service.append(db, agent.id, context_ref, events)
 
-
-async def _fold_repeats(db: AsyncSession, agent_id: int, context_ref: str,
-                        events: list[dict]) -> list[dict]:
-    """落账前剔掉「跟上次同 kind 同 ref 一字不差」的事件条目（判据见 pure/history.fold_repeats）。
-
-    为什么必须在**写入时**判、而不是压缩时清理：账本只追加，压缩时清理等于改写中段，
-    前缀缓存整段作废。写的时候就不落，老条目一条也不用动。
-    """
-    from app.utils.pure.history import fold_repeats, policy_of
-
-    last: dict[tuple[str, str], str] = {}
-    for kind, ref in {(e.get("kind") or "message", e.get("ref") or "") for e in events}:
-        if not policy_of(kind).fold:
-            continue
-        row = await history_service.last_of(db, agent_id, context_ref, kind=kind, ref=ref)
-        if row:
-            last[(kind, ref)] = row.get("content") or ""
-    return fold_repeats(events, last)
+# 这里曾经在落账前剔掉「与上一条一字不差」的事件（fold_repeats）。已移除：
+# 事件是「发生过一次」的事实，写不写由产生它的人在造条目时就该定，不能靠事后比对正文——
+# 正文一样的两条，可能是同一句话投递了两次，也可能是两件不同的事各发生了一次。
+# 工具那类「没必要记」的重复由生产侧收口（executor 的 ledger_worthy_tools），不在这里。
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -242,9 +225,11 @@ async def rewrite_context(db: AsyncSession, agent, context_ref: str, *,
     kept_seqs = {e["seq"] for e in (entries[-keep_last:] if keep_last > 0 else [])}
 
     def _survives(e: dict) -> bool:
-        # 带 drop_on_unlock 的（便签投递/撤下通知）**投递过才离场**：没投出去的原样搬进
-        # 新账本——解锁只发生在某次唤醒内部，条目若是在轮次之外落的（失败通知就是），
-        # 这一轮不一定带得上它，丢了就再也没人看见。锁定态的渲染不改账本，不会断缓存。
+        # 带 drop_on_unlock 的条目（便签投递、撤下通知）只在解锁点决定去留，判据是 flags.seen：
+        # 未投递的原样搬进新账本——解锁发生在某次唤醒内部，条目不一定会落在这一轮，
+        # 此时丢掉，它就再不会被看见（轮次之外写入的失败通知即属此类）。
+        # flags.seen 是投递信号，写入它不改变账本：条目被投递后仍留在账本里，直到下一次解锁。
+        # 锁定态的渲染不改账本，不产生前缀缓存缺口。
         flags = e.get("flags") or {}
         if flags.get("drop_on_unlock"):
             return not flags.get("seen")

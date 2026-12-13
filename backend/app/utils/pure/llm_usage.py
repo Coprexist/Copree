@@ -29,3 +29,19 @@ def normalize_usage(raw: dict | None) -> dict:
         reasoning = usage.get("reasoning_tokens")
     usage["reasoning_tokens"] = int(reasoning or 0)
     return usage
+
+
+# 累加用的键：一轮里多次调用（工具轮）与压缩调用都往同一份总量上累
+USAGE_KEYS = ("prompt_tokens", "completion_tokens", "total_tokens", "reasoning_tokens", "cached_tokens")
+
+
+def add_usage(total: dict, usage: dict | None) -> dict:
+    """把一次调用的 usage 累加进总量，并计一次调用。
+
+    唯一的累加入口。此前 executor 自行累加这五个键，压缩调用未累加：
+    压缩是真实计费调用，其 tokens 不进入 ai_conversation_logs（2026-12-13 排查）。
+    """
+    total["api_calls"] = int(total.get("api_calls") or 0) + 1
+    for key in USAGE_KEYS:
+        total[key] = int(total.get(key) or 0) + int((usage or {}).get(key) or 0)
+    return total

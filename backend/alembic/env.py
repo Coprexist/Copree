@@ -38,7 +38,13 @@ def _restore_app_logging() -> None:
         "LOG_FILE",
         str(Path(__file__).resolve().parent.parent / "app.log"),
     )
-    fmt = _logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s")
+    # 与应用日志同一个 formatter：迁移日志也和库里 naive UTC 口径对齐，
+    # 否则一条 alembic 输出与它前后的应用日志差 8 小时，时间线直接对不上。
+    from app.logging_config import UTCFormatter
+    fmt = UTCFormatter(
+        "%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+        datefmt="%Y-%m-%d %H:%M:%S UTC",
+    )
     for h in (
         _logging.StreamHandler(),
         RotatingFileHandler(log_file, maxBytes=10 * 1024 * 1024, backupCount=5, encoding="utf-8"),

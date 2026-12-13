@@ -639,6 +639,21 @@ cd frontend
 - 挂载点：`components/Layout.tsx`（`<768px` 全局一根）、`components/ChatView.tsx`（`containerRef` + `always`）。
 - 轨道底边的数字来源：聊天页容器上的 `data-composer-inset`，见「浮层让位」。
 
+### 消息列表：实测优先的窗口化
+
+聊天区（`components/ChatView.tsx`）在消息多时只渲染视口附近，但**高度以实测为准**：
+
+- 每条渲染出来由 `ResizeObserver` 量真实高度写回 `measuredRef`；估算（`utils/scrollVirtual.ts` 的
+  `estimateItemHeight`）只给还没渲染到的部分兜底。
+- 实测值替换估算值时，如果这条**完全在视口上方**，把差值补到 `scrollTop`——它在上面变高会把
+  下方内容整体推下去，不补就是「停一会儿自己跳一下」。视口内或下方变高不补。
+- 加载更早历史用锚点元素（视口最上面那条消息的屏幕位置），不用 `scrollHeight` 差值——虚拟列表的
+  `scrollHeight` 是累计估算值，用估算补估算会越补越偏。
+- 200 条以下不虚拟化（`shouldVirtualize`），交给浏览器原生滚动，它自带滚动锚定。
+
+判据都在 `utils/scrollVirtual.ts`，由 `npm run scroll:check` 的断言表钉住：宽度单位（中文 2、
+英文 1）、行数与高度估算、虚拟化阈值、渲染窗口边界、补偿规则。改这套计算先跑它。
+
 ### 真实页面长什么样（控制台 → 对话日志）
 
 共享下划线页签 + 白卡 + 三条带左侧填充的滑杆：

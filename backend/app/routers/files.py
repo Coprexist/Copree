@@ -105,13 +105,9 @@ def _my_file_response(metadata) -> dict:
 
 
 def _attachment_response(metadata) -> dict:
-    return {
-        "file_id": metadata.id,
-        "name": os.path.basename(metadata.path),
-        "path": metadata.path,
-        "size": metadata.size,
-        "mime_type": metadata.mime_type,
-    }
+    """附件快照的 API 形状：与消息里那份同一个构造入口（services/content/file_service）。"""
+    from app.services.content.file_service import attachment_snapshot
+    return attachment_snapshot(metadata)
 
 
 class UploadClaimRequest(BaseModel):

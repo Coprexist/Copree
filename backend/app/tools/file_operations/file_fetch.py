@@ -18,28 +18,36 @@ class FileFetch(ToolPlugin):
     name = "file_fetch"
     description = (
         "把别人发给你的文件（消息附件）收进你自己的文件空间。群聊与私信都能收，任何文件类型都能收"
-        "（图片、文档、音频……）。不传参数 = 收最近一条带附件的消息里的全部附件；"
-        "一条消息带多个附件时，按上下文里的编号挑（- 图片 2 就是 indexes=[2]），可一次给多个。"
-        "要收的是**某条具体消息**（典型：用户引用着一条旧消息说「把那张图再发一遍」）时给 "
-        "message_id——每条消息的 header 里都写着 〔msg_id=N〕，用那个数。"
-        "收进来之后就能用 file_read / file_share / send_file 正常使用它（包括把图再发出去）。"
-        "只是看一眼不用收——当轮消息的图片和文本内容平台已经放进上下文了（历史里只剩图片段）；"
-        "收是为了留下、转发或二次加工。"
+        "（图片、文档、音频……）。"
+        "**首选 file_ids**：上下文里每个附件段后面都写着 〔file_id=N〕，那个 N 就是这里要的数"
+        "（附件段形如 - 图片 1〔file_id=613〕，就填 file_ids=[613]）。它全局唯一，"
+        "跨群、跨私信都认，不会认错。"
+        "message_id 只用来收**当前会话里某条消息**的全部附件，消息 id 见 header 的 〔msg_id=N〕；"
+        "群聊与私信的 msg_id 是两套独立编号，拿别的会话的号来这里查会落到另一条消息上——"
+        "所以跨会话要收的东西，用它的 file_id，不要用 msg_id。"
+        "一条消息带多个附件时还可以按编号挑（- 图片 2 就是 indexes=[2]），可一次给多个。"
+        "不传参数 = 收最近一条带附件的消息，这是兜底、最容易收错（可能收到你自己刚发出去的那张）；"
+        "拿不准就先读上下文里的 〔file_id=N〕。"
+        "收进来之后就能用 file_read / file_share 正常使用它。"
+        "**转给别人不用先收**：send_file 的 file_ids 直接填附件段里的 〔file_id=N〕 就能发出去。"
+        "只是看一眼也不用收——当轮消息的图片和文本内容平台已经放进上下文了（历史里只剩图片段）；"
+        "收是为了留下、读取或二次加工（改内容、当自己的文件长期持有）。"
     )
     segment = "file_operations"
     parameters = {
         "file_ids": {"type": "array", "items": {"type": "integer"},
-                     "description": "要收的附件 id，可一次给多个（如 [51, 52]）。"},
+                     "description": "要收的附件 id，就是附件段后面的 〔file_id=N〕，"
+                                    "可一次给多个（如 [613, 614]）。最准的一路，跨群/跨私信都认。"},
         "message_id": {"type": "integer",
-                       "description": "按消息收：这条消息里的附件。消息 id 就是条目 header 里的 "
-                                      "〔msg_id=N〕；不给则取最近一条带附件的消息。"},
+                       "description": "按消息收：**当前会话里**这条消息的全部附件，消息 id 见 "
+                                      "header 的 〔msg_id=N〕。不给则取最近一条带附件的消息。"},
         "indexes": {"type": "array", "items": {"type": "integer"},
                     "description": "按编号收：当前这条（或 message_id 指定的）消息里第几个附件"
                                    "（1 起，如 [1, 3]）。与 file_ids 二选一。"},
     }
     required = []
     states = ["active", "dnd"]
-    admin_description = "把收到的附件（图片/文档）收进自己的文件空间，一次可收多个；之后可读取、转发给他人。"
+    admin_description = "把收到的附件（图片/文档）收进自己的文件空间，一次可收多个；之后可读取、编辑或长期持有。"
     trigger_condition = "AI 想留下或再使用别人发来的附件时"
 
     async def execute(self, db: AsyncSession, agent_id: int, group_id: int | None,

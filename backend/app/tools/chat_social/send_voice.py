@@ -159,16 +159,15 @@ class SendVoice(ToolPlugin):
         from app.services.content.file_service import set_transcript
 
         await set_transcript(db, meta.id, text)
-        attachments = [{
-            "file_id": meta.id,
-            "name": filename,
-            "path": meta.path,
-            "size": meta.size,
-            "mime_type": "audio/mpeg",
+        from app.services.content.file_service import attachment_snapshot
+
+        attachments = [attachment_snapshot(
+            meta,
+            name=filename,
             # 时长是不可变属性（文件内容定了就不会变），随快照走一份：会话列表预览要写
             # 「[语音 0'42"]」，为它每条会话再查一次库不值。源头仍在 file_metadata.duration_ms
-            "duration_ms": meta.duration_ms,
-        }]
+            duration_ms=meta.duration_ms,
+        )]
 
         # ── 发出去 ──
         # 只构造一条 SendRequest：地址、身份、内容、附件。发到哪、以谁的名义发、时间怎么取、

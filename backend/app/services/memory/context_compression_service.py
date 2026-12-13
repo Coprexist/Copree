@@ -17,6 +17,7 @@ import math
 import re
 from typing import NamedTuple, Optional
 
+from app.ai.llm_request import LlmRequest
 from app.repositories.memory_repo import MemoryRepository, SQLAlchemyMemoryRepository
 from app.utils.pure.model_window import DEFAULT_CONTEXT_WINDOW
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -33,10 +34,8 @@ def _ensure_repo(db_or_repo):
 # （以前是个全局常量，1M 的模型也按 128K 触发，等于把大窗口白扔）
 # 压缩阈值：达到窗口的 N% 时触发压缩（管理员可覆盖，DB 配置优先）
 COMPRESSION_THRESHOLD = 0.60
-# 压缩目标范围（管理员可覆盖）
-# 建议压缩到 触发值 × COMPRESSION_TARGET_MIN ~ COMPRESSION_TARGET_MAX
-COMPRESSION_TARGET_MIN = 0.05   # 建议不低于触发值的 5%
-COMPRESSION_TARGET_MAX = 0.20   # 建议不超过触发值的 20%
+# 压缩目标（管理员可覆盖）：压完的目标地板 = 触发值 × 这个比例
+COMPRESSION_TARGET_MAX = 0.20
 # 压缩后至少保留的最近消息数
 DEFAULT_KEEP_LAST_N = 20
 # 压缩用摘要的最大 token 数（摘要正文预算；思考已显式关闭，见 _request_summary）
@@ -46,6 +45,18 @@ SUMMARY_MAX_TOKENS = 1500
 SUMMARY_RETRY_MAX_TOKENS = 6000
 # messages 总数低于此值不压缩
 MIN_MESSAGES_FOR_COMPRESSION = 8
+
+# 压缩指令：追加在**同一份已拼好的上下文**末尾，不把待压内容重新拼成一段。
+# 前缀缓存按字节匹配。把内容重新拼成一段，请求开头每次不同，命中率为 0。
+# 2026-12-13 实测（agent 49 / 1_120，350 条上下文）：
+#   切段重拼  输入 37202 tok，命中 0      → 全价
+#   复用前缀  输入 44072 tok，命中 43904  → 等效成本约为前者 1/8
+# 复用前缀时请求包含 system（人格、场景、当前任务），模型据此判断哪些内容需要保留；
+# 重拼后的请求没有 system，模型无法判断上下文归属。
+COMPACT_INSTRUCTION = (
+    "以上是我们此前的完整对话。现在请把它压缩成一段摘要，直接输出摘要正文，不要调用任何工具。"
+    "摘要需要包含：讨论过的话题、你执行过的关键操作与结果、做出的决定、还没完成的事项。"
+)
 
 
 class CompressionThresholds(NamedTuple):
@@ -166,54 +177,6 @@ def should_compress(
     return estimated >= int(context_window * threshold)
 
 
-def build_compression_prompt(
-    messages_to_compress: list[dict],
-    trigger_tokens: int = 0,
-) -> str:
-    """
-    构建压缩提示词。要求 LLM 将中间消息总结为简洁的对话摘要。
-
-    trigger_tokens: 触发压缩时的 token 估算值，用于计算建议范围。
-    """
-    min_target = int(trigger_tokens * COMPRESSION_TARGET_MIN) if trigger_tokens > 0 else 0
-    max_target = int(trigger_tokens * COMPRESSION_TARGET_MAX) if trigger_tokens > 0 else 0
-
-    # 将待压缩消息格式化为可读文本
-    conversation_text_parts = []
-    for m in messages_to_compress:
-        role = m.get("role", "unknown")
-        content = m.get("content", "")
-        if isinstance(content, str) and content.strip():
-            truncated = content[:2000] + "…" if len(content) > 2000 else content
-            label = {"user": "用户", "assistant": "AI", "tool": "工具结果", "system": "系统"}.get(role, role)
-            conversation_text_parts.append(f"[{label}] {truncated}")
-        elif m.get("tool_calls"):
-            tc_names = [tc.get("function", {}).get("name", "?") for tc in m.get("tool_calls", [])]
-            conversation_text_parts.append(f"[AI 调用工具] {', '.join(tc_names)}")
-
-    conversation_text = "\n".join(conversation_text_parts)
-
-    suggestion = ""
-    if min_target > 0 and max_target > 0:
-        suggestion = (
-            f"建议压缩到 {min_target}-{max_target} tokens 之间，"
-            f"最多不超过 {max_target} tokens。\n"
-        )
-
-    return (
-        "请将以下对话历史压缩为一份简洁的摘要。摘要应包含：\n"
-        "1. 讨论了哪些话题\n"
-        "2. AI 执行了哪些关键操作（工具调用及其结果）\n"
-        "3. 做出了哪些决定\n"
-        "4. 当前未完成的事项（如有）\n\n"
-        f"{suggestion}"
-        "=== 对话历史 ===\n"
-        f"{conversation_text}\n"
-        "=== 结束 ===\n\n"
-        "请输出摘要："
-    )
-
-
 def _not_compressed(messages: list[dict], reason: str) -> dict:
     """未压缩（无需压缩 / 摘要失败）时的统一统计形状。
 
@@ -235,14 +198,16 @@ def _not_compressed(messages: list[dict], reason: str) -> dict:
 
 
 async def _request_summary(
-    compression_messages: list[dict],
+    request,
     *,
-    model: str,
     api_base_url: str,
     api_key: str | None,
-    user_id: str | None = None,
-) -> str:
+) -> tuple[str, dict]:
     """摘要调用（唯一入口）：显式关思考 + 首答为空就加大预算重试一次。
+
+    返回 (摘要正文, 该次请求的 usage)。usage 是**真实数**：压缩输入多大（prompt_tokens）、
+    命中多少（cached_tokens）、摘要本身多大（completion_tokens）都在里面，调用方必须落库，
+    不许再用 estimate_tokens 冒充（2026-12-13 用户口径：能拿到真数的一律用真数）。
 
     **为什么必须显式关思考**（2026-09-17 用户报"上下文压缩失败：摘要生成失败: LLM 返回空摘要"）：
     DeepSeek v4 默认就思考，思考 token 与正文抢**同一个** max_tokens 预算。实测同一份 22k tokens
@@ -251,22 +216,18 @@ async def _request_summary(
     """
     from app.ai.llm import chat_completion   # 延迟导入：避免 ai.llm ↔ services 循环
 
+    # 压缩是「同一份上下文 + 末尾一条指令」的一次普通调用：请求体从本轮请求派生，不自己拼。
+    # 拼一份的结果是请求指纹变了、前缀缓存不认（2026-12-13 实测：自带参数时命中 0~6%）。
     last = ""
     for budget in (SUMMARY_MAX_TOKENS, SUMMARY_RETRY_MAX_TOKENS):
         response = await chat_completion(
-            messages=compression_messages,
-            model=model,
+            **request.with_max_tokens(budget).request_body(),
             api_base_url=api_base_url,
             api_key=api_key,
-            temperature=0.3,           # 低温度，保持准确
-            max_tokens=budget,
-            user_id=user_id,
-            stream=False,
-            thinking_enabled=False,    # 摘要是短输出：思考只会抢预算、多花钱
         )
         summary = (response.get("content") or "").strip()
         if summary:
-            return summary
+            return summary, dict(response.get("usage") or {})
         last = f"finish_reason={response.get('finish_reason')}, completion={((response.get('usage') or {}).get('completion_tokens'))}"
         logger.warning(f"上下文压缩：摘要为空（max_tokens={budget}, {last}）→ 加大预算重试")
     raise ValueError(f"LLM 返回空摘要（{last}）")
@@ -293,7 +254,7 @@ async def compress_messages(
     model: str,
     keep_system: bool = True,
     keep_last_n: int = DEFAULT_KEEP_LAST_N,
-    user_id: str | None = None,
+    request=None,
     segment_ref: str = "",
 ) -> tuple[list[dict], dict]:
     """
@@ -306,7 +267,7 @@ async def compress_messages(
         model: 压缩用的模型（建议用工作模型）
         keep_system: 是否保留第一条 system 消息
         keep_last_n: 保留最近 N 条消息
-        user_id: DeepSeek API user_id（用于 prompt cache 命名空间）
+        request: 本轮请求基座（LlmRequest）；给了就派生，没给才按 model 造一个兜底
         segment_ref: 折叠原文的段号（调 compress_messages 前由调用方生成并存好原文）；
                      非空时摘要里会告诉 AI 用 expand_context 回看原话
 
@@ -335,16 +296,19 @@ async def compress_messages(
         f"估算 token: {original_tokens}"
     )
 
-    # 构建压缩请求（传入触发 token 数以计算建议范围）
-    compression_prompt = build_compression_prompt(messages_to_compress, trigger_tokens=original_tokens)
-    compression_messages = [
-        {"role": "user", "content": compression_prompt},
-    ]
+    # 压缩请求 = 同一份已拼好的上下文前缀 + 一条指令（见 COMPACT_INSTRUCTION 的实测数据）
+    compact_payload = messages[:end_idx]
+    if compact_payload and compact_payload[-1].get("role") == "assistant" \
+            and compact_payload[-1].get("tool_calls"):
+        # 半截工具轮后面不能直接接 user：截掉这一条（它还没产出结果，本来也不该进摘要）
+        compact_payload = compact_payload[:-1]
+    compression_messages = [*compact_payload, {"role": "user", "content": COMPACT_INSTRUCTION}]
 
+    base = request or LlmRequest(model=model)
     try:
-        summary = await _request_summary(
-            compression_messages, model=model, api_base_url=api_base_url, api_key=api_key,
-            user_id=user_id,
+        summary, usage = await _request_summary(
+            base.with_prompt(compression_messages),
+            api_base_url=api_base_url, api_key=api_key,
         )
     except Exception as e:
         logger.error(f"上下文压缩失败（LLM 摘要调用出错）: {e}")
@@ -371,25 +335,37 @@ async def compress_messages(
     new_messages.extend(messages[end_idx:])
 
     new_tokens = estimate_tokens(new_messages)
-    compression_ratio = round((1 - new_tokens / max(original_tokens, 1)) * 100)
+    # 三个量分开，不许混（2026-12-13 定的口径）：
+    #   ①压缩输入 = 这次请求的 prompt_tokens（真数）
+    #   ②摘要本身 = 这次请求的 completion_tokens（真数）
+    #   ③压缩后整份上下文 = 下一次真实调用的 prompt_tokens（当下没有，只能估）
+    before_tokens = int(usage.get("prompt_tokens") or original_tokens)
+    summary_tokens = int(usage.get("completion_tokens") or 0)
+    compression_ratio = round((1 - new_tokens / max(before_tokens, 1)) * 100)
 
     stats = {
         "compressed": True,
         "before_count": original_count,
         "after_count": len(new_messages),
         "compressed_count": len(messages_to_compress),
-        "before_tokens": original_tokens,
+        "before_tokens": before_tokens,
+        "summary_tokens": summary_tokens,
+        # after_tokens 是估算：它是"压缩后整份上下文"的体积，只有下一次真实调用才报得出来。
+        # 标记成 estimated，别让它冒充真账。
         "after_tokens": new_tokens,
+        "after_tokens_estimated": True,
         "compression_ratio_pct": compression_ratio,
         "summary_length": len(summary),
+        # 这次调用的真实 usage：压缩输入/命中/摘要全在里面，调用方负责落库
+        "usage": usage,
         # 摘要文本本身：解锁点要拿它写账本条目（不留的话账本重写只能写空摘要）
         "summary": summary,
     }
 
     logger.info(
         f"上下文压缩完成：{original_count} → {len(new_messages)} 条消息，"
-        f"token 估算 {original_tokens} → {new_tokens}（压缩 {compression_ratio}%），"
-        f"摘要长度 {len(summary)} 字符"
+        f"输入 {before_tokens} tok（命中 {int(usage.get('cached_tokens') or 0)}）、"
+        f"摘要 {summary_tokens} tok；之后体积约 {new_tokens}（估算，等下一次真实调用）"
     )
 
     return new_messages, stats

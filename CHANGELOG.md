@@ -37,6 +37,10 @@
 
 - **存储挂载恢复后容器自动拉起**：`docker-compose.yml` 内置 `docker-proxy` 与 `watchdog` 两个服务，随实例代码分发，执行 `docker compose up -d` 即生效，不依赖宿主机安装 systemd 或 cron。watchdog 每 30 秒按 compose 标签自发现容器，连续两轮未就绪才启动或重启，一轮只修一个；同时订阅 `die` 事件记录退出码与 OOM 标记。running 状态的 backend 不因健康检查失败而重启——它的不健康通常来自数据库，重启它不会把数据库拉起来，只会把启动流程再走一遍。覆盖场景：2026-12-10 16:13 NAS 升级重挂 `/tmp/zfsv3`，postgres 写 WAL 收到 `ENOTCONN` 后 PANIC 退出，Docker 重启策略因挂载源路径消失而无法重试，实例静默五小时。
 
+- `send_file` 接受 `file_ids`：上下文附件段里的 `〔file_id=N〕` 直接可发，不必先用 `file_fetch` 收进自己的文件空间。校验走 `check_file_access(..., "read")`，跨群、跨私信都认。
+
+- 图片被转走后，来源私信会话的帧收到一条账本 notice（`【转发】MM-DD HH:MM 的那张图（file_id=N）已被转发到X。`）。不唤醒该帧；条目带 `drop_on_unlock`，离场跟随下一次解锁，`flags.seen` 只是投递信号。
+
 ### 🐛 修复
 
 - /worlds 与 /worlds/<id>/design 被 nginx 的 `location /world` 前缀匹配吞掉：直接打开或刷新这两个页面会得到后端的 JSON 错误，而不是页面。改为 `^~ /world/`，并给 `/world` 本身单列精确匹配。
@@ -56,6 +60,18 @@
 - 代码块的描边改成在 class 层直接不带。上一版用 `.md-body:not(.prose *) pre code.hljs { border: 0 }` 覆盖，规则确实进了产物，但依赖 `:not(.prose *)` 与 Tailwind 的 `border` utility 抢优先级，实测在页面上没赢（`code` 的 class 里仍带 `border border-border/50`）。现在从 `CodeRenderer` 的 class 里删掉 `border border-border/50`，代码块只剩外层 `pre` 的单层底色与 `rounded-control`（8px）。
 
 - **`/maintenance-msg` 与前端读取的字段对不上，软维护轮询与自定义文案在刷新后失效**：接口此前为「精简」只返回 `msg` + `hard`（见 CHANGELOG 3429），前端仍按 `hard_title` / `soft_text` 等字段读。结果是 30 秒轮询永远判不出软维护，硬维护弹窗在刷新后退回默认标题与配色。现在响应形状由 `MaintenanceState`（`backend/app/schemas/maintenance.py`）固定为 `hard` / `soft` + 完整展示字段，前端按契约读；同一处修掉 `client.ts` 中 503 分支 `throw` 被同层 `catch` 吞掉、调用方拿不到错误语义的问题。
+
+- 收录同名但内容不同的两个文件时，第二个会沿用第一个的路径与 `file_id`，调用方拿到的是前一份字节。`_adopt_into` 的幂等判据改为比较 `content_hash`：内容不同就让后缀，另起一行。
+
+- `expand_message` 展开已撤回消息时返回撤回前的原文。改为返回撤回占位，与账本渲染同口径。
+
+- 压缩请求漏发 `provider_supports_thinking`：正常请求按通道实际能力决定要不要发 `thinking` 字段，压缩请求没传，退回按全局配置判断。两者不一致时（非 DeepSeek 通道）压缩与正常请求的请求体不同，前缀缓存不命中。
+
+- 长会话上下翻动时消息列表会跳，加载越多跳得越明显。根因是虚拟列表的高度只估不量：中文按 28 字一行估算（实际一行 14~18 字）、图片一律按 88px（实际随原图比例），误差随条目数累积；图片、字体迟到加载后还会再跳一次。改为渲染后由 `ResizeObserver` 回填真实高度，估算只给未渲染部分兜底；实测值替换估算值时，若该条完全在视口上方，把差值补到 `scrollTop`，画面不位移。
+
+- 加载更早历史后滚动位置漂移。原来用 `scrollHeight` 差值补偿，而虚拟列表的 `scrollHeight` 本身就是累计估算值。改为记录视口最上面那条消息的屏幕位置，加载后把它拉回原处。
+
+- 补上 `adminConfig` 命名空间缺失的三语文案（`runtimeHint`、`bm25WeightHint`）。缺这两个键时配置卡片会直接显示裸 key。
 
 ### 🔧 变更
 
@@ -77,11 +93,31 @@
 
 - **账本条目加投递道 `delivery_lane`**：`kind` 决定「这条是什么」，新列决定「它跟谁排在一起、能不能合并」，由 `kind` 推导、写入点只有 `make_entry` 一处。此前这层规则散在四处按 `kind` 白名单判断（不可压缩、解锁丢弃、同类合并、`proxy_judge` 只看 `message`），加一个 `kind` 要回来改四处。现在这四处改成查策略表 `LANE_POLICY`（每条道三个默认答案：可压缩 / 可折叠 / 算不算"人在说话"）加 `KIND_EXCEPTIONS`（只登记与所在道不同的三项：`gap` 不可压缩、`thinking` 不可折叠、`message` 算"人在说话"），`NEVER_COMPRESSIBLE` / `FOLD_KINDS` / `PROXY_VISIBLE_KINDS` 退化成派生清单；测试钉住它们与切换前逐项相等。`flags.drop_on_unlock` 不进策略表——`notice` 道既有只活到解锁的通知，也有要长期留着的（`report_notice(transient=False)`）。`kind` 保留，两个字段回答的是不同问题。
 
+- **通道实例的生命周期收口**：所有者消失时实例跟着消失——`delete_agent` 级联清理它名下的通道实例，启动巡检兜底清掉孤儿；新增「删除通道」接口与入口（`DELETE /me/agents/{id}/channels/{plugin_id}`），废弃通道不再是「只能找管理员改库」；连接改为三态状态机（`connecting` / `connected` / `degraded`），日志只在状态迁移时记，`channel_state` / `consecutive_failures` / `last_success_at` 进 `get_status()` 与通道卡片。插件自有数据（账号绑定等）走可选钩子 `purge_owner(instance)`，平台不硬编码插件表名。起因是 2026-12-12 一条废弃通道空转 26 天、每 60 秒刷两条重连日志，而日志里看不出「它已经很久没连上」。设计见 `docs/dev/channel_lifecycle.md`。
+
+- **账本不再按字面去重**：移除写入侧的 `fold_repeats`——它曾把「同 kind、同 ref、一字不差」的条目在落账前直接丢掉。判据只有「字面一样」，分不出「同一条被投递了两遍」与「两件不同的事碰巧写成一样」，于是把真实发生的第二次事件（同样内容的平台通知、另一轮的工具记录）抹成一条。账本改为「发生过就落一条」：哪些不值得记由生产侧在造条目时决定（工具见 `ledger_worthy_tools`），长度由压缩负责。随之删除 `history_service.last_of`；格式变更通知的幂等改为读账本判 `ref`，不再借用写入去重。
+
+- 压缩调用的 token 用量进入记录：`compress_messages` 的统计新增真实 `prompt_tokens`（压缩输入）与 `completion_tokens`（摘要本身），并经 `utils/pure/llm_usage.add_usage` 累加进本轮 `total_usage`，写入 `ai_conversation_logs.token_usage`（含 `cached_tokens`）。此前压缩调用不记录任何用量，其 tokens 在三张用量表中均不可查；`after_tokens` 为压缩后整份上下文的体积，只能由下一次真实调用给出，现标记 `after_tokens_estimated`。
+
+- 空闲判定改用最后一次真实模型调用时间：读 `ai_conversation_logs` 中该会话最近一条 `origin='call'` 的 `created_at`，超过 12 小时记为空闲，再与冷阈值 `T_idle` 共同判定是否压缩。删除「对话跨度 > 12 小时」判据与消息正文字的时间戳解析——收到消息不等于模型被调用，该判据对所有多天会话都成立（agent 49 的 `group:81` 在 11-06 之后持续收消息，下一次调用在 12-08）。
+
+- 时区在环境段声明一次，消息时间不再逐条带时区名：环境快照新增平台键 `timezone`（`当前时区：Asia/Shanghai`），随环境变更单独投递一条通知；账本消息行、私信清单、计划板只写 `MM-DD HH:MM`，每条消息省约 3 token。时间换算改由 `settings.display_timezone` 决定，不再固定 UTC+8；存量条目仍带 `[Shanghai …]`，随下一次 compact 自然消失。日志时间统一按 UTC 输出并带 `UTC` 后缀，迁移日志同用该格式。
+
+- `send_file` 声明 `persistent_effect`，并在返回值里用 `__note` 回报去向（`转发了 file 613 到私信 1_120`）。转发记录因此进入 `[本轮工具]` 总账，压缩时随 tool 道进摘要；此前这类调用被当作读类调用滤掉，下一轮无从知道发的是哪一个文件。
+
+- 消息条数在 200 条以下时不再虚拟化，交给浏览器原生滚动（自带滚动锚定）；超过 200 条才开窗口化渲染。大多数会话因此不会走到自绘虚拟列表。
+
+### ⚡ 性能
+
+- 上下文压缩改为复用同一份已拼好的上下文：压缩指令追加在该上下文末尾，不再把待压缩内容切段后重新拼成一条消息。前缀缓存按字节匹配，重拼后的请求开头与正常请求不同，命中率为 0；复用前缀后命中率 99.6%（agent 49 私信 `1_120`，350 条上下文，输入 44072 tokens、命中 43904）。等效成本约为原实现 1/8，摘要请求同时包含 system（人格、场景、当前任务）。
+
 ### ♻️ 重构
 
 - 前端角色守卫合并为一处。`AdminGuard` 原先在 `App.tsx` 与 `utils/pageRegistry.tsx` 各有一份（后者只是占位），再经 `getProtectedRoutes(AdminGuard)` 注入。改为注册表内的 `<RequireRole role="admin" fallback="/chat">`，只判角色，认证与加载态留给 `ProtectedLayout`，`getProtectedRoutes()` 不再接收参数。
 
 - 布局级的三条跳转判定（未登录 → `/login`、向导没走完 → `/setup`、桌面端没配实例 → `/instance-setup`）从 `App.tsx` 移到纯函数 `utils/routeGuard.ts`，`ProtectedLayout` 只渲染 `<Navigate>`。路径改为按段比较：尾斜杠不再产生一次多余跳转，`/agents/create-other` 也不会被 `/agents/create` 命中。存储读取失败时按未配置处理，宿主导航的 Promise 接上 `.catch`。新增 `frontend/scripts/check-route-guard.mjs`（30 条断言，`npm run guard:check`），已接入 `AGENTS.md`。
+
+- 请求体改由 `ai/llm_request.LlmRequest` 承载：正常对话与压缩都从 `request_body()` 取，压缩只调 `with_prompt()` / `with_max_tokens()` 派生。此前是字典加逐项手抄，字段清单漏一个就是另一份请求体。
 
 ### 🎨 界面与交互
 
@@ -115,6 +151,12 @@
 
 - **维护状态契约有测试钉住**：`backend/tests/test_maintenance_contract.py` 断言 `/maintenance-msg` 的返回值能通过 `MaintenanceState` 校验、展示字段齐全。上一次漂移（CHANGELOG 3429 的精简）之所以静默数月，正是因为两侧各写各的、没有测试盯着形状。
 
+- 新增 `tests/test_forward_file.py`：看得见的附件不收取也能转发、看不见的 `file_id` 如实回报、来源帧回执写入且不重复、同帧内不自我通知、同名不同内容收成两份、`expand_message` 不回显撤回原文。
+
+- 新增 `tests/test_llm_request.py`：`request_body` 覆盖全部字段、`with_prompt` 只改 messages、`with_max_tokens` 只改预算、对象不可变、半成品请求拒发、每个键都是 `chat_completion` 的形参。
+
+- 新增 `frontend/scripts/check-scroll-anchoring.mjs`（`npm run scroll:check`）：用断言表钉住宽度单位（中文 2、英文 1）、行数与高度估算、虚拟化阈值、渲染窗口边界、以及「只有视口上方的条目变高才补偿滚动位置」这条规则。
+
 ### 📝 文档与工程
 
 - 随包 Python 解释器改用 `install_only_stripped` 归档：Windows 归档 47.5 MB → 22.4 MB、Linux 68.2 MB → 34.8 MB，macOS 两个架构几乎不变。stripped 只去掉测试套件、头文件、静态库与调试符号，标准库和扩展模块一个不少。
@@ -126,6 +168,8 @@
 - 发版文档补上分支命名规则：预览期只有一条长期分支 `preview/<主版本>`（现在是 `preview/1.0.0`），快照由 tag 标记（`v1.0.0-preview.7` 与打 tag 那一刻的 `app_version` 相等）。分支名不跟预览号走——预览号每发一次就加一，分支跟着改名会让 PR 目标、克隆地址与 CI 里的分支引用全部要跟着改。
 
 - 新增 `ops/watchdog/`：`README.md` 记录架构、判定逻辑、权限模型与运维动作（含「停服务要连同 watchdog 一起停」）；`diagnose.sh` 一条命令收齐容器状态、退出码、OOM 标记、挂载可读性、接口探活与自愈日志。`docs/guides/troubleshooting.md` 增加存储抖动导致 502 的处置流程。
+
+- `docs/dev/conversation_history.md`：§4.2 与 §7.4 改为附件段带 `〔file_id=N〕` 的现状；新增 §7.5「转发图片」，写明转发不需要所有权、两层回执的落点、只认私信来源的理由。
 
 ## [v1.0.0-preview.6] - 2026-12-07
 ### ✨ 新增

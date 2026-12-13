@@ -232,6 +232,27 @@ async def _startup_plugins() -> None:
     # 平台能力版本化（skills/tools 懒加载）：对比内置工具定义、变更则写新版本。
     # 纯 DB 记账，不挡启动关键路径（2026-09-25：实测这一步要 ~1.5s）
     spawn_task(_ensure_platform_version_once, "_ensure_platform_version_once")
+    # 孤儿通道实例巡检：所有者已不存在的 agent-* 实例直接清掉（幂等，纯 DB 读写）。
+    # 删除 AI 时已即时清过一次，这里覆盖"上次没跑完就崩了"与旧版本留下的孤儿。
+    spawn_task(_reconcile_orphan_channels, "_reconcile_orphan_channels")
+
+
+async def _reconcile_orphan_channels() -> None:
+    """启动巡检：清掉所有者已不存在的通道实例。
+
+    为什么放在后台任务：它是只读+幂等的数据修正，慢一点没关系，不该挡住启动。
+    失败只告警——巡检没跑成不等于服务不能用，下次启动还会再跑。
+    """
+    from app.database import async_session
+    from app.services.plugin.lifecycle import reconcile_orphans
+
+    try:
+        async with async_session() as db:
+            result = await reconcile_orphans(db)
+        if result.get("purged"):
+            logger.info(f"[OK] 孤儿通道巡检完成: {result}")
+    except Exception as e:  # noqa: BLE001 —— 巡检失败不挡启动
+        logger.warning(f"[WARN] 孤儿通道巡检失败（不影响启动）: {e}", exc_info=True)
 
 
 async def _ensure_platform_version_once() -> None:

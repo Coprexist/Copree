@@ -37,10 +37,11 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.services.plugin.api import ServicePlugin, service
 from app.services.plugin.tasks import PluginTasks
+from app.utils.pure import connection_fsm
 from app.utils.pure.channel_landing import parse_group_map
 from app.utils.pure.qr import png_b64
 from app.utils.text import check_mention
-from .accounts import load_account, save_account
+from .accounts import forget_account, load_account, save_account
 
 logger = logging.getLogger(__name__)
 
@@ -172,6 +173,9 @@ def _webui_needs_relogin(res: httpx.Response) -> bool:
 # 重连退避：上限 60s（与官方通道同款），连上并稳定这么久之后才重置
 BACKOFF_MAX = 60.0
 STABLE_SECONDS = 30.0
+# 连续失败到这个次数就转降频：重试照旧（网络恢复要能自己回来），只是不再逐次告警。
+# 按 1/2/4/…/60s 的退避算，约 5 分钟到达；再往后每 60 秒试一次。
+DEGRADE_AFTER = 10
 # 同一条消息可能被重复推送（协议端重连后补发），按 message_id 去重
 DEDUP_SIZE = 500
 # 陌生人反复私聊时，配对码最多 60 秒提醒一次
@@ -778,6 +782,8 @@ class QqNapcatPlugin(ServicePlugin):
         self.dm_replies = 0
         self.last_error = ""
         self.started_at = 0.0
+        # 连接状态机：状态给面板看，日志只在状态迁移时记（见 utils/pure/connection_fsm）
+        self._link = connection_fsm.Link()
 
     # ── 生命周期 ───────────────────────────────────────────────
     async def get_status(self) -> dict:
@@ -807,10 +813,20 @@ class QqNapcatPlugin(ServicePlugin):
             "dm_replies_sent": self.dm_replies,
             "uptime_seconds": int(time.time() - self.started_at) if self.started_at else 0,
             "last_error": self.last_error,
+            # 通道状态与"多久没连上"：面板据此显示，不再靠翻日志判断
+            **connection_fsm.summary(self._link),
             "hosted_endpoint": await _login_progress(
                 await self._webui(), self_id=self.self_id, instance=self.instance
             ),
         }
+
+    async def purge_owner(self, instance: str) -> None:
+        """实例被删除时清掉插件自有数据。
+
+        平台按这个**可选钩子**调（见 services/plugin/lifecycle.py）：它不知道插件有哪些表，
+        也不该知道。实例没起时平台调不到它——那种情形本来也没有账号行可清。
+        """
+        await forget_account(instance or self.instance)
 
     async def start(self) -> bool:
         self._panel = None          # 端点可能变了：控制面客户端按新配置重建
@@ -861,6 +877,7 @@ class QqNapcatPlugin(ServicePlugin):
         self.last_error = ""
         self.connected = False
         self.started_at = time.time()
+        self._link = connection_fsm.Link()
 
         from app.chat.sinks import register_sink
 
@@ -920,7 +937,7 @@ class QqNapcatPlugin(ServicePlugin):
 
     # ── WebSocket 连接（含重连） ────────────────────────────────
     async def _supervise(self) -> None:
-        backoff = 1.0
+        """把"连不上"这件事交给状态机：状态迁移才记日志，重试本身静默。"""
         while True:
             started = time.time()
             try:
@@ -930,23 +947,47 @@ class QqNapcatPlugin(ServicePlugin):
             except Exception as e:
                 self.connected = False
                 self.last_error = f"{type(e).__name__}: {e}"
-                logger.warning(f"QQ 通道(NapCat) 连接异常，{backoff:.0f}s 后重连：{self.last_error}")
+                self._note_failure("连接异常")
             else:
                 # 正常返回 = 对端把连接关了；也走退避，否则服务端秒关时会变成死循环重连
                 self.connected = False
                 self.last_error = self.last_error or "连接已断开"
-                logger.info(f"QQ 通道(NapCat)[{self.instance}] 连接已断开，{backoff:.0f}s 后重连")
-            if time.time() - started >= STABLE_SECONDS:
-                backoff = 1.0        # 连上并稳定过一段时间 = 上次故障已恢复
-            await asyncio.sleep(backoff)
-            backoff = min(backoff * 2, BACKOFF_MAX)
+                if time.time() - started >= STABLE_SECONDS:
+                    # 连上并稳定过一段时间 = 上次故障已恢复，退避从头算
+                    self._link = connection_fsm.on_success(self._link, time.time())
+                self._note_failure("连接已断开")
+            await asyncio.sleep(self._link.backoff)
+
+    def _note_failure(self, reason: str) -> None:
+        """记一次失败并推进状态机；只有值得记的迁移才落到日志。"""
+        previous = self._link
+        self._link = connection_fsm.on_failure(
+            previous, degrade_after=DEGRADE_AFTER, max_backoff=BACKOFF_MAX,
+        )
+        if not connection_fsm.should_log(previous, self._link):
+            logger.debug(
+                f"QQ 通道(NapCat)[{self.instance}] {reason}（连续第 {self._link.failures} 次），"
+                f"{self._link.backoff:.0f}s 后重试"
+            )
+            return
+        if self._link.state == connection_fsm.STATE_DEGRADED:
+            logger.warning(
+                f"QQ 通道(NapCat)[{self.instance}] 连续 {self._link.failures} 次没连上，"
+                f"转入降频：每 {self._link.backoff:.0f}s 重试一次，恢复前不再逐次告警"
+                f"（{self.last_error}）"
+            )
+        else:
+            logger.warning(
+                f"QQ 通道(NapCat)[{self.instance}] {reason}，"
+                f"{self._link.backoff:.0f}s 后重连：{self.last_error}"
+            )
 
     async def _connect_once(self) -> None:
         import websockets
 
         # 鉴权走请求头而不是 ?access_token=：URL 容易进日志，token 不该跟着走
         headers = {"Authorization": f"Bearer {self._access_token}"} if self._access_token else None
-        logger.info(f"QQ 通道(NapCat)[{self.instance}] 连接 {self._ws_url} 中…")
+        logger.debug(f"QQ 通道(NapCat)[{self.instance}] 连接 {self._ws_url} 中…")
         # WS 层心跳关着：协议端自己按 heartbeat_interval 推 meta 事件，保活不靠我们。
         # 代价是 NAT/代理静默断连时读循环会一直挂着、状态仍显示已连接 —— 开 ping_interval
         # 能治它，但改之前得先实测协议端会不会回 pong（本机协议端 WS 未开启，测不了）。
@@ -957,7 +998,12 @@ class QqNapcatPlugin(ServicePlugin):
             self.connected = True
             self.last_error = ""
             self._ws = ws
-            logger.info(f"QQ 通道(NapCat)[{self.instance}] 已连接，开始收事件")
+            # 只在"从没连上/从降频恢复"时记一条：秒断秒连的重连不该刷日志
+            if self._link.state != connection_fsm.STATE_CONNECTED:
+                recovered = (
+                    f"（此前连续 {self._link.failures} 次失败）" if self._link.failures else ""
+                )
+                logger.info(f"QQ 通道(NapCat)[{self.instance}] 已连接，开始收事件{recovered}")
             try:
                 async for raw in ws:
                     try:

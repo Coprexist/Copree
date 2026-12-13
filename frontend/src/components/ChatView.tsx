@@ -25,30 +25,18 @@ import { useT } from '../i18n/I18nContext'
 import { tryOpenWorldWindow } from '../utils/worldView'
 import {  onKeyboardChange } from '../utils/tauri'
 import { scrollToInContainer } from '../utils/scroll'
+import {
+  estimateItemHeight, cumulativeHeights, shouldVirtualize, visibleRange,
+  measureCompensation, anchorCompensation,
+} from '../utils/scrollVirtual'
 import { useAttachmentUpload } from '../hooks/useAttachmentUpload'
 import { AttachmentChips, DropMask } from './AttachmentChips'
 
-// ── 虚拟列表：消息高度估算（纯函数，窗口化渲染用）──
-// 只估不量：渲染完不回写真实高度，滚动位置全靠它 + overscan 兜。
-// 已知误差来源：图片/附件（一律按 88px 一个算，实际随原图比例变）、长中文（按 28 字符一行，
-// 而中文一行只放得下 14~18 字 → 行数偏低）、Markdown 表格与代码块。
-// 所以这是像素近似、不是精确布局：误差由 VIRTUAL_OVERSCAN / OVERSCAN_PX 消化，
-// 短对话无感，上千条或图文混排时允许有轻微漂移。要做到精确得渲染后回填真实高度。
-const estimateMessageHeight = (msg: any, replyHasImage = false): number => {
-  const base = 44                        // 气泡 + 间距基础
-  const text = msg.content || ''
-  const lines = Math.max(1, Math.ceil(text.length / 28))  // 每行约 28 字符
-  const textH = lines * 20
-  const attachH = (msg.attachments?.length || 0) * 88     // 附件/图片
-  // 语音下面还挂着文稿（最多 2 行）：按 22 字一行估，每行 16px
-  const transcriptH = (msg.attachments || []).reduce((h: number, a: any) => {
-    const t = typeof a?.transcript === 'string' ? a.transcript.trim() : ''
-    return h + (t ? Math.min(2, Math.ceil(t.length / 22)) * 16 : 0)
-  }, 0)
-  // 回复引用：被引的是一张图时，引用块里多一张 36px 缩略图（+边框/间距 ≈ 44）
-  const replyH = msg.reply_to ? (replyHasImage ? 44 : 26) : 0
-  return base + textH + attachH + replyH + transcriptH
-}
+// ── 虚拟列表 ──
+// 高度不再靠估：渲染出来的每条用 ResizeObserver 量真实高度（见下面的 measuredRef），
+// 估算只给还没渲染到的部分兜底。图片、字体、代码高亮都是迟到的——它们变高时若这条
+// 在视口上方，就把 scrollTop 补上同样的量，画面不动。
+// 200 条以下直接全渲染：交给浏览器原生滚动，它自带的滚动锚定比自绘更稳。
 
 const VIRTUAL_OVERSCAN = 40   // 窗口外预渲染条数（估算误差缓冲）
 const OVERSCAN_PX = 1200      // 视口上下各多渲染的像素
@@ -280,10 +268,11 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
   const [viewportH, setViewportH] = useState(600)
   const topSentinelRef = useRef<HTMLDivElement>(null)
   const bottomSentinelRef = useRef<HTMLDivElement>(null)
-  const firstUnreadRef = useRef<HTMLDivElement>(null)
+  const firstUnreadRef = useRef<HTMLElement | null>(null)
   const prevMessageCount = useRef(0)
   const isAutoScrolling = useRef(false)
-  const prevScrollHeight = useRef(0)
+  // 加载更早历史时的锚点：视口里最上面那条已渲染的消息，以及它在屏幕上的位置
+  const anchorRef = useRef<{ id: number; top: number } | null>(null)
   const isAtBottomRef = useRef(true)
   // 贴底状态只有这一个写入口：state 给渲染用，ref 给 rAF 节流之外要同步读的地方用
   //（滚动监听、ws 回调）。两处各写各的会打架——「看着在底部」和「其实翻走了」同时成立
@@ -546,28 +535,27 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
     () => new Set(messages.filter(m => firstImageAttachment(m.attachments)).map(m => m.id)),
     [messages],
   )
+  // 实测高度（message.id → px）：渲染过一次就有真数，估算只给还没渲染到的兜底
+  const measuredRef = useRef<Map<number, number>>(new Map())
+  const [measureVersion, setMeasureVersion] = useState(0)
   const heights = useMemo(
-    () => messages.map(m => estimateMessageHeight(m, m.reply_to != null && replyImageIds.has(m.reply_to))),
-    [messages, replyImageIds],
+    () => messages.map((m) => {
+      const measured = measuredRef.current.get(m.id)
+      return measured ?? estimateItemHeight(m, m.reply_to != null && replyImageIds.has(m.reply_to))
+    }),
+    // measureVersion 是实测表的版本号：它变才重算，measuredRef 本身不是响应式的
+    [messages, replyImageIds, measureVersion],
   )
-  const cumHeights = useMemo(() => {
-    const a: number[] = [0]
-    for (const h of heights) a.push(a[a.length - 1] + h)
-    return a
-  }, [heights])
+  const cumHeights = useMemo(() => cumulativeHeights(heights), [heights])
   const totalHeight = cumHeights[cumHeights.length - 1] || 0
 
   const windowRange = useMemo(() => {
     if (messages.length === 0) return { s: 0, e: 0 }
-    const startPx = Math.max(0, scrollTop - OVERSCAN_PX)
-    const endPx = scrollTop + viewportH + OVERSCAN_PX
-    let s = 0
-    while (s < messages.length && cumHeights[s + 1] <= startPx) s++
-    let e = s
-    while (e < messages.length && cumHeights[e] < endPx) e++
-    e = Math.min(messages.length, e + VIRTUAL_OVERSCAN)
-    s = Math.max(0, s - VIRTUAL_OVERSCAN)
-    return { s, e }
+    // 条数少时全渲染：浏览器原生滚动自带滚动锚定，比自绘的稳
+    if (!shouldVirtualize(messages.length)) return { s: 0, e: messages.length }
+    const { start, end } = visibleRange(
+      cumHeights, scrollTop, viewportH, OVERSCAN_PX, VIRTUAL_OVERSCAN)
+    return { s: start, e: end }
   }, [scrollTop, viewportH, messages.length, cumHeights])
 
   // @令牌 <@!id> 要显示成名字：群聊有成员表，私信没有（也就没有 @）
@@ -617,6 +605,62 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
   // 按 id 直取：窗口里每条都从头 find 一遍是 O(窗口 × 全量)，而每次滚动都会重算一遍
   const messageById = useMemo(() => new Map(messages.map((m) => [m.id, m])), [messages])
 
+  // ── 实测高度 ──
+  // 渲染出来的每条量一次；之后高度再变（图片加载完、字体、代码高亮）也会再报。
+  // 变高时这笔差值要挪到 scrollTop 上：它在视口上方就把下方内容整体推下去了，
+  // 不补的观感就是「停一会儿，自己跳一下」。
+  const observerRef = useRef<ResizeObserver | null>(null)
+  const observedRef = useRef<Map<Element, number>>(new Map())
+  const estimatorRef = useRef<(id: number) => number>(() => 0)
+  estimatorRef.current = (id: number) => {
+    const msg = messageById.get(id)
+    if (!msg) return 0
+    return estimateItemHeight(msg, msg.reply_to != null && replyImageIds.has(msg.reply_to))
+  }
+  // 回调 ref：React 19 在卸载时调用返回的清理函数，元素移出 DOM 就取消观察
+  const registerMeasured = useCallback((id: number, el: HTMLElement | null, isUnread: boolean) => {
+    if (!el) return
+    if (isUnread) firstUnreadRef.current = el
+    observedRef.current.set(el, id)
+    // 进 DOM 时先用估算占位，ResizeObserver 第一次报回来才有基准算差值
+    if (!measuredRef.current.has(id)) measuredRef.current.set(id, estimatorRef.current(id))
+    observerRef.current?.observe(el)
+    return () => {
+      observedRef.current.delete(el)
+      observerRef.current?.unobserve(el)
+      if (isUnread) firstUnreadRef.current = null
+    }
+  }, [])
+
+  useEffect(() => {
+    const container = containerRef.current
+    if (!container) return
+    const observer = new ResizeObserver((entries) => {
+      const containerTop = container.getBoundingClientRect().top
+      let changed = false
+      for (const entry of entries) {
+        const el = entry.target as HTMLElement
+        const id = observedRef.current.get(el)
+        if (id == null) continue
+        const next = Math.round(entry.contentRect.height)
+        const prev = measuredRef.current.get(id)
+        if (prev != null && Math.abs(prev - next) < 1) continue
+        measuredRef.current.set(id, next)
+        changed = true
+        const shift = measureCompensation(
+          el.getBoundingClientRect().bottom - containerTop, next - (prev ?? next))
+        if (shift) container.scrollTop += shift
+      }
+      if (changed) setMeasureVersion((v) => v + 1)
+    })
+    observerRef.current = observer
+    observedRef.current.forEach((_id, el) => observer.observe(el))
+    return () => {
+      observer.disconnect()
+      observerRef.current = null
+    }
+  }, [])
+
   // 语音文稿按 file_id 取：文稿的家在 file_metadata（消息负载里不带它），
   // 这样转发、ASR 回填都只改一处，消息快照也不会变成 N 份。一次拿齐缺的那些，拿到就缓存。
   const [transcripts, setTranscripts] = useState<Record<number, string>>({})
@@ -663,7 +707,7 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
         <div
           key={msg.id}
           data-message-id={msg.id}
-          ref={msg.id === firstUnreadId ? firstUnreadRef : undefined}
+          ref={(el) => registerMeasured(msg.id, el, msg.id === firstUnreadId)}
         >
           {msg.id === firstUnreadId && hasMoreBefore && (
             <div className="flex items-center gap-2 my-3 select-none">
@@ -716,9 +760,19 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
     // 避免 initial 模式重复设值（调用方已设过）
     if (mode !== 'initial') setLoadingState(mode)
 
-    // 加载旧消息前记录当前滚动高度
+    // 加载旧消息前记一个锚点：视口里最上面那条已渲染的消息，和它在屏幕上的位置。
+    // 不用 scrollHeight 差值——虚拟列表的 scrollHeight 是累计估算值，用估算补估算会越补越偏。
     if (mode === 'older' && containerRef.current) {
-      prevScrollHeight.current = containerRef.current.scrollHeight
+      const container = containerRef.current
+      const containerTop = container.getBoundingClientRect().top
+      let anchor: { id: number; top: number } | null = null
+      for (const el of container.querySelectorAll<HTMLElement>('[data-message-id]')) {
+        if (el.getBoundingClientRect().bottom > containerTop) {
+          anchor = { id: Number(el.dataset.messageId), top: el.getBoundingClientRect().top }
+          break
+        }
+      }
+      anchorRef.current = anchor
     }
 
     try {
@@ -753,13 +807,16 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
       if (mode === 'older') {
         setHasMoreBefore(gotFullPage)
         if (!gotFullPage) setFirstUnreadId(null)
-        // 恢复滚动位置：旧消息插入头部后，补偿新增高度
+        // 把刚才记的那条消息拉回原来的屏幕位置：新页插在头部，它会被往下推
         requestAnimationFrame(() => {
-          if (containerRef.current && prevScrollHeight.current > 0) {
-            const newHeight = containerRef.current.scrollHeight
-            containerRef.current.scrollTop += (newHeight - prevScrollHeight.current)
-            prevScrollHeight.current = 0
-          }
+          const container = containerRef.current
+          const anchor = anchorRef.current
+          anchorRef.current = null
+          if (!container || !anchor) return
+          const el = container.querySelector<HTMLElement>(`[data-message-id="${anchor.id}"]`)
+          if (!el) return
+          const shift = anchorCompensation(anchor.top, el.getBoundingClientRect().top)
+          if (shift) container.scrollTop += shift
         })
       } else if (mode === 'newer') {
         setHasMoreAfter(gotFullPage)
@@ -931,7 +988,8 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
     // 上一屏没走完的收尾动作不能带进新对话：pendingTimers 清了定时器，但"正在自动滚动"这个
     // 布尔标记得在这里归零——滚动监听看到它为真就整段 return，留着会让新对话的底部状态不再更新
     isAutoScrolling.current = false
-    prevScrollHeight.current = 0
+    anchorRef.current = null
+    measuredRef.current.clear()      // 实测高度只属于上一个会话，别带进新的一屏
     immersivePending.current = false
     // 世界门属于「当前这个群」：上一屏的绑定状态与弹窗不带进新对话，
     // 否则切到未绑定世界的群，遮罩还盖着、按钮指向的还是上一个世界

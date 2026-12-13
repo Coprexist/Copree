@@ -189,6 +189,23 @@ async def stop_channel(
         raise HTTPException(404, "通道还没配置")
 
 
+@router.delete("/{agent_id}/channels/{plugin_id}")
+async def remove_channel(
+    agent_id: int,
+    plugin_id: str,
+    user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """删除通道：配置、期望运行态与插件侧自有数据（如账号绑定）一起清。
+
+    废弃通道的正常出口——没有它，不用的通道只能留在库里空转（连不上就无限重连），
+    用户除非找管理员改库否则删不掉。删除后要重新配置才能再用，前端需二次确认。
+    """
+    _declared(plugin_id)
+    await _owned(db, agent_id, user)
+    return await channel.remove(db, plugin_id=plugin_id, agent_id=agent_id)
+
+
 @router.post("/{agent_id}/channels/{plugin_id}/self-test")
 async def self_test_channel(
     agent_id: int,

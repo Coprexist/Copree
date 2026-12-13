@@ -31,6 +31,22 @@ async def load_account(instance: str) -> dict[str, Any]:
     return {k: v for k, v in zip(_FIELDS, row) if v}
 
 
+async def forget_account(instance: str) -> bool:
+    """这个实例被删除时清掉它的账号行。
+
+    不清的后果不是"多一行数据"：同一个实例名将来被重新建出来时，`load_account` 会读到
+    上一次那个号，一键拉起就会去拉一个早就不属于这条通道的 QQ。所以清理要跟着实例走。
+    """
+    if not instance:
+        return False
+    from app.database import async_session
+
+    async with async_session() as db:
+        result = await db.execute(sa.delete(ACCOUNTS).where(ACCOUNTS.c.instance == instance))
+        await db.commit()
+    return bool(result.rowcount)
+
+
 async def save_account(instance: str, account: dict[str, Any]) -> None:
     """记下这个实例挂过的号
 

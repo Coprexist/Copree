@@ -247,9 +247,12 @@ async def test_send_voice_goes_through_intake(migrated_db, monkeypatch):
     from app.tools.chat_social.send_voice import SendVoice
 
     class _Meta:
+        # 附件快照由 file_service.attachment_snapshot 统一构造，它按真 FileMetadata 的字段取值
+        # （mime_type 决定前端画播放器还是文件卡片），替身少了字段就不是同一个形状
         id = 424242
         path = "agents/1/voice/fake.mp3"
         size = 4
+        mime_type = "audio/mpeg"
         duration_ms = 1200
 
     class _Broadcasts:

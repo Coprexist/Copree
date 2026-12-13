@@ -9,10 +9,15 @@
 - 多进程部署时 RotatingFileHandler 可能交错写——单 worker 部署无此问题，
   多 worker 生产环境建议用 stdout 由 ELK/Loki 收集
 - 日志 emoji 是信息设计（✅⚠️💥 是锚点，不是装饰）
+- **日志时间一律 UTC**：走 UTCFormatter（converter=gmtime），格式里显式带 `UTC` 后缀。
+  与库里所有时间列同一口径（naive UTC，见 utils/pure/timeutil.py），排查时两边能直接对；
+  用默认 localtime 的话，同一条日志在 TZ 不同的机器上显示成不同时区，格式里又没有标记，
+  读日志的人无从判断。
 """
 import logging
 import logging.config
 import os
+import time
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
@@ -21,6 +26,17 @@ _LOG_LEVEL = os.environ.get("LOG_LEVEL", "INFO").upper()
 
 # uvicorn access 日志级别（默认 WARNING，减少健康检查刷屏）
 _ACCESS_LOG_LEVEL = os.environ.get("UVICORN_ACCESS_LOG_LEVEL", "WARNING").upper()
+
+class UTCFormatter(logging.Formatter):
+    """asctime 按 UTC 渲染。
+
+    converter 决定 asctime 用哪个时区：默认 time.localtime 跟进程 TZ 走，
+    所以同一行日志在开发机（+08）和容器（UTC）里会差 8 小时，而格式本身不带
+    任何标记。统一成 gmtime 后，日志与库里 naive UTC 的时间列逐字对得上。
+    """
+
+    converter = time.gmtime
+
 
 # 日志文件路径（默认 backend/app.log，可通过 LOG_FILE 覆盖）
 _LOG_FILE = os.environ.get(
@@ -67,7 +83,11 @@ def setup_logging() -> None:
         "disable_existing_loggers": False,  # 保留已有 logger（如第三方库）
         "formatters": {
             "standard": {
+                # "()" 让 dictConfig 实例化自定义类；datefmt 里写死 UTC 是给人看的标记，
+                # 真正保证 UTC 的是 UTCFormatter.converter。
+                "()": "app.logging_config.UTCFormatter",
                 "format": "%(asctime)s [%(levelname)s] %(name)s (%(filename)s:%(lineno)d): %(message)s",
+                "datefmt": "%Y-%m-%d %H:%M:%S UTC",
             },
         },
         "handlers": handlers,

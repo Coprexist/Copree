@@ -15,7 +15,9 @@ class ExpandMessage(ToolPlugin):
         "「前 75% + …（中间省略 N 字）… + 后 25%」并带 [展开 id=N] 标记。"
         "**在引用、反驳或否认自己/别人说过某句话之前，只要看到这个标记就必须先展开核对**"
         "（只看折叠后的正文很容易漏掉中间那段，而那段往往就是要紧的结论）。"
-        "可一次展开多条。消息带附件时会连文件名一起展开（文本文件还会附上前 1500 字内容）。"
+        "可一次展开多条。消息带附件时会连**附件编号**一起展开（形如 `- 图片〔file_id=617〕`）"
+        "——历史里较早的图片段没有编号时，展开那条消息取编号，可直接填进 `send_file` 的 `file_ids`；"
+        "文本文件还会附上前 1500 字内容。"
         "展开的内容不计入上下文限制，会追加在当前消息末尾。"
     )
     segment = "chat_social"
@@ -45,8 +47,10 @@ class ExpandMessage(ToolPlugin):
         from app.utils.multimodal import attachment_segments, text_attachment_blocks
         from app.utils.pure.message_block import render_segments
 
+        from app.utils.pure.history import revoked_text
+
         result = await db.execute(
-            select(Message.id, Message.content, Message.attachments)
+            select(Message.id, Message.content, Message.attachments, Message.revoked_at)
             .where(Message.id.in_(msg_ids), Message.group_id == target_group)
         )
         rows = {r[0]: r for r in result.all()}
@@ -61,6 +65,11 @@ class ExpandMessage(ToolPlugin):
             row = rows.get(mid)
             if not row:
                 expanded[str(mid)] = f"[消息 {mid} 不存在或不属于此群]"
+                continue
+            # 撤回后的原文只留在库里（审计与排障），任何渲染都不再显示——展开也算渲染。
+            # 漏了这一处，AI 就能用 expand_message 拿到一条它不该再看见的话。
+            if row[3] is not None:
+                expanded[str(mid)] = revoked_text()
                 continue
             content = render_mention_with_names(row[1] or "", mentioned)
             # 附件按段铺（与账本同一份写法）：展开出来的内容也是给 AI 读的，

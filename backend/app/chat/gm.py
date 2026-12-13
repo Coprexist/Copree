@@ -14,7 +14,8 @@ from app.models.agent import Agent as AgentModel
 from app.utils.message_serializer import mention_names, preview_of, revoked_preview
 from app.utils.text import render_mention_with_names
 from app.utils.pure.message_block import MISSING_PREVIEW, ReplyTarget, speaker_label
-from app.utils.pure.prompting import format_time_shanghai
+from app.config import settings
+from app.utils.pure.prompting import format_message_time
 from app.utils.pure.timeutil import to_iso, utc_now
 
 logger = logging.getLogger(__name__)
@@ -709,7 +710,7 @@ def gm_message_entry(message, *, agent_name: str, agent_user_id: int | None,
     # 附件段在 chat.entry 里铺：语音文稿的家是 file_metadata（快照只留 file_id），
     # 那里按 transcripts 补一次 AI 才读得到"这条语音说了什么"
     return message_entry(
-        time=format_time_shanghai(message.created_at), speaker=speaker,
+        time=format_message_time(message.created_at, settings.display_timezone or "UTC"), speaker=speaker,
         message_id=message.id, actor="self" if is_self else "user", text=text,
         attachments=getattr(message, "attachments", None), transcripts=transcripts,
         reply=reply, revoked=revoked,

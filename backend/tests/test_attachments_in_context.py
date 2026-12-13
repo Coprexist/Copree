@@ -39,11 +39,12 @@ def _write(data_dir: str, rel: str, body: str) -> None:
 
 def test_segments_name_the_file_and_its_size():
     assert render_segments(attachment_segments([TXT])) == [
-        "- 文件 幻想小说创作自测试卷.txt（13.6 KB）"]
+        "- 文件 幻想小说创作自测试卷.txt（13.6 KB）〔file_id=167〕"]
     # 多附件时每段带号：号就是 file_fetch(indexes=[N]) 要的那个，必须按附件在消息里的
     # 位置数——一边跳了卡片、另一边没跳，号就会错位一格。
+    # PNG 这份快照没有 file_id（老数据）：那段就不写尾巴，不能凭空造一个
     assert render_segments(attachment_segments([TXT, PNG])) == [
-        "- 文件 1 幻想小说创作自测试卷.txt（13.6 KB）", "- 图片 2"]
+        "- 文件 1 幻想小说创作自测试卷.txt（13.6 KB）〔file_id=167〕", "- 图片 2"]
     assert attachment_segments([CARD]) == [], "邀请卡片不是文件"
     assert attachment_segments(None) == []
 
@@ -57,7 +58,8 @@ def test_shape_lives_in_the_structure_not_in_the_text():
     """
     assert render_segments(attachment_segments([PNG])) == ["- 图片"]
     assert render_segments(attachment_segments([TXT, PNG])) == [
-        "- 文件 1 幻想小说创作自测试卷.txt（13.6 KB）", "- 图片 2"], "号按消息里的位置数"
+        "- 文件 1 幻想小说创作自测试卷.txt（13.6 KB）〔file_id=167〕",
+        "- 图片 2"], "号按消息里的位置数"
 
 
 def test_group_entry_carries_attachments():

@@ -37,7 +37,9 @@ import re
 from dataclasses import dataclass
 
 # 当前渲染版本。改版时 +1：通知与 compact 重渲染都按它自动跟着走。
-RENDER_VERSION = 2
+# v3（2026-12-13）：消息行时间改为 `MM-DD HH:MM`，时区由环境段统一声明；
+#   附件段带 `〔file_id=N〕`（AI 取图的唯一可靠指认）。
+RENDER_VERSION = 3
 
 # 段类型（渲染契约里的词表，新增段必须先改文档）
 REPLY = "reply"    # 回复：这条在回哪条（messages.reply_to）
@@ -122,6 +124,9 @@ class Segment:
     index: int | None = None        # 多附件消息里的编号（1 起）
     name: str = ""                  # 文件名 / 表情名
     size: int | None = None         # 文件大小（字节）
+    # 附件在 file_metadata 里的 id（全局唯一）。写进段行，AI 就能直接拿它去取，
+    # 不必靠"最近一条带附件的消息"去猜——2026-12-12 那次发错图，猜是唯一的病根。
+    file_id: int | None = None
 
     def __post_init__(self):
         if self.kind == TEXT:
@@ -144,20 +149,23 @@ def text_segment(text: str) -> Segment:
     return Segment(kind=TEXT, text=text)
 
 
-def voice_segment(duration_ms: int | None = None, text: str = "", index: int | None = None) -> Segment:
-    return Segment(kind=VOICE, text=text, duration_ms=duration_ms, index=index)
+def voice_segment(duration_ms: int | None = None, text: str = "", index: int | None = None,
+                  file_id: int | None = None) -> Segment:
+    return Segment(kind=VOICE, text=text, duration_ms=duration_ms, index=index, file_id=file_id)
 
 
-def image_segment(index: int | None = None) -> Segment:
-    return Segment(kind=IMAGE, index=index)
+def image_segment(index: int | None = None, file_id: int | None = None) -> Segment:
+    return Segment(kind=IMAGE, index=index, file_id=file_id)
 
 
-def file_segment(name: str, size: int | None = None, index: int | None = None) -> Segment:
-    return Segment(kind=FILE, name=name, size=size, index=index)
+def file_segment(name: str, size: int | None = None, index: int | None = None,
+                 file_id: int | None = None) -> Segment:
+    return Segment(kind=FILE, name=name, size=size, index=index, file_id=file_id)
 
 
-def emoji_segment(name: str = "", index: int | None = None) -> Segment:
-    return Segment(kind=EMOJI, name=name, index=index)
+def emoji_segment(name: str = "", index: int | None = None,
+                  file_id: int | None = None) -> Segment:
+    return Segment(kind=EMOJI, name=name, index=index, file_id=file_id)
 
 
 REVOKED_PREVIEW = "（已撤回）"
@@ -240,6 +248,16 @@ def _split_rendered(rendered: str) -> list[str]:
 # 段 → 一行（多行段由调用方缩进）
 # ═══════════════════════════════════════════════════════════════
 
+def _file_id_suffix(seg: Segment) -> str:
+    """附件段的 `〔file_id=N〕` 尾巴；没有 id 就不写（老快照、卡片类附件）。
+
+    为什么写进正文而不是另开一个结构化字段：AI 读的是这段文本，取图要用的是这个 id。
+    放在同一个段行里，它抄一次就行；分成两处，它要么没看见、要么对不上号——上一版就是
+    账本里只有 `〔msg_id〕` 和"图片"，它只能猜，于是把另一张旧图当成对的发了三次。
+    """
+    return f"〔file_id={seg.file_id}〕" if seg.file_id else ""
+
+
 def render_segment(seg: Segment) -> str:
     """一个段渲染成一行（语音的文稿可能多行，由调用方缩进续行）。
 
@@ -253,16 +271,18 @@ def render_segment(seg: Segment) -> str:
     if seg.kind == VOICE:
         duration = duration_label(seg.duration_ms)
         head = "- 语音" + (f" {duration}" if duration else "") + _number(seg.index)
-        return f"{head}：{seg.text}" if seg.text else head
+        body = f"{head}：{seg.text}" if seg.text else head
+        return body + _file_id_suffix(seg)
     if seg.kind == IMAGE:
-        return "- 图片" + _number(seg.index)
+        return "- 图片" + _number(seg.index) + _file_id_suffix(seg)
     if seg.kind == FILE:
         size = file_size_label(seg.size)
         tail = f"（{size}）" if size else ""
-        return f"- 文件{_number(seg.index)} {seg.name}{tail}"
+        return f"- 文件{_number(seg.index)} {seg.name}{tail}" + _file_id_suffix(seg)
     if seg.kind == EMOJI:
         head = "- 表情" + _number(seg.index)
-        return f"{head}：{seg.name}" if seg.name else head
+        body = f"{head}：{seg.name}" if seg.name else head
+        return body + _file_id_suffix(seg)
     raise ValueError(f"未知的段类型：{seg.kind!r}")
 
 
@@ -396,7 +416,7 @@ def _dedent(lines: list[str]) -> str:
 # 版本迁移：只读判定 + 一条通知
 # ═══════════════════════════════════════════════════════════════
 
-# 通知的账本键：同 kind 同 ref 天然幂等（再投一次会被写入时的折叠吃掉）
+# 通知的账本键：`migration_notice` 用它判断"这段账本提示过没有"（幂等靠读，不靠写入去重）
 NOTICE_REF = f"render:v{RENDER_VERSION}"
 
 
@@ -420,13 +440,20 @@ def stale_message_count(entries) -> int:
 
 
 def migration_notice(entries) -> str | None:
-    """账本里有旧排版消息 → 一条【格式变更通知】；没有返回 None。
+    """账本里有旧排版消息、而且这段账本还没投过这条通知 → 返回通知正文；否则 None。
+
+    两条判据都是**读账本**得出的，不依赖写入侧去重：旧排版还在（该提示）且
+    `ref=NOTICE_REF` 的条目还没有（没提示过）。历史上第二条件是靠"同 ref 同正文
+    就不落"间接实现的，那层已删除——幂等要写明，不能藏在另一处的比对里。
+    旧排版在 compact 重写之后自然消失，所以这条通知也是自限的。
 
     **只建议，不逼**：旧排版可读，不为格式单独烧一轮压缩。所以通知只说"方便时
     （例如下一次 compact）调一次 compress_context"——真正的重渲染在
     context_sync.rewrite_context，那是全仓唯一合法的重写点。
     """
     if not stale_message_count(entries):
+        return None
+    if any((e.get("ref") or "") == NOTICE_REF for e in entries or ()):
         return None
     return (
         f"【格式变更通知 · render v1→v{RENDER_VERSION}】消息块的排版升级了："

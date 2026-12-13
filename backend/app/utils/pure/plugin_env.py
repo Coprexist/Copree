@@ -27,6 +27,12 @@ ENV_RULES_KEY = "channel_rules"
 # 变了就投一条【能力变化】通知（账本条目，只付一次），工具表本来每轮现算、立刻生效。
 ENV_CAPS_KEY = "channel_caps"
 
+# 平台自己塞的第三条环境事实：这个会话的展示时区。它**进渲染**（放在环境句最前），
+# 因为它是后面所有时间戳的读取口径：账本行与私信清单只写 MM-DD HH:MM，
+# 时区在这里声明一次，省掉每条消息 3 token（2026-12-13 定的口径）。
+# 它也参与 canonical 比较——管理员改了时区必须立刻告知，否则 AI 会按旧时区理解新时间戳。
+ENV_TIMEZONE_KEY = "timezone"
+
 # 公共键的渲染规则：新增一个公共键只加一行。平台只渲染这里的键，
 # 其余键只参与比较——「平台不认识也能判定」正是插件可以自由扩维度的前提。
 _ENV_RENDERERS: dict[str, Callable[[Any], str]] = {
@@ -101,14 +107,20 @@ def changed(previous: dict[str, Any] | None, current: dict[str, Any] | None) -> 
 
 
 def render_environment(value: dict[str, Any] | None) -> str:
-    """环境 → AI 看到的那句话：text 覆盖 → 公共键骨架 → 兜底，并统一加上限。"""
+    """环境 → AI 看到的那句话：时区声明 → text 覆盖 / 公共键骨架 → 兜底，并统一加上限。
+
+    时区声明固定在最前，text 覆盖整句时仍保留：它是其后每个时间戳的读取口径，
+    缺失时 AI 只能看到一串无时区的时间。
+    """
     if not value:
         return ENV_FALLBACK_TEXT
+    tz_name = value.get(ENV_TIMEZONE_KEY)
+    tz_line = f"当前时区：{str(tz_name).strip()}。" if isinstance(tz_name, str) and tz_name.strip() else ""
     text = value.get(ENV_TEXT_KEY)
     if isinstance(text, str) and text.strip():
-        return _clip(text)
+        return _clip((tz_line + text).strip())
     parts = [render(value[k]) for k, render in _ENV_RENDERERS.items() if value.get(k) is not None]
-    return _clip(" ".join(part for part in parts if part) or ENV_FALLBACK_TEXT)
+    return _clip(" ".join([tz_line] + [p for p in parts if p]).strip() or ENV_FALLBACK_TEXT)
 
 
 def render_channel_rules(value: dict[str, Any] | None) -> str:

@@ -18,7 +18,8 @@ from app.models.federation import FederatedEntity
 from app.models.friendship import Friendship
 from app.utils.display_name import display_name, display_names
 from app.utils.pure.message_block import MISSING_PREVIEW, ReplyTarget, speaker_label
-from app.utils.pure.prompting import format_time_shanghai
+from app.config import settings
+from app.utils.pure.prompting import format_message_time
 from app.utils.pure.timeutil import to_iso
 
 logger = logging.getLogger(__name__)
@@ -60,7 +61,7 @@ def dm_message_entry(message, *, agent_name: str, agent_user_id: int | None,
     )
     revoked = bool(getattr(message, "revoked_at", None))
     return message_entry(
-        time=format_time_shanghai(message.created_at), speaker=speaker,
+        time=format_message_time(message.created_at, settings.display_timezone or "UTC"), speaker=speaker,
         message_id=message.id, actor="self" if is_self else "user",
         text="" if revoked else (message.content or ""),
         attachments=getattr(message, "attachments", None), transcripts=transcripts,
