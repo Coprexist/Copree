@@ -178,7 +178,9 @@ export function renderEventPrompt(event: CopreeEvent, options: RenderOptions = {
   const persona = (options.persona ?? '').trim()
   if (persona !== '') lines.push(persona, '')
   lines.push(eventTitle(event))
-  const at = text(event.at)
+  // 时间两套口径：at_text 是平台按展示时区渲染好的人读读数（附「约 N 小时前」），直接粘贴；
+  // 旧平台没有这个字段才退回 at 的 UTC ISO——能看出时刻，但宿主得自己换算，所以不优先。
+  const at = text(event.at_text) ?? text(event.at)
   if (at !== undefined) lines.push(`平台时间：${at}`)
   const frame = eventFrame(event)
   const where = frameLabel(frame)
@@ -253,9 +255,9 @@ export function renderEventPrompt(event: CopreeEvent, options: RenderOptions = {
   return lines.filter((line) => line !== '').join('\n')
 }
 
-/** 去掉内部字段（`seq/kind` 已单独渲染，不重复贴）。 */
+/** 去掉已单独渲染的字段（游标、种类、两个时间口径），未知 kind 时不重复贴一份。 */
 function sanitize(event: CopreeEvent): Record<string, unknown> {
-  const { seq: _seq, kind: _kind, ...rest } = event
+  const { seq: _seq, kind: _kind, at: _at, at_text: _atText, ...rest } = event
   return rest
 }
 

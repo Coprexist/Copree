@@ -138,6 +138,28 @@ test('未知 kind 不丢信息：原样贴出载荷', () => {
   assert.match(text, /"foo": "bar"/)
 })
 
+test('平台时间优先用 at_text：人读读数直接粘贴，旧平台才退回 at 的 UTC ISO', () => {
+  const both = renderEventPrompt({
+    seq: 1, kind: 'alarm', alarm_id: 1, task: 't',
+    at: '2026-12-13T12:46:40.897176+00:00',
+    at_text: '2026-12-13 20:46 Asia/Shanghai（周六），约 0.2 小时前',
+  })
+  assert.match(both, /平台时间：2026-12-13 20:46 Asia\/Shanghai（周六），约 0\.2 小时前/)
+  // 两套口径不会同时出现：给了 at_text 就把 at 让开，模型不该同时看到两个时间
+  assert.doesNotMatch(both, /T12:46:40/)
+
+  // 旧平台只给 at：照旧显示，至少时刻是准的
+  const legacy = renderEventPrompt({ seq: 2, kind: 'alarm', alarm_id: 2, task: 't', at: '2026-12-13T12:46:40+00:00' })
+  assert.match(legacy, /平台时间：2026-12-13T12:46:40\+00:00/)
+})
+
+test('未知 kind 的原样载荷里不重复贴时间：信封已渲染过', () => {
+  const text = renderEventPrompt({ seq: 7, kind: 'future_kind', at: 'T', at_text: '人读时间', foo: 'bar' })
+  assert.match(text, /"foo": "bar"/)
+  // at / at_text 各只出现一次：上面「平台时间」那一行
+  assert.equal(text.split('人读时间').length - 1, 1)
+})
+
 test('local 记忆模式在提示里说明平台记忆工具不在本会话', () => {
   const text = renderEventPrompt({ seq: 1, kind: 'alarm', alarm_id: 1, task: 't' }, { memory: 'local' })
   assert.match(text, /记忆由本地持有/)

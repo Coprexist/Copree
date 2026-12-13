@@ -29,6 +29,8 @@ export interface CopreeEvent {
   seq: number
   kind: string
   at?: string
+  /** 展示时区的人读读数（附「约 N 小时前」），提示词直接用；旧平台没有。 */
+  at_text?: string
   frame?: FramePointer | null
   [key: string]: unknown
 }
