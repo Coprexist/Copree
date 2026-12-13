@@ -57,6 +57,27 @@ def local_time_text(tz_name: str, now: datetime | None = None) -> str:
     return f"{local.strftime('%Y-%m-%d %H:%M')} {name}（{_WEEKDAYS[local.weekday()]}）"
 
 
+def written_at_text(created_at: datetime | None, tz_name: str) -> str:
+    """某个时刻的本地读数，并附带「大约多久之前」（纯函数，零 IO）。
+
+    为什么带相对时间：模型判断「这是刚发生的，还是三小时前的事」要拿它跟「现在」比。
+    只有绝对时刻时，停摆后一批取回十条旧事件，它会把前几天的旧事当成刚来的回。
+    「现在」由本函数自己取，调用方不必再单独给一行「现在几点」——两处各取一次，「现在」
+    就会在两者之间漂。
+
+    为什么超过 240 小时就不再报相对读数：十天前的「约 240.0 小时前」既不精确也没有判断
+    价值，只留绝对时刻。读不到时刻返回空串，调用方据此省略这一行。
+    """
+    if created_at is None:
+        return ""
+    created = as_utc(created_at)
+    if created is None:
+        return ""
+    hours = (datetime.now(timezone.utc) - created).total_seconds() / 3600
+    text = local_time_text(tz_name, created)
+    return f"{text}，约 {hours:.1f} 小时前" if 0 <= hours < 240 else text
+
+
 def utc_now() -> datetime:
     """当前时刻，无时区 UTC——落库的唯一入口。"""
     return datetime.now(timezone.utc).replace(tzinfo=None)

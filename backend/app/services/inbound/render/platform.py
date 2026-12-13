@@ -13,10 +13,8 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
 
 from app.services.inbound.event import InboundEvent
-from app.utils.pure.timeutil import as_utc, local_time_text
 
 # 闹钟唤醒的「## 当前会话」段。固定文案：闹钟没有会话上下文，只能是自我唤醒。
 ALARM_SESSION_BLOCK = (
@@ -53,18 +51,6 @@ def wake_message(alarm_id: int, task: str, now_text: str, written_at_text: str =
         "- 如果你发现做完这个任务后有新的、更重要的事需要做 → 可以接着规划并执行\n"
         "- 不要反复检查已完成的事情，不要为了确认而额外调用工具"
     )
-
-
-def written_at_text(created_at, tz_name: str) -> str:
-    """这条计划是什么时候写的（本地时刻 + 大约多久之前）。读不到时间就返回空串。"""
-    if created_at is None:
-        return ""
-    created = as_utc(created_at)
-    if created is None:
-        return ""
-    hours = (datetime.now(timezone.utc) - created).total_seconds() / 3600
-    text = local_time_text(tz_name, created)
-    return f"{text}，约 {hours:.1f} 小时前" if 0 <= hours < 240 else text
 
 
 def world_event_wake(event: InboundEvent) -> tuple[str, str]:
