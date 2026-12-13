@@ -57,6 +57,8 @@ export interface AvatarUploadResult {
 
 
 export interface AgentProfile {
+  /** 整份资料的版本号（平台算的指纹）。事件批次用同名字段带同一个值。 */
+  profile_etag?: string
   identity: {
     id: number
     user_id?: number | null

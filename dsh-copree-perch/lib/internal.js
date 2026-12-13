@@ -742,7 +742,10 @@ var LOCAL_MEMORY_TOOLS = /* @__PURE__ */ new Set([
   "note_experience",
   "end_turn"
 ]);
-var PROFILE_MUTATING_TOOLS = /* @__PURE__ */ new Set(["update_self_config"]);
+var PROFILE_MUTATING_TOOLS = /* @__PURE__ */ new Set([
+  "update_self_config",
+  "set_status"
+]);
 function dshToolName(rawName) {
   return `${TOOL_PREFIX}${rawName}`;
 }
@@ -946,7 +949,8 @@ var McpClient = class {
       return typeof candidate.seq === "number" && typeof candidate.kind === "string";
     }).sort((a, b) => a.seq - b.seq);
     const nextCursor = typeof structured.next_cursor === "number" ? structured.next_cursor : events.reduce((max, event) => Math.max(max, event.seq), after);
-    return { events, nextCursor };
+    const profileEtag = typeof structured.profile_etag === "string" && structured.profile_etag !== "" ? structured.profile_etag : void 0;
+    return { events, nextCursor, ...profileEtag === void 0 ? {} : { profileEtag } };
   }
   async notify(method, params) {
     await this.post({ jsonrpc: "2.0", method, params }, void 0);

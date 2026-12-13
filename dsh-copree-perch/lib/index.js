@@ -519,7 +519,8 @@ var McpClient = class {
       return typeof candidate.seq === "number" && typeof candidate.kind === "string";
     }).sort((a, b) => a.seq - b.seq);
     const nextCursor = typeof structured.next_cursor === "number" ? structured.next_cursor : events.reduce((max, event) => Math.max(max, event.seq), after);
-    return { events, nextCursor };
+    const profileEtag = typeof structured.profile_etag === "string" && structured.profile_etag !== "" ? structured.profile_etag : void 0;
+    return { events, nextCursor, ...profileEtag === void 0 ? {} : { profileEtag } };
   }
   async notify(method, params) {
     await this.post({ jsonrpc: "2.0", method, params }, void 0);
@@ -863,7 +864,10 @@ var LOCAL_MEMORY_TOOLS = /* @__PURE__ */ new Set([
   "note_experience",
   "end_turn"
 ]);
-var PROFILE_MUTATING_TOOLS = /* @__PURE__ */ new Set(["update_self_config"]);
+var PROFILE_MUTATING_TOOLS = /* @__PURE__ */ new Set([
+  "update_self_config",
+  "set_status"
+]);
 function dshToolName(rawName) {
   return `${TOOL_PREFIX}${rawName}`;
 }
@@ -1178,6 +1182,11 @@ var EventLoop = class {
         return;
       }
       this.options.log.info(`\u53D6\u5230 ${batch.events.length} \u6761\u4E8B\u4EF6\uFF08after=${cursor}, next_cursor=${batch.nextCursor}\uFF09`);
+      if (this.profileIsStale(batch.profileEtag)) {
+        await this.refreshProfile().catch((error) => {
+          this.options.log.warn(`\u8D44\u6599\u7248\u672C\u8FC7\u671F\uFF0C\u5237\u65B0\u5931\u8D25\uFF0C\u6CBF\u7528\u672C\u5730\u65E7\u7248\uFF1A${String(error)}`);
+        });
+      }
       for (const raw of batch.events) {
         if (!this.running) return;
         await this.processEvent(raw);
@@ -1319,7 +1328,12 @@ var EventLoop = class {
    * 只覆盖展示字段：名字、头像、状态、所在群。外驻身份（endpoint/agent）在状态里
    * 还没有时才用资料补——响了半天的运行时可能已经知道得比它准。
    */
-  /** 面板换完头像后立刻拉一次资料，别等 5 分钟后的下次轮询。 */
+  /** 远端给出的资料版本与本地不一致 → 该重拉。远端没给版本时按「不知道」处理，不刷新。 */
+  profileIsStale(remoteEtag) {
+    if (remoteEtag === void 0 || remoteEtag === "") return false;
+    return remoteEtag !== this.options.landings.agentState.profileEtag;
+  }
+  /** 立即拉一次资料。调用点：面板换头像、资料版本过期、AI 改了自身资料。 */
   async refreshProfile() {
     const profile = await this.options.profile.fetch();
     const state = this.options.landings.agentState;
@@ -1335,6 +1349,7 @@ var EventLoop = class {
       ...state.endpointId === void 0 ? { endpointId: profile.endpoint.id } : {},
       ...state.agentId === void 0 ? { agentId: profile.identity.id } : {},
       // 人设只在换版时替换：同一份人设每轮重写一次上下文，只会白占 token
+      ...profile.profile_etag === void 0 ? {} : { profileEtag: profile.profile_etag },
       ...profile.persona === void 0 || profile.persona.etag === state.personaEtag ? {} : {
         personaSystemPrompt: profile.persona.system_prompt,
         personaEtag: profile.persona.etag

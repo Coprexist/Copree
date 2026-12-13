@@ -69,12 +69,15 @@ export interface InstallOptions {
 }
 
 /**
- * 会改变「我是谁」的工具：执行成功后要立即刷新资料，否则走 5 分钟的轮询窗口。
+ * 会改变资料（人设、名字、状态、简介）的工具：执行成功后立即刷新资料。
  *
- * 只认 `update_self_config`：人设（system_prompt）、名字、状态、简介都在它手上。
- * 别的工具（发言、写记忆、设闹钟）不碰资料，刷新它们只是白花一次请求。
+ * 名单按平台的写入口列举：`update_self_config` 改人设与名字，`set_status` 改状态文案与颜色。
+ * 其余工具（发言、写记忆、设闹钟）不写资料，刷新它们只会多一次无效请求。
  */
-export const PROFILE_MUTATING_TOOLS: ReadonlySet<string> = new Set(['update_self_config'])
+export const PROFILE_MUTATING_TOOLS: ReadonlySet<string> = new Set([
+  'update_self_config',
+  'set_status',
+])
 
 /** 工具名映射：`send_message` → `copree_send_message`。 */
 export function dshToolName(rawName: string): string {
@@ -123,7 +126,7 @@ export function toToolDefinition(tool: McpToolInfo, options: InstallOptions): To
         // 业务失败回填模型（不是协议错误，不重试）。
         throw new Error(result.text.length > 0 ? result.text : `Copree 工具 ${tool.name} 返回失败`)
       }
-      // 改过资料就顺手刷一次：事件前缀读的是资料里那份人设，不该等下一次轮询
+      // 写资料成功即刷新：事件前缀取自资料，不应等到下一次轮询才更新
       if (PROFILE_MUTATING_TOOLS.has(tool.name)) options.onProfileMutated?.(tool.name)
       return result.text
     },

@@ -121,9 +121,10 @@ async def test_fields_selector_narrows_the_response(migrated_db):
         everything = (await client.get(
             "/agent-endpoint/profile?fields=all", headers=headers)).json()
 
-    assert set(only_avatar) == {"avatar"}
-    assert set(only_identity) == {"identity"}
-    assert set(everything) == {"identity", "avatar", "groups", "endpoint", "persona"}
+    # etag 是顶层版本号，任何一次读取都带：客户端据此判断手里那份过没过时
+    assert set(only_avatar) == {"profile_etag", "avatar"}
+    assert set(only_identity) == {"profile_etag", "identity"}
+    assert set(everything) == {"profile_etag", "identity", "avatar", "groups", "endpoint", "persona"}
 
 
 async def test_unknown_field_group_is_rejected(migrated_db):

@@ -228,12 +228,17 @@ test('改了资料的调用之后立刻刷新：别的工具不刷、失败也�
   await sendMessage.execute({}, exec)
   assert.deepEqual(mutations, ['update_self_config'], '普通工具不刷新')
 
+  // 状态文案与颜色也属于资料：改完同样要刷新
+  const setStatus = toToolDefinition({ name: 'set_status', description: '改状态', inputSchema: {} }, { ...options, caller: okCaller })
+  await setStatus.execute({}, exec)
+  assert.deepEqual(mutations, ['update_self_config', 'set_status'], '改状态也刷新')
+
   const failing = toToolDefinition(
     { name: 'update_self_config', description: '改自己', inputSchema: {} },
     { ...options, caller: { callTool: async () => ({ isError: true, text: '被拒' }) } },
   )
   await assert.rejects(() => failing.execute({}, exec), /被拒/)
-  assert.deepEqual(mutations, ['update_self_config'], '失败不刷新')
+  assert.deepEqual(mutations, ['update_self_config', 'set_status'], '失败不刷新')
 })
 
 test('清单指纹随 schema 变化', () => {

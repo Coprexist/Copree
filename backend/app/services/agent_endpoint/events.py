@@ -20,9 +20,11 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import on_commit
+from app.models.agent import Agent
 from app.models.agent_endpoint import AgentEndpoint
 from app.models.agent_event import AgentEvent
 from app.services.agent_endpoint.connections import endpoint_connections
+from app.services.agent_endpoint.profile import profile_etag as profile_version
 from app.services.inbound.event import (
     KIND_ALARM,
     KIND_FRIEND_REQUEST,
@@ -185,6 +187,13 @@ async def fetch(
         .limit(limit)
     )
     rows = list(result.scalars().all())
+    # 批次级资料版本：外驻据此判断手里那份资料（人设/名字/头像）是否已过时。
+    # 挂在批次上而不是每条事件上——同一次取回的资料版本相同，逐条重复只是浪费字节。
+    etag: str | None = None
+    if rows:
+        agent = await db.get(Agent, agent_id)
+        if agent is not None:
+            etag = profile_version(agent)
     return {
         "events": [
             {
@@ -196,4 +205,5 @@ async def fetch(
             for row in rows
         ],
         "next_cursor": rows[-1].id if rows else after,
+        "profile_etag": etag,
     }

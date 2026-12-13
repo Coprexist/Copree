@@ -124,13 +124,19 @@ export class McpClient {
   async fetchEvents(after: number, limit = 50, signal?: AbortSignal): Promise<{
     events: Array<Record<string, unknown> & { seq: number; kind: string }>
     nextCursor: number
+    /** 批次级的资料版本：变了说明人设/名字/头像在平台上被改过。 */
+    profileEtag?: string
   }> {
     const result = await this.callTool('fetch_events', { after, limit }, signal)
     if (result.isError) {
       // fetch_events 是 runtime 自己的入口：它失败意味着取数链路有问题，按可恢复失败处理。
       throw new McpHttpError(`fetch_events 返回业务失败：${result.text}`)
     }
-    const structured = (result.structured ?? {}) as { events?: unknown; next_cursor?: unknown }
+    const structured = (result.structured ?? {}) as {
+      events?: unknown
+      next_cursor?: unknown
+      profile_etag?: unknown
+    }
     const rawEvents = Array.isArray(structured.events) ? structured.events : []
     const events = rawEvents
       .filter((event: unknown): event is Record<string, unknown> & { seq: number; kind: string } => {
@@ -142,7 +148,10 @@ export class McpClient {
     const nextCursor = typeof structured.next_cursor === 'number'
       ? structured.next_cursor
       : events.reduce((max, event) => Math.max(max, event.seq), after)
-    return { events, nextCursor }
+    const profileEtag = typeof structured.profile_etag === 'string' && structured.profile_etag !== ''
+      ? structured.profile_etag
+      : undefined
+    return { events, nextCursor, ...(profileEtag === undefined ? {} : { profileEtag }) }
   }
 
   private async notify(method: string, params: unknown): Promise<void> {

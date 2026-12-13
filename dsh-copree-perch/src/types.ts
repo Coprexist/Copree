@@ -90,6 +90,11 @@ export interface AgentState {
   personaSystemPrompt?: string
   /** 人设版本：平台给人设也算 etag，变了才替换，免得每轮重写同一段。 */
   personaEtag?: string
+  /**
+   * 整份资料的版本（平台指纹）：事件批次会带同一个值，
+   * 不一样就说明人设/名字/头像被改过——先刷新再处理这一条事件。
+   */
+  profileEtag?: string
   /** 平台事件游标。 */
   cursor: number
   /** 工作区：id 与目录都由宿主返回。 */

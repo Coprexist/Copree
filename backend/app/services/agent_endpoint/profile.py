@@ -74,6 +74,23 @@ def avatar_ref(agent: Agent) -> dict:
     }
 
 
+# 「我是谁」的全部可变字段：名字、简介、状态、头像、人设。
+# 事件流也用它算版本——前端改完人设，外驻不必等下一次资料轮询。
+PROFILE_FIELDS: tuple[str, ...] = (
+    "name", "bio", "status_text", "status_color", "avatar_url", "current_system_prompt",
+)
+
+
+def profile_etag(agent: Agent) -> str:
+    """整份资料的版本号：任一字段变了它就变。
+
+    外驻拿它做「要不要重新拉资料」的判断——比轮询省，也比"改完立刻推一条事件"轻：
+    版本挂在每条事件上，有事件时顺带就知道自己过时了。
+    """
+    raw = "\x00".join(str(getattr(agent, field, None) or "") for field in PROFILE_FIELDS)
+    return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:16]
+
+
 def avatar_path(agent: Agent) -> Path | None:
     """头像文件在磁盘上的位置；没有头像或文件已丢就是 None。
 
@@ -99,7 +116,9 @@ async def _agent_of(db: AsyncSession, endpoint) -> Agent:
 async def view(db: AsyncSession, endpoint, fields: tuple[str, ...] = GROUPS) -> dict:
     """按分组组装这个外驻的资料视图。"""
     agent = await _agent_of(db, endpoint)
-    out: dict = {}
+    # 整份资料的版本号。事件流的批次字段用同一个名字（profile_etag）与同一个函数，
+    # 宿主据此判断手里那份是否过时：前端改完人设，下一条事件就能发现。
+    out: dict = {"profile_etag": profile_etag(agent)}
     for field in fields:
         if field == "identity":
             out["identity"] = {

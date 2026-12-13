@@ -288,6 +288,13 @@ export class EventLoop {
         return
       }
       this.options.log.info(`取到 ${batch.events.length} 条事件（after=${cursor}, next_cursor=${batch.nextCursor}）`)
+      // 资料版本随批次返回。版本不同就说明平台上改过人设、名字或头像，先刷新再处理：
+      // 前缀必须在本次事件之前换新，否则本轮仍读到旧人设。
+      if (this.profileIsStale(batch.profileEtag)) {
+        await this.refreshProfile().catch((error: unknown) => {
+          this.options.log.warn(`资料版本过期，刷新失败，沿用本地旧版：${String(error)}`)
+        })
+      }
       for (const raw of batch.events) {
         if (!this.running) return
         await this.processEvent(raw as CopreeEvent)
@@ -446,7 +453,13 @@ export class EventLoop {
    * 只覆盖展示字段：名字、头像、状态、所在群。外驻身份（endpoint/agent）在状态里
    * 还没有时才用资料补——响了半天的运行时可能已经知道得比它准。
    */
-  /** 面板换完头像后立刻拉一次资料，别等 5 分钟后的下次轮询。 */
+  /** 远端给出的资料版本与本地不一致 → 该重拉。远端没给版本时按「不知道」处理，不刷新。 */
+  private profileIsStale(remoteEtag: string | undefined): boolean {
+    if (remoteEtag === undefined || remoteEtag === '') return false
+    return remoteEtag !== this.options.landings.agentState.profileEtag
+  }
+
+  /** 立即拉一次资料。调用点：面板换头像、资料版本过期、AI 改了自身资料。 */
   async refreshProfile(): Promise<void> {
     const profile = await this.options.profile.fetch()
     const state = this.options.landings.agentState
@@ -463,6 +476,7 @@ export class EventLoop {
       ...(state.endpointId === undefined ? { endpointId: profile.endpoint.id } : {}),
       ...(state.agentId === undefined ? { agentId: profile.identity.id } : {}),
       // 人设只在换版时替换：同一份人设每轮重写一次上下文，只会白占 token
+      ...(profile.profile_etag === undefined ? {} : { profileEtag: profile.profile_etag }),
       ...(profile.persona === undefined || profile.persona.etag === state.personaEtag
         ? {}
         : {
