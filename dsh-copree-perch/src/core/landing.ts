@@ -138,9 +138,12 @@ export class Landings {
     }
 
     const workspace = await this.ensureWorkspace()
+    // 留空 = 不指定：DSH 会 resolve 到用户自己的默认模式（composeAgent(undefined)）。
+    // 传空字符串不是"没有模式"，而是一个合法的空名——所以这里必须是"不传这个键"。
+    const presetId = this.options.presetId.trim()
     const created = await this.options.sessions.create({
       cwd: workspace.path,
-      agentPreset: this.options.presetId,
+      ...(presetId === '' ? {} : { agentPreset: presetId }),
     })
     try {
       await workspace.attachSession(created.sessionId)
@@ -159,7 +162,8 @@ export class Landings {
     this.frames.frames[key] = record
     await this.options.store.saveFrames(this.frames)
     this.options.log(
-      `新建会话 ${created.sessionId}（落点 ${key}，preset=${created.agentPreset ?? this.options.presetId}）`,
+      `新建会话 ${created.sessionId}（落点 ${key}，`
+      + `preset=${created.agentPreset ?? (this.options.presetId.trim() || '默认模式')}）`,
     )
     return record
   }

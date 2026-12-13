@@ -36,7 +36,7 @@ var Config = z.object({
   dataDir: z.string().default(""),
   pollIntervalMs: z.natural().min(250).default(2e3),
   ringEnabled: z.boolean().default(true),
-  presetId: z.string().default("copree-perch"),
+  presetId: z.string().default(""),
   landing: z.union([z.const("per-frame"), z.const("single")]).default("per-frame"),
   sessionId: z.string().default(""),
   memory: z.union([z.const("platform"), z.const("local")]).default("platform"),
@@ -255,9 +255,10 @@ var Landings = class {
       return record2;
     }
     const workspace = await this.ensureWorkspace();
+    const presetId = this.options.presetId.trim();
     const created = await this.options.sessions.create({
       cwd: workspace.path,
-      agentPreset: this.options.presetId
+      ...presetId === "" ? {} : { agentPreset: presetId }
     });
     try {
       await workspace.attachSession(created.sessionId);
@@ -275,7 +276,7 @@ var Landings = class {
     this.frames.frames[key] = record;
     await this.options.store.saveFrames(this.frames);
     this.options.log(
-      `\u65B0\u5EFA\u4F1A\u8BDD ${created.sessionId}\uFF08\u843D\u70B9 ${key}\uFF0Cpreset=${created.agentPreset ?? this.options.presetId}\uFF09`
+      `\u65B0\u5EFA\u4F1A\u8BDD ${created.sessionId}\uFF08\u843D\u70B9 ${key}\uFF0Cpreset=${created.agentPreset ?? (this.options.presetId.trim() || "\u9ED8\u8BA4\u6A21\u5F0F")}\uFF09`
     );
     return record;
   }

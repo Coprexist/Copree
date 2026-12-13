@@ -24,7 +24,13 @@ export interface Config {
   pollIntervalMs: number
   /** 是否接响铃长连接（WebSocket）。 */
   ringEnabled: boolean
-  /** 帧会话使用的 agent preset。 */
+  /**
+   * 帧会话使用的 agent preset；**留空 = 用 DSH 的默认模式**。
+   *
+   * 空是我们推荐的默认值：DSH 每条会话都必然挂一个模式，但"用哪个模式"是用户的决定，
+   * 插件不该替他定（模式是枚举式包含，自己定义一套就等于把会话的能力面锁死）。
+   * 只有在确实想给会话一个精简工具面时才填，例如 `copree-perch`。
+   */
   presetId: string
   /** 帧落到会话的方式：一帧一会话，或所有帧共用一个会话。 */
   landing: 'per-frame' | 'single'
@@ -58,7 +64,7 @@ export const Config: z<Config> = z.object({
   dataDir: z.string().default(''),
   pollIntervalMs: z.natural().min(250).default(2000),
   ringEnabled: z.boolean().default(true),
-  presetId: z.string().default('copree-perch'),
+  presetId: z.string().default(''),
   landing: z.union([z.const('per-frame'), z.const('single')]).default('per-frame'),
   sessionId: z.string().default(''),
   memory: z.union([z.const('platform'), z.const('local')]).default('platform'),
