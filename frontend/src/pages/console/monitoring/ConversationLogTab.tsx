@@ -223,11 +223,11 @@ export default function ConversationLogTab() {
             </div>
             <div>
               <label className="block text-xs font-medium text-textSecondary mb-1">
-                {t('admin:convlogIdleThreshold')} ({config.idle_threshold_percent ?? 37}%)
+                {t('admin:convlogIdleThreshold')} ({config.idle_threshold_percent ?? 17}%)
               </label>
               <Slider
                 min={1} max={99}
-                value={config.idle_threshold_percent ?? 37}
+                value={config.idle_threshold_percent ?? 17}
                 onChange={v => setConfig({ ...config, idle_threshold_percent: v })}
               />
               <p className="text-3xs text-textMuted mt-0.5">{t('admin:convlogIdleThresholdDesc')}</p>

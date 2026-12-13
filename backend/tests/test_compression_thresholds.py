@@ -1,10 +1,8 @@
-"""三档压缩阈值：T_post < T_idle < T_hot（1/e 插值 + 区间约束）
+"""三档压缩阈值：T_post < T_idle < T_hot（1/6 插值 + 区间约束）
 
 设计见 docs/dev/conversation_history.md §6：体积是「该不该压」的必要条件，
 空闲只决定「什么时候压最划算」；冷路径用 T_idle、热路径用 T_hot。
 """
-import math
-
 import pytest
 
 pytestmark = pytest.mark.anyio
@@ -20,8 +18,8 @@ def test_idle_sits_strictly_inside_the_band():
 
     assert t.post < t.idle < t.hot
     assert abs(t.post - 0.12) < TOL, "T_post = T_hot × COMPRESSION_TARGET_MAX"
-    assert abs(t.idle - (t.post + (t.hot - t.post) / math.e)) < TOL
-    assert abs(t.idle - 0.2966) < 1e-4, "128K 窗口下 ≈ 38.0K tokens，约等于热阈值的一半"
+    assert abs(t.idle - (t.post + (t.hot - t.post) / 6)) < TOL
+    assert abs(t.idle - 0.20) < 1e-4, "128K 窗口下 25.6K tokens，是压后地板 12% 的 1.7 倍"
 
 
 def test_idle_tracks_the_hot_threshold():
@@ -47,7 +45,7 @@ def test_should_compress_boundary_is_the_threshold_it_is_given():
     assert should_compress(messages, threshold=(estimated - 1) / window) is True
 
 def test_coefficients_are_parameters_not_globals():
-    """两个系数是可传参的（默认 1/e + 20%），不是全局状态——纯函数、互不影响"""
+    """两个系数是可传参的（默认 1/6 + 20%），不是全局状态——纯函数、互不影响"""
     from app.services.memory.context_compression_service import compression_thresholds
 
     d = compression_thresholds(0.60)

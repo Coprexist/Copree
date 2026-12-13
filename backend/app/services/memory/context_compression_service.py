@@ -13,7 +13,6 @@
 """
 
 import logging
-import math
 import re
 from typing import NamedTuple, Optional
 
@@ -47,7 +46,7 @@ SUMMARY_RETRY_MAX_TOKENS = 6000
 MIN_MESSAGES_FOR_COMPRESSION = 8
 # 冷路径的第二道门槛：自上次压缩以来的增量，单位为 token，管理员可覆盖。
 #
-# 需要的理由：压缩后的地板约 7.5K。历史只涨到 18K 时距 T_idle（38K）仍差一半，体积门槛
+# 需要的理由：压缩后的地板约 7.5K。历史只涨到 18K 时距 T_idle（128K 窗口下约 25.6K）仍差一半，体积门槛
 # 不会触发，而这段增量在缓存过期后每次唤醒都要按未命中计费。
 #
 # 10K 取自实测（2026-12-13，近 30 天内间隔 12 小时以上的 17 个样本）：增量 p50 = 10.8K、
@@ -82,11 +81,14 @@ class CompressionThresholds(NamedTuple):
     increment: int = COMPACT_INCREMENT_TOKENS  # 冷路径的增量门槛（token 绝对值）
 
 
-# T_idle 在 [T_post, T_hot] 上的插值系数 = 1/e：从 T_post 起覆盖带宽 63.2%，一个单位衰减尺度。
-# 它**不是推导结论**（缓存经济学解不出 e 来），定盘星是 cached_tokens 实测；
-# 系数落在 (0, 1) 内就自动满足 T_post < T_idle < T_hot——贴 T_post 等于每次闲置都白跑一遍压缩，
-# 贴 T_hot 就退化成只有一个阈值。
-IDLE_THRESHOLD_FRACTION = 1 / math.e
+# T_idle 在 [T_post, T_hot] 上的插值系数 = 1/6：T_post 取热阈值的 20%，于是 T_idle 落在窗口的
+# 20%（12% + 0.8 × 1/6），128K 下约 25.6K。
+#
+# 2026-12-13 从 1/e（29.7%）下调：压完的地板约 12%，29.7% 要空档里涨到地板的 2.5 倍才触发，
+# 而冷路径每漏一次，下一次唤醒就按整段前缀付未命中——省下来的正是这段增量。1/6 把触发点压到
+# 地板的 1.7 倍。**它不是推导结论**，定盘星是 cached_tokens 实测；系数落在 (0, 1) 内就自动满足
+# T_post < T_idle < T_hot——贴 T_post 等于每次闲置都白跑一遍压缩，贴 T_hot 就退化成只有一个阈值。
+IDLE_THRESHOLD_FRACTION = 1 / 6
 
 
 def _fraction(percent, *, default: float, lo: int, hi: int) -> float:
@@ -122,7 +124,7 @@ def compression_thresholds(hot: float, *, idle_fraction: float = IDLE_THRESHOLD_
                            increment: int = COMPACT_INCREMENT_TOKENS) -> CompressionThresholds:
     """由热阈值 + 两个系数推出三档，外加一个独立的增量门槛。
 
-    系数是**参数**不是全局状态：默认值由常量给（1/e、20%、10K），配置值由
+    系数是**参数**不是全局状态：默认值由常量给（1/6、20%、10K），配置值由
     get_compression_thresholds 读库后传进来——纯函数保持可测，也没有「谁先跑谁生效」的污染。
     """
     post = hot * post_fraction
@@ -177,7 +179,7 @@ def estimate_tokens(messages: list[dict]) -> int:
 async def get_compression_thresholds(db) -> CompressionThresholds:
     """读配置 → 四档阈值（**唯一入口**：调用点不再自己乘系数、也不再各读一次配置）。
 
-    四列都可空：空 = 用常量默认；越界也回默认。idle 系数必须落在 (0, 1) 内，否则退回 1/e
+    四列都可空：空 = 用常量默认；越界也回默认。idle 系数必须落在 (0, 1) 内，否则退回 1/6
     ——贴 0/1 两端就退化成没有冷阈值（docs/dev/conversation_history.md §6）。
     增量那一列量纲不同（token 数），有自己的一对上下界，见 _increment。
     """
