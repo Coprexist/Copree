@@ -17,7 +17,7 @@ const mod = await import('data:text/javascript;base64,' + Buffer.from(js).toStri
 const {
   MAX_UPLINK_AUDIO_BYTES, PCM_CHUNK_SAMPLES, PCM_SAMPLE_RATE,
   audioFrame, base64ToBytes, base64ToPcm16, bytesToBase64, closeCodeKey,
-  floatToPcm16, parseServerFrame, pcm16ToFloat, resampleTo16k, voiceSupported,
+  floatToPcm16, messagePathForKey, parseServerFrame, pcm16ToFloat, resampleTo16k, voiceSupported,
 } = mod
 
 let bad = 0
@@ -76,6 +76,13 @@ for (const code of [4001, 4003, 4004, 4005, 4006]) {
 }
 check('未知码兜底', closeCodeKey(4999) === 'closeUnknown')
 check('正常关闭兜底', closeCodeKey(1000) === 'closeUnknown')
+
+// 5b. 文案路径必须是写死的完整路径：拼出来的 key 过不了 i18n 静态核验
+for (const code of [4001, 4003, 4004, 4005, 4006, 4999]) {
+  const path = messagePathForKey(closeCodeKey(code))
+  check('关闭码 ' + code + ' 的文案路径', path.startsWith('voiceCall:'), '得到 ' + path)
+}
+check('未知错误兜底到 closeUnknown', messagePathForKey('nope') === 'voiceCall:closeUnknown')
 
 // 6. 环境支持
 const ok = { isSecureContext: true, hasGetUserMedia: true, hasAudioContext: true }

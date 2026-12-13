@@ -9,7 +9,6 @@ import type { TranslationDict } from '../types'
 
 export const voiceCallZh: TranslationDict = {
   'entry': '语音通话',
-  'entryHint': '与这个 AI 直接说话',
   'title': '语音通话',
   'connecting': '正在接通…',
   'listening': '正在听你说…',
@@ -19,7 +18,6 @@ export const voiceCallZh: TranslationDict = {
   'you': '你',
   'assistant': '对方',
   'unsupported': '当前环境不能使用麦克风：需要 HTTPS 或 localhost，并允许麦克风权限。',
-  'notReady': '这个 AI 暂时不能通话',
   'closeUnauthorized': '登录已失效，请重新登录后再试。',
   'closeDisabled': '这个部署没有开启实时语音。',
   'closeAgentMissing': '这个 AI 不存在或已被删除。',
@@ -32,7 +30,6 @@ export const voiceCallZh: TranslationDict = {
 
 export const voiceCallEn: TranslationDict = {
   'entry': 'Voice call',
-  'entryHint': 'Talk to this AI directly',
   'title': 'Voice call',
   'connecting': 'Connecting…',
   'listening': 'Listening…',
@@ -42,7 +39,6 @@ export const voiceCallEn: TranslationDict = {
   'you': 'You',
   'assistant': 'Them',
   'unsupported': 'This environment cannot use the microphone: HTTPS or localhost is required, along with microphone permission.',
-  'notReady': 'This AI cannot take calls right now',
   'closeUnauthorized': 'Your session has expired. Sign in again and retry.',
   'closeDisabled': 'Realtime voice is not enabled on this deployment.',
   'closeAgentMissing': 'This AI does not exist or has been deleted.',
@@ -55,7 +51,6 @@ export const voiceCallEn: TranslationDict = {
 
 export const voiceCallJa: TranslationDict = {
   'entry': '音声通話',
-  'entryHint': 'この AI と音声で話す',
   'title': '音声通話',
   'connecting': '接続中…',
   'listening': '聞き取り中…',
@@ -65,7 +60,6 @@ export const voiceCallJa: TranslationDict = {
   'you': 'あなた',
   'assistant': '相手',
   'unsupported': 'この環境ではマイクを使えません：HTTPS または localhost と、マイクの許可が必要です。',
-  'notReady': 'この AI は現在通話できません',
   'closeUnauthorized': 'ログインの有効期限が切れました。再ログインしてからやり直してください。',
   'closeDisabled': 'この配備では音声通話が有効になっていません。',
   'closeAgentMissing': 'この AI は存在しないか、削除されています。',

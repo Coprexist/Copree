@@ -152,6 +152,28 @@ export function closeCodeKey(code: number): string {
   return CLOSE_CODE_KEYS[code] || 'closeUnknown'
 }
 
+/**
+ * 错误后缀 → 完整的文案路径。
+ *
+ * 为什么不直接拼 'voiceCall:' + key：拼出来的字符串过不了 i18n 静态核验
+ * （脚本只认写死的路径，认不出在运行时才拼出来的 key），而且没法 grep 到「这句文案在哪用」。
+ * 这张表是唯一出口：新增错误后缀时，这里、文案字典与断言表三处一起补。
+ */
+const VOICE_MESSAGE_PATHS: Record<string, string> = {
+  closeUnauthorized: 'voiceCall:closeUnauthorized',
+  closeDisabled: 'voiceCall:closeDisabled',
+  closeAgentMissing: 'voiceCall:closeAgentMissing',
+  closeNotConfigured: 'voiceCall:closeNotConfigured',
+  closeUpstream: 'voiceCall:closeUpstream',
+  closeUnknown: 'voiceCall:closeUnknown',
+  microphoneDenied: 'voiceCall:microphoneDenied',
+  networkError: 'voiceCall:networkError',
+}
+
+export function messagePathForKey(key: string): string {
+  return VOICE_MESSAGE_PATHS[key] || VOICE_MESSAGE_PATHS.closeUnknown
+}
+
 /** 运行环境能不能通话：安全上下文 + 采集 + 播放，三者缺一都不该给入口 */
 export function voiceSupported(env: {
   isSecureContext: boolean

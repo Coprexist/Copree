@@ -4,7 +4,7 @@ import Modal from './ui/Modal'
 import Button from './ui/Button'
 import { useT } from '../i18n/I18nContext'
 import { useRealtimeVoice } from '../hooks/useRealtimeVoice'
-import { currentVoiceSupport } from '../utils/realtimeVoice'
+import { currentVoiceSupport, messagePathForKey } from '../utils/realtimeVoice'
 
 /**
  * 语音通话面板：一条 WS + 麦克风 + 下行播放。
@@ -57,7 +57,7 @@ export default function VoiceCallModal({ open, agentId, agentName, onClose }: Vo
       : ended
         ? t('voiceCall:ended', { seconds: Math.floor(seconds) })
         : failure
-          ? (errorKey ? t('voiceCall:' + errorKey) : t('voiceCall:closeUnknown'))
+          ? t(messagePathForKey(errorKey))
           : t('voiceCall:connecting')
 
   return (
