@@ -252,6 +252,8 @@ export default function ProviderEditor({
   }
 
   const isVoice = kind === 'voice'
+  // 实时语音只需一个模型名：没有 /v1/models 可刷、没有「工作模型」、没有深度推理开关
+  const isRealtime = kind === 'realtime'
   const isNew = !provider?.preset_key
 
   return (
@@ -285,7 +287,7 @@ export default function ProviderEditor({
             autoFocus={!!autoFocusKey}
             value={apiKey} onChange={(e) => setApiKey(e.target.value)} />
 
-          {!isVoice && (
+          {!isVoice && !isRealtime && (
             <div className="space-y-1.5">
               <div className="flex flex-wrap items-center gap-2">
                 <Button variant="secondary" size="sm" loading={refreshing} icon={<RefreshCw size={14} />}
@@ -325,7 +327,7 @@ export default function ProviderEditor({
                 onChange={(e) => setPrimary(e.target.value)}
               />
             )}
-            {!isVoice && (
+            {!isVoice && !isRealtime && (
               <Select
                 label={t('apiConfig:providerSecondary')}
                 fieldSize="sm"
@@ -367,7 +369,7 @@ export default function ProviderEditor({
 
           {/* 两列同构：标签在上、控件在下。混用「有 label 的 Select」和「没 label 的 Button」
               会让两个控件基线错开，看起来像没对齐。语音用不上这两项，直接不出现 */}
-          {!isVoice && (
+          {!isVoice && !isRealtime && (
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
                 <span className="block text-xs font-medium text-textSecondary">

@@ -12,6 +12,7 @@
     "ui:check": "node scripts/check-ui.mjs",
     "voice:check": "node scripts/check-voice-bars.mjs",
     "guard:check": "node scripts/check-route-guard.mjs",
+    "realtime:check": "node scripts/check-realtime-voice.mjs",
     "scroll:check": "node scripts/check-scroll-anchoring.mjs",
     "ui:check:update": "node scripts/check-ui.mjs --update",
     "proxy:check": "node scripts/check-proxy-prefixes.mjs",

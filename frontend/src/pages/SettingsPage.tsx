@@ -108,7 +108,7 @@ export default function SettingsPage() {
   const navigate = useNavigate()
   const [preferOwnKey, setPreferOwnKey] = useState(false)
   // API 配置页里 LLM / 语音 / 默认配置是三个视图（切视图用下划线页签），默认停在 LLM
-  const [apiKind, setApiKind] = useState<'llm' | 'voice' | 'defaults'>('llm')
+  const [apiKind, setApiKind] = useState<'llm' | 'voice' | 'realtime' | 'defaults'>('llm')
   const [autoTimeout, setAutoTimeout] = useState(60)
   const [autoDefault, setAutoDefault] = useState(false)
   const [timezone, setTimezone] = useState('Asia/Shanghai')
@@ -532,6 +532,7 @@ export default function SettingsPage() {
             items={[
               { key: 'llm' as const, label: t('apiConfig:sectionProviders') },
               { key: 'voice' as const, label: t('apiConfig:sectionVoice') },
+              { key: 'realtime' as const, label: t('apiConfig:sectionRealtime') },
               { key: 'defaults' as const, label: t('apiConfig:sectionDefaults') },
             ]}
             value={apiKind}

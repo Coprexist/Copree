@@ -24,7 +24,7 @@ const SCENARIO_TEXT: Record<string, { name: string; desc: string }> = {
   voice_default: { name: 'apiConfig:scenarioVoiceDefault', desc: 'apiConfig:scenarioVoiceDefaultDesc' },
 }
 
-const EMPTY_PROFILES: Record<ApiKind, ProfileOption[]> = { llm: [], voice: [] }
+const EMPTY_PROFILES: Record<ApiKind, ProfileOption[]> = { llm: [], voice: [], realtime: [] }
 
 /** 场景按种类分组显示；顺序即页面顺序（LLM 在前，语音在后） */
 const GROUPS: { kind: ApiKind; labelKey: string }[] = [
@@ -48,7 +48,12 @@ export default function DefaultConfigSection() {
       setScenarios(data.scenarios || [])
       const flatten = (providers: ApiProvider[]): ProfileOption[] =>
         providers.flatMap((p) => p.profiles.map((pr) => ({ id: pr.id, label: p.name + ' · ' + pr.name })))
-      setProfiles({ llm: flatten(llm.providers || []), voice: flatten(voice.providers || []) })
+      // 默认档只服务于「场景」，实时语音不在场景序列里，所以这一格恒为空
+      setProfiles({
+        llm: flatten(llm.providers || []),
+        voice: flatten(voice.providers || []),
+        realtime: [],
+      })
       setError('')
     } catch (e) {
       setError(errorText(e, t('apiConfig:loadFailed')))

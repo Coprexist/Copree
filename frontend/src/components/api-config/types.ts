@@ -1,6 +1,6 @@
 /** 用户 API 配置的两种数据：厂商（在哪请求）与配置档（这套叫什么、用哪把 Key） */
 
-export type ApiKind = 'llm' | 'voice'
+export type ApiKind = 'llm' | 'voice' | 'realtime'
 
 export interface ModelOption {
   value: string

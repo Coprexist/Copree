@@ -20,6 +20,7 @@ cd frontend
 ./node_modules/.bin/tsc -p tsconfig.json --noEmit   # 已开 noUnusedLocals / noUnusedParameters
 node scripts/check-ui.mjs
 node scripts/check-voice-bars.mjs
+node scripts/check-realtime-voice.mjs
 node scripts/check-route-guard.mjs
 node scripts/check-i18n.mjs && node scripts/check-i18n-keys.mjs && node scripts/check-i18n-parity.mjs && node scripts/check-i18n-hardcoded.mjs
 ```
@@ -57,6 +58,11 @@ en 少一个键、ja 少一个 `{count}` 都不会崩、不会报错，只在某
 所以按既有做法用纯函数 + 断言表钉住。它盯的是四个数：1 秒 16 条、4 秒 25 条、
 100 秒还没触顶而 140 秒已经触顶、1~400 秒单调不减。**别把斜率当手调参数**——
 触顶点是 `TOUCH_TOP_SECONDS`，斜率由它反推；改斜率最容易改出「16 秒就顶住」的版本。
+
+前端有一条 **实时语音纯逻辑闸**（`frontend/scripts/check-realtime-voice.mjs`，`npm run realtime:check`）：
+语音链路的换算与编解码是纯函数（`utils/realtimeVoice.ts`），按断言表钉住四类必然出错的点——
+48 kHz 采集降到 16 kHz（不降就是 3 倍速）、PCM16 越界夹紧、Base64 帧往返、脏下行帧返回 null
+而不是抛异常。改采样率、帧上限或关闭码文案时先看这道闸。
 
 前端有一条 **路由跳转闸**（`frontend/scripts/check-route-guard.mjs`，`npm run guard:check`）：
 布局级的三条跳转判定（未登录去登录、向导没走完去向导、桌面端没配实例去配置页）抽成了纯函数

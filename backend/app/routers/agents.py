@@ -58,6 +58,11 @@ from app.utils.auth import get_current_user
 from app.utils.crypto import decrypt_api_key
 from app.models.user import User
 from sqlalchemy import select
+import logging
+
+from app.config import settings
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/agents", tags=["AI 管理"])
 
@@ -328,6 +333,45 @@ async def generate_personality(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"生成失败: {str(e)}",
         )
+
+
+@router.get("/by-user/{user_id}")
+async def get_agent_by_user_id(
+    user_id: int,
+    current_user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """按 AI 的虚拟账号 id 取它的 AI（私聊页要判断「对面这个 AI 能不能通话」）。
+
+    私信接口给的是 `users.id`，通话端点要的是 `agents.id`：这两套标识不重叠，
+    界面不该自己猜。只回最少的信息——名字与通话可用性，不暴露配置内容。
+
+    `voice_call_ready` 是「开关打开且这次真能解析出配置」：两者缺一都不该显示通话入口，
+    否则用户点下去只会拿到一个关闭码。
+    """
+    from app.models.agent import Agent as AgentModel
+    from app.services.realtime.prepare import (
+        VoiceDenied, prepare_call,
+    )
+
+    agent = (await db.execute(
+        select(AgentModel).where(AgentModel.user_id == user_id).limit(1)
+    )).scalars().first()
+    if agent is None:
+        raise HTTPException(status_code=404, detail="这个账号不是 AI")
+
+    ready, reason = False, ""
+    try:
+        await prepare_call(db, agent_id=int(agent.id), enabled=settings.realtime_voice_enabled)
+        ready = True
+    except VoiceDenied as denied:
+        reason = denied.reason
+    except Exception as e:  # noqa: BLE001 —— 只影响「显示不显示入口」，不该 500
+        logger.warning("判断 AI %s 通话可用性失败：%r", agent.id, e)
+        reason = "暂时无法判断通话可用性"
+
+    return {"id": int(agent.id), "name": agent.name, "voice_call_ready": ready,
+            "voice_call_reason": reason}
 
 
 @router.get("/{agent_id}", response_model=AgentResponse)

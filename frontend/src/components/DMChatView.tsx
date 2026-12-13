@@ -8,7 +8,8 @@ import { useRemark } from '../hooks/useRemarks'
 import { CHAT_HEADER_INSET } from './shared/chatHeaderInset'
 import DMSettingsPanel from './DMSettingsPanel'
 import ProfileCard from './ProfileCard'
-import { Bell, BellOff, Settings, Globe, ShieldAlert } from 'lucide-react'
+import { Bell, BellOff, Settings, Globe, ShieldAlert, Phone } from 'lucide-react'
+import VoiceCallModal from './VoiceCallModal'
 import { getStateDotColor } from '../constants'
 import { avatarGradient } from '../utils/avatar'
 import { formatMessageTime } from '../utils/time'
@@ -28,6 +29,9 @@ export default function DMChatView({ sessionId, onMobileBack }: DMChatViewProps)
   const [showSettings, setShowSettings] = useState(false)
   const [showProfile, setShowProfile] = useState(false)
   const [tokenUsage, setTokenUsage] = useState<{ total_tokens: number; api_calls: number } | null>(null)
+  /** 对面的 AI 能不能通话：不能通就不给入口（点下去只会拿到一个关闭码） */
+  const [voiceAgent, setVoiceAgent] = useState<{ id: number; voice_call_ready: boolean } | null>(null)
+  const [showCall, setShowCall] = useState(false)
 
   useEffect(() => {
     if (!sessionId) return
@@ -42,6 +46,19 @@ export default function DMChatView({ sessionId, onMobileBack }: DMChatViewProps)
     // 并行加载 token 用量
     api.get(`/dm/${sessionId}/my-token-usage`).then(setTokenUsage).catch(() => {})
   }, [sessionId])
+
+  // 对方是 AI 时才查通话可用性：私信的 partner.id 是 users.id，通话要 agents.id，由后端换算
+  useEffect(() => {
+    setVoiceAgent(null)
+    setShowCall(false)
+    const partnerId = partner?.id
+    if (!partnerId || partner?.type !== 'ai') return
+    let alive = true
+    api.get('/agents/by-user/' + partnerId).then((data) => {
+      if (alive) setVoiceAgent({ id: Number(data.id), voice_call_ready: Boolean(data.voice_call_ready) })
+    }).catch(() => { /* 不是 AI 或接口不可用：不给入口即可 */ })
+    return () => { alive = false }
+  }, [partner?.id, partner?.type])
 
   // 监听 DM 对方状态变化（后端 state_change 广播）→ 实时更新头部状态点
   useEffect(() => {
@@ -121,6 +138,11 @@ export default function DMChatView({ sessionId, onMobileBack }: DMChatViewProps)
           </span>
         }
         actions={<>
+          {voiceAgent?.voice_call_ready && (
+            <button onClick={() => setShowCall(true)} className="icon-btn" title={t('voiceCall:entry')}>
+              <Phone size={16} />
+            </button>
+          )}
           <button
             onClick={handleToggleDnd}
             className={'icon-btn' + (myDndUntil ? ' is-alert' : '')}
@@ -145,6 +167,14 @@ export default function DMChatView({ sessionId, onMobileBack }: DMChatViewProps)
           onDndChange={(dndUntil) => setMyDndUntil(dndUntil)}
         />
       )}
+
+      {/* 语音通话 */}
+      <VoiceCallModal
+        open={showCall}
+        agentId={voiceAgent?.id ?? null}
+        agentName={partner?.name || ''}
+        onClose={() => setShowCall(false)}
+      />
 
       {/* 资料卡 */}
       {showProfile && partner && (

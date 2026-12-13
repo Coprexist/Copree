@@ -15,13 +15,13 @@ export function getInstanceUrl(): string {
     if (stored) return stored.replace(/\/+$/, '') // 去掉末尾斜杠
   }
   // iOS Safari 个别场景（外部链接/PWA 进入）origin 可能首帧未就绪 → 回退 location.href 的 origin
-  const origin = window.location.origin || `${window.location.protocol}//${window.location.host}`
+  const origin = window.location.origin || window.location.protocol + '//' + window.location.host
   return origin
 }
 
 /** 获取 API 基础路径 */
 export function getApiBase(): string {
-  return `${getInstanceUrl()}/api`
+  return getInstanceUrl() + '/api'
 }
 
 /** 获取 WebSocket URL：token 必须 URL 编码（JWT 可能含 +/= 特殊字符，Safari 严格解析会建连失败） */
@@ -29,8 +29,16 @@ export function getWsUrl(token?: string): string {
   const instanceUrl = getInstanceUrl()
   const protocol = instanceUrl.startsWith('https') ? 'wss' : 'ws'
   const host = instanceUrl.replace(/^https?:\/\//, '')
-  const tokenPart = token ? `?token=${encodeURIComponent(token)}` : ''
-  return `${protocol}://${host}/ws${tokenPart}`
+  const tokenPart = token ? '?token=' + encodeURIComponent(token) : ''
+  return protocol + '://' + host + '/ws' + tokenPart
+}
+
+/** 实时语音通道：与 /ws 同一套编码规则（token 同样要 encode），只是路径带 AI 的 id */
+export function getVoiceWsUrl(agentId: number, token: string): string {
+  const instanceUrl = getInstanceUrl()
+  const protocol = instanceUrl.startsWith('https') ? 'wss' : 'ws'
+  const host = instanceUrl.replace(/^https?:\/\//, '')
+  return protocol + '://' + host + '/ws/voice/' + agentId + '?token=' + encodeURIComponent(token)
 }
 
 /** 解析 WebSocket URL 为协议和主机部分（纯函数） */

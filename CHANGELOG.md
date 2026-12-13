@@ -33,6 +33,8 @@
 
 - 内置可选的 Caddy HTTPS 入口：在 `.env` 写 `COPREE_DOMAIN` 后执行 `docker compose --profile tls up -d`，证书自动签发与续期；不启用时行为与之前一致。
 
+- 设置页「API 配置」新增**实时语音**类别：可接入 Qwen-Audio-Live 与 OpenAI Realtime 两家，填模型与音色即可建档；配置池会自动按类别归池。部署开启实时语音后，私聊页对配好通话的 AI 显示通话按钮，可与其直接说话。
+
 ### 🔧 变更
 
 - 共享配置入口统一命名为「配置池」：管理面板、手册与用户文档用同一个词，不再混用「API 库」与「API Key 池」。

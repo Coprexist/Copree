@@ -225,6 +225,8 @@ sequenceDiagram
 ### 11.5 空闲回收与开关
 
 - 总开关 `realtime_voice_enabled` 默认关：通话按会话时长计费，开启前要先定计费口径（§12.1）。
+  部署侧用环境变量打开（`REALTIME_VOICE_ENABLED=true`），空闲时长用
+  `REALTIME_VOICE_IDLE_SECONDS` 覆盖默认的 120 秒。
 - 空闲回收循环随开关注册，每 30 秒扫一次；连续 `realtime_voice_idle_seconds`（默认 120）
   既无上行音频也无服务端事件就关闭会话。浏览器关掉页面不等于会话结束。
 - 同一个 AI 同时只有一条会话：新连接建立时先关旧的，连接不会叠着计费。
@@ -248,11 +250,19 @@ sequenceDiagram
 （`chat/dm.py` 的 `ensure_dm_allowed`）。若要收紧成「只有 owner 或群成员」，
 改 `prepare_call` 一处即可，那时再改这一节。
 
-### 12.3 前端入口
+### 12.3 前端入口（已实现）
 
-浏览器侧还需要三件事：麦克风采集（AudioWorklet 取 PCM16 而不是 MediaRecorder 的 webm）、
-下行音频的队列播放与打断、以及入口按钮。安全上下文（HTTPS 或 localhost）下才能拿到麦克风；
-非安全上下文时入口降级为「文字 + 语音条」。这部分未实现。
+前端在 `hooks/useRealtimeVoice.ts`（生命周期）与 `components/VoiceCallModal.tsx`（面板）里：
+
+- **采集**：AudioWorklet 取原始浮点，主线程降到 16 kHz 再转 PCM16。
+  不用 MediaRecorder——它给的是 webm/opus，实时语音要的是裸 PCM16LE。
+- **播放**：下行分片按顺序排队播放；用户开口时清空未播部分（打断）。
+- **入口**：私聊页对「已配好通话」的 AI 显示通话按钮，打开即接通、关闭即挂断。
+- **能力判断**：安全上下文 + 麦克风 + AudioContext 三者齐备才给入口；
+  非安全上下文（纯 HTTP）时提示先配 HTTPS，不做「点了没反应」。
+
+配置路径：设置页「API 配置 → 实时语音」接入厂商并建配置档；管理员在配置池页把该配置加入池
+（会自动按类别建池），或由 AI 在语音设置里单独绑定（`realtime_profile_id`）。
 
 ### 12.4 群聊语音
 
