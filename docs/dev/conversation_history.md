@@ -496,6 +496,9 @@ compact 重渲染与坏数据降级）。
   - **基准**：最近一段 `context_segments.after_tokens`（压缩后整份上下文的估算体积）。
     老段没有这一列（NULL）= 0，即整份上下文都算新增——宁可多压一次，也不要因缺基准让门槛永不触发。
     段里的 `token_count` 记的是**折叠前**的体积，拿它算增量会把整份历史当新增，两者别混。
+  - **世界 AI 同源**：群世界的空闲自动压缩也读这张表（`get_compression_thresholds`），
+    基准换成它自己的 `chat_summary_bounds`（上次 compact 的边界消息 id）。显式 `/compact`
+    与 AI 调 `compact_context` 不问门槛——那是「现在就压」的指令，不是自动决策。
 - **「空闲」的判据是最后一次真实模型调用**（2026-12-13 定）：读 `ai_conversation_logs` 中该 agent、该会话
   最近一条 `origin='call'` 的 `created_at`，入口 `executor._last_call_at`。
   不用账本消息行的时间戳：收到消息不等于模型被调用。agent 49 的 `group:81` 在 11-06 之后持续收消息，

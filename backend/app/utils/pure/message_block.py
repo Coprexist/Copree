@@ -460,7 +460,7 @@ def migration_notice(entries) -> str | None:
     return (
         f"【格式变更通知 · render v1→v{RENDER_VERSION}】消息块的排版升级了："
         "形态从正文挪进结构（段行），附件段的尾巴带上 〔file_id=N〕。"
-        "之前的历史仍是旧排版，能正常理解，不必因此改变行为。"
+        "之前的历史仍是旧排版，**能正常理解，不必因此改变行为**。"
         "旧排版里的图片和文件没有编号；要按编号取图或转发（file_fetch / send_file 的 file_ids），"
         "先调一次 compress_context：compact 会把保留的历史按新排版重写，之后每个附件段都带编号。"
     )

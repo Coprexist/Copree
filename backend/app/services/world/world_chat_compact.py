@@ -85,7 +85,7 @@ async def compact_session(world_repo, world, *, force: bool = True) -> dict:
     before_tokens / after_tokens / compression_ratio_pct
 
     force：显式要求（用户 /compact、AI 调 compact_context）不问增量门槛；空闲自动压缩传 False，
-    涨得不够就不花这次摘要调用（与主站冷路径同一套门槛，见 cold_compaction_due）。
+    涨得不够就不花这次摘要调用——与主站冷路径共用同一个增量门槛（见 cold_compaction_due）。
     """
     from app.services.world.world_chat_service import WORLD_CHAT_KEEP_LAST
 
@@ -97,13 +97,9 @@ async def compact_session(world_repo, world, *, force: bool = True) -> dict:
         return {"success": True, "skipped": True, "reason": "window", **plan}
 
     if not force:
-        from app.services.memory.context_compression_service import (
-            COMPRESSION_THRESHOLD, compression_thresholds, get_compression_thresholds,
-        )
+        from app.services.memory.context_compression_service import get_compression_thresholds
 
-        thresholds = (await get_compression_thresholds(world_repo.session)
-                      if getattr(world_repo, "session", None) is not None
-                      else compression_thresholds(COMPRESSION_THRESHOLD))
+        thresholds = await get_compression_thresholds(world_repo.session)
         added = _increment_since_last_compact(world, rows)
         if added < thresholds.increment:
             logger.info(

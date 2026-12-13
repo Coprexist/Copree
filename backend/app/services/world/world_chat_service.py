@@ -1243,7 +1243,7 @@ async def _prepare_world_chat(
                 _la_dt = _dt.fromisoformat(_la)
                 _now = _dt.now(_tz.utc)
                 if _now - _ensure_aware(_la_dt) > _td(hours=hours):
-                    # 自动压缩走 force=False：涨得不够就不花这次摘要调用（与主站冷路径同一套门槛）
+                    # 自动压缩走 force=False：涨得不够就不花这次摘要调用（与主站共用同一个增量门槛）
                     from app.services.world.world_chat_compact import compact_session
                     out = await compact_session(world_repo, world, force=False)
                     touch_session(world)

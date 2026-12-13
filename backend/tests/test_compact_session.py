@@ -29,10 +29,11 @@ class _Result:
 
 
 class _Repo:
-    """假 repo：只提供 flush / session / execute（取样已被替换，execute 只服务 WorldAI 那一次查询）"""
+    """假 repo：只提供 flush / session / execute（取样已被替换，execute 只服务阈值与 WorldAI 那两次查询）"""
 
     def __init__(self):
-        self.session = None
+        # 自己当 session：阈值读取拿到空结果集就回默认，产品代码不必为替身开"没有 session"的分支
+        self.session = self
         self.flushed = 0
 
     async def flush(self):
@@ -151,7 +152,7 @@ async def test_explicit_compact_never_asks_the_increment_gate():
     finally:
         wcc.collect_real_messages, wcs._resolve_world_credentials = original_rows, original_cred
         wcs.resolve_world_chat_model, ccs.compress_messages = original_model, original_compress
-    assert got.get("reason") != "increment", "显式压缩不能被增量门槛挡下"
+    assert got["success"] is False and "超时" in got["error"], "显式压缩必须真的去调摘要，不被增量门槛挡下"
 
 
 async def test_compact_reports_failure_instead_of_pretending():
