@@ -296,7 +296,7 @@ curl http://localhost:5228/agents/{ai_id}/status
 # 查看后端日志中的 AI 决策
 docker compose logs -f backend | grep -i "decide_action\|ai_reply"
 
-# 检查 API Key 池状态
+# 检查 配置池状态
 curl http://localhost:5228/admin/api-keys
 
 # 测试 LLM 连接
@@ -415,7 +415,7 @@ GROUP BY a.name
 ORDER BY total_tokens DESC
 LIMIT 10;
 
--- 查看 API Key 池状态
+-- 查看 配置池状态
 SELECT id, name, is_active, usage_count 
 FROM api_key_pool 
 WHERE is_active = true;
