@@ -30,6 +30,10 @@ class ContextSegment(Base):
     # 被折叠了多少：条数 + 估算 token（只用于提示文案与裁剪，不参与计费）
     message_count = Column(Integer, nullable=False, default=0)
     token_count = Column(Integer, nullable=False, default=0)
+    # 压缩后整份上下文还剩多少（估算）：冷路径「增量阈值」的基准。
+    # 注意与 token_count 方向相反——token_count 是折叠**前**被吃掉的那一段有多大。
+    # 老段没有这个值（NULL）：判定按 0 算，即整份上下文都当成新增。
+    after_tokens = Column(Integer, nullable=True)
     # 折叠前的 messages 原文（含 tool 调用链，展开时原样还给 AI）
     payload = Column(json_column(), nullable=False)
     created_at = Column(DateTime, server_default=func.now(), index=True)

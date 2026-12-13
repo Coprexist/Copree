@@ -177,6 +177,52 @@ def should_compress(
     return estimated >= int(context_window * threshold)
 
 
+# 冷路径的第二个入口：体积还没到 T_idle，但「自上次压缩以来涨得够多」也压。
+# 为什么需要它：压完地板约 7.5k，若之后只涨到 18k（离 T_idle 的 38k 还差一半），
+# 缓存过期后的每一次唤醒都要为这 10k 增量重复付费，而它永远不会触发体积门槛。
+# 10k 这个数来自实测（2026-12-13，近 30 天里 12h+ 空档的 17 个样本）：增量
+# p50 = 10.8k、p75 = 62k，取 p50 意味着「空档里涨过一屏对话」才值得压一次；
+# 再低就变成每次空档都为几千 token 白跑一次摘要（摘要本身约 1.5k 输出）。
+COMPACT_INCREMENT_TOKENS = 10_000
+
+
+def should_compact_by_increment(
+    messages: list[dict],
+    base_tokens: int,
+    increment: int = COMPACT_INCREMENT_TOKENS,
+    min_messages: int = MIN_MESSAGES_FOR_COMPRESSION,
+) -> bool:
+    """增量门槛：当前体积 − 上次压缩后的体积 ≥ increment。
+
+    base_tokens = 上次压缩留下的 after_tokens；没有基准（从未压缩、或老段没有这一列）
+    就按 0 算——那确实意味着整份上下文都是压缩之后新增的。
+    冷却期不在这里判：与体积门槛共用同一个「12h 没被唤醒」的前置条件。
+    """
+    if len(messages) < min_messages:
+        return False
+    if increment <= 0:
+        return False
+    return estimate_tokens(messages) - max(int(base_tokens or 0), 0) >= increment
+
+
+def cold_compaction_due(
+    messages: list[dict],
+    *,
+    context_window: int,
+    thresholds: "CompressionThresholds",
+    base_tokens: int,
+) -> bool:
+    """冷路径该不该压：**体积**到 T_idle，或**自上次压缩涨够**增量门槛。
+
+    两条门槛都只是在回答「压了划不划算」；「现在压安不安全」由调用点判
+    （12h 没被唤醒 → 缓存早已过期，压完那一次冷读本来就是躲不掉的）。
+    规则写在这里而不是散在两个 if 里：口径一变，测试跟着这条函数走。
+    """
+    return should_compress(
+        messages, context_window=context_window, threshold=thresholds.idle
+    ) or should_compact_by_increment(messages, base_tokens)
+
+
 def _not_compressed(messages: list[dict], reason: str) -> dict:
     """未压缩（无需压缩 / 摘要失败）时的统一统计形状。
 

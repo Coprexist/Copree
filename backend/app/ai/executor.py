@@ -902,18 +902,30 @@ async def _tool_call_loop(
     # 优先级：API 通 → LLM 总结压缩（保留要点）；API 不通 → 内联截断兜底
     try:
         from app.services.memory.context_compression_service import (
-            inline_compress, compress_messages, should_compress, get_compression_thresholds,
+            cold_compaction_due, inline_compress, compress_messages, should_compress,
+            get_compression_thresholds,
         )
+        from app.services.history.context_segment_service import latest_after_tokens
         from app.utils.pure.model_window import context_window_for
-        # 体积是「该不该压」的必要条件，空闲只决定「什么时候压最划算」（§6）：
-        # 冷路径用 T_idle——没超就不压，小上下文白跑一次摘要不值
+        # 冷路径的两条门槛共用同一个前提：12h 没被唤醒（缓存早已过期，压了不伤谁）。
+        #   ①体积到 T_idle：整份上下文确实很大；
+        #   ②自上次压缩涨够 COMPACT_INCREMENT_TOKENS：压完地板只有 7.5k，涨到 18k 也
+        #     永远够不着 ①，可缓存过期后那 10k 增量每次唤醒都要重新读一遍。
+        # 热路径（本轮发过消息且到 T_hot）在工具循环里另判，口径不变。
         thresholds = await get_compression_thresholds(db)
         window = context_window_for(model, api_base_url)  # 窗口按模型与部署取，别拿全局常量套所有模型
-        stale = (
-            _is_conversation_idle(await _last_call_at(
-                db, agent, group_id=group_id, session_id=session_id))
-            and should_compress(messages, context_window=window, threshold=thresholds.idle)
-        )
+        stale = False
+        if _is_conversation_idle(await _last_call_at(
+                db, agent, group_id=group_id, session_id=session_id)):
+            stale = cold_compaction_due(
+                messages,
+                context_window=window,
+                thresholds=thresholds,
+                base_tokens=await latest_after_tokens(
+                    db, agent_id=agent.id,
+                    context_ref=_context_ref(group_id, session_id, conversation_type),
+                ),
+            )
         if stale and not getattr(context, "_precompressed", False):
             compressed_ok = False
             # 段号先给出来：压缩函数要把它写进提示，原文在压缩成功后才存（原文即折叠前的列表）
@@ -941,6 +953,7 @@ async def _tool_call_loop(
                             db, agent, conversation_type=conversation_type,
                             group_id=group_id, session_id=session_id,
                             before=before_compress, segment_ref=seg_ref,
+                            after_tokens=compress_stats.get("after_tokens"),
                         )
                         logger.info(
                             f"AI {agent.name}({agent.id}) 空闲压缩：输入 "
@@ -959,6 +972,7 @@ async def _tool_call_loop(
                         db, agent, conversation_type=conversation_type,
                         group_id=group_id, session_id=session_id,
                         before=before_compress, segment_ref=seg_ref,
+                        after_tokens=compress_stats.get("after_tokens"),
                     )
                     logger.info(
                         f"AI {agent.name}({agent.id}) 空闲>12h 内联截断(API不可用): "
@@ -1242,6 +1256,7 @@ async def _tool_call_loop(
                                     db, agent, conversation_type=conversation_type,
                                     group_id=group_id, session_id=session_id,
                                     before=before_compress, segment_ref=seg_ref,
+                                    after_tokens=compress_stats.get("after_tokens"),
                                 )
                         else:
                             # AI 刚发了消息：用 LLM 总结重要事件后再压缩，保留关键信息
@@ -1263,6 +1278,7 @@ async def _tool_call_loop(
                                     db, agent, conversation_type=conversation_type,
                                     group_id=group_id, session_id=session_id,
                                     before=before_compress, segment_ref=seg_ref,
+                                    after_tokens=compress_stats.get("after_tokens"),
                                 )
                             else:
                                 logger.warning(
@@ -1278,6 +1294,7 @@ async def _tool_call_loop(
                                         db, agent, conversation_type=conversation_type,
                                         group_id=group_id, session_id=session_id,
                                         before=before_compress, segment_ref=seg_ref,
+                                        after_tokens=compress_stats.get("after_tokens"),
                                     )
                         if _auto_compressed:
                             logger.info(
@@ -1976,7 +1993,8 @@ async def _notify_outward_failure(db, agent, failures: list[dict]) -> None:
 
 
 async def _save_compressed_segment(db, agent, *, conversation_type, group_id,
-                                   session_id, before, segment_ref) -> None:
+                                   session_id, before, segment_ref,
+                                   after_tokens=None) -> None:
     """把折叠前的原文存成一段，供 expand_context 按段号取回。
 
     存段是旁路：失败只记一行日志，不能让这一轮回复跟着失败——压缩本身已经成功，
@@ -1986,11 +2004,13 @@ async def _save_compressed_segment(db, agent, *, conversation_type, group_id,
         from app.services.history.context_segment_service import save
         await save(
             db, segment_id=segment_ref, agent_id=agent.id,
-            context_ref=(f"group:{group_id}" if conversation_type == "group"
-                         else f"dm:{session_id}"),
+            # 会话键只在一处拼（context_ref_for）：增量判定的读取端也用同一把键，
+            # 这里再拼一次就会出现「写进 dm:1_120、按 1_120 去查」的永久空匹配。
+            context_ref=_context_ref(group_id, session_id, conversation_type),
             messages=before,
             conversation_type=conversation_type,
             group_id=group_id, session_id=session_id,
+            after_tokens=after_tokens,
         )
     except Exception as e:  # noqa: BLE001 —— 旁路失败不影响本轮
         logger.warning("压缩段保存失败（不影响本轮）: %s", e)

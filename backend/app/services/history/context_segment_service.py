@@ -42,8 +42,14 @@ async def save(
     conversation_type: str = "group",
     group_id: int | None = None,
     session_id: str | None = None,
+    after_tokens: int | None = None,
 ) -> str:
-    """存一段被折叠的原文，返回段号（调用方已经把它写进提示文案了）。"""
+    """存一段被折叠的原文，返回段号（调用方已经把它写进提示文案了）。
+
+    after_tokens 是**压缩后整份上下文**的估算体积（stats.after_tokens）：冷路径靠它
+    算「自上次压缩以来涨了多少」。传 None 表示这次没拿到（内联压缩、或老调用点），
+    读取端按 0 处理——即整份上下文都算新增，宁可多压一次，不要因为缺基准永不触发。
+    """
     from app.utils.multimodal import strip_image_bytes
 
     payload = strip_image_bytes(messages or [])
@@ -62,6 +68,7 @@ async def save(
         session_id=session_id,
         message_count=len(payload),
         token_count=token_count,
+        after_tokens=(int(after_tokens) if after_tokens is not None else None),
         payload=payload,
         expires_at=_now() + timedelta(days=RETENTION_DAYS),
     )
@@ -72,6 +79,26 @@ async def save(
         agent_id, context_ref, segment_id, row.message_count, token_count,
     )
     return segment_id
+
+
+async def latest_after_tokens(
+    db: AsyncSession, *, agent_id: int, context_ref: str,
+) -> int:
+    """这个会话最近一次压缩后剩多大（没有段就回 0）。
+
+    只查一列、只取一条：冷路径每次唤醒前都要问它，别把整段 payload 拖出来。
+    """
+    result = await db.execute(
+        select(ContextSegment.after_tokens)
+        .where(
+            ContextSegment.agent_id == agent_id,
+            ContextSegment.context_ref == (context_ref or ""),
+        )
+        .order_by(ContextSegment.created_at.desc())
+        .limit(1)
+    )
+    value = result.scalar_one_or_none()
+    return int(value or 0)
 
 
 async def load(db: AsyncSession, *, agent_id: int, segment_id: str) -> dict | None:
