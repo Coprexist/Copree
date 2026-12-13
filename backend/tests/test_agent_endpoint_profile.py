@@ -123,7 +123,7 @@ async def test_fields_selector_narrows_the_response(migrated_db):
 
     assert set(only_avatar) == {"avatar"}
     assert set(only_identity) == {"identity"}
-    assert set(everything) == {"identity", "avatar", "groups", "endpoint"}
+    assert set(everything) == {"identity", "avatar", "groups", "endpoint", "persona"}
 
 
 async def test_unknown_field_group_is_rejected(migrated_db):
@@ -131,20 +131,22 @@ async def test_unknown_field_group_is_rejected(migrated_db):
     await _seed()
     async with _client() as client:
         headers, _ = await _endpoint_headers(client)
-        resp = await client.get("/agent-endpoint/profile?fields=persona", headers=headers)
+        resp = await client.get("/agent-endpoint/profile?fields=nope", headers=headers)
 
     assert resp.status_code == 422
-    assert "persona" in resp.json()["detail"]
+    assert "nope" in resp.json()["detail"]
 
 
-async def test_profile_does_not_leak_persona_or_model(migrated_db):
-    """只出展示字段：人设与模型配置不该出现在响应里，连键都不该有。"""
+async def test_profile_does_not_leak_model_or_keys(migrated_db):
+    """模型与密钥不出这个门；人设出（2026-12-13 改：宿主得知道自己是谁）。"""
     await _seed()
     async with _client() as client:
         headers, _ = await _endpoint_headers(client)
         body = (await client.get("/agent-endpoint/profile", headers=headers)).json()
 
-    flat = repr(body)
+    assert "persona" in body, "人设随默认分组提供"
+    assert "system_prompt" in body["persona"]
+    flat = repr({k: v for k, v in body.items() if k != "persona"})
     for leaked in ("system_prompt", "api_key", "chat_model", "temperature"):
         assert leaked not in flat, f"响应里出现了 {leaked}"
 

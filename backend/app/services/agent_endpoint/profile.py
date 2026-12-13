@@ -2,8 +2,9 @@
 
 两条约束主导这个模块：
 
-1. **只出展示字段。** 人设、模型、API Key、权限位一概不出这个门。外驻拿不到不该拿的
-   东西，少一个泄露面，也少一次「要不要给它」的争论。
+1. **展示字段 + 人设，别的都不出。** 人设（`current_system_prompt`）随默认分组给：
+   宿主不给它，里面的模型就不知道自己是谁。模型名、API Key、权限位仍然一概不出这个门——
+   那是隔离面，人设不是（人设是"这只 AI 自己的人格"）。
 2. **写只有一条路。** 改名 / 改状态不在这里自己 setattr，而是转交
    `agent_service.update_agent_config`（`operator_id = agent.id`，走它内部的「AI 自修改」
    分支）。名字与 `users.username` 必须同步改、`is_ai_editable` 必须生效、联邦要对账，
@@ -27,8 +28,11 @@ from app.services.agent_endpoint.service import scope_groups
 
 logger = logging.getLogger(__name__)
 
-# 可独立索取的四组。默认全给 —— 「全量获取」是常态，裁剪是优化。
-GROUPS: tuple[str, ...] = ("identity", "avatar", "groups", "endpoint")
+# 可独立索取的组；「全量获取」是常态，裁剪是优化。
+# persona 在默认集合里（2026-12-13 定）：宿主拿不到人设，模型就只能从名字和群名猜
+# 自己是谁；它和其余几组一样，只在这条外驻令牌背后可见——能读这个接口，就能看这只
+# AI 的人设，这是"给它自己的资料"，不是对外展示。
+GROUPS: tuple[str, ...] = ("identity", "avatar", "groups", "endpoint", "persona")
 
 # 外驻能改的字段。**不含 avatar_url**：头像只能经上传通道落成一个真实文件，
 # 允许协议侧直接写 URL 等于给它一个「指向任意地址」的口子（javascript: / 外站追踪像素）。
@@ -112,6 +116,14 @@ async def view(db: AsyncSession, endpoint, fields: tuple[str, ...] = GROUPS) -> 
             out["avatar"] = avatar_ref(agent)
         elif field == "groups":
             out["groups"] = await scope_groups(db, agent)
+        elif field == "persona":
+            out["persona"] = {
+                # 现役人设原文：宿主拿它当"我是谁"注入，不拿它当展示文案
+                "system_prompt": agent.current_system_prompt or "",
+                "etag": hashlib.sha1(
+                    (agent.current_system_prompt or "").encode("utf-8")
+                ).hexdigest()[:16],
+            }
         elif field == "endpoint":
             out["endpoint"] = {
                 "id": endpoint.id,
