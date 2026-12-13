@@ -151,7 +151,7 @@ export function renderEventPrompt(event: CopreeEvent, presetId?: string): string
   )
   const hint = replyHint(event)
   if (hint !== undefined) lines.push(hint)
-  lines.push('处理完这一条就正常结束本轮：停止调用工具即可，不需要调工具去结束。')
+  lines.push('处理完这一条，如果要结束本轮：停止调用工具即可，不需要调工具去结束。')
   if (presetId !== undefined && presetId.length > 0) {
     lines.push(`（runtime preset: ${presetId}）`)
   }

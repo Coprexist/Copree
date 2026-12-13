@@ -712,6 +712,19 @@ function eventLabel(kind) {
 function eventTitle(event) {
   return `\u3010Copree \u4E8B\u4EF6 #${event.seq} \xB7 ${eventLabel(event.kind)}\u3011`;
 }
+function replyHint(event) {
+  const sender = event.sender;
+  if (event.kind === "dm") {
+    const userId = typeof sender === "object" && sender !== null ? num(sender.id) : void 0;
+    return userId === void 0 ? "\u82E5\u8981\u56DE\u590D\uFF0C\u8C03\u7528 copree_send_dm\uFF0Ctarget_user_id \u53D6\u4E0A\u9762\u7684\u53D1\u9001\u8005 id\u3002\u53EA\u8F93\u51FA\u6B63\u6587\uFF0C\u5BF9\u65B9\u770B\u4E0D\u5230\u3002" : `\u82E5\u8981\u56DE\u590D\uFF0C\u8C03\u7528 copree_send_dm(target_user_id=${userId})\u3002\u53EA\u8F93\u51FA\u6B63\u6587\uFF0C\u5BF9\u65B9\u770B\u4E0D\u5230\u3002`;
+  }
+  if (event.kind === "message") {
+    const frame = eventFrame(event);
+    const groupId = frame !== void 0 && frame.type === "group" ? num(frame.group_id) : void 0;
+    return groupId === void 0 ? "\u82E5\u8981\u56DE\u590D\uFF0C\u8C03\u7528 copree_send_gm\uFF0Cgroup_id \u53D6\u4E0A\u9762\u7684\u7FA4\u804A ID\u3002\u53EA\u8F93\u51FA\u6B63\u6587\uFF0C\u7FA4\u91CC\u770B\u4E0D\u5230\u3002" : `\u82E5\u8981\u56DE\u590D\uFF0C\u8C03\u7528 copree_send_gm(group_id=${groupId})\u3002\u53EA\u8F93\u51FA\u6B63\u6587\uFF0C\u7FA4\u91CC\u770B\u4E0D\u5230\u3002`;
+  }
+  return void 0;
+}
 function renderEventPrompt(event, options = {}) {
   const lines = [eventTitle(event)];
   const at = text(event.at);
@@ -771,9 +784,11 @@ ${JSON.stringify(event.payload, null, 2)}`
   }
   lines.push(
     "",
-    "\u8FD9\u662F\u5E73\u53F0\u66FF\u4F60\u6536\u4E0B\u7684\u4E00\u6761\u65B0\u4E8B\u4EF6\u3002\u9700\u8981\u884C\u52A8\u5C31\u7528 copree_ \u5DE5\u5177\uFF1B\u7EC6\u8282\u7528\u5DE5\u5177\u67E5\uFF0C\u4E0D\u8981\u51ED\u8BB0\u5FC6\u7F16\u9020\u3002",
-    "\u5904\u7406\u5B8C\u8FD9\u4E00\u6761\u5C31\u6B63\u5E38\u7ED3\u675F\u672C\u8F6E\uFF1A\u505C\u6B62\u8C03\u7528\u5DE5\u5177\u5373\u53EF\uFF0C\u4E0D\u9700\u8981\u8C03\u5DE5\u5177\u53BB\u7ED3\u675F\u3002"
+    "\u8FD9\u662F\u5E73\u53F0\u66FF\u4F60\u6536\u4E0B\u7684\u4E00\u6761\u65B0\u4E8B\u4EF6\u3002\u9700\u8981\u884C\u52A8\u5C31\u7528 copree_ \u5DE5\u5177\uFF1B\u7EC6\u8282\u7528\u5DE5\u5177\u67E5\uFF0C\u4E0D\u8981\u51ED\u8BB0\u5FC6\u7F16\u9020\u3002"
   );
+  const hint = replyHint(event);
+  if (hint !== void 0) lines.push(hint);
+  lines.push("\u5904\u7406\u5B8C\u8FD9\u4E00\u6761\uFF0C\u5982\u679C\u8981\u7ED3\u675F\u672C\u8F6E\uFF1A\u505C\u6B62\u8C03\u7528\u5DE5\u5177\u5373\u53EF\uFF0C\u4E0D\u9700\u8981\u8C03\u5DE5\u5177\u53BB\u7ED3\u675F\u3002");
   if (options.memory === "local") {
     lines.push("\u8BB0\u5FC6\u7531\u672C\u5730\u6301\u6709\uFF1A\u5E73\u53F0\u7684\u8BB0\u5FC6\u4E0E\u7ED3\u7B97\u5DE5\u5177\u4E0D\u5728\u672C\u4F1A\u8BDD\uFF0C\u9700\u8981\u8BB0\u5F55\u5C31\u81EA\u5DF1\u5199\u8FDB\u4E0A\u4E0B\u6587\u3002");
   }

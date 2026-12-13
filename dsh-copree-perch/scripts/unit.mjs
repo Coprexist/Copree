@@ -90,6 +90,25 @@ test('私信/闹钟/触发器/世界事件/好友申请都渲染成可读文本'
   assert.match(friend, /想加你/)
 })
 
+test('消息类事件点名回复工具：只输出正文对方看不到', () => {
+  const dm = renderEventPrompt({
+    seq: 1, kind: 'dm', frame: { ref: 'dm:7', type: 'dm', session_id: '7' },
+    message_id: 8, content: '在？', sender: { id: 9 },
+  })
+  assert.match(dm, /若要回复，调用 copree_send_dm\(target_user_id=9\)/)
+  assert.match(dm, /只输出正文，对方看不到/)
+
+  const group = renderEventPrompt({
+    seq: 2, kind: 'message', frame: { ref: 'group:91', type: 'group', group_id: 91 },
+    message_id: 9, content: 'hi', sender: { type: 'human', id: 1 },
+  })
+  assert.match(group, /若要回复，调用 copree_send_gm\(group_id=91\)/)
+  assert.match(group, /只输出正文，群里看不到/)
+
+  // 唤醒类不需要「回」给谁：提示里不该出现发送工具
+  assert.doesNotMatch(renderEventPrompt({ seq: 3, kind: 'alarm', alarm_id: 3, task: '喝水' }), /copree_send_/)
+})
+
 test('未知 kind 不丢信息：原样贴出载荷', () => {
   const text = renderEventPrompt({ seq: 6, kind: 'future_kind', foo: 'bar' })
   assert.match(text, /未知事件（future_kind）/)

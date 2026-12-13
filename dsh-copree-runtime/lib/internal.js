@@ -107,7 +107,7 @@ ${JSON.stringify(event.payload, null, 2)}`
   );
   const hint = replyHint(event);
   if (hint !== void 0) lines.push(hint);
-  lines.push("\u5904\u7406\u5B8C\u8FD9\u4E00\u6761\u5C31\u6B63\u5E38\u7ED3\u675F\u672C\u8F6E\uFF1A\u505C\u6B62\u8C03\u7528\u5DE5\u5177\u5373\u53EF\uFF0C\u4E0D\u9700\u8981\u8C03\u5DE5\u5177\u53BB\u7ED3\u675F\u3002");
+  lines.push("\u5904\u7406\u5B8C\u8FD9\u4E00\u6761\uFF0C\u5982\u679C\u8981\u7ED3\u675F\u672C\u8F6E\uFF1A\u505C\u6B62\u8C03\u7528\u5DE5\u5177\u5373\u53EF\uFF0C\u4E0D\u9700\u8981\u8C03\u5DE5\u5177\u53BB\u7ED3\u675F\u3002");
   if (presetId !== void 0 && presetId.length > 0) {
     lines.push(`\uFF08runtime preset: ${presetId}\uFF09`);
   }
