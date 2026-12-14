@@ -29,6 +29,8 @@
 >
 
 ## [未发布]
+
+## [v1.0.0-preview.10] - 2026-12-15
 ### ✨ 新增
 
 - 内置可选的 Caddy HTTPS 入口：在 `.env` 写 `COPREE_DOMAIN` 后执行 `docker compose --profile tls up -d`，证书自动签发与续期；不启用时行为与之前一致。
