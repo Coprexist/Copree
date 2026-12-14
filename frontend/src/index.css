@@ -24,17 +24,15 @@
        card   16  —— 卡片/面板/弹窗：与胶囊同属"圆润"一族，视觉上不打架
        pill       —— 控件：按钮、单行输入、徽标，以及高度 ≤32 的小可点块。
                      实现为 calc(高度 / 2)：两端各一个半圆，左右半径和等于高度。
-                     不使用下面的 --r-pill（9999px）：该变量只用于圆形与细条。
+       circle     —— 圆形元素（正方形）：写 50%。样式里不出现 999 与 9999。
      卡片统一取 16 是刻意的：12 在大面板上偏方，与胶囊并排时像两个语汇。 */
   --r-sm: 0.5rem;    /*  8 */
   --r-md: 0.75rem;   /* 12 */
   --r-lg: 1rem;      /* 16 */
   /* 滚动区两端渐隐的高度：与 .scroll-fade-top / -bottom / -both 配套，改这里就够 */
   --scroll-fade: 14px;
-  --r-pill: 9999px;  /* 圆形与细条的兜底，不是胶囊语汇：
-                        滚动条、正方形（圆形效果）、高度不定的行内标签，以及没有高度令牌可算的元素。
-                        按钮/单行输入/徽标不取这个值，它们写 calc(高度 / 2)：
-                        两侧各一个半圆、半径和恰好等于高度，不触发浏览器的重叠圆角缩放。 */
+  /* 滚动条宽度：::-webkit-scrollbar 与滑块两端的半圆共用这一处 */
+  --scrollbar-w: 5px;
   /* 角色别名（语义类按角色取，别直接写数值） */
   --r-control: var(--r-sm);
   --r-card: var(--r-lg);
@@ -340,11 +338,12 @@
 }
 
 /* 自定义滚动条 */
-::-webkit-scrollbar { width: 5px; height: 5px; }
+::-webkit-scrollbar { width: var(--scrollbar-w); height: var(--scrollbar-w); }
 ::-webkit-scrollbar-track { @apply bg-transparent; }
 ::-webkit-scrollbar-thumb {
   background-color: rgb(var(--tw-scrollbar-thumb) / 1);
-  @apply rounded-full;
+  /* 滑块高度随内容，圆角只能按宽度的一半给：两端各一个半圆 */
+  border-radius: calc(var(--scrollbar-w) / 2);
 }
 ::-webkit-scrollbar-thumb:hover {
   background-color: rgb(var(--tw-scrollbar-thumb-hover) / 1);
@@ -355,11 +354,11 @@
 }
 /* 表格包装器专用滚动条：细 + CSS 变量色（深色气泡白色 / 浅色气泡默认） */
 .markdown-table-wrapper::-webkit-scrollbar {
-  height: 5px;
+  height: var(--scrollbar-w);
 }
 .markdown-table-wrapper::-webkit-scrollbar-thumb {
   background-color: rgb(var(--b-scrollbar-r, var(--tw-scrollbar-thumb)) / var(--b-scrollbar-a, 1));
-  border-radius: 999px;
+  border-radius: calc(var(--scrollbar-w) / 2);
 }
 .markdown-table-wrapper::-webkit-scrollbar-track {
   background: transparent;
@@ -445,10 +444,15 @@
 /* AI 脉动光环 — 标志性视觉元素 */
 @layer components {
   /* 日志正文里的行内标签：历史行的 [时间] 谁（id=N） 与 <@!id>，跟块头的小标签同族 */
+  /* 行内标签统一高 1.125rem（与 text-3xs 的行高加原上下内距相等），
+     有了固定高度才能按一半算圆角，不写 9999 */
   .log-tag,
   .log-who,
   .mention-chip {
-    @apply inline-block px-1.5 py-0.5 rounded-full align-baseline text-3xs whitespace-nowrap;
+    @apply inline-block px-1.5 align-baseline text-3xs whitespace-nowrap;
+    height: 1.125rem;
+    line-height: 1.125rem;
+    border-radius: calc(1.125rem / 2);
   }
   .log-tag {
     @apply bg-black/5 dark:bg-white/10 text-textMuted;
@@ -466,7 +470,10 @@
   }
   /* 本轮工具账本：一个工具一个标签，工具自报的备注跟着工具名，失败整块标红 */
   .log-tool {
-    @apply inline-block px-1.5 py-0.5 rounded-full align-baseline text-3xs whitespace-nowrap bg-black/5 dark:bg-white/10 text-textSecondary;
+    @apply inline-block px-1.5 align-baseline text-3xs whitespace-nowrap bg-black/5 dark:bg-white/10 text-textSecondary;
+    height: 1.125rem;
+    line-height: 1.125rem;
+    border-radius: calc(1.125rem / 2);
   }
   .log-tool-name {
     @apply font-mono;
@@ -587,7 +594,7 @@
   input[type="range"]:disabled { opacity: .55; cursor: not-allowed; }
   input[type="range"]::-webkit-slider-runnable-track {
     height: var(--slider-track);
-    border-radius: var(--r-pill);
+    border-radius: calc(var(--slider-track) / 2);
     background: linear-gradient(to right,
       rgb(var(--slider-c)) 0 var(--slider-pct, 0%),
       rgb(var(--slider-bg, var(--tw-border))) var(--slider-pct, 0%) 100%);
@@ -608,12 +615,12 @@
   input[type="range"]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px rgb(var(--slider-c) / .3); }
   input[type="range"]::-moz-range-track {
     height: var(--slider-track);
-    border-radius: var(--r-pill);
+    border-radius: calc(var(--slider-track) / 2);
     background: rgb(var(--slider-bg, var(--tw-border)));
   }
   input[type="range"]::-moz-range-progress {
     height: var(--slider-track);
-    border-radius: var(--r-pill);
+    border-radius: calc(var(--slider-track) / 2);
     background: rgb(var(--slider-c));
   }
   input[type="range"]::-moz-range-thumb {
@@ -1096,7 +1103,7 @@
 .icon-btn-xs { width: var(--ctl-xs); height: var(--ctl-xs); }
 .icon-btn-lg { width: var(--ctl-md); height: var(--ctl-md); }
 /* 圆形图标钮 —— 定义在尺寸档位之后：同权重下后写的才生效，写前面会被上面的圆角盖掉 */
-.icon-btn-pill { border-radius: var(--r-pill); }
+.icon-btn-pill { border-radius: 50%; }
 
 /* 色调变体 —— 与 .btn-primary/.btn-ghost 同规矩：手写按钮只写语义类，不写裸 Tailwind 颜色
    （裸 text-white / hover:bg-* 会被本层规则盖掉，2026-09-17 实测：发送按钮图标变灰）*/
@@ -1625,7 +1632,7 @@ textarea.field.field-noresize { resize: none; }
   justify-content: center;
   width: 2.25rem;
   height: 2.25rem;
-  border-radius: var(--r-pill);
+  border-radius: 50%;
   border: 1px solid rgb(var(--tw-border));
   background: rgb(var(--tw-surface) / .92);
   -webkit-backdrop-filter: blur(12px);
@@ -1705,7 +1712,7 @@ textarea.field.field-noresize { resize: none; }
 .resize-edge[data-edge='ne']::before,
 .resize-edge[data-edge='sw']::before,
 .resize-edge[data-edge='se']::before {
-  border-radius: var(--r-pill);
+  border-radius: 50%;
   /* 内缘硬起（否则贴卡片那 1px 是渐入的，看着像描边往内缩）；两端各留过渡，硬切不抗锯齿会出阶梯 */
   background: radial-gradient(circle at 50% 50%,
     transparent 0 calc(var(--edge-r) - .4px),
@@ -1717,7 +1724,7 @@ textarea.field.field-noresize { resize: none; }
 .resize-edge[data-edge='ne']::after,
 .resize-edge[data-edge='sw']::after,
 .resize-edge[data-edge='se']::after {
-  border-radius: var(--r-pill);
+  border-radius: 50%;
   border: var(--edge-w) solid rgb(var(--edge-c));
 }
 

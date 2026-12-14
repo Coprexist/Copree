@@ -33,8 +33,7 @@ src/components/ui/     React 壳：PageShell PageHeader Button IconButton
 | 圆角 | `rounded-control` | 8px | 低层级小块：列表项、图标钮、卡片里再嵌的块 |
 | | `rounded-card` | 16px | 卡片 / 面板（与胶囊同属"圆润"一族；12px 在大面板上偏方） |
 | | `rounded-dialog` | 16px | 弹窗 / 抽屉 |
-| | `rounded-pill` | 胶囊 = `calc(高度 / 2)` | 按钮、单行输入、徽标、高度 ≤32 的小可点块；两端各一个半圆，左右半径和等于高度 |
-| | `rounded-full` | 9999px 兜底 | 圆形：头像、状态点、发送圆钮（正方形元素）；行内小标签（`.log-tag`、`.mention-chip`）与高度不定的细条同样使用 9999px：这些元素没有固定高度，无法按高度取值 |
+| | `rounded-full` | Tailwind 默认 9999px | 正方形元素（圆头像、状态点、发送圆钮）与高度不定的存量胶囊徽标。CSS 内不用 999/9999：圆形写 `50%`，胶囊写 `calc(高度 / 2)`；没有 `rounded-pill` 令牌，胶囊走 `.btn` / `.field` / `.chip` 语义类 |
 | 字号 | `text-3xs` | 10px | 徽标、脚注 |
 | | `text-2xs` | 11px | 次级说明 |
 | | `text-xs` | 12px | 辅助文字（Tailwind 默认） |
