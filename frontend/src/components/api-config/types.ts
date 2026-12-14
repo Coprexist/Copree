@@ -7,11 +7,17 @@ export interface ModelOption {
   label: string
 }
 
-/** 接入协议：请求怎么发（端点、鉴权、消息形状）。由后端注册表提供，前端只读。 */
+/** 接入协议分支：请求怎么发（端点、鉴权、消息形状）。由后端注册表提供，前端只读。
+ *  结构分两层：协议族（family）写接口形状与请求策略的共性，协议分支（branch）只写差异。 */
 export interface ApiProtocol {
   key: string
   label: string
   summary: string
+  family: string
+  family_label: string
+  family_summary: string
+  branch: string
+  branch_label: string
 }
 
 export interface ApiProfile {
@@ -36,6 +42,10 @@ export interface ApiProvider {
   /** 接入协议（protocols 注册表的 key）；老数据可能为空，保存时后端补该类别默认值 */
   protocol: string
   protocol_label: string
+  protocol_family: string
+  protocol_family_label: string
+  protocol_branch: string
+  protocol_branch_label: string
   base_url: string
   /** 通话端点（wss），仅实时语音 */
   ws_url: string
@@ -78,6 +88,10 @@ export const EMPTY_PROVIDER: Omit<ApiProvider, 'id'> = {
   preset_key: null,
   protocol: '',
   protocol_label: '',
+  protocol_family: '',
+  protocol_family_label: '',
+  protocol_branch: '',
+  protocol_branch_label: '',
   base_url: '',
   ws_url: '',
   tts_model: '',

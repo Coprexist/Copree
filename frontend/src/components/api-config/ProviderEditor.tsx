@@ -2,7 +2,8 @@
  * 编辑「一家厂商」—— 只有这一处能改协议、地址、模型清单、默认 Key。
  *
  * 协议决定这些字段怎么用：文字填模型名，语音条填音色，实时语音还要一个 wss 通话端点。
- * 内置厂商的协议由预设决定、只读；自定义厂商自己选（列表来自后端注册表，只含已实现协议）。
+ * 内置厂商的协议由预设决定、只读；自定义厂商按「协议族 → 协议分支」两级自选，
+ * 列表来自后端注册表，只含已实现的分支。
  *
  * 配置档里不许再放一份厂商字段（2026-11-22 定的）：两处都能改就会各自漂，
  * 以后对不齐也查不出来。配置档那边缺厂商，走这里打开同一个编辑器补。
@@ -17,6 +18,7 @@ import { Loader2, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { api, errorText } from '../../api/client'
 import { useT } from '../../i18n/I18nContext'
 import { Button, IconButton, Input, Modal, SecretInput, Select } from '../ui'
+import { groupProtocols } from './protocols'
 import type { ApiKind, ApiProtocol, ApiProvider, BuiltinPreset, ModelOption } from './types'
 
 const ROW_LABEL_PLACEHOLDER = 'display name'
@@ -288,6 +290,14 @@ export default function ProviderEditor({
   // 内置厂商的协议由预设决定；自定义厂商自己选（只有已实现的协议才会出现在列表里）
   const protocolLocked = !!provider?.preset_key || !!presetKey
   const protocolInfo = protocols.find((item) => item.key === protocol) || null
+  const families = groupProtocols(protocols)
+  const familyInfo = families.find((item) =>
+    item.branches.some((branch) => branch.key === protocol)) || null
+  // 换族时落到该族的默认分支（分支列表的第一个）
+  const pickFamily = (familyKey: string) => {
+    const next = families.find((item) => item.key === familyKey)?.branches[0]
+    if (next) setProtocol(next.key)
+  }
   // 三类厂商共用一句 Key 说明：留空时由配置档提供，所以厂商默认 Key 不必填
   const keyHint = provider?.has_key
     ? t('apiConfig:keyEndsWith', { last4: provider.key_last4 })
@@ -328,20 +338,40 @@ export default function ProviderEditor({
               )}
             </div>
             {protocolLocked ? (
-              <p className="text-sm text-textPrimary">
-                {protocolInfo?.label || protocol || t('apiConfig:protocolUnknown')}
-              </p>
+              <>
+                <p className="text-sm text-textPrimary">
+                  {protocolInfo?.label || protocol || t('apiConfig:protocolUnknown')}
+                </p>
+                <p className="text-xs text-textMuted">
+                  {protocolInfo?.summary || t('apiConfig:protocolHint')}
+                </p>
+              </>
             ) : (
-              <Select
-                fieldSize="sm"
-                options={protocols.map((item) => ({ value: item.key, label: item.label }))}
-                value={protocol}
-                onChange={(e) => setProtocol(e.target.value)}
-              />
+              <>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Select
+                    label={t('apiConfig:protocolFamily')}
+                    fieldSize="sm"
+                    hint={familyInfo?.summary}
+                    options={families.map((item) => ({ value: item.key, label: item.label }))}
+                    value={familyInfo?.key || ''}
+                    onChange={(e) => pickFamily(e.target.value)}
+                  />
+                  <Select
+                    label={t('apiConfig:protocolBranch')}
+                    fieldSize="sm"
+                    options={(familyInfo?.branches || []).map((item) => ({
+                      value: item.key, label: item.branch_label,
+                    }))}
+                    value={protocol}
+                    onChange={(e) => setProtocol(e.target.value)}
+                  />
+                </div>
+                <p className="text-xs text-textMuted">
+                  {protocolInfo?.summary || t('apiConfig:protocolHint')}
+                </p>
+              </>
             )}
-            <p className="text-xs text-textMuted">
-              {protocolInfo?.summary || t('apiConfig:protocolHint')}
-            </p>
           </div>
 
           <Input label={t('apiConfig:providerName')} fieldSize="sm"
