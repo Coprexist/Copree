@@ -207,7 +207,7 @@ export default function ProviderCards({
   onCustomProvider?: () => void
   /** 打开"填厂商默认 Key"的厂商选择弹窗 */
   onFillProviderKey?: () => void
-  onEditProvider: (id: number, focusKey?: boolean) => void
+  onEditProvider: (id: number) => void
   /** 不传 providerId = 从底部入口新建（厂商在编辑器里选） */
   onNewProfile: (providerId?: number) => void
   onEditProfile: (id: number) => void
@@ -378,12 +378,12 @@ export default function ProviderCards({
             {/* 展开/收起走 AutoHeight：内容一直在，高度收放才有动画（条件渲染只能硬切） */}
             <AutoHeight open={open} fadeKey={provider.id}>
               <div className="border-t border-border/50 px-2 py-1.5 space-y-1">
-                {/* 这家没填默认 Key → 就地给个入口，点一下直接打开这家编辑器并聚焦 Key 框。
-                    不塞进卡片头：那一整行本身是"展开/收起"按钮，里面再放一个按钮会嵌套。 */}
+                {/* 厂商未填默认 Key 时，在展开区提供入口，点击打开该厂商编辑器。
+                    入口不放在卡片头：整行本身是展开/收起按钮，内嵌按钮会形成嵌套。 */}
                 {!provider.has_key && (
                   <button type="button"
                     className="text-3xs text-accent-400 hover:underline"
-                    onClick={() => onEditProvider(provider.id, true)}>
+                    onClick={() => onEditProvider(provider.id)}>
                     {t('apiConfig:fillProviderKey')}
                   </button>
                 )}

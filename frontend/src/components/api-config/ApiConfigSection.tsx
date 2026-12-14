@@ -40,10 +40,10 @@ export default function ApiConfigSection({
         kind={kind}
         providers={providers}
         presets={presets}
-        onPickPreset={(presetKey) => openProvider({ presetKey, focusKey: true })}
+        onPickPreset={(presetKey) => openProvider({ presetKey })}
         onCustomProvider={() => openProvider({})}
         onFillProviderKey={openKeyPicker}
-        onEditProvider={(id, focusKey) => openProvider({ id, focusKey })}
+        onEditProvider={(id) => openProvider({ id })}
         onNewProfile={(providerId) => openProfile({ providerId })}
         onEditProfile={(id) => openProfile({ id })}
         onChanged={() => { reloadProviders(); window.dispatchEvent(new Event('api-config-changed')) }}

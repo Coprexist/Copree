@@ -140,10 +140,10 @@ export default function ProfilePicker({
         liveProfileId={liveProfileId}
         onSelect={choose}
         presets={presets}
-        onPickPreset={(presetKey) => openProvider({ presetKey, focusKey: true })}
+        onPickPreset={(presetKey) => openProvider({ presetKey })}
         onCustomProvider={() => openProvider({})}
         onFillProviderKey={openKeyPicker}
-        onEditProvider={(id, focusKey) => openProvider({ id, focusKey })}
+        onEditProvider={(id) => openProvider({ id })}
         onNewProfile={(providerId) => openProfile({ providerId })}
         onEditProfile={(id) => openProfile({ id })}
         onChanged={() => { reloadProviders(); loadAgent() }}

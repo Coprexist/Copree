@@ -62,7 +62,6 @@ export default function ProviderEditor({
   protocols,
   providerId,
   presetKey,
-  autoFocusKey,
   onClose,
   onSaved,
 }: {
@@ -71,7 +70,6 @@ export default function ProviderEditor({
   protocols: ApiProtocol[]
   providerId?: number
   presetKey?: string
-  autoFocusKey?: boolean
   onClose: () => void
   onSaved: (provider: ApiProvider) => void
 }) {
@@ -453,7 +451,7 @@ export default function ProviderEditor({
             onChange={onChangeCredential}
             onClear={provider?.has_key ? onClearCredentials : undefined}
             clearPending={clearCredentials}
-            autoFocusKey={autoFocusKey}
+            scope="provider"
           />
           <p className="text-3xs text-textMuted">
             {clearCredentials ? t('apiConfig:credentialClearPending') : t('apiConfig:providerKeyHint')}

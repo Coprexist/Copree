@@ -30,7 +30,7 @@ export default function CredentialFields({
   onChange,
   onClear,
   clearPending,
-  autoFocusKey,
+  scope = 'profile',
 }: {
   scheme?: AuthSchemeInfo | null
   values: Record<string, string>
@@ -38,30 +38,32 @@ export default function CredentialFields({
   onChange: (key: string, value: string) => void
   onClear?: () => void
   clearPending?: boolean
-  autoFocusKey?: boolean
+  /** provider = 厂商级默认凭据：整组可留空，标题写明「默认…（可选）」；profile = 配置档自己的凭据 */
+  scope?: 'provider' | 'profile'
 }) {
   const t = useT()
   const fields = scheme?.fields || []
   if (fields.length === 0) return null
   const hasSaved = fields.some((field) => state?.[field.key]?.has)
+  // 厂商级默认凭据整组可留空：标题写明「默认…（可选）」；配置档字段保持字段名
+  const fieldLabel = (label: string) =>
+    scope === 'provider' ? t('apiConfig:credentialDefaultLabel', { label }) : label
   return (
     <div className="space-y-3">
-      {fields.map((field, index) => {
+      {fields.map((field) => {
         const saved = state?.[field.key]
         const hints = [field.hint]
         if (field.type === 'secret' && saved?.has) {
           hints.push(t('apiConfig:credentialSaved', { last4: saved.last4 ?? '' }))
         }
         const hint = hints.filter(Boolean).join('；')
-        const focus = !!autoFocusKey && index === 0
         if (field.type === 'secret') {
           return (
             <SecretInput
               key={field.key}
-              label={field.label}
+              label={fieldLabel(field.label)}
               fieldSize="sm"
               hint={hint}
-              autoFocus={focus}
               placeholder={saved?.has ? t('apiConfig:providerKeyKeep') : undefined}
               value={values[field.key] ?? ''}
               onChange={(e) => onChange(field.key, e.target.value)}
@@ -71,10 +73,9 @@ export default function CredentialFields({
         return (
           <Input
             key={field.key}
-            label={field.label}
+            label={fieldLabel(field.label)}
             fieldSize="sm"
             hint={hint}
-            autoFocus={focus}
             placeholder={field.default || undefined}
             value={values[field.key] ?? ''}
             onChange={(e) => onChange(field.key, e.target.value)}

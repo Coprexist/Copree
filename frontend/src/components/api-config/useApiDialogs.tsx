@@ -27,7 +27,7 @@ export function useApiDialogs({
   const [providers, setProviders] = useState<ApiProvider[]>([])
   const [presets, setPresets] = useState<BuiltinPreset[]>([])
   const [protocols, setProtocols] = useState<ApiProtocol[]>([])
-  const [providerState, setProviderState] = useState<{ id?: number; presetKey?: string; focusKey?: boolean } | null>(null)
+  const [providerState, setProviderState] = useState<{ id?: number; presetKey?: string } | null>(null)
   const [profileState, setProfileState] = useState<{ id?: number; providerId?: number; draft?: ProfileDraft } | null>(null)
   const [keyPickerOpen, setKeyPickerOpen] = useState(false)
   const [pendingDraft, setPendingDraft] = useState<ProfileDraft | null>(null)
@@ -71,7 +71,7 @@ export function useApiDialogs({
     onChanged?.()
   }, [reload, onChanged])
 
-  const openProvider = useCallback((opts: { id?: number; presetKey?: string; focusKey?: boolean } = {}) => {
+  const openProvider = useCallback((opts: { id?: number; presetKey?: string } = {}) => {
     setProviderState(opts)
   }, [])
 
@@ -96,8 +96,8 @@ export function useApiDialogs({
         onClose={() => setKeyPickerOpen(false)}
         onPick={(target) => {
           setKeyPickerOpen(false)
-          // 选中之后打开那家的编辑器，光标直接落在「默认 Key」上
-          setProviderState({ ...target, focusKey: true })
+          // 选中后打开该厂商的编辑器；凭据字段可留空，打开时不自动聚焦
+          setProviderState(target)
         }}
       />
       {/* key 挂上"这次要编辑谁"：从 xiaomi 直接点蚂蚁时，Modal 一直是 open 的，
@@ -110,7 +110,6 @@ export function useApiDialogs({
         protocols={protocols}
         providerId={providerState?.id}
         presetKey={providerState?.presetKey}
-        autoFocusKey={providerState?.focusKey}
         onClose={() => {
           setProviderState(null)
           // 从「去接入厂商」过来的：补完就回到配置档，草稿还在
