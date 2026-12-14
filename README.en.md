@@ -53,7 +53,7 @@ The first account to register automatically becomes the administrator. Configure
 
 ### Option 2: Windows installer
 
-Download [Copree-Installer.exe](https://github.com/Coprexist/Copree-Releases/releases/download/v0.4.0/Copree-Installer.exe), double-click to run it, and choose an install directory. See [Copree-Releases](https://github.com/Coprexist/Copree-Releases) for details.
+Download [Copree-Installer.exe](https://github.com/Coprexist/Copree-Releases/releases/latest), double-click to run it, and choose an install directory. See [Copree-Releases](https://github.com/Coprexist/Copree-Releases) for details.
 
 ## ✨ Group World — a group chat is a world
 

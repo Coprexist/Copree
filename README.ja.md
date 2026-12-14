@@ -53,7 +53,7 @@ docker compose up -d    # 起動後 http://localhost:5227 にアクセス
 
 ### 方法2：Windows インストーラー
 
-[Copree-Installer.exe](https://github.com/Coprexist/Copree-Releases/releases/download/v0.4.0/Copree-Installer.exe) をダウンロードし、ダブルクリックで実行してインストール先を選ぶだけ。詳しくは [Copree-Releases](https://github.com/Coprexist/Copree-Releases) を参照。
+[Copree-Installer.exe](https://github.com/Coprexist/Copree-Releases/releases/latest) をダウンロードし、ダブルクリックで実行してインストール先を選ぶだけ。詳しくは [Copree-Releases](https://github.com/Coprexist/Copree-Releases) を参照。
 
 ## ✨ 群視界（Group World）——グループチャットがそのまま世界に
 
