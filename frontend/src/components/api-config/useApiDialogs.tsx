@@ -15,7 +15,7 @@ import { api } from '../../api/client'
 import ProfileEditor, { EMPTY_DRAFT, type ProfileDraft } from './ProfileEditor'
 import ProviderPickModal from './ProviderPickModal'
 import ProviderEditor from './ProviderEditor'
-import type { ApiKind, ApiProvider, BuiltinPreset } from './types'
+import type { ApiKind, ApiProtocol, ApiProvider, BuiltinPreset } from './types'
 
 export function useApiDialogs({
   kind,
@@ -26,6 +26,7 @@ export function useApiDialogs({
 }) {
   const [providers, setProviders] = useState<ApiProvider[]>([])
   const [presets, setPresets] = useState<BuiltinPreset[]>([])
+  const [protocols, setProtocols] = useState<ApiProtocol[]>([])
   const [providerState, setProviderState] = useState<{ id?: number; presetKey?: string; focusKey?: boolean } | null>(null)
   const [profileState, setProfileState] = useState<{ id?: number; providerId?: number; draft?: ProfileDraft } | null>(null)
   const [keyPickerOpen, setKeyPickerOpen] = useState(false)
@@ -51,8 +52,19 @@ export function useApiDialogs({
     }
   }, [kind])
 
+  // 协议清单由后端注册表给：前端不写死协议名，新增协议不用发版
+  const reloadProtocols = useCallback(async () => {
+    try {
+      const res = await api.get<{ protocols: ApiProtocol[] }>('/user/api-config/protocols?kind=' + kind)
+      setProtocols(res.protocols || [])
+    } catch {
+      setProtocols([])
+    }
+  }, [kind])
+
   useEffect(() => { reload() }, [reload])
   useEffect(() => { reloadPresets() }, [reloadPresets])
+  useEffect(() => { reloadProtocols() }, [reloadProtocols])
 
   const changed = useCallback(() => {
     reload()
@@ -80,6 +92,7 @@ export function useApiDialogs({
         open={keyPickerOpen}
         providers={providers}
         presets={presets}
+        protocols={protocols}
         onClose={() => setKeyPickerOpen(false)}
         onPick={(target) => {
           setKeyPickerOpen(false)
@@ -94,6 +107,7 @@ export function useApiDialogs({
         key={'provider-' + (providerState?.id ?? providerState?.presetKey ?? 'new')}
         open={!!providerState}
         kind={kind}
+        protocols={protocols}
         providerId={providerState?.id}
         presetKey={providerState?.presetKey}
         autoFocusKey={providerState?.focusKey}

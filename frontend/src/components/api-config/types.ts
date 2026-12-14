@@ -1,10 +1,17 @@
-/** 用户 API 配置的两种数据：厂商（在哪请求）与配置档（这套叫什么、用哪把 Key） */
+/** 用户 API 配置的三种数据：协议、厂商（在哪请求）与配置档（这套叫什么、用哪把 Key） */
 
 export type ApiKind = 'llm' | 'voice' | 'realtime'
 
 export interface ModelOption {
   value: string
   label: string
+}
+
+/** 接入协议：请求怎么发（端点、鉴权、消息形状）。由后端注册表提供，前端只读。 */
+export interface ApiProtocol {
+  key: string
+  label: string
+  summary: string
 }
 
 export interface ApiProfile {
@@ -26,7 +33,12 @@ export interface ApiProvider {
   kind: ApiKind
   name: string
   preset_key: string | null
+  /** 接入协议（protocols 注册表的 key）；老数据可能为空，界面按 openai-chat 显示 */
+  protocol: string
+  protocol_label: string
   base_url: string
+  /** 通话端点（wss），仅实时语音 */
+  ws_url: string
   has_key: boolean
   key_last4: string
   options: ModelOption[]
@@ -43,7 +55,9 @@ export interface ApiProvider {
 export interface BuiltinPreset {
   key: string
   label: string
+  protocol: string
   base_url: string
+  ws_url?: string
   api_key_url: string
   kind: ApiKind
   chat_model?: string
@@ -59,7 +73,10 @@ export const EMPTY_PROVIDER: Omit<ApiProvider, 'id'> = {
   kind: 'llm',
   name: '',
   preset_key: null,
+  protocol: 'openai-chat',
+  protocol_label: '',
   base_url: '',
+  ws_url: '',
   has_key: false,
   key_last4: '',
   options: [],

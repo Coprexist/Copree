@@ -1,5 +1,8 @@
 /**
- * 编辑「一家厂商」—— 只有这一处能改地址、模型清单、默认 Key。
+ * 编辑「一家厂商」—— 只有这一处能改协议、地址、模型清单、默认 Key。
+ *
+ * 协议决定这些字段怎么用：文字看模型名，语音条看音色，实时语音还要一个 wss 通话端点。
+ * 内置厂商的协议由预设决定、只读；自定义厂商自己选（列表来自后端注册表，只含已实现协议）。
  *
  * 配置档里不许再放一份厂商字段（2026-11-22 定的）：两处都能改就会各自漂，
  * 以后对不齐也查不出来。配置档那边缺厂商，走这里打开同一个编辑器补。
@@ -14,7 +17,7 @@ import { Loader2, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { api, errorText } from '../../api/client'
 import { useT } from '../../i18n/I18nContext'
 import { Button, IconButton, Input, Modal, SecretInput, Select } from '../ui'
-import type { ApiKind, ApiProvider, BuiltinPreset, ModelOption } from './types'
+import type { ApiKind, ApiProtocol, ApiProvider, BuiltinPreset, ModelOption } from './types'
 
 const ROW_LABEL_PLACEHOLDER = 'display name'
 
@@ -51,6 +54,7 @@ const OptionRow = memo(function OptionRow({
 export default function ProviderEditor({
   open,
   kind,
+  protocols,
   providerId,
   presetKey,
   autoFocusKey,
@@ -59,6 +63,7 @@ export default function ProviderEditor({
 }: {
   open: boolean
   kind: ApiKind
+  protocols: ApiProtocol[]
   providerId?: number
   presetKey?: string
   autoFocusKey?: boolean
@@ -68,7 +73,9 @@ export default function ProviderEditor({
   const t = useT()
   const [provider, setProvider] = useState<ApiProvider | null>(null)
   const [name, setName] = useState('')
+  const [protocol, setProtocol] = useState('')
   const [baseUrl, setBaseUrl] = useState('')
+  const [wsUrl, setWsUrl] = useState('')
   const [apiKey, setApiKey] = useState('')
   const [primary, setPrimary] = useState('')
   const [secondary, setSecondary] = useState('')
@@ -100,7 +107,9 @@ export default function ProviderEditor({
       if (row) {
         setProvider(row)
         setName(row.name || '')
+        setProtocol(row.protocol || (kind === 'llm' ? 'openai-chat' : ''))
         setBaseUrl(row.base_url || '')
+        setWsUrl(row.ws_url || '')
         setApiKey('')
         setPrimary(row.default_primary || '')
         setSecondary(row.default_secondary || '')
@@ -120,7 +129,9 @@ export default function ProviderEditor({
         if (!alive || !preset) return
         setProvider(null)
         setName(preset.label || '')
+        setProtocol(preset.protocol || '')
         setBaseUrl(preset.base_url || '')
+        setWsUrl(preset.ws_url || '')
         setApiKey('')
         setPrimary(preset.chat_model || preset.voice_id || '')
         setSecondary(preset.work_model || '')
@@ -216,6 +227,13 @@ export default function ProviderEditor({
     }
   }
 
+  // 自定义新建没有预设可依据：等协议清单到了再给一个默认值，用户随时可以改
+  useEffect(() => {
+    if (!open || protocol) return
+    const fallback = kind === 'llm' ? 'openai-chat' : (protocols[0]?.key || '')
+    if (fallback) setProtocol(fallback)
+  }, [open, kind, protocols, protocol])
+
   const save = async () => {
     if (!name.trim()) {
       setError(t('apiConfig:nameRequired'))
@@ -223,9 +241,15 @@ export default function ProviderEditor({
     }
     setSaving(true)
     setError('')
+    if (kind === 'realtime' && !wsUrl.trim()) {
+      setError(t('apiConfig:wsUrlRequired'))
+      return
+    }
     const body: Record<string, unknown> = {
       name: name.trim(),
+      protocol: protocol || undefined,
       base_url: baseUrl.trim(),
+      ws_url: kind === 'realtime' ? wsUrl.trim() : undefined,
       default_primary: primary.trim() || null,
       default_secondary: secondary.trim() || null,
       options: options.filter((o) => o.value.trim()),
@@ -254,14 +278,29 @@ export default function ProviderEditor({
   const isVoice = kind === 'voice'
   // 实时语音只需一个模型名：没有 /v1/models 可刷、没有「工作模型」、没有深度推理开关
   const isRealtime = kind === 'realtime'
-  const isNew = !provider?.preset_key
+  const editing = !!provider?.id
+  // 内置厂商的协议由预设决定；自定义厂商自己选（只有已实现的协议才会出现在列表里）
+  const protocolLocked = !!provider?.preset_key || !!presetKey
+  const protocolInfo = protocols.find((item) => item.key === protocol) || null
+  const keyHint = provider?.has_key
+    ? t('apiConfig:keyEndsWith', { last4: provider.key_last4 })
+    : isRealtime
+      ? t('apiConfig:providerKeyHintRealtime')
+      : isVoice
+        ? t('apiConfig:providerKeyHintVoice')
+        : t('apiConfig:providerKeyHint')
+  const dialogTitle = isRealtime
+    ? (editing ? t('apiConfig:editTitleRealtime') : t('apiConfig:connectTitleRealtime'))
+    : isVoice
+      ? (editing ? t('apiConfig:editTitleVoice') : t('apiConfig:connectTitleVoice'))
+      : (editing ? t('apiConfig:providerEditTitle') : t('apiConfig:connectTitle'))
 
   return (
     <Modal
       open={open}
       onClose={onClose}
       size="lg"
-      title={isNew ? t('apiConfig:connectTitle') : t('apiConfig:providerEditTitle')}
+      title={dialogTitle}
       bodyClassName="min-h-[24rem]"
       footer={
         <div className="flex items-center justify-end gap-2">
@@ -276,14 +315,52 @@ export default function ProviderEditor({
         <div className="space-y-3">
           {error && <p className="text-xs text-rose-400">{error}</p>}
 
+          {/* 协议：内置厂商只读（由预设决定），自定义可选。放在最前，因为它决定了下面字段的含义 */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-textSecondary">{t('apiConfig:protocolLabel')}</span>
+              {protocolLocked && (
+                <span className="text-3xs text-textMuted">{t('apiConfig:protocolFromPreset')}</span>
+              )}
+            </div>
+            {protocolLocked ? (
+              <div className="field field-sm bg-canvas text-textSecondary">
+                {protocolInfo?.label || protocol || t('apiConfig:protocolUnknown')}
+              </div>
+            ) : (
+              <Select
+                fieldSize="sm"
+                options={protocols.map((item) => ({ value: item.key, label: item.label }))}
+                value={protocol}
+                onChange={(e) => setProtocol(e.target.value)}
+              />
+            )}
+            <p className="text-3xs text-textMuted">
+              {protocolInfo?.summary || t('apiConfig:protocolHint')}
+            </p>
+          </div>
+
           <Input label={t('apiConfig:providerName')} fieldSize="sm"
             value={name} onChange={(e) => setName(e.target.value)} />
 
-          <Input label={t('apiConfig:providerBaseUrl')} fieldSize="sm" className="font-mono"
-            value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} />
+          {isRealtime ? (
+            <div className="space-y-3">
+              <Input label={t('apiConfig:providerBaseUrlHttp')} fieldSize="sm" className="font-mono"
+                value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)}
+                hint={t('apiConfig:providerBaseUrlHttpHint')} />
+              <Input label={t('apiConfig:providerWsUrl')} fieldSize="sm" className="font-mono"
+                value={wsUrl} onChange={(e) => setWsUrl(e.target.value)}
+                // i18n-exempt: 示例地址，与语言无关
+                placeholder="wss://example.com/v1/realtime"
+                hint={t('apiConfig:providerWsUrlHint')} />
+            </div>
+          ) : (
+            <Input label={t('apiConfig:providerBaseUrl')} fieldSize="sm" className="font-mono"
+              value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} />
+          )}
 
           <SecretInput label={t('apiConfig:providerKey')} fieldSize="sm"
-            hint={provider?.has_key ? t('apiConfig:keyEndsWith', { last4: provider.key_last4 }) : t('apiConfig:providerKeyHint')}
+            hint={keyHint}
             autoFocus={!!autoFocusKey}
             value={apiKey} onChange={(e) => setApiKey(e.target.value)} />
 
@@ -319,7 +396,7 @@ export default function ProviderEditor({
               />
             ) : (
               <Select
-                label={t('apiConfig:providerPrimary')}
+                label={isRealtime ? t('apiConfig:providerPrimaryRealtime') : t('apiConfig:providerPrimary')}
                 fieldSize="sm"
                 placeholder={t('apiConfig:pickModel')}
                 options={options.filter((o) => o.value).map((o) => ({ value: o.value, label: o.label || o.value }))}
@@ -341,11 +418,17 @@ export default function ProviderEditor({
 
           <div className="space-y-2">
             <span className="text-3xs text-textMuted">
-              {isVoice ? t('apiConfig:providerVoices') : t('apiConfig:providerModels')}
+              {isVoice
+                ? t('apiConfig:providerVoices')
+                : isRealtime
+                  ? t('apiConfig:providerModelsRealtime')
+                  : t('apiConfig:providerModels')}
             </span>
             {/* 列头：和数据行共用同一套 grid 轨道，否则 flex 下两个输入框宽度随内容浮动，表头必然错位 */}
             <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_2rem] gap-2">
-              <span className="text-3xs text-textMuted">{t('apiConfig:modelValue')}</span>
+              <span className="text-3xs text-textMuted">
+                {isVoice ? t('apiConfig:modelValueVoice') : t('apiConfig:modelValue')}
+              </span>
               <span className="text-3xs text-textMuted">{t('apiConfig:modelLabel')}</span>
               <span />
             </div>
@@ -355,7 +438,7 @@ export default function ProviderEditor({
                 index={i}
                 value={opt.value}
                 label={opt.label}
-                valuePlaceholder={t('apiConfig:modelValue')}
+                valuePlaceholder={isVoice ? t('apiConfig:modelValueVoice') : t('apiConfig:modelValue')}
                 labelPlaceholder={t('apiConfig:modelLabel')}
                 onPatch={patchOption}
                 onRemove={removeOption}
@@ -363,8 +446,11 @@ export default function ProviderEditor({
             ))}
             <Button variant="ghost" size="sm" icon={<Plus size={14} />}
               onClick={() => setOptions((prev) => [...prev, { value: '', label: '' }])}>
-              {t('apiConfig:addModel')}
+              {isVoice ? t('apiConfig:addVoice') : t('apiConfig:addModel')}
             </Button>
+            {isRealtime && (
+              <p className="text-3xs text-textMuted">{t('apiConfig:realtimeVoiceNote')}</p>
+            )}
           </div>
 
           {/* 两列同构：标签在上、控件在下。混用「有 label 的 Select」和「没 label 的 Button」

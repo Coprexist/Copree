@@ -111,3 +111,7 @@ tools/**/*.zip
 # 随包 Python 运行时：构建时由 scripts/python_runtime.py 下载并校验，不进仓库
 runtime/
 .cache/python-runtime/
+
+# backend/docs 是 docs/ 的只读镜像（容器里 /app/docs 由 compose 单独挂载），
+# 不是仓库内容：本地同步过来的副本不入库，避免 175 个文件与根 docs 双份维护。
+backend/docs/

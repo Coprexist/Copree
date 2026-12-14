@@ -165,7 +165,7 @@ kind=`realtime`）。没绑定就显式失败。
 | 字段 | 说明 |
 |---|---|
 | `base_url` | 供应商根地址（https），与其它预设一致 |
-| `ws_url` | 通话端点（wss），模型以 `?model=` 拼在其后 |
+| `ws_url` | 通话端点（wss），模型以 `?model=` 拼在其后；接入后存在厂商行 `user_api_providers.ws_url`，自定义厂商可填 |
 | `adapter` | 适配器名：`qwen-live` / `openai-realtime` |
 | `chat_model` / `models` | 默认实时模型与可选项，用户可覆盖 |
 | `voices` | 音色建议值，不校验格式（各家 id 体系不同） |
@@ -178,7 +178,8 @@ OpenAI 是 `alloy` / `ash` / `ballad` / `coral` / `echo` / `sage` /
 `shimmer` / `verse`。两家都可以手填清单外的 id。
 
 鉴权头由适配器给（`ProviderAdapter.auth_headers`）：OpenAI 除 Bearer 外还要声明
-`OpenAI-Beta: realtime=v1`。新增一家 = 一个适配器文件 + 一条预设，调用方不改。
+`OpenAI-Beta: realtime=v1`。新增一家 = 一个协议文件（`services/protocols/realtime/`）+ 一条预设，调用方不改。
+协议与厂商的分工、以及为什么协议用显式注册而不是自动发现，见 `docs/dev/api_config_chain.md` §2.3。
 
 端点装配只做拼装，不连网、不读库，因此可以纯函数测试（`tests/test_realtime_catalog.py`）。
 

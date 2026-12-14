@@ -85,7 +85,7 @@
 
 ```
 class Config:            # 一种形状，一份定义
-    provider: {base_url, default_key, models, default_primary, default_secondary, layout, thinking, preset_key, kind}
+    provider: {protocol, ws_url, base_url, default_key, models, default_primary, default_secondary, layout, thinking, preset_key, kind}
     profile:  {name, provider, key?, primary, secondary?, is_default, sort_order}
 
 class Pool:              # 持有，不是继承
@@ -107,6 +107,47 @@ class User:   default: Config | None
 现 `api_key_pool` 把两件事塞在一行里（连 `models` 都自己存一份，与 provider 的清单打架），这是要拆掉的对象。
 
 ---
+
+### 2.3 协议是请求形状，厂商是地址与 Key
+
+以前「协议」藏在三条链路里：LLM 全走 OpenAI 兼容却没有字段；TTS 按厂商名分派；
+实时语音用 `adapter` 字段。现在协议提到厂商行上（`user_api_providers.protocol`），
+与厂商分成两个维度：
+
+| 维度 | 回答什么 | 存哪 |
+|---|---|---|
+| 协议 | 请求怎么发、回包怎么读：端点、鉴权头、消息结构、流式分片 | 代码（`services/protocols/<category>/<protocol>.py`）；行上只存 key |
+| 厂商 | 发给谁：地址、Key、模型或音色清单 | `user_api_providers` 一行 |
+
+已实现的协议：
+
+| 协议 | 类别 | 实现文件 |
+|---|---|---|
+| `openai-chat` | 文字 | `chat/openai_chat.py` |
+| `breeze-tts` | 语音条 | `speech/breeze_tts.py` |
+| `minimax-tts` | 语音条 | `speech/minimax_tts.py` |
+| `openai-speech` | 语音条 | `speech/openai_speech.py` |
+| `qwen-live` | 通话 | `realtime/qwen_live.py` |
+| `openai-realtime` | 通话 | `realtime/openai_realtime.py` |
+
+规则：
+
+- 同一协议下的多家厂商只换地址、Key、模型或音色；换协议才换请求代码。
+- 自定义厂商必须选协议。语音条与通话没有默认协议：请求形状是厂商私有的，替用户猜一个
+  只会在第一次调用时报一个与配置无关的错。
+- 实时语音另存 `ws_url`：`base_url` 是 https 根地址，通话连的是 wss 端点，两者不混。
+- 协议清单由 `GET /user/api-config/protocols?kind=` 给出，前端不写死协议名。
+
+新增协议：
+
+1. 在 `services/protocols/<category>/` 加一个文件，导出 `ADAPTER`（Chat / Speech / Realtime 三选一）。
+2. 在 `services/protocols/registry.py` 的导入与字典里登记。
+3. 在 `utils/pure/protocols.py` 的 `PROTOCOL_KINDS` 登记类别；测试会核对两张表一致。
+4. 需要内置预设时，在 `provider_presets.py` 加条目并写 `protocol`。
+
+为什么不用自动发现：协议在每次调用必经路径上，import 即执行。扫目录加载会把「新增代码」
+伪装成「放一个文件」，模块导入失败时影响整张注册表；显式登记加一致性测试（漏登记即红）
+把失败点收在一处。路由继续用自动发现，那是 HTTP 边界，影响面局限在一条路径。
 
 ## 3. 解析链
 
