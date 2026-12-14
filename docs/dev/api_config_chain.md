@@ -335,7 +335,9 @@ OAuth/临时令牌、AWS 的静态 AK/SK 与环境变量、profile、IAM 角色�
 
 `credentials_encrypted` 自迁移 0161 起承载整组凭据：Fernet 加密的 JSON，键由协议分支引用的
 认证方案字段表声明。旧的 `default_api_key_encrypted`（厂商）与 `api_key_encrypted`（配置档）
-已由 0161 搬成 `{"api_key": ...}` 后删除，读取端只认 `credentials_encrypted`。
+已由 0161 搬成 `{"api_key": ...}` 后删除，读取端只认 `credentials_encrypted`。无法用当前
+`ENCRYPTION_KEY` 解密的旧值在迁移时置空并在迁移日志列出 `表#id`；这类值在运行时同样无法解密，
+原本会报 `bad_key`，需要重新填写。
 
 池（只有调度语义）
   api_pools             id / name / kind(llm|voice) / is_active / note

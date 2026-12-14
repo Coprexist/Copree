@@ -1,0 +1,8 @@
+# 构建上下文排除运行数据与缓存：数据目录由 compose 挂载到 /app/data，不进镜像。
+data/
+__pycache__/
+*.pyc
+*.log
+*.log.*
+core.*
+.pytest_cache/

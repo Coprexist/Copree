@@ -4,7 +4,8 @@
 user_api_profiles.credentials_encrypted 存 Fernet 加密的 JSON，键由认证方案声明。
 原有的 default_api_key_encrypted / api_key_encrypted 值搬成 {"api_key": ...} 后删除。
 
-迁移依赖当前 ENCRYPTION_KEY 解密旧值：解不开的行走不过迁移，避免无提示地丢弃凭据。
+迁移使用当前 ENCRYPTION_KEY 解密旧值：无法解密的旧值（通常是更换过加密密钥的历史密文）
+置空并在迁移日志中列出 表#id。这类值在运行时同样无法解密，原本会报 bad_key，需要重新填写。
 
 Revision ID: 0161
 Revises: 0160
@@ -12,6 +13,7 @@ Revises: 0160
 from typing import Sequence, Union
 
 import json
+import logging
 
 import sqlalchemy as sa
 from alembic import op
@@ -36,9 +38,11 @@ _COMMENTS = {
 
 
 def upgrade() -> None:
-    from app.utils.crypto import decrypt_secret, encrypt_secret
+    from app.utils.crypto import APIKeyDecryptError, decrypt_secret, encrypt_secret
 
+    log = logging.getLogger("alembic.runtime.migration")
     bind = op.get_bind()
+    skipped: list[str] = []
     for table, old_column in _TABLES:
         op.add_column(
             table,
@@ -52,11 +56,9 @@ def upgrade() -> None:
         for row in rows:
             try:
                 key = decrypt_secret(row["secret"])
-            except Exception as err:
-                raise RuntimeError(
-                    f"{table}#{row['id']} 的旧 Key 无法解密："
-                    "请确认 ENCRYPTION_KEY 与数据一致后再迁移"
-                ) from err
+            except APIKeyDecryptError:
+                skipped.append(f"{table}#{row['id']}")
+                continue
             payload = json.dumps({"api_key": key}, ensure_ascii=False, sort_keys=True,
                                  separators=(",", ":"))
             bind.execute(
@@ -64,6 +66,8 @@ def upgrade() -> None:
                 {"payload": encrypt_secret(payload), "id": row["id"]},
             )
         op.drop_column(table, old_column)
+    if skipped:
+        log.warning("以下旧凭据无法用当前 ENCRYPTION_KEY 解密，已置空：%s", "、".join(skipped))
 
 
 def downgrade() -> None:
