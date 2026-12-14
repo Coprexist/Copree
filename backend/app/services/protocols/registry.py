@@ -11,13 +11,14 @@ from app.services.protocols.chat import openai_chat
 from app.services.protocols.realtime import openai_realtime, qwen_live
 from app.services.protocols.speech import breeze_tts, minimax_tts, openai_speech
 
+# 元组顺序就是前端选择器的顺序（常见、通用的排在前面），改顺序只改这个元组。
 ADAPTERS: dict[str, ProtocolAdapter] = {
     adapter.ADAPTER.key: adapter.ADAPTER
     for adapter in (
         openai_chat,
         breeze_tts,
-        minimax_tts,
         openai_speech,
+        minimax_tts,
         qwen_live,
         openai_realtime,
     )
@@ -53,15 +54,16 @@ def realtime_adapter(key: str) -> RealtimeAdapter:
 
 
 def protocols_for_kind(kind: str) -> list[dict]:
-    """某类别的协议清单（前端选择器用）：顺序按登记顺序，常见的在前。"""
-    order = {"openai-chat": 0, "breeze-tts": 1, "openai-speech": 2, "minimax-tts": 3,
-             "qwen-live": 4, "openai-realtime": 5}
-    rows = [
+    """某类别的协议清单（前端选择器用）。
+
+    顺序就是 ADAPTERS 里的登记顺序（dict 保序）：加协议只改上面那一处，
+    不用再维护第二张排序表。常见的排前面，改顺序就改登记顺序。
+    """
+    return [
         {"key": a.key, "label": a.label, "summary": a.summary}
         for a in ADAPTERS.values()
         if protocol_kind(a.key) == kind
     ]
-    return sorted(rows, key=lambda r: order.get(r["key"], 99))
 
 
 def protocol_kind(key: str | None) -> str | None:

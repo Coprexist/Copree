@@ -107,7 +107,7 @@ export default function ProviderEditor({
       if (row) {
         setProvider(row)
         setName(row.name || '')
-        setProtocol(row.protocol || (kind === 'llm' ? 'openai-chat' : ''))
+        setProtocol(row.protocol || '')
         setBaseUrl(row.base_url || '')
         setWsUrl(row.ws_url || '')
         setApiKey('')
@@ -227,12 +227,13 @@ export default function ProviderEditor({
     }
   }
 
-  // 自定义新建没有预设可依据：等协议清单到了再给一个默认值，用户随时可以改
+  // 自定义新建没有预设可依据：等协议清单到了再给一个默认值（清单首个就是该类别最常用的），
+  // 用户随时可以改；清单没加载出来就留空，后端按类别补默认值。
   useEffect(() => {
     if (!open || protocol) return
-    const fallback = kind === 'llm' ? 'openai-chat' : (protocols[0]?.key || '')
+    const fallback = protocols[0]?.key || ''
     if (fallback) setProtocol(fallback)
-  }, [open, kind, protocols, protocol])
+  }, [open, protocols, protocol])
 
   const save = async () => {
     if (!name.trim()) {
@@ -312,18 +313,19 @@ export default function ProviderEditor({
         <div className="space-y-3">
           {error && <p className="text-xs text-rose-400">{error}</p>}
 
-          {/* 协议：内置厂商只读（由预设决定），自定义可选。放在最前，因为它决定了下面字段的含义 */}
+          {/* 协议：内置厂商只读（由预设决定），自定义可选。放在最前，因为它决定了下面字段的含义。
+              只读值不借用输入框外观：不可编辑的值做成文本行，避免被误认为禁用态的输入框。 */}
           <div className="space-y-1.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-medium text-textSecondary">{t('apiConfig:protocolLabel')}</span>
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="text-sm font-medium text-textSecondary">{t('apiConfig:protocolLabel')}</span>
               {protocolLocked && (
                 <span className="text-3xs text-textMuted">{t('apiConfig:protocolFromPreset')}</span>
               )}
             </div>
             {protocolLocked ? (
-              <div className="field field-sm bg-canvas text-textSecondary">
+              <p className="text-sm text-textPrimary">
                 {protocolInfo?.label || protocol || t('apiConfig:protocolUnknown')}
-              </div>
+              </p>
             ) : (
               <Select
                 fieldSize="sm"
@@ -332,7 +334,7 @@ export default function ProviderEditor({
                 onChange={(e) => setProtocol(e.target.value)}
               />
             )}
-            <p className="text-3xs text-textMuted">
+            <p className="text-xs text-textMuted">
               {protocolInfo?.summary || t('apiConfig:protocolHint')}
             </p>
           </div>

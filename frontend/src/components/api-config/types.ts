@@ -33,7 +33,7 @@ export interface ApiProvider {
   kind: ApiKind
   name: string
   preset_key: string | null
-  /** 接入协议（protocols 注册表的 key）；老数据可能为空，界面按 openai-chat 显示 */
+  /** 接入协议（protocols 注册表的 key）；老数据可能为空，保存时后端补该类别默认值 */
   protocol: string
   protocol_label: string
   base_url: string
@@ -73,7 +73,7 @@ export const EMPTY_PROVIDER: Omit<ApiProvider, 'id'> = {
   kind: 'llm',
   name: '',
   preset_key: null,
-  protocol: 'openai-chat',
+  protocol: '',
   protocol_label: '',
   base_url: '',
   ws_url: '',

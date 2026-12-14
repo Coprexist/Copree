@@ -7,11 +7,11 @@
 - 自定义厂商也能声明「我这条走哪种请求形状」；
 - 实时语音的自定义需要一个明确的 wss 地址（base_url 是 https 根地址，两者不混）。
 
-回填规则：
+回填规则（与 utils/pure/protocols.protocol_for_preset 的兜底一致）：
 - kind=llm → openai-chat；
-- 预设 breeze → breeze-tts，minimax* → minimax-tts；
+- 预设 breeze → breeze-tts，minimax*（国内站 / 国际站）→ minimax-tts；
 - 预设 qwen-audio-live → qwen-live，openai-realtime → openai-realtime；
-- 其余按类别兜底（voice → breeze-tts、realtime → openai-realtime）。
+- 其余按类别兜底：voice → openai-speech，realtime → openai-realtime。
 实时语音的 ws_url 从预设里取（内置两家），自定义行留空。
 
 Revision ID: 0159

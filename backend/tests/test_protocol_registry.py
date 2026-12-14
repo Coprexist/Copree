@@ -3,12 +3,13 @@
 这张测试替代「目录自动发现」的便利：新增协议仍要显式登记，但漏登记会立刻红，
 而不是等到某个厂商在前端出现、点下去报 404 才发现。
 
-守四件事：
+守五件事：
 
 1. utils/pure/protocols.PROTOCOL_KINDS 与 services/protocols.ADAPTERS 是同一组 key；
 2. 每条协议的显示名与说明非空（前端选择器直接用）；
 3. chat 协议能给出端点与鉴权头，且不重复版本段；
-4. 按类别取协议时类别正确、每类至少一条。
+4. 按类别取协议时类别正确、每类至少一条；
+5. voice 与 realtime 预设显式声明协议，不依赖类别兜底。
 """
 import pytest
 
@@ -17,6 +18,7 @@ from app.services.protocols.registry import (
     ADAPTERS, chat_adapter, protocols_for_kind, realtime_adapter, speech_adapter,
 )
 from app.utils.pure.protocols import PROTOCOL_KINDS
+from app.utils.pure.provider_presets import get_all_presets
 
 KINDS = ("llm", "voice", "realtime")
 
@@ -71,6 +73,17 @@ def test_wrong_kind_is_rejected():
         speech_adapter("openai-chat")
     with pytest.raises(KeyError):
         realtime_adapter("openai-chat")
+
+
+def test_voice_and_realtime_presets_declare_protocol():
+    """voice / realtime 的协议随厂商而变：预设必须显式写，兜底只服务存量与第三方。"""
+    for preset in get_all_presets("*"):
+        if preset["kind"] not in ("voice", "realtime"):
+            continue
+        assert preset["protocol"], f"预设 {preset['key']} 没有显式声明接入协议"
+        assert preset["protocol"] in PROTOCOL_KINDS, (
+            f"预设 {preset['key']} 的协议 {preset['protocol']} 未在 PROTOCOL_KINDS 登记"
+        )
 
 
 def test_protocols_for_kind_is_complete():

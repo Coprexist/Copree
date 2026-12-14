@@ -33,8 +33,8 @@ src/components/ui/     React 壳：PageShell PageHeader Button IconButton
 | 圆角 | `rounded-control` | 8px | 低层级小块：列表项、图标钮、卡片里再嵌的块 |
 | | `rounded-card` | 16px | 卡片 / 面板（与胶囊同属"圆润"一族；12px 在大面板上偏方） |
 | | `rounded-dialog` | 16px | 弹窗 / 抽屉 |
-| | `rounded-pill` | 胶囊（= 高度的一半） | 按钮、单行输入、徽标、高度 ≤32 的小可点块 |
-| | `rounded-full` | 圆形 | **只给正方形元素**：头像、状态点、发送圆钮 |
+| | `rounded-pill` | 胶囊 = `calc(高度 / 2)` | 按钮、单行输入、徽标、高度 ≤32 的小可点块；两端各一个半圆，左右半径和等于高度 |
+| | `rounded-full` | 9999px 兜底 | 圆形：头像、状态点、发送圆钮（正方形元素）；行内小标签（`.log-tag`、`.mention-chip`）与高度不定的细条也用它——算不出半个高度 |
 | 字号 | `text-3xs` | 10px | 徽标、脚注 |
 | | `text-2xs` | 11px | 次级说明 |
 | | `text-xs` | 12px | 辅助文字（Tailwind 默认） |
@@ -430,7 +430,7 @@ node scripts/check-voice-bars.mjs
 | 浮层让位 | 浮在内容上的块（输入区、底部导航）不占布局，就得由容器声明让位量 `--xxx-inset`，见下面「浮层让位」 |
 | 通栏灯带（出血条） | 状态条/横幅要横向出血时：外层 `relative left-1/2 w-screen -translate-x-1/2` 撑到视口宽，滚动容器加 `overflow-x-hidden` 裁边（**不要**用 `overflow-x-auto`，会多出横向滚动条）；条里的文字必须再包一层 `width: var(--page-content-w)` + `mx-auto`，才能和内容列左对齐——否则字会跑到侧栏底下（2026-11-14 概览页踩过） |
 | 顶部条 | `.top-bar`：**全站唯一**的顶部条外观——surface 底 + 一层普通的软阴影（不加发丝线、不用负扩散）。页面头（PageShell/PageHeader）、侧栏头、聊天头部、抽屉与弹窗头都挂它，别再写 `border-b border-border bg-surface`；高度统一 `h-14`。它自带 `position: relative; z-index: 10`——不抬层级时阴影会被下面不透明的卡片整段盖掉；吸顶的用 `top-bar-sticky`（不要再写裸 `sticky top-0`，会被上面那句 position 盖掉） |
-| 胶囊按钮 | 按钮四档（xs/sm/md/lg）**一律胶囊**（2026-11-15 定）：动作是「一行可以点」，形状不随尺寸变、只有高度在变；md 以前是 8px 圆角，和同排的 sm 胶囊挨在一起「一个方一个圆」已统一。`.btn-pill` 已删除（全站无调用方）；只有图标钮要圆用 `.icon-btn-pill`。**不要**在元素上补 `rounded-full`——工具类在本层规则之前，同权重会被 `.btn` 的圆角盖掉 |
+| 胶囊按钮 | 按钮四档（xs/sm/md/lg）**一律胶囊**（2026-11-15 定）：动作是「一行可以点」，形状不随尺寸变、只有高度在变；半径 = 高度的一半（`calc(var(--ctl-h) / 2)`），不是 9999px；md 以前是 8px 圆角，和同排的 sm 胶囊挨在一起「一个方一个圆」已统一。`.btn-pill` 已删除（全站无调用方）；只有图标钮要圆用 `.icon-btn-pill`。**不要**在元素上补 `rounded-full`——工具类在本层规则之前，同权重会被 `.btn` 的圆角盖掉 |
 | 浮起圆钮 | `.float-btn`：36px 圆形玻璃钮（"回到底部"），比 `.glass-float` 圆、小、投影浅；**挂在滚动区里**用 `absolute` 定位，挂到面板根上会把 `bottom-*` 算到输入区上 |
 | 引用（回复某条） | `<QuotedMessage>`（`components/shared/`）：气泡里的引用与输入框上方的引用条**同一份实现**，顺序固定「竖线 → 名字 → 缩略图 → 文字」；竖线用 `self-stretch`（父级常是 `items-start`，`h-full` 撑不开）；`inverse` 切深底配色、`lines` 管行数、`prefix` 给输入框那侧加「回复 」 |
 | 头像 | **只调 `utils/avatar.ts`**：`avatarGradient(senderType, hasAvatar)` 出类名、`avatarShadowColor(senderType)` 出投影色。自己 `primary-500→700`、他人 `primary-500→300`（`to-br`，深紫在左上）、系统 `rose-400→600`（`to-bl`）；有头像时末端色带 `/30`；首字字号走 `chatStyleClasses().textSize`，别在组件里另写一套 |

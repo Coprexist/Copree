@@ -22,8 +22,8 @@ class ProviderPreset(TypedDict):
     label: str
     base_url: str
     api_key_url: str  # 获取 API Key 的官网链接
-    # "llm"（缺省）| "voice"。**遍历预设的代码必须按它过滤**：语音不是一家模型
-    # 厂商，顺着遍历去问 chat_model 会直接 KeyError（见 get_all_presets）。
+    # "llm"（缺省）| "voice" | "realtime"。**遍历预设的代码必须按它过滤**：语音不是一家
+    # 模型厂商，顺着遍历去问 chat_model 会直接 KeyError（见 get_all_presets）。
     kind: NotRequired[str]
     chat_model: NotRequired[str]
     work_model: NotRequired[str]
@@ -39,14 +39,9 @@ class ProviderPreset(TypedDict):
     voices: NotRequired[list[dict]]  # 建议音色 {value, label}
     style_hint: NotRequired[bool]    # 是否吃自由语气描述（Breeze 的 instructions；MiniMax 只认枚举）
     # ── 协议（三类共用）──
-    # 请求形状的 key，见 utils/pure/protocols.py。不写时按类别与条目推断
-    # （LLM → openai-chat；breeze → breeze-tts；minimax* → minimax-tts；
-    #  实时语音取 adapter）。新增预设请显式写。
+    # 请求形状的 key，见 utils/pure/protocols.py。voice 与 realtime 的协议随厂商而变，
+    # 预设必须显式写（tests/test_protocol_registry.py 有守卫）；LLM 只有一种协议，留空按类别兜底。
     protocol: NotRequired[str]
-    # ── 实时语音（kind="realtime"）──
-    # 一次通话、双向音频的事件适配器名（见 services/realtime/providers 的 ADAPTER），
-    # 例如 qwen-live / openai-realtime。历史字段，新代码用 protocol。
-    adapter: NotRequired[str]
     # 通话端点（wss）。base_url 仍是供应商根地址（https）：两类地址互换没有好处，
     # 反而会让「这个预设是不是聊天端点」变得说不清。
     ws_url: NotRequired[str]
@@ -529,6 +524,7 @@ PRESETS: dict[str, ProviderPreset] = {
         "key": "breeze",
         "label": "BreezeBlue",
         "kind": "voice",
+        "protocol": "breeze-tts",
         "base_url": "https://api.breeze.blue/v1",
         "api_key_url": "https://api.breeze.blue",
         # 音色 id 是账号资源：Breeze 的音色在平台上建/克隆出来才存在，只对创建它的那把 Key 有效。
@@ -545,6 +541,7 @@ PRESETS: dict[str, ProviderPreset] = {
         "key": "minimax-cn",
         "label": "MiniMax（国内站）",
         "kind": "voice",
+        "protocol": "minimax-tts",
         "base_url": "https://api.minimaxi.com/v1",
         "api_key_url": "https://platform.minimaxi.com",
         "voice_id": "",
@@ -556,6 +553,7 @@ PRESETS: dict[str, ProviderPreset] = {
         "key": "minimax-intl",
         "label": "MiniMax（国际站）",
         "kind": "voice",
+        "protocol": "minimax-tts",
         "base_url": "https://api.minimax.io/v1",
         "api_key_url": "https://platform.minimax.io",
         "voice_id": "",
@@ -572,10 +570,10 @@ PRESETS: dict[str, ProviderPreset] = {
         "key": "qwen-audio-live",
         "label": "通义千问 实时语音（Qwen-Audio-Live）",
         "kind": "realtime",
+        "protocol": "qwen-live",
         "base_url": "https://dashscope.aliyuncs.com",
         "ws_url": "wss://dashscope.aliyuncs.com/api-ws/v1/realtime",
         "api_key_url": "https://bailian.console.aliyun.com",
-        "adapter": "qwen-live",
         # 双工（turn_detection.type=duplex）要求前台模型是这一档，见官方「客户端事件」文档
         "chat_model": "qwen-audio-4.0-realtime-preview",
         "models": [
@@ -601,10 +599,10 @@ PRESETS: dict[str, ProviderPreset] = {
         "key": "openai-realtime",
         "label": "OpenAI 实时语音（Realtime API）",
         "kind": "realtime",
+        "protocol": "openai-realtime",
         "base_url": "https://api.openai.com",
         "ws_url": "wss://api.openai.com/v1/realtime",
         "api_key_url": "https://platform.openai.com/api-keys",
-        "adapter": "openai-realtime",
         "chat_model": "gpt-realtime",
         "voice_id": "alloy",
         "models": [
@@ -650,10 +648,9 @@ def _normalized(p: ProviderPreset) -> ProviderPreset:
         "global_default_chat_model": p.get("global_default_chat_model"),
         "global_default_work_model": p.get("global_default_work_model"),
         "auto_config": p.get("auto_config", False),
-        # 协议：显式写的优先，没写的按类别与条目推断（单一来源在 protocols.py）
+        # 协议：显式写的优先，没写的按类别兜底（单一来源在 protocols.py）
         "protocol": protocol_for_preset(p),
         # 语音侧字段：LLM 预设没有就留空，前端按 kind 决定显示哪一半
-        "adapter": p.get("adapter", ""),
         "ws_url": p.get("ws_url", ""),
         "voice_id": p.get("voice_id", ""),
         "voices": p.get("voices") or [],

@@ -12,6 +12,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Awaitable, Callable
 
+# 事件映射的接口定义在 realtime/session.py，这里只是引用类型：session 不 import 协议注册表，
+# providers 也不 import，依赖是单向的（协议层 → realtime 层的接口，不是反向）。
 from app.services.realtime.session import ProviderAdapter
 
 

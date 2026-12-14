@@ -27,10 +27,6 @@ def protocol_kind(key: str | None) -> str | None:
     return PROTOCOL_KINDS.get(key or "")
 
 
-def protocol_keys_of(kind: str) -> list[str]:
-    return [key for key, value in PROTOCOL_KINDS.items() if value == kind]
-
-
 def tts_protocol_of_provider(name: str | None) -> str:
     """旧数据只有厂商名：按名字推断语音协议（新数据直接读 protocol 列）。"""
     key = str(name or "").strip().lower()
@@ -42,28 +38,18 @@ def tts_protocol_of_provider(name: str | None) -> str:
 
 
 def protocol_for_preset(preset: dict) -> str:
-    """预设没写协议时，按类别与厂商条目推断。
+    """预设的接入协议：显式写的优先，没写的按类别兜底。
 
-    只作为兼容与「少写一行」的兜底；新增预设应当显式写 protocol，
-    推断规则改一次就会影响所有没写的条目。
+    voice 与 realtime 的协议随厂商而变，预设必须显式写（tests/test_protocol_registry.py
+    有守卫）；兜底只服务存量与第三方预设，值是各类别的通用请求形状。
     """
     explicit = preset.get("protocol")
     if explicit:
         return str(explicit)
     kind = preset.get("kind") or KIND_LLM
-    if kind == KIND_LLM:
-        return "openai-chat"
-    key = str(preset.get("key") or "")
     if kind == KIND_VOICE:
-        if key == "breeze":
-            return "breeze-tts"
-        if key.startswith("minimax"):
-            return "minimax-tts"
         return "openai-speech"
     if kind == KIND_REALTIME:
-        adapter = preset.get("adapter")
-        if adapter in ("qwen-live", "openai-realtime"):
-            return str(adapter)
         return "openai-realtime"
     return "openai-chat"
 
@@ -75,6 +61,5 @@ __all__ = [
     "PROTOCOL_KINDS",
     "protocol_for_preset",
     "protocol_kind",
-    "protocol_keys_of",
     "tts_protocol_of_provider",
 ]

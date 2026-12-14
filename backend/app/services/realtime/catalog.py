@@ -43,8 +43,7 @@ def realtime_endpoint(
             "实时语音请选 kind=realtime 的预设"
         )
 
-    chosen_protocol = (protocol or (preset.get("protocol") if preset else "")
-                       or (preset.get("adapter") if preset else "") or "")
+    chosen_protocol = protocol or (preset.get("protocol") if preset else "") or ""
     if not chosen_protocol:
         raise ValueError("这条实时语音配置没有协议，无法确定事件格式")
     adapter = realtime_adapter(str(chosen_protocol)).adapter
