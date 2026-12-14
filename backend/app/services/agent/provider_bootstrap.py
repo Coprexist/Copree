@@ -5,9 +5,10 @@
 才算用上——这一步把它补齐。
 
 两条边界：
-- 只补标了 `auto_config` 的：次主流与聚合平台不硬塞，使用者点一下才成为配置项（列表也不至于太长）。
-- **删过的不再补**：删除时把键记进 `runtime_config.dismissed_providers`——那是"我不要这家"的账，
-  少了它，管理员每次删完都会被下一次启动加回来。
+- 只补标了 `auto_config` 的云端大厂与主流云厂商；本地推理引擎（ollama、llama.cpp、
+  lmstudio、vllm）不标：地址与端口因部署而异，自动补入的配置项无法直接使用。
+- **删过的不再补**：删除时把键记进 `runtime_config.dismissed_providers`；
+  缺少这份记录时，已删除的厂商会在下次启动时被重新加入。
 
 写 provider_config 一律交回给 JSON 列自己序列化（赋 list）；手动 json.dumps 会让 JSONB 存成一个
 字符串（双重编码），"已配置"因此读不出来。

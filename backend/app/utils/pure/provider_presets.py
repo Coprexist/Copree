@@ -47,7 +47,9 @@ class ProviderPreset(TypedDict):
     # 反而会让「这个预设是不是聊天端点」变得说不清。
     ws_url: NotRequired[str]
     # 标了它的预设会在启动时直接变成一条"配置项"（见 services/agent/provider_bootstrap）：
-    # 主流厂商升级后本该就位，不该等使用者一个个去点。管理员删过的配置项不会再补。
+    # 云端大厂与主流云厂商升级后应自动生效，不需要管理员逐家添加。本地推理引擎
+    # （ollama、llama.cpp、lmstudio、vllm）不标：地址与端口因部署而异，自动补入的
+    # 配置项无法直接使用。管理员删过的配置项不再补。
     auto_config: NotRequired[bool]
     # 这个厂商自己的"默认聊天/工作模型"（与平台全局默认区分）：托管模型网关才会写。
     global_default_chat_model: NotRequired[str | None]
@@ -59,6 +61,7 @@ PRESETS: dict[str, ProviderPreset] = {
     "deepseek": {
         "key": "deepseek",
         "label": "DeepSeek",
+        "auto_config": True,
         "base_url": "https://api.deepseek.com",
         "api_key_url": "https://platform.deepseek.com/api_keys",
         "chat_model": "deepseek-flash",
@@ -75,6 +78,7 @@ PRESETS: dict[str, ProviderPreset] = {
     "openai": {
         "key": "openai",
         "label": "OpenAI / ChatGPT",
+        "auto_config": True,
         "base_url": "https://api.openai.com",
         "api_key_url": "https://platform.openai.com/api-keys",
         # 默认用最新旗舰；账号未开通时改 gpt-6.2-sol。这条链路只发 /chat/completions，
@@ -113,6 +117,7 @@ PRESETS: dict[str, ProviderPreset] = {
     "azure-openai": {
         "key": "azure-openai",
         "label": "Azure OpenAI",
+        "auto_config": True,
         "protocol": "azure-openai-chat",
         "base_url": "https://<resource>.openai.azure.com/openai/v1",
         "api_key_url": "https://portal.azure.com",
@@ -184,6 +189,7 @@ PRESETS: dict[str, ProviderPreset] = {
     "qwen": {
         "key": "qwen",
         "label": "通义千问（阿里云 DashScope）",
+        "auto_config": True,
         "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
         "api_key_url": "https://dashscope.console.aliyun.com/apiKey",
         "chat_model": "qwen4-max",
@@ -210,6 +216,7 @@ PRESETS: dict[str, ProviderPreset] = {
     "kimi": {
         "key": "kimi",
         "label": "Kimi（月之暗面 Moonshot）",
+        "auto_config": True,
         "base_url": "https://api.moonshot.cn",
         "api_key_url": "https://platform.moonshot.cn/console/api-keys",
         "chat_model": "kimi-k3.1-pro",
@@ -229,6 +236,7 @@ PRESETS: dict[str, ProviderPreset] = {
     "zhipu": {
         "key": "zhipu",
         "label": "智谱 AI（GLM）",
+        "auto_config": True,
         "base_url": "https://open.bigmodel.cn/api/paas/v4",
         "api_key_url": "https://open.bigmodel.cn/usercenter/apikeys",
         "chat_model": "glm-5.4",
@@ -266,6 +274,7 @@ PRESETS: dict[str, ProviderPreset] = {
     "siliconflow": {
         "key": "siliconflow",
         "label": "硅基流动 SiliconFlow",
+        "auto_config": True,
         "base_url": "https://api.siliconflow.cn",
         "api_key_url": "https://cloud.siliconflow.cn/account/ak",
         "chat_model": "deepseek-ai/DeepSeek-V4-Flash",
@@ -286,6 +295,7 @@ PRESETS: dict[str, ProviderPreset] = {
     "xiaomi-mimo": {
         "key": "xiaomi-mimo",
         "label": "Xiaomi MiMo",
+        "auto_config": True,
         "base_url": "https://api.xiaomimimo.com",
         "api_key_url": "https://platform.xiaomimimo.com/#/console/api-keys",
         "chat_model": "mimo-v2.6-flash",
@@ -305,6 +315,7 @@ PRESETS: dict[str, ProviderPreset] = {
     "xiaomi-mimo-tp": {
         "key": "xiaomi-mimo-tp",
         "label": "Xiaomi MiMo（Token Plan 订阅）",
+        "auto_config": True,
         "base_url": "https://token-plan-cn.xiaomimimo.com",
         "api_key_url": "https://platform.xiaomimimo.com/#/console/api-keys",
         "chat_model": "mimo-v2.6-flash",
@@ -438,6 +449,7 @@ PRESETS: dict[str, ProviderPreset] = {
     "together": {
         "key": "together",
         "label": "Together AI",
+        "auto_config": True,
         "base_url": "https://api.together.ai/v1",
         "api_key_url": "https://api.together.ai/settings/api-keys",
         "chat_model": "moonshotai/Kimi-K3.1-Pro",
@@ -460,6 +472,7 @@ PRESETS: dict[str, ProviderPreset] = {
     "fireworks": {
         "key": "fireworks",
         "label": "Fireworks AI",
+        "auto_config": True,
         "base_url": "https://api.fireworks.ai/inference/v1",
         "api_key_url": "https://fireworks.ai/account/api-keys",
         "chat_model": "accounts/fireworks/models/kimi-k3p1-pro",
@@ -481,6 +494,7 @@ PRESETS: dict[str, ProviderPreset] = {
     "cerebras": {
         "key": "cerebras",
         "label": "Cerebras",
+        "auto_config": True,
         "base_url": "https://api.cerebras.ai/v1",
         "api_key_url": "https://cloud.cerebras.ai",
         "chat_model": "qwen-3.8-27b",
@@ -497,6 +511,7 @@ PRESETS: dict[str, ProviderPreset] = {
     "nvidia": {
         "key": "nvidia",
         "label": "NVIDIA NIM",
+        "auto_config": True,
         "base_url": "https://integrate.api.nvidia.com/v1",
         "api_key_url": "https://build.nvidia.com",
         "chat_model": "kimi-k3.1-pro",
@@ -519,6 +534,7 @@ PRESETS: dict[str, ProviderPreset] = {
     "huggingface": {
         "key": "huggingface",
         "label": "HuggingFace Router",
+        "auto_config": True,
         "base_url": "https://router.huggingface.co/v1",
         "api_key_url": "https://huggingface.co/settings/tokens",
         "chat_model": "deepseek-ai/DeepSeek-V4.1-Flash",
@@ -537,6 +553,7 @@ PRESETS: dict[str, ProviderPreset] = {
     "baseten": {
         "key": "baseten",
         "label": "Baseten",
+        "auto_config": True,
         "base_url": "https://inference.baseten.co/v1",
         "api_key_url": "https://app.baseten.co/settings/api_keys",
         "chat_model": "deepseek-ai/DeepSeek-V4-Pro",
@@ -557,6 +574,7 @@ PRESETS: dict[str, ProviderPreset] = {
     "ant-ling": {
         "key": "ant-ling",
         "label": "蚂蚁 Ling",
+        "auto_config": True,
         "base_url": "https://api.ant-ling.com/v1",
         "api_key_url": "https://api.ant-ling.com",
         "chat_model": "Ling-3.0-flash",
@@ -577,6 +595,7 @@ PRESETS: dict[str, ProviderPreset] = {
     "volcengine-ark": {
         "key": "volcengine-ark",
         "label": "火山方舟（豆包）",
+        "auto_config": True,
         "base_url": "https://ark.cn-beijing.volces.com/api/v3",
         "api_key_url": "https://console.volcengine.com/ark",
         "chat_model": "doubao-seed-2-1-pro-260915",
@@ -594,6 +613,7 @@ PRESETS: dict[str, ProviderPreset] = {
     "qianfan": {
         "key": "qianfan",
         "label": "百度千帆",
+        "auto_config": True,
         "base_url": "https://qianfan.baidubce.com/v2",
         "api_key_url": "https://console.bce.baidu.com/qianfan",
         "chat_model": "ernie-5.1",
@@ -613,6 +633,7 @@ PRESETS: dict[str, ProviderPreset] = {
     "tencent-hunyuan": {
         "key": "tencent-hunyuan",
         "label": "腾讯混元（TokenHub）",
+        "auto_config": True,
         "base_url": "https://tokenhub.tencentmaas.com/v1",
         "api_key_url": "https://console.cloud.tencent.com/hunyuan",
         "chat_model": "hy4",
@@ -630,6 +651,7 @@ PRESETS: dict[str, ProviderPreset] = {
     "xfyun": {
         "key": "xfyun",
         "label": "讯飞星火",
+        "auto_config": True,
         "base_url": "https://spark-api-open.xf-yun.com/v1",
         "api_key_url": "https://console.xfyun.cn/services/cbm",
         "chat_model": "4.0Ultra",
@@ -648,6 +670,7 @@ PRESETS: dict[str, ProviderPreset] = {
     "minimax-llm-cn": {
         "key": "minimax-llm-cn",
         "label": "MiniMax（国内站·文字）",
+        "auto_config": True,
         "base_url": "https://api.minimax.cn/v1",
         "api_key_url": "https://platform.minimaxi.com",
         "chat_model": "MiniMax-M4",
@@ -665,6 +688,7 @@ PRESETS: dict[str, ProviderPreset] = {
     "minimax-llm-intl": {
         "key": "minimax-llm-intl",
         "label": "MiniMax（国际站·文字）",
+        "auto_config": True,
         "base_url": "https://api.minimax.io/v1",
         "api_key_url": "https://platform.minimax.io",
         "chat_model": "MiniMax-M4",
@@ -681,6 +705,7 @@ PRESETS: dict[str, ProviderPreset] = {
     "stepfun": {
         "key": "stepfun",
         "label": "阶跃星辰 StepFun",
+        "auto_config": True,
         "base_url": "https://api.stepfun.com/v1",
         "api_key_url": "https://platform.stepfun.com/interface-key",
         "chat_model": "step-5",
@@ -698,6 +723,7 @@ PRESETS: dict[str, ProviderPreset] = {
     "baichuan": {
         "key": "baichuan",
         "label": "百川智能",
+        "auto_config": True,
         "base_url": "https://api.baichuan-ai.com/v1",
         "api_key_url": "https://platform.baichuan-ai.com/console/apikey",
         "chat_model": "Baichuan4-Turbo",
@@ -715,6 +741,7 @@ PRESETS: dict[str, ProviderPreset] = {
     "sensenova": {
         "key": "sensenova",
         "label": "商汤日日新 SenseNova",
+        "auto_config": True,
         "base_url": "https://token.sensenova.cn/v1",
         "api_key_url": "https://platform.sensenova.cn",
         "chat_model": "sensenova-6.8-flash",
@@ -729,6 +756,7 @@ PRESETS: dict[str, ProviderPreset] = {
     "huawei-pangu": {
         "key": "huawei-pangu",
         "label": "华为云盘古（MaaS）",
+        "auto_config": True,
         "base_url": "https://api.modelarts-maas.com/openai/v1",
         "api_key_url": "https://console.huaweicloud.com/modelarts",
         "chat_model": "openPangu-2.0-Flash",
@@ -743,6 +771,7 @@ PRESETS: dict[str, ProviderPreset] = {
     "nebius": {
         "key": "nebius",
         "label": "Nebius AI Studio",
+        "auto_config": True,
         "base_url": "https://api.studio.nebius.ai/v1",
         "api_key_url": "https://studio.nebius.ai",
         "chat_model": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
@@ -759,6 +788,7 @@ PRESETS: dict[str, ProviderPreset] = {
     "sambanova": {
         "key": "sambanova",
         "label": "SambaNova Cloud",
+        "auto_config": True,
         "base_url": "https://api.sambanova.ai/v1",
         "api_key_url": "https://cloud.sambanova.ai",
         "chat_model": "gpt-oss-120b",
@@ -775,6 +805,7 @@ PRESETS: dict[str, ProviderPreset] = {
     "chutes": {
         "key": "chutes",
         "label": "Chutes",
+        "auto_config": True,
         "base_url": "https://llm.chutes.ai/v1",
         "api_key_url": "https://chutes.ai/app",
         "chat_model": "deepseek-ai/DeepSeek-V4-Flash-0731",
@@ -791,6 +822,7 @@ PRESETS: dict[str, ProviderPreset] = {
     "venice": {
         "key": "venice",
         "label": "Venice AI",
+        "auto_config": True,
         "base_url": "https://api.venice.ai/api/v1",
         "api_key_url": "https://venice.ai/settings/api",
         "chat_model": "deepseek-v4-1-flash-1017-uncensored",
@@ -807,6 +839,7 @@ PRESETS: dict[str, ProviderPreset] = {
     "cohere": {
         "key": "cohere",
         "label": "Cohere（OpenAI 兼容层）",
+        "auto_config": True,
         "base_url": "https://api.cohere.ai/compatibility/v1",
         "api_key_url": "https://dashboard.cohere.com/api-keys",
         "chat_model": "command-a-plus-05-2026",
@@ -822,6 +855,7 @@ PRESETS: dict[str, ProviderPreset] = {
     "deepinfra": {
         "key": "deepinfra",
         "label": "DeepInfra",
+        "auto_config": True,
         "base_url": "https://api.deepinfra.com/v1/openai",
         "api_key_url": "https://deepinfra.com/dash/api_keys",
         "chat_model": "deepseek-ai/DeepSeek-V4-Flash",
@@ -836,6 +870,7 @@ PRESETS: dict[str, ProviderPreset] = {
     "novita": {
         "key": "novita",
         "label": "Novita AI",
+        "auto_config": True,
         "base_url": "https://api.novita.ai/openai",
         "api_key_url": "https://novita.ai/settings/key-management",
         "chat_model": "deepseek/deepseek-v4-flash",
@@ -847,6 +882,7 @@ PRESETS: dict[str, ProviderPreset] = {
     "modelscope": {
         "key": "modelscope",
         "label": "ModelScope 魔搭",
+        "auto_config": True,
         "base_url": "https://api-inference.modelscope.cn/v1",
         "api_key_url": "https://modelscope.cn/my/myaccesstoken",
         "chat_model": "Qwen/Qwen3-Coder-480B-A35B-Instruct",
@@ -860,6 +896,7 @@ PRESETS: dict[str, ProviderPreset] = {
     "anthropic": {
         "key": "anthropic",
         "label": "Anthropic Claude（OpenAI 兼容层）",
+        "auto_config": True,
         "base_url": "https://api.anthropic.com/v1",
         "api_key_url": "https://console.anthropic.com/settings/keys",
         "chat_model": "claude-opus-5.5",

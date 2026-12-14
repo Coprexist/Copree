@@ -38,6 +38,8 @@ get_all_presets(kind="llm") -> list[...]      # 一批（kind="*" 取全部）
 - 遍历预设一律 `get_all_presets(kind)`，**不要**直接迭代 `PRESETS.values()`（拿不到归一化）
 - 新增预设字段时只改 `_normalized()` 一处，消费方自动拿到
 - 新增厂商时字段可缺（`NotRequired`），归一化会补空——不需要为了不崩而把每个键都写一遍
+- `auto_config` 只给云端 LLM 预设：启动时由 `provider_bootstrap` 补成平台配置项；本地推理引擎
+  （ollama、llama.cpp、lmstudio、vllm）不标，管理员删过的记在 `dismissed_providers`、不再自动补入
 
 ## 取舍：为什么是一个「胖」形状，而不是两个 TypedDict
 

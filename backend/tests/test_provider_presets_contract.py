@@ -58,6 +58,15 @@ def test_kind_filter_matches_contract() -> None:
     assert len(get_all_presets("*")) == len(PRESETS)
 
 
+def test_auto_config_covers_cloud_vendors_but_not_local_engines() -> None:
+    """自动补项只覆盖云端 LLM 预设：启动时补成平台配置项；本地推理引擎不补。"""
+    local = {"ollama", "llama.cpp", "lmstudio", "vllm"}
+    llm = get_all_presets("llm")
+    auto = {p["key"] for p in llm if p.get("auto_config")}
+    assert auto == {p["key"] for p in llm if p["key"] not in local}
+    assert not any(p.get("auto_config") for p in get_all_presets("*") if p["kind"] != "llm")
+
+
 def test_unknown_preset_is_none() -> None:
     assert get_preset("no-such-provider") is None
 
