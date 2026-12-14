@@ -1,4 +1,4 @@
-/** 用户 API 配置的三种数据：协议（怎么请求）、厂商（发给谁）与配置档（这套叫什么、用哪把 Key） */
+/** 用户 API 配置的三种数据：协议（怎么请求）、认证方案（凭据怎么给）与厂商/配置档（发给谁、用哪组凭据） */
 
 export type ApiKind = 'llm' | 'voice' | 'realtime'
 
@@ -7,7 +7,34 @@ export interface ModelOption {
   label: string
 }
 
-/** 接入协议分支：请求怎么发（端点、鉴权、消息形状）。由后端注册表提供，前端只读。
+/** 认证方案的一个字段：密钥字段只回末四位，普通字段回原值。 */
+export interface AuthSchemeField {
+  key: string
+  label: string
+  type: 'secret' | 'text'
+  required: boolean
+  default: string
+  hint: string
+}
+
+/** 认证方案：字段表由后端注册表提供，前端按它渲染凭据表单。 */
+export interface AuthSchemeInfo {
+  key: string
+  label: string
+  summary: string
+  fields: AuthSchemeField[]
+}
+
+/** 某个凭据字段的回显状态：has 表示已填；密钥字段带 last4，普通字段带 value。 */
+export interface CredentialFieldState {
+  has: boolean
+  value?: string
+  last4?: string
+}
+
+export type CredentialState = Record<string, CredentialFieldState>
+
+/** 接入协议分支：请求怎么发（端点、凭据放置、消息形状）。由后端注册表提供，前端只读。
  *  结构分两层：协议族（family）写接口形状与请求策略的共性，协议分支（branch）只写差异。 */
 export interface ApiProtocol {
   key: string
@@ -18,6 +45,7 @@ export interface ApiProtocol {
   family_summary: string
   branch: string
   branch_label: string
+  auth_scheme: AuthSchemeInfo
 }
 
 export interface ApiProfile {
@@ -25,6 +53,7 @@ export interface ApiProfile {
   name: string
   has_key: boolean
   key_last4: string
+  credentials: CredentialState
   primary_model: string | null
   secondary_model: string | null
   is_default: boolean
@@ -46,6 +75,7 @@ export interface ApiProvider {
   protocol_family_label: string
   protocol_branch: string
   protocol_branch_label: string
+  auth_scheme: AuthSchemeInfo
   base_url: string
   /** 通话端点（wss），仅实时语音 */
   ws_url: string
@@ -53,6 +83,7 @@ export interface ApiProvider {
   tts_model: string
   has_key: boolean
   key_last4: string
+  credentials: CredentialState
   options: ModelOption[]
   default_primary: string | null
   default_secondary: string | null
@@ -82,6 +113,16 @@ export interface BuiltinPreset {
   system_layout: string
 }
 
+/** 协议列表尚未加载时的兜底：单 Key 方案，字段与 api-key 一致。 */
+export const FALLBACK_AUTH_SCHEME: AuthSchemeInfo = {
+  key: 'api-key',
+  label: 'API Key',
+  summary: '',
+  fields: [
+    { key: 'api_key', label: 'API Key', type: 'secret', required: true, default: '', hint: '' },
+  ],
+}
+
 export const EMPTY_PROVIDER: Omit<ApiProvider, 'id'> = {
   kind: 'llm',
   name: '',
@@ -92,11 +133,13 @@ export const EMPTY_PROVIDER: Omit<ApiProvider, 'id'> = {
   protocol_family_label: '',
   protocol_branch: '',
   protocol_branch_label: '',
+  auth_scheme: FALLBACK_AUTH_SCHEME,
   base_url: '',
   ws_url: '',
   tts_model: '',
   has_key: false,
   key_last4: '',
+  credentials: {},
   options: [],
   default_primary: null,
   default_secondary: null,

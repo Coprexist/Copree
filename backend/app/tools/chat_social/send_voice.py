@@ -121,14 +121,15 @@ class SendVoice(ToolPlugin):
         provider = eff.provider
         protocol = eff.protocol
         base_url = eff.base_url
-        api_key = eff.api_key or ""
+        credentials = dict(eff.credentials)
         voice_id = eff.voice_id
         model = eff.model or ""
         await db.commit()
         try:
             audio = await synthesize(
-                provider=provider, protocol=protocol, base_url=base_url, api_key=api_key,
-                voice_id=voice_id, text=text, style=style, model=model,
+                provider=provider, protocol=protocol, base_url=base_url,
+                credentials=credentials, voice_id=voice_id, text=text,
+                style=style, model=model,
             )
         except VoiceSynthError as e:
             logger.warning(f"send_voice 合成失败（agent={agent_id}, kind={e.kind}）: {e.message}")

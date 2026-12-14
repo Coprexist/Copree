@@ -13,6 +13,7 @@ from sqlalchemy import text
 
 async def _seed() -> None:
     from app.database import async_session
+    from app.utils.credential_payload import encrypt_credentials
 
     async with async_session() as db:
         await db.execute(text(
@@ -22,11 +23,11 @@ async def _seed() -> None:
         ))
         await db.execute(text(
             "INSERT INTO user_api_providers "
-            "(id, user_id, kind, name, base_url, default_api_key_encrypted, "
+            "(id, user_id, kind, name, base_url, credentials_encrypted, "
             " default_primary, sort_order) VALUES "
-            "(1, 0, 'llm', '福利厂商', 'https://api.deepseek.com', 'enc-key', "
+            "(1, 0, 'llm', '福利厂商', 'https://api.deepseek.com', :key, "
             " 'deepseek-flash', 0) ON CONFLICT DO NOTHING"
-        ))
+        ), {"key": encrypt_credentials({"api_key": "sk-member-1234"})})
         await db.execute(text(
             "INSERT INTO user_api_profiles "
             "(id, user_id, provider_id, name, is_default, sort_order) VALUES "
@@ -91,7 +92,7 @@ async def test_list_returns_pools_and_members_with_masked_key(migrated_db):
     assert [p["name"] for p in body["pools"]] == ["默认池"]
     assert body["members"][0]["profile_id"] == 10
     preview = body["members"][0]["api_key_preview"]
-    assert preview and "enc-key" not in preview, "明文 Key 不能出现在接口响应里"
+    assert preview == "****1234" and "sk-member-1234" not in preview, "接口只回凭据末四位"
 
 
 async def test_realtime_profiles_never_enter_the_pool(migrated_db):
@@ -175,7 +176,7 @@ async def test_create_platform_profile_creates_config_and_member(migrated_db):
     from app.database import async_session
     async with async_session() as db:
         provider = (await db.execute(text(
-            "SELECT user_id, default_api_key_encrypted IS NOT NULL FROM user_api_providers "
+            "SELECT user_id, credentials_encrypted IS NOT NULL FROM user_api_providers "
             "WHERE id = (SELECT provider_id FROM user_api_profiles WHERE id = :p)"
         ), {"p": body["profile_id"]})).one()
         member = (await db.execute(text(

@@ -6,17 +6,21 @@
 """
 from __future__ import annotations
 
+from typing import Mapping
+
 import httpx
 
+from app.services.protocols.auth.api_key import SCHEME as API_KEY_SCHEME, header_placement
 from app.services.protocols.base import SpeechAdapter
 from app.services.protocols.speech.common import (
-    VoiceSynthError, base_of, http_error, post, redact,
+    VoiceSynthError, base_of, http_error, post_json_auth, redact, secret_values,
 )
 
 MINIMAX_DEFAULT_MODEL = "speech-02-hd"
+PLACEMENT = header_placement()
 
 
-def _check_body(payload, secret: str | None) -> None:
+def _check_body(payload, secret: str | tuple[str, ...] | None) -> None:
     if not isinstance(payload, dict):
         raise VoiceSynthError("http_error", "MiniMax 返回的不是 JSON")
     base = payload.get("base_resp") or {}
@@ -35,13 +39,12 @@ def _check_body(payload, secret: str | None) -> None:
 
 async def synthesize(
     client: httpx.AsyncClient, *,
-    base_url: str, api_key: str, voice_id: str, text: str,
+    base_url: str, credentials: Mapping[str, str], voice_id: str, text: str,
     style: str = "", model: str = "",
 ) -> bytes:
-    resp = await post(
+    resp = await post_json_auth(
         client, f"{base_of(base_url)}/t2a_v2",
-        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-        json={
+        body={
             "model": (model or "").strip() or MINIMAX_DEFAULT_MODEL,
             "text": text,
             "stream": False,
@@ -49,14 +52,16 @@ async def synthesize(
             "audio_setting": {"sample_rate": 24000, "bitrate": 128000,
                               "format": "mp3", "channel": 1},
         },
+        auth_scheme="api-key", credentials=credentials, params=PLACEMENT,
     )
+    secrets = secret_values(API_KEY_SCHEME, credentials)
     if resp.status_code != 200:
-        raise http_error(resp, api_key, "MiniMax 合成失败")
+        raise http_error(resp, secrets, "MiniMax 合成失败")
     try:
         payload = resp.json()
     except ValueError as e:
         raise VoiceSynthError("http_error", f"MiniMax 返回的不是 JSON：{e}") from e
-    _check_body(payload, api_key)
+    _check_body(payload, secrets)
     hex_audio = str(((payload.get("data") or {}) or {}).get("audio") or "")
     if not hex_audio:
         raise VoiceSynthError("http_error", "MiniMax 没有返回音频")
@@ -72,5 +77,7 @@ ADAPTER = SpeechAdapter(
     branch="minimax",
     branch_label="MiniMax",
     branch_summary="音频为 data.audio 的 hex 字符串；先解 base_resp.status_code 判业务错误。",
+    auth_scheme="api-key",
+    auth_params=PLACEMENT,
     synthesize=synthesize,
 )

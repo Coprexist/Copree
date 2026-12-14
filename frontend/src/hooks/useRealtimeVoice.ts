@@ -117,12 +117,14 @@ export function useRealtimeVoice(agentId: number | null) {
   }, [])
 
   /** 把一片下行 PCM 排进播放队列：每片接在上片之后，留 20 ms 余量避免爆音 */
-  const enqueuePlayback = useCallback((base64: string) => {
+  const enqueuePlayback = useCallback((base64: string, sampleRate?: number) => {
     const ctx = playCtxRef.current
     if (!ctx || !base64) return
     const pcm = base64ToPcm16(base64)
     if (!pcm.length) return
-    const buffer = ctx.createBuffer(1, pcm.length, 16000)
+    // 下行采样率由协议事件声明；浏览器按 AudioBuffer 的采样率自动重采样到设备输出
+    const rate = Number(sampleRate) > 0 ? Number(sampleRate) : 16000
+    const buffer = ctx.createBuffer(1, pcm.length, rate)
     buffer.copyToChannel(pcm16ToFloat(pcm), 0)
     const source = ctx.createBufferSource()
     source.buffer = buffer
@@ -194,7 +196,7 @@ export function useRealtimeVoice(agentId: number | null) {
       return
     }
     if (frame.type === FRAME_AUDIO) {
-      enqueuePlayback(frame.data || '')
+      enqueuePlayback(frame.data || '', frame.sample_rate)
       return
     }
     if (frame.type === FRAME_TRANSCRIPT) {

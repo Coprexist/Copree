@@ -25,7 +25,6 @@ from app.services.realtime.session import (
     ServerEvent,
     SessionConfig,
     SessionItem,
-    bearer_auth,
 )
 
 
@@ -53,7 +52,7 @@ def session_update(config: SessionConfig) -> dict:
     return {"type": "session.update", "event_id": _event_id(), "session": session}
 
 
-def audio_append(pcm: bytes) -> dict:
+def audio_append(pcm: bytes, config: SessionConfig | None = None) -> dict:
     return {
         "type": "session.input_audio.append",
         "event_id": _event_id(),
@@ -119,7 +118,7 @@ def parse_event(payload: dict) -> ServerEvent | None:
     return None
 
 
-def close_event() -> dict:
+def close_event(config: SessionConfig | None = None) -> dict:
     """Qwen 需要显式的 session.close，并等 session.closed。"""
     return {"type": "session.close", "event_id": _event_id()}
 
@@ -131,7 +130,6 @@ ADAPTER = ProviderAdapter(
     item_event=item_event,
     parse_event=parse_event,
     close_event=close_event,
-    auth_headers=bearer_auth,
 )
 
 __all__ = ["ADAPTER", "audio_append", "close_event", "item_event", "parse_event", "session_update"]

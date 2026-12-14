@@ -11,7 +11,7 @@
 为什么没有「兜底用 TTS 配置」：TTS 与通话是两个端点、两套凭据，拿 TTS 的地址去连
 通话只会得到一个看不懂的 4xx。宁可在这里说「没配实时语音」，也别让用户对着超时猜。
 
-Key 只在这一层解密，明文不出函数，也不进日志。
+凭据只在这一层解密，明文不出函数，也不进日志。
 """
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ from dataclasses import dataclass
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.utils.crypto import decrypt_api_key
+from app.services.agent.api_config_resolver import auth_scheme_of, resolve_credentials
 
 REALTIME_KIND = "realtime"
 
@@ -33,10 +33,10 @@ class RealtimeNotConfigured(RuntimeError):
 
 @dataclass(frozen=True)
 class RealtimeConfig:
-    """一条可用来开通话的配置：预设、Key、模型、音色，以及这条配置归谁。"""
+    """一条可用来开通话的配置：预设、凭据、模型、音色，以及这条配置归谁。"""
 
     preset_key: str
-    api_key: str
+    credentials: dict[str, str]
     model: str
     voice: str
     protocol: str        # 接入协议（qwen-live / openai-realtime …）
@@ -71,14 +71,16 @@ async def _from_profile(db: AsyncSession, profile_id: int, voice: str) -> Realti
         raise RealtimeNotConfigured(
             "绑定的配置不是实时语音类型（语音条与通话是两套配置），请重新选择"
         )
-    api_key = _decrypt(profile.api_key_encrypted or provider.default_api_key_encrypted)
-    if not api_key:
-        raise RealtimeNotConfigured("绑定的实时语音配置没有 API Key，请补上后再试")
-    if not provider.preset_key:
-        raise RealtimeNotConfigured("绑定的实时语音配置没有写明厂商预设，无法确定连接地址")
+    credentials, ok = resolve_credentials(
+        auth_scheme_of(provider), profile.credentials_encrypted, provider.credentials_encrypted,
+    )
+    if not ok or not credentials:
+        raise RealtimeNotConfigured("绑定的实时语音配置没有有效凭据，请补上后再试")
+    if not provider.preset_key and not provider.ws_url:
+        raise RealtimeNotConfigured("绑定的实时语音配置没有写明通话端点，无法确定连接地址")
     return RealtimeConfig(
         preset_key=provider.preset_key or "",
-        api_key=api_key,
+        credentials=dict(credentials),
         model=profile.primary_model or provider.default_primary or "",
         voice=voice,
         protocol=provider.protocol or "",
@@ -86,16 +88,6 @@ async def _from_profile(db: AsyncSession, profile_id: int, voice: str) -> Realti
         profile_id=profile.id,
         owner_user_id=int(profile.user_id),
     )
-
-
-def _decrypt(value: str | None) -> str:
-    """解不出就当没有：加密密钥换过时，这里给的是「没 Key」而不是异常栈。"""
-    if not value:
-        return ""
-    try:
-        return decrypt_api_key(value) or ""
-    except Exception:  # noqa: BLE001
-        return ""
 
 
 __all__ = [

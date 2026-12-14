@@ -73,6 +73,7 @@ async def voice_channel(ws: WebSocket, agent_id: int, token: str = Query(...)):
             model=call.endpoint.model,
             instructions=call.instructions,
             voice=call.endpoint.voice,
+            credentials=call.credentials,
         ),
     )
     try:

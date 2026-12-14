@@ -325,7 +325,9 @@ def _build_request_url_and_headers(api_base_url: str, api_key: str | None) -> tu
     """
     from app.services.protocols.registry import chat_adapter
 
-    return chat_adapter("openai-chat").request_url_and_headers(api_base_url, api_key)
+    # 文字协议全部引用 api-key 认证方案：把单 Key 包成凭据字段表要求的形状
+    credentials = {"api_key": api_key} if api_key else {}
+    return chat_adapter("openai-chat").request_url_and_headers(api_base_url, credentials)
 
 
 def _build_chat_payload(

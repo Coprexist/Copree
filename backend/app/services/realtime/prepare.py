@@ -49,6 +49,8 @@ class PreparedCall:
     model: str
     billing_source: str      # pool_key = 平台出 Key，扣发起者额度；user_key = 只记录
     rate_per_minute: float
+    # 认证方案声明的字段值（已解密）；首帧需要 AppID 等字段的协议从这里取
+    credentials: dict[str, str]
 
 
 async def prepare_call(
@@ -68,9 +70,9 @@ async def prepare_call(
 
     try:
         resolved = await resolve_realtime_config(db, voice_cfg)
-        endpoint = realtime_endpoint(
+        endpoint = await realtime_endpoint(
             resolved.preset_key,
-            api_key=resolved.api_key,
+            credentials=resolved.credentials,
             model=resolved.model,
             voice=resolved.voice,
             protocol=resolved.protocol,
@@ -90,6 +92,7 @@ async def prepare_call(
         model=endpoint.model,
         billing_source="pool_key" if resolved.billed_to_platform else "user_key",
         rate_per_minute=float(settings.realtime_credit_per_minute or 0.0),
+        credentials=dict(resolved.credentials),
     )
 
 

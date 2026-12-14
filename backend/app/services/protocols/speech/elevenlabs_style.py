@@ -6,14 +6,21 @@
 """
 from __future__ import annotations
 
+from typing import Mapping
+
 import httpx
 
-from app.services.protocols.speech.common import base_of, http_error, post, require_audio
+from app.services.protocols.auth.api_key import SCHEME as API_KEY_SCHEME, header_placement
+from app.services.protocols.speech.common import (
+    base_of, http_error, post_json_auth, require_audio, secret_values,
+)
+
+PLACEMENT = header_placement("xi-api-key", "")
 
 
 async def synthesize_style(
     client: httpx.AsyncClient, *,
-    base_url: str, api_key: str, voice_id: str, text: str,
+    base_url: str, credentials: Mapping[str, str], voice_id: str, text: str,
     style: str = "", model: str = "", output_format: str = "mp3",
     what: str = "语音合成",
 ) -> bytes:
@@ -22,15 +29,15 @@ async def synthesize_style(
         body["instructions"] = style.strip()
     if model.strip():
         body["model_id"] = model.strip()
-    resp = await post(
+    resp = await post_json_auth(
         client,
         f"{base_of(base_url)}/text-to-speech/{voice_id}?output_format={output_format}",
-        headers={"Content-Type": "application/json", "xi-api-key": api_key},
-        json=body,
+        body=body,
+        auth_scheme="api-key", credentials=credentials, params=PLACEMENT,
     )
     if resp.status_code != 200:
-        raise http_error(resp, api_key, f"{what}失败")
+        raise http_error(resp, secret_values(API_KEY_SCHEME, credentials), f"{what}失败")
     return require_audio(resp.content, f"{what} ")
 
 
-__all__ = ["synthesize_style"]
+__all__ = ["PLACEMENT", "synthesize_style"]

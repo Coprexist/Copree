@@ -6,11 +6,11 @@
 - **配置档**回答「这次用哪一把」：名称 + 厂商 + 可覆盖的 Key/模型/思考开关。
   一家厂商下可以挂多条（「家里」「公司」），这就是「一人多套 key 换着用」的落点。
 
-为什么 Key 挂在厂商上还能挂配置档：
-- 厂商层的 `default_api_key` 是这家的常用 key，填一次，名下配置档默认就用它；
-- 配置档填了就是覆盖（同一家两个账号，各自一把）。
-- **跨厂商永不回退**：解析时只读「配置档 → 它所属的厂商」，代码层面拿不到别家的 Key。
-  拿别家的 key 去请求只会得到一句供应商的 401，比报「这家还没填 Key」难查得多。
+为什么凭据挂在厂商上还能挂配置档：
+- 厂商层的 `credentials` 是这家的常用凭据，填一次，名下配置档默认就用它；
+- 配置档填了就是覆盖（同一家两个账号，各用一组凭据）。回落按整组进行，不逐字段拼接。
+- **跨厂商永不回退**：解析时只读「配置档 → 它所属的厂商」，代码层面拿不到别家的凭据。
+  拿别家的凭据去请求只会得到一句供应商的 401，比报「这家还没填凭据」难查得多。
 
 为什么 kind 放在厂商上、不放在配置档上：
 - 配置档的 kind 由它所属厂商决定，冗余一份迟早不一致；
@@ -62,10 +62,10 @@ class UserApiProvider(Base):
                 "「恢复默认」按它重新拉内置值，也是识别内置厂商的唯一依据",
     )
     base_url = Column(Text, nullable=False, default="", comment="请求根地址")
-    default_api_key_encrypted = Column(
+    credentials_encrypted = Column(
         Text, nullable=True,
-        comment="这家的默认 Key（Fernet 加密）：名下配置档没填 Key 时用它；"
-                "**只对这一家有效**，绝不跨厂商回退",
+        comment="这家的默认凭据（Fernet 加密的 JSON，键由认证方案声明）："
+                "名下配置档没填凭据时整组使用；**只对这一家有效**，不跨厂商回落",
     )
     options = Column(
         json_column(),
@@ -122,9 +122,10 @@ class UserApiProfile(Base):
     )
     name = Column(String(80), nullable=False, comment="配置档名，如「家里」「公司」")
 
-    api_key_encrypted = Column(
+    credentials_encrypted = Column(
         Text, nullable=True,
-        comment="这把 Key（加密）。空 = 用所属厂商的 default_api_key",
+        comment="这条配置档的凭据（Fernet 加密的 JSON，键由认证方案声明）。"
+                "空 = 使用所属厂商的默认凭据",
     )
     primary_model = Column(String(200), nullable=True,
                            comment="覆盖主型号；空 = 用厂商 default_primary")

@@ -11,6 +11,8 @@ bcrypt==4.0.1
 python-multipart==0.0.18
 httpx==0.28.1
 websockets==14.1
+# 语音输出统一为 mp3：部分厂商只返回 PCM/WAV，用 lameenc 在进程内转码。
+lameenc==1.9.0
 cryptography==44.0.0
 pydantic==2.10.3
 pydantic-settings==2.7.0

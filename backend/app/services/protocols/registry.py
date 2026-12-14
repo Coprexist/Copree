@@ -6,16 +6,22 @@
 """
 from __future__ import annotations
 
+from app.services.protocols.auth import scheme_for, scheme_info
 from app.services.protocols.base import (
     ChatAdapter, ProtocolAdapter, ProtocolFamily, RealtimeAdapter, SpeechAdapter,
 )
 from app.services.protocols.chat import azure_openai_chat, openai_chat
 from app.services.protocols.families import FAMILIES as _FAMILY_ROWS
 from app.services.protocols.realtime import (
-    azure_openai_realtime, openai_realtime, qwen_live,
+    azure_openai_realtime, elevenlabs_convai, gemini_live, iflytek_realtime,
+    openai_realtime, qwen_live, tencent_mps_realtime, volcengine_realtime,
+    zhipu_realtime,
 )
 from app.services.protocols.speech import (
-    azure_openai_speech, breeze_tts, elevenlabs_tts, minimax_tts, openai_speech,
+    azure_openai_speech, azure_speech, baidu_tts, breeze_tts, cartesia_tts,
+    dashscope_tts, elevenlabs_tts, fish_tts, gemini_tts, googlecloud_tts,
+    iflytek_tts, minimax_tts, openai_speech, polly_tts, tencent_tts,
+    volcengine_tts, zhipu_tts,
 )
 
 # 元组顺序就是前端选择器的顺序（常见、通用的排在前面），族内分支的顺序也按这里。
@@ -33,6 +39,24 @@ ADAPTERS: dict[str, ProtocolAdapter] = {
         breeze_tts,
         minimax_tts,
         qwen_live,
+        dashscope_tts,
+        volcengine_tts,
+        tencent_tts,
+        iflytek_tts,
+        baidu_tts,
+        zhipu_tts,
+        fish_tts,
+        cartesia_tts,
+        gemini_tts,
+        azure_speech,
+        googlecloud_tts,
+        polly_tts,
+        tencent_mps_realtime,
+        zhipu_realtime,
+        volcengine_realtime,
+        iflytek_realtime,
+        gemini_live,
+        elevenlabs_convai,
     )
 }
 
@@ -118,6 +142,8 @@ def protocol_info(key: str | None) -> dict | None:
         "family_summary": family.summary if family else "",
         "branch": adapter.branch,
         "branch_label": adapter.branch_label,
+        # 凭据字段声明：前端按它渲染表单，后端按同一份字段表校验与回显
+        "auth_scheme": scheme_info(scheme_for(adapter.auth_scheme)),
     }
 
 

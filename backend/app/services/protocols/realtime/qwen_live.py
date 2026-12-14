@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+from app.services.protocols.auth.api_key import header_placement
 from app.services.protocols.base import RealtimeAdapter
 from app.services.realtime.providers.qwen_live import ADAPTER as _MAPPING
 
@@ -14,5 +15,7 @@ ADAPTER = RealtimeAdapter(
     branch="qwen",
     branch_label="通义千问",
     branch_summary="WebSocket 长连接，事件名以 session.* 开头。",
+    auth_scheme="api-key",
+    auth_params=header_placement(),
     adapter=_MAPPING,
 )

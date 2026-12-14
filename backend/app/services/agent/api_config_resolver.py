@@ -73,6 +73,66 @@ def _decrypt_checked(enc: str | None) -> tuple[str | None, bool]:
         return None, False
 
 
+def auth_scheme_of(provider) -> str:
+    """厂商当前协议引用的认证方案 key。
+
+    provider.protocol 为空的历史数据按类别取默认协议；未知协议直接报错，避免用错鉴权方式去请求。
+    """
+    from app.services.protocols.registry import adapter_for
+    from app.utils.pure.protocols import tts_protocol_of_provider
+
+    protocol = str(getattr(provider, "protocol", "") or "")
+    if not protocol:
+        kind = getattr(provider, "kind", "llm")
+        if kind == "llm":
+            protocol = "openai-chat"
+        elif kind == "realtime":
+            protocol = "openai-realtime"
+        else:
+            protocol = tts_protocol_of_provider(getattr(provider, "preset_key", ""))
+    return adapter_for(protocol).auth_scheme
+
+
+def _complete_group(scheme, encrypted: str | None) -> tuple[dict[str, str] | None, bool]:
+    """解一列凭据并检查必填字段：返回 (完整凭据集或 None, 是否没出错)。"""
+    from app.services.protocols.auth import incomplete_fields, normalize_credentials
+    from app.utils.credential_payload import decrypt_credentials
+
+    if not encrypted:
+        return None, True
+    try:
+        values = decrypt_credentials(encrypted)
+    except Exception as e:  # 密钥轮换 / 数据损坏：按未配置处理，原因由调用方归类
+        logger.warning(f"API 凭据解密失败，按未配置处理: {e}")
+        return None, False
+    normalized = normalize_credentials(scheme, values)
+    if not normalized or incomplete_fields(scheme, normalized):
+        return None, True
+    return normalized, True
+
+
+def resolve_credentials(
+    scheme_key: str, profile_encrypted: str | None, provider_encrypted: str | None,
+) -> tuple[dict[str, str] | None, bool]:
+    """取一组生效凭据：配置档的凭据集完整时整组使用，否则整组使用厂商默认凭据。
+
+    返回 (凭据集, 是否没出错)。不完整的一组不参与回落：主字段与额外字段可能来自两个账号，
+    逐字段拼接会生成一组彼此不匹配的凭据。配置档与厂商都为空时返回空字典。
+    """
+    from app.services.protocols.auth import scheme_for
+
+    scheme = scheme_for(scheme_key)
+    profile_values, ok = _complete_group(scheme, profile_encrypted)
+    if not ok:
+        return None, False
+    if profile_values is not None:
+        return profile_values, True
+    provider_values, ok = _complete_group(scheme, provider_encrypted)
+    if not ok:
+        return None, False
+    return provider_values or {}, True
+
+
 def _owner_of(agent) -> int | None:
     """这个 AI 的主人（真实用户）。
 
@@ -226,15 +286,18 @@ def _profile_candidate(level: str, profile, provider) -> Candidate:
         base_url,
         default_model=chat_model,
     )
-    # 配置档的 Key 优先，没填才用厂商的默认 Key —— 只在这一家内部回退
-    key, ok = _decrypt_checked(profile.api_key_encrypted or provider.default_api_key_encrypted)
+    # 配置档的凭据集完整时整组使用，否则整组用厂商默认凭据 —— 只在这一家内部回落
+    credentials, ok = resolve_credentials(
+        auth_scheme_of(provider), profile.credentials_encrypted, provider.credentials_encrypted,
+    )
     if not ok:
         return Candidate(level, REASON_BAD_KEY, label=label, base_url=base_url,
                          decrypt_failures=(f"{level}:{label or base_url}",))
-    if key is None and not is_local_endpoint(base_url):
+    if not credentials and not is_local_endpoint(base_url):
         return Candidate(level, REASON_NO_KEY, label=label, base_url=base_url)
     return Candidate(
-        level, REASON_OK, label=label, base_url=base_url, api_key=key,
+        level, REASON_OK, label=label, base_url=base_url,
+        api_key=credentials.get("api_key"), credentials=dict(credentials),
         chat_model=chat_model, work_model=work_model, provider_info=info,
         models=tuple(info["models"]),
     )
@@ -262,12 +325,16 @@ async def pool_candidate(
     if cfg is None:
         return Candidate(LEVEL_POOL, REASON_NO_MEMBER)
 
+    from app.services.protocols.registry import adapter_for
+
     label = cfg.name or f"池配置 #{cfg.profile_id}"
-    key, ok = _decrypt_checked(cfg.api_key_encrypted)
+    credentials, ok = resolve_credentials(
+        adapter_for(cfg.protocol).auth_scheme, None, cfg.credentials_encrypted,
+    )
     if not ok:
         return Candidate(LEVEL_POOL, REASON_BAD_KEY, label=label, base_url=cfg.base_url,
                          decrypt_failures=(f"pool:{label}",))
-    if key is None and not is_local_endpoint(cfg.base_url):
+    if not credentials and not is_local_endpoint(cfg.base_url):
         return Candidate(LEVEL_POOL, REASON_NO_KEY, label=label, base_url=cfg.base_url)
 
     from app.services.infrastructure.system_settings_service import get_pool_provider
@@ -281,7 +348,8 @@ async def pool_candidate(
         default_model=cfg.default_model,
     )
     return Candidate(
-        LEVEL_POOL, REASON_OK, label=label, base_url=cfg.base_url, api_key=key,
+        LEVEL_POOL, REASON_OK, label=label, base_url=cfg.base_url,
+        api_key=credentials.get("api_key"), credentials=dict(credentials),
         chat_model=info.get("default_model"), provider_info=info,
         pool_member_id=cfg.member_id, pool_profile_id=cfg.profile_id,
         pool_concurrent_limit=cfg.concurrent_limit,
@@ -381,30 +449,38 @@ async def resolve_user_llm(
 
 @dataclass(frozen=True)
 class ResolvedVoice:
-    """一次语音合成该用的地址、Key、音色"""
+    """一次语音合成该用的地址、凭据、音色"""
 
     provider: str
     protocol: str        # 语音合成的接入协议（breeze-tts / minimax-tts / openai-speech）
     base_url: str
-    api_key: str | None
+    credentials: dict[str, str]
     voice_id: str
     model: str
     source: str
+
+    @property
+    def api_key(self) -> str | None:
+        """单 Key 方案的便捷视图；多字段方案以 credentials 为准。"""
+        return self.credentials.get("api_key")
 
 
 def resolve_voice_from(*, voice=None, user=None, profile=None, provider=None) -> ResolvedVoice:
     """语音整条链：配置档 → 这条语音记录自己填的
 
-    语音的 Key 与地址同样不许跨厂商借；音色是各家自己的 id 体系，跨家继承没有意义。
+    语音的凭据与地址同样不跨厂商借用；音色是各家自己的 id 体系，跨家继承没有意义。
     """
     if profile is not None and provider is not None:
+        credentials, _ = resolve_credentials(
+            auth_scheme_of(provider), profile.credentials_encrypted,
+            provider.credentials_encrypted,
+        )
         return ResolvedVoice(
             provider=provider.preset_key or "",
             protocol=(getattr(provider, "protocol", "")
                       or tts_protocol_of_provider(provider.preset_key)),
             base_url=provider.base_url or "",
-            api_key=_decrypt(profile.api_key_encrypted)
-            or _decrypt(provider.default_api_key_encrypted),
+            credentials=dict(credentials or {}),
             voice_id=profile.primary_model or provider.default_primary or "",
             model=getattr(provider, "tts_model", None) or "",
             source="profile",
@@ -414,18 +490,20 @@ def resolve_voice_from(*, voice=None, user=None, profile=None, provider=None) ->
                               or getattr(voice, "api_key_encrypted", None)):
         can_borrow = (same_provider(voice.base_url, getattr(user, "api_base_url", None))
                       if voice.base_url else True)
+        key = (_decrypt(getattr(voice, "api_key_encrypted", None))
+               or (_decrypt(getattr(user, "api_key_encrypted", None)) if can_borrow else None))
         return ResolvedVoice(
             provider=getattr(voice, "provider", "") or "",
             protocol=tts_protocol_of_provider(getattr(voice, "provider", "")),
             base_url=voice.base_url or "",
-            api_key=_decrypt(getattr(voice, "api_key_encrypted", None))
-            or (_decrypt(getattr(user, "api_key_encrypted", None)) if can_borrow else None),
+            # 旧语音行只有单个 Key：按 api-key 方案组装一组凭据
+            credentials={"api_key": key} if key else {},
             voice_id=getattr(voice, "voice_id", "") or "",
             model=getattr(voice, "model", "") or "",
             source="voice",
         )
 
-    return ResolvedVoice(provider="", protocol="", base_url="", api_key=None, voice_id="",
+    return ResolvedVoice(provider="", protocol="", base_url="", credentials={}, voice_id="",
                          model="", source="none")
 
 

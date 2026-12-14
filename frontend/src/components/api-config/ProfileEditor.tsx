@@ -1,21 +1,24 @@
 /**
- * 编辑「一条配置档」—— 这套配置叫什么、用哪把 Key、覆盖哪些模型。
+ * 编辑「一条配置档」—— 这套配置叫什么、用哪组凭据、覆盖哪些模型。
  *
- * 这里只放覆盖位，不放厂商字段：地址与模型清单在 ProviderEditor（那边点进去改）。
+ * 这里只放覆盖位，不放厂商字段：地址、模型清单与默认凭据在 ProviderEditor（那边点进去改）。
  * 留空 = 用所属厂商的默认值，界面上把生效值直接写在提示里，不用再猜"空是什么意思"。
  */
 import { useEffect, useMemo, useState } from 'react'
 import { api, errorText } from '../../api/client'
 import { useT } from '../../i18n/I18nContext'
-import { Button, Input, Modal, SecretInput, Select } from '../ui'
+import { Button, Input, Modal, Select } from '../ui'
+import CredentialFields, { initialCredentialInputs } from './CredentialFields'
+import { FALLBACK_AUTH_SCHEME } from './types'
 import type { ApiKind, ApiProvider } from './types'
 
 export interface ProfileDraft {
   id?: number
   providerId?: number
   name: string
-  apiKey: string
-  keyTouched: boolean
+  credentialInputs: Record<string, string>
+  credentialTouched: Record<string, boolean>
+  clearCredentials: boolean
   primary: string
   secondary: string
 }
@@ -23,8 +26,9 @@ export interface ProfileDraft {
 export const EMPTY_DRAFT: ProfileDraft = {
   providerId: undefined,
   name: '',
-  apiKey: '',
-  keyTouched: false,
+  credentialInputs: {},
+  credentialTouched: {},
+  clearCredentials: false,
   primary: '',
   secondary: '',
 }
@@ -56,7 +60,6 @@ export default function ProfileEditor({
   const [form, setForm] = useState<ProfileDraft>(draft || EMPTY_DRAFT)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
-  // 新建成功、而这个种类还没有默认档时，问一次要不要设成默认（后台不再替用户决定）
 
   // 打开时定位到要编辑的那一条；draft 存在说明是"去接入厂商"回来接着填的
   useEffect(() => {
@@ -69,11 +72,16 @@ export default function ProfileEditor({
     const found = profileId
       ? providers.flatMap((p) => p.profiles.map((x) => ({ p, x }))).find((r) => r.x.id === profileId)
       : undefined
+    const targetProvider = found?.p || providers.find((p) => p.id === (defaultProviderId ?? providers[0]?.id))
+    const scheme = targetProvider?.auth_scheme || FALLBACK_AUTH_SCHEME
     setForm({
       ...EMPTY_DRAFT,
       id: found?.x.id,
       providerId: found?.p.id ?? defaultProviderId ?? providers[0]?.id,
       name: found?.x.name || '',
+      credentialInputs: initialCredentialInputs(scheme, found?.x.credentials, { defaults: false }),
+      credentialTouched: {},
+      clearCredentials: false,
       primary: found?.x.primary_model || '',
       secondary: found?.x.secondary_model || '',
     })
@@ -91,8 +99,54 @@ export default function ProfileEditor({
     () => providers.find((p) => p.id === form.providerId),
     [providers, form.providerId],
   )
+  const scheme = provider?.auth_scheme || FALLBACK_AUTH_SCHEME
+  const savedProfile = provider?.profiles.find((x) => x.id === form.id)
   const isVoice = kind === 'voice'
   const modelOptions = (provider?.options || []).filter((o) => o.value)
+
+  // 方案异步到达时为缺失字段补空值；不覆盖用户已经输入或已回显的值
+  useEffect(() => {
+    if (!open || !provider) return
+    setForm((prev) => {
+      let changed = false
+      const nextInputs = { ...prev.credentialInputs }
+      for (const field of provider.auth_scheme.fields) {
+        if (nextInputs[field.key] === undefined) {
+          nextInputs[field.key] = ''
+          changed = true
+        }
+      }
+      return changed ? { ...prev, credentialInputs: nextInputs } : prev
+    })
+  }, [open, provider?.id, provider?.auth_scheme?.key])
+
+  const pickProvider = (providerId: number) => {
+    const nextProvider = providers.find((p) => p.id === providerId)
+    update({
+      providerId,
+      primary: '',
+      secondary: '',
+      credentialInputs: initialCredentialInputs(nextProvider?.auth_scheme, undefined, { defaults: false }),
+      credentialTouched: {},
+      clearCredentials: false,
+    })
+  }
+
+  const onChangeCredential = (key: string, value: string) => {
+    update({
+      credentialInputs: { ...form.credentialInputs, [key]: value },
+      credentialTouched: { ...form.credentialTouched, [key]: true },
+      clearCredentials: false,
+    })
+  }
+
+  const onClearCredentials = () => {
+    update({
+      credentialInputs: initialCredentialInputs(scheme, undefined, { defaults: false }),
+      credentialTouched: {},
+      clearCredentials: true,
+    })
+  }
 
   const save = async () => {
     if (!form.name.trim()) {
@@ -111,7 +165,14 @@ export default function ProfileEditor({
       primary_model: form.primary.trim() || null,
       secondary_model: form.secondary.trim() || null,
     }
-    if (form.keyTouched) body.api_key = form.apiKey
+    const credentialPatch: Record<string, string> = {}
+    for (const field of scheme.fields) {
+      if (form.credentialTouched[field.key]) {
+        credentialPatch[field.key] = form.credentialInputs[field.key] ?? ''
+      }
+    }
+    if (form.clearCredentials) body.clear_credentials = true
+    else if (Object.keys(credentialPatch).length > 0) body.credentials = credentialPatch
     try {
       if (form.id) {
         await api.put('/user/api-config/profiles/' + form.id, body)
@@ -161,7 +222,7 @@ export default function ProfileEditor({
             {providers.map((p) => (
               <Button key={p.id} size="sm" variant="secondary"
                 className={form.providerId === p.id ? 'is-active' : ''}
-                onClick={() => update({ providerId: p.id, primary: '', secondary: '' })}>
+                onClick={() => pickProvider(p.id)}>
                 {p.name}
               </Button>
             ))}
@@ -176,15 +237,21 @@ export default function ProfileEditor({
           </div>
         </div>
 
-        <SecretInput
-          label={t('apiConfig:profileKey')}
-          fieldSize="sm"
-          value={form.apiKey}
-          onChange={(e) => update({ apiKey: e.target.value, keyTouched: true })}
-          hint={provider?.has_key
-            ? t('apiConfig:profileKeyHint', { last4: provider.key_last4 })
-            : t('apiConfig:profileKeyMissing')}
+        <CredentialFields
+          scheme={scheme}
+          values={form.credentialInputs}
+          state={savedProfile?.credentials}
+          onChange={onChangeCredential}
+          onClear={savedProfile?.has_key ? onClearCredentials : undefined}
+          clearPending={form.clearCredentials}
         />
+        <p className="text-3xs text-textMuted">
+          {form.clearCredentials
+            ? t('apiConfig:credentialClearPending')
+            : provider?.has_key
+              ? t('apiConfig:profileKeyHint', { last4: provider.key_last4 })
+              : t('apiConfig:profileKeyMissing')}
+        </p>
 
         <div className="grid gap-3 sm:grid-cols-2">
           {isVoice ? (

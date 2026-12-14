@@ -134,6 +134,7 @@ async def request_pinned(
     *,
     headers: dict | None = None,
     json=None,
+    content: bytes | None = None,
     max_redirects: int = 0,
     allow_internal=None,
 ) -> httpx.Response:
@@ -151,13 +152,19 @@ async def request_pinned(
         last_error: Exception | None = None
         for ip in target.candidates:
             try:
+                # 只在有请求体时传对应参数：调用方或测试替身可能只接受其中一种签名
+                body_kwargs: dict = {}
+                if content is not None:
+                    body_kwargs["content"] = content
+                elif json is not None:
+                    body_kwargs["json"] = json
                 resp = await client.request(
                     method,
                     pin_url(current, ip),
                     headers={**(headers or {}), "Host": target.netloc},
-                    json=json,
                     # SNI 用原域名：证书校验与"服务端看到的域名"都跟直连一致
                     extensions={"sni_hostname": target.host} if https else None,
+                    **body_kwargs,
                 )
                 break
             except (httpx.ConnectError, httpx.ConnectTimeout, httpx.ReadTimeout) as e:

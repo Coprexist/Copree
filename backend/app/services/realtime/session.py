@@ -12,8 +12,8 @@
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import AsyncIterator, Callable, Protocol
+from dataclasses import dataclass, field
+from typing import AsyncIterator, Callable, Mapping, Protocol
 
 # ── 会话项：写进会话的东西 ──
 
@@ -55,6 +55,8 @@ class ServerEvent:
     summary: str = ""
     usage_seconds: float = 0.0
     detail: str = ""
+    # 下行音频采样率（Hz）；0 表示协议未声明，浏览器按 16000 处理
+    sample_rate: int = 0
 
 
 
@@ -69,12 +71,9 @@ class SessionConfig:
     delegation: str = "client"          # client（应用执行）| responses（服务端后台模型）
     response_model: str = ""            # delegation=responses 时必填
     tools: tuple[dict, ...] = ()
+    # 认证方案声明的字段值（已解密）；协议在首帧里需要 AppID 等字段时读取
+    credentials: Mapping[str, str] = field(default_factory=dict)
 
-
-
-def bearer_auth(api_key: str) -> dict[str, str]:
-    """默认鉴权：一把 Key 走 Bearer 头（多数厂商如此，特殊的在自己文件里覆盖）。"""
-    return {"Authorization": f"Bearer {api_key}"}
 
 
 @dataclass(frozen=True)
@@ -82,17 +81,18 @@ class ProviderAdapter:
     """一家的完整映射：纯函数，供会话实现调用。
 
     形状相同是「只换适配器」的前提：调用方永远只碰这几个入口，
-    不会因为换了一家模型而出现第二种分支。鉴权头也放在这里，
-    因为「这条连接要带什么鉴权」同样是厂商差异，不该散落到调用方。
+    不会因为换了一家模型而出现第二种分支。鉴权由协议适配器声明的认证方案与
+    放置参数决定，见 services/protocols/ 与 realtime/catalog.py。
     """
 
     name: str
-    session_update: Callable[[SessionConfig], dict]
-    audio_append: Callable[[bytes], dict]
+    session_update: Callable[[SessionConfig], "dict | None"]
+    audio_append: Callable[..., dict]
     item_event: Callable[[SessionItem], dict]
-    parse_event: Callable[[dict], "ServerEvent | None"]
-    close_event: Callable[[], "dict | None"]
-    auth_headers: Callable[[str], dict[str, str]] = bearer_auth
+    parse_event: Callable[[dict], "ServerEvent | list[ServerEvent] | None"]
+    close_event: Callable[..., "dict | None"]
+    # 收到特定服务端帧时需要回包的协议（例如 ElevenLabs 的 ping → pong）
+    reply_event: Callable[[dict], "dict | None"] | None = None
 
 
 class RealtimeSession(Protocol):

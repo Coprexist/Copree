@@ -215,7 +215,9 @@ async def get_user_info(
     except Exception:
         pass
 
-    from app.services.agent.api_config_resolver import _decrypt_checked, _load_default_profile
+    from app.services.agent.api_config_resolver import (
+        _load_default_profile, auth_scheme_of, resolve_credentials,
+    )
 
     default_profile, default_provider = await _load_default_profile(
         user_repo.session, user.id, "llm")
@@ -224,10 +226,14 @@ async def get_user_info(
                        if default_profile is not None and default_provider is not None else None)
     default_secondary = (default_profile.secondary_model or default_provider.default_secondary
                          if default_profile is not None and default_provider is not None else None)
-    raw_default_key = ((default_profile.api_key_encrypted
-                        or default_provider.default_api_key_encrypted)
-                       if default_profile is not None and default_provider is not None else None)
-    default_key = _decrypt_checked(raw_default_key)[0]
+    if default_profile is not None and default_provider is not None:
+        values, ok = resolve_credentials(
+            auth_scheme_of(default_provider),
+            default_profile.credentials_encrypted, default_provider.credentials_encrypted,
+        )
+        default_key = values.get("api_key") if ok and values else None
+    else:
+        default_key = None
 
     return {
         "id": user.id,

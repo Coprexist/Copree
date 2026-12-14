@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import logging
+from typing import Mapping
 
 import httpx
 
@@ -179,11 +180,38 @@ async def _probe_minimax(
     return ProbeResult(True, "ok", f"连接成功（已用 {use_model} 试调用一次）")
 
 
+async def _probe_by_synthesis(
+    client: httpx.AsyncClient | None,
+    *,
+    provider: str,
+    protocol: str,
+    base_url: str,
+    credentials: Mapping[str, str],
+    voice_id: str,
+    model: str | None,
+) -> ProbeResult:
+    """没有专门自检端点的协议：合成一句短文本，同时验证凭据、地址、音色与模型。"""
+    from app.services.agent.voice_tts import VoiceSynthError, synthesize
+
+    if not (voice_id or "").strip():
+        return ProbeResult(False, "bad_request", "请先填写音色（voice_id）再测试")
+    try:
+        await synthesize(
+            provider=provider, protocol=protocol, base_url=base_url,
+            credentials=credentials, voice_id=voice_id, text="你好",
+            model=model or "", client=client,
+        )
+    except VoiceSynthError as e:
+        return ProbeResult(False, e.kind, e.message)
+    return ProbeResult(True, "ok", "连接成功，已合成一句测试语音")
+
+
 async def probe_voice(
     provider: str,
     base_url: str,
-    api_key: str | None,
+    credentials: Mapping[str, str] | str | None,
     *,
+    protocol: str = "",
     voice_id: str = "",
     model: str | None = None,
     client: httpx.AsyncClient | None = None,
@@ -192,10 +220,16 @@ async def probe_voice(
 ) -> ProbeResult:
     """探测一套语音配置能不能用。client 只给测试注入（MockTransport）。
 
-    私网政策与主站探针共用同一份（allow_internal_policy）：这个接口不许变成内网扫描器。
+    credentials 是认证方案声明的字段值（已解密）；为兼容旧调用也接受单个 Key 字符串。
+    私网政策与主站探针共用同一份（allow_internal_policy）：这个接口不充当内网扫描器。
     """
+    from app.utils.pure.protocols import tts_protocol_of_provider
+
     if not _base(base_url):
         return ProbeResult(False, "bad_url", "请先选择或者填写 Base URL")
+    values = {"api_key": credentials} if isinstance(credentials, str) else dict(credentials or {})
+    api_key = values.get("api_key")
+    chosen = str(protocol or "").strip().lower() or tts_protocol_of_provider(provider)
 
     allow_internal = allow_internal_policy(allow_private, allow_private_hosts)
     owns_client = client is None
@@ -204,14 +238,19 @@ async def probe_voice(
     try:
         key = str(provider or "").strip().lower()
         try:
-            if key == "breeze":
+            if key == "breeze" or chosen == "breeze-tts":
                 return await _probe_breeze(client, base_url, api_key, allow_internal)
-            if key.startswith("minimax"):
+            if key.startswith("minimax") or chosen == "minimax-tts":
                 return await _probe_minimax(client, base_url, api_key, model, allow_internal)
-            # 其它（含 openai 兼容、自填 base_url）：沿用主站那套两段式
-            return await probe_provider(
-                base_url, api_key, client=client,
-                allow_private=allow_private, allow_private_hosts=allow_private_hosts,
+            if chosen in ("openai-speech", "azure-openai-speech"):
+                # OpenAI 兼容族沿用主站那套两段式（先 /models，404/405 退化成极小 chat）
+                return await probe_provider(
+                    base_url, api_key, client=client,
+                    allow_private=allow_private, allow_private_hosts=allow_private_hosts,
+                )
+            return await _probe_by_synthesis(
+                client, provider=provider, protocol=chosen, base_url=base_url,
+                credentials=values, voice_id=voice_id, model=model,
             )
         except BlockedFetch as e:
             return await _blocked_result(e, base_url, api_key)

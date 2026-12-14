@@ -100,7 +100,10 @@ def server_frame(event: ServerEvent) -> dict | None:
     if event.type == EV_AUDIO:
         if not event.audio:
             return None
-        return {"type": "audio", "data": base64.b64encode(event.audio).decode("ascii")}
+        frame = {"type": "audio", "data": base64.b64encode(event.audio).decode("ascii")}
+        if event.sample_rate > 0:
+            frame["sample_rate"] = event.sample_rate
+        return frame
     if event.type in (EV_TRANSCRIPT, EV_USER_TRANSCRIPT):
         return {"type": event.type, "text": event.text}
     if event.type == EV_DELEGATION:

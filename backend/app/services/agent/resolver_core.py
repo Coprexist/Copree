@@ -72,6 +72,7 @@ class Candidate:
     label: str = ""
     base_url: str = ""
     api_key: str | None = None
+    credentials: dict = field(default_factory=dict)
     chat_model: str | None = None
     work_model: str | None = None
     provider_info: dict = field(default_factory=dict)
@@ -110,11 +111,14 @@ class Resolution:
     needs_key: bool
     chain: list[ChainStep]
     decrypt_failures: tuple[str, ...] = ()
+    credentials: dict = field(default_factory=dict)
 
     @property
     def usable(self) -> bool:
-        """有可请求的通道；本地自建服务可以没有 Key"""
-        return self.source != "none" and (self.api_key is not None or not self.needs_key)
+        """有可请求的通道；本地自建服务可以没有凭据"""
+        return self.source != "none" and (
+            self.api_key is not None or bool(self.credentials) or not self.needs_key
+        )
 
     @property
     def missing_reason(self) -> str:
@@ -159,13 +163,14 @@ def _resolution(candidate: Candidate, chain: list[ChainStep],
             pool_profile_id=None, pool_concurrent_limit=None,
             provider_info={}, models=[], thinking_supported=False,
             system_layout="anywhere", needs_key=True, chain=chain,
-            decrypt_failures=decrypt_failures,
+            decrypt_failures=decrypt_failures, credentials={},
         )
     info = candidate.provider_info or {}
     base_url = candidate.base_url or ""
     return Resolution(
         base_url=base_url,
         api_key=candidate.api_key,
+        credentials=dict(candidate.credentials),
         chat_model=candidate.chat_model or (info.get("default_model") or None),
         work_model=candidate.work_model or (info.get("work_model") or None),
         source=candidate.level,

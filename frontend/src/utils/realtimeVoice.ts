@@ -24,6 +24,8 @@ export interface ServerFrame {
   summary?: string
   seconds?: number
   detail?: string
+  /** 下行音频采样率（Hz）；缺省按 16000 处理 */
+  sample_rate?: number
 }
 
 export const FRAME_READY = 'ready'

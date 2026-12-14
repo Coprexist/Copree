@@ -14,7 +14,7 @@ from sqlalchemy import text
 async def _seed() -> None:
     from app.database import async_session
     from db_reset import clear
-    from app.utils.crypto import encrypt_secret
+    from app.utils.credential_payload import encrypt_credentials
 
     async with async_session() as db:
         await clear(db, "users", "agents", "user_api_providers", "user_api_profiles",
@@ -40,10 +40,10 @@ async def _seed() -> None:
         await db.execute(
             text(
                 "INSERT INTO user_api_profiles "
-                "(id, user_id, provider_id, name, api_key_encrypted, is_default, sort_order) "
+                "(id, user_id, provider_id, name, credentials_encrypted, is_default, sort_order) "
                 "VALUES (55, 0, 51, '通话档-入口', :key, false, 0)"
             ),
-            {"key": encrypt_secret("sk-entry")},
+            {"key": encrypt_credentials({"api_key": "sk-entry"})},
         )
         await db.execute(text(
             "INSERT INTO agent_voice_configs "

@@ -52,7 +52,7 @@ def session_update(config: SessionConfig) -> dict:
     return {"type": "session.update", "event_id": _event_id(), "session": session}
 
 
-def audio_append(pcm: bytes) -> dict:
+def audio_append(pcm: bytes, config: SessionConfig | None = None) -> dict:
     return {
         "type": "input_audio_buffer.append",
         "event_id": _event_id(),
@@ -95,7 +95,7 @@ def parse_event(payload: dict) -> ServerEvent | None:
         return ServerEvent(type=EV_READY)
     # GA 改名 response.output_audio.*；旧预览名继续认，存量连接不断
     if kind in ("response.output_audio.delta", "response.audio.delta"):
-        return ServerEvent(type=EV_AUDIO, audio=_audio(payload))
+        return ServerEvent(type=EV_AUDIO, audio=_audio(payload), sample_rate=24000)
     if kind in ("response.output_audio_transcript.delta", "response.audio_transcript.delta"):
         return ServerEvent(type=EV_TRANSCRIPT, text=payload.get("delta", ""))
     if kind == "conversation.item.input_audio_transcription.completed":
@@ -112,14 +112,9 @@ def parse_event(payload: dict) -> ServerEvent | None:
     return None
 
 
-def close_event() -> None:
+def close_event(config: SessionConfig | None = None) -> None:
     """OpenAI 没有会话关闭事件：断开连接即结束。"""
     return None
-
-
-def auth_headers(api_key: str) -> dict[str, str]:
-    """OpenAI 除 Bearer 外还要声明 Realtime 的 beta 能力（预览模型必需，正式模型忽略）。"""
-    return {"Authorization": f"Bearer {api_key}", "OpenAI-Beta": "realtime=v1"}
 
 
 ADAPTER = ProviderAdapter(
@@ -129,10 +124,9 @@ ADAPTER = ProviderAdapter(
     item_event=item_event,
     parse_event=parse_event,
     close_event=close_event,
-    auth_headers=auth_headers,
 )
 
 __all__ = [
-    "ADAPTER", "audio_append", "auth_headers", "close_event", "item_event",
+    "ADAPTER", "audio_append", "close_event", "item_event",
     "parse_event", "session_update",
 ]

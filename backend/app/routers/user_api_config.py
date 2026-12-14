@@ -32,8 +32,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
 from app.models.api_profile import UserApiProvider, UserApiProfile
+from app.services.protocols.auth import (
+    FIELD_SECRET, AuthScheme, incomplete_fields, normalize_credentials, scheme_for, unknown_fields,
+)
+from app.services.agent.credential_view import (
+    credential_state, first_secret_last4, values_of,
+)
+from app.services.protocols.registry import adapter_for
 from app.utils.auth import get_current_user
-from app.utils.crypto import decrypt_api_key, encrypt_api_key
+from app.utils.credential_payload import decrypt_credentials, encrypt_credentials
 from app.utils.pure.provider_presets import ProviderPreset, get_preset
 from app.routers.user_api_config_scenarios import router as scenarios_router
 
@@ -62,7 +69,9 @@ class ProviderIn(BaseModel):
     ws_url: str | None = None
     # 语音合成模型，仅 kind=voice；不放进 default_secondary（语音没有副模型）
     tts_model: str | None = Field(None, max_length=120)
-    api_key: str | None = None          # 这家的默认 Key；空串 = 清空
+    # 默认凭据的字段补丁：键存在且非空 = 设置，空串 = 清除该字段，未出现的键不变
+    credentials: dict[str, str] | None = None
+    clear_credentials: bool = False      # 清除整组默认凭据
     options: list[dict] | None = None   # [{value,label}]
     default_primary: str | None = Field(None, max_length=200)
     default_secondary: str | None = Field(None, max_length=200)
@@ -82,28 +91,33 @@ class ProfileIn(BaseModel):
 
     provider_id: int | None = None      # 新建时必填
     name: str | None = Field(None, max_length=80)
-    api_key: str | None = None          # 空串 = 清空 → 用厂商默认
+    # 凭据字段补丁：键存在且非空 = 设置，空串 = 清除该字段，未出现的键不变
+    credentials: dict[str, str] | None = None
+    clear_credentials: bool = False      # 清除整组覆盖，回到厂商默认凭据
     primary_model: str | None = Field(None, max_length=200)
     secondary_model: str | None = Field(None, max_length=200)
 
 
 # ── 序列化 ────────────────────────────────────────────────────────────
 
-def _last4(enc: str | None) -> str:
-    if not enc:
-        return ""
+def _scheme_of(protocol: str | None) -> AuthScheme:
+    """协议引用的认证方案；未知协议按 api-key 回退，避免序列化路径因脏数据 500。"""
     try:
-        return decrypt_api_key(enc)[-4:]
-    except Exception:
-        return ""
+        return scheme_for(adapter_for(protocol or "openai-chat").auth_scheme)
+    except KeyError:
+        return scheme_for("api-key")
 
 
-def _profile_dict(p: UserApiProfile, used_by: list[dict] | None = None) -> dict:
+def _profile_dict(
+    p: UserApiProfile, scheme: AuthScheme, used_by: list[dict] | None = None,
+) -> dict:
+    values = values_of(p.credentials_encrypted)
     return {
         "id": p.id,
         "name": p.name,
-        "has_key": bool(p.api_key_encrypted),
-        "key_last4": _last4(p.api_key_encrypted),
+        "has_key": bool(values),
+        "key_last4": first_secret_last4(values, scheme),
+        "credentials": credential_state(values, scheme),
         "primary_model": p.primary_model,
         "secondary_model": p.secondary_model,
         "is_default": bool(p.is_default),
@@ -156,6 +170,8 @@ def _provider_dict(p: UserApiProvider, profiles: list[UserApiProfile],
                    usage: dict[int, list[dict]] | None = None) -> dict:
     protocol = p.protocol or "openai-chat"
     protocol_info = _protocol_info(protocol)
+    scheme = _scheme_of(protocol)
+    values = values_of(p.credentials_encrypted)
     return {
         "id": p.id,
         "kind": p.kind,
@@ -169,8 +185,10 @@ def _provider_dict(p: UserApiProvider, profiles: list[UserApiProfile],
         "protocol_branch_label": protocol_info.get("branch_label", ""),
         "base_url": p.base_url,
         "ws_url": p.ws_url or "",
-        "has_key": bool(p.default_api_key_encrypted),
-        "key_last4": _last4(p.default_api_key_encrypted),
+        "has_key": bool(values),
+        "key_last4": first_secret_last4(values, scheme),
+        "credentials": credential_state(values, scheme),
+        "auth_scheme": protocol_info.get("auth_scheme", {}),
         "options": p.options or [],
         "default_primary": p.default_primary,
         "default_secondary": p.default_secondary,
@@ -182,7 +200,7 @@ def _provider_dict(p: UserApiProvider, profiles: list[UserApiProfile],
         "system_template_hash": p.system_template_hash or "",
         "system_layout_checked_at": (p.system_layout_checked_at.isoformat()
                                      if p.system_layout_checked_at else ""),
-        "profiles": [_profile_dict(x, (usage or {}).get(x.id)) for x in profiles],
+        "profiles": [_profile_dict(x, scheme, (usage or {}).get(x.id)) for x in profiles],
     }
 
 
@@ -236,18 +254,42 @@ def _check_protocol(kind: str, protocol: str | None) -> str:
     return protocol
 
 
-# 两张表的 Key 列名不同（厂商 default_api_key_encrypted / 配置档 api_key_encrypted），
-# 所以字段名必须显式传：写错的名字不会报错——SQLAlchemy 允许在实例上挂任意属性，只是
-# 那一次保存永远落不了库。表现就是「填了 Key、点保存、重开还是空」（2026-11-22 oxo 报）。
-PROVIDER_KEY_FIELD = "default_api_key_encrypted"
-PROFILE_KEY_FIELD = "api_key_encrypted"
+def _apply_credentials(
+    model, raw: dict[str, str] | None, scheme: AuthScheme, *, clear: bool = False,
+) -> None:
+    """按认证方案写入凭据：按字段补丁合并，整组校验必填项，整组加密存储。
 
-
-def _apply_key(model, raw: str | None, field: str) -> None:
-    """Key 的三态：不传=不改，空串=清空，其它=加密保存"""
+    凭据不完整时拒绝保存，不存半组。需要清空整组时传 clear_credentials=true；
+    逐字段的补丁只用于修改或清除单个字段。
+    """
+    if clear:
+        model.credentials_encrypted = None
+        return
     if raw is None:
         return
-    setattr(model, field, encrypt_api_key(raw) if raw.strip() else None)
+    unknown = unknown_fields(scheme, raw)
+    if unknown:
+        raise HTTPException(
+            status_code=400,
+            detail=f"认证方案「{scheme.label}」没有这些凭据字段：{'、'.join(unknown)}",
+        )
+    try:
+        existing = decrypt_credentials(model.credentials_encrypted) if model.credentials_encrypted else {}
+    except Exception:
+        existing = {}
+    merged = dict(existing)
+    for key, value in raw.items():
+        text = str(value or "").strip()
+        if text:
+            merged[key] = text
+        else:
+            merged.pop(key, None)
+    normalized = normalize_credentials(scheme, merged)
+    missing = incomplete_fields(scheme, normalized)
+    if normalized and missing:
+        labels = "、".join(field.label for field in missing)
+        raise HTTPException(status_code=400, detail=f"凭据不完整，请填写：{labels}")
+    model.credentials_encrypted = encrypt_credentials(normalized)
 
 
 # ── 协议 ──────────────────────────────────────────────────────────────
@@ -350,7 +392,8 @@ async def create_provider(
                             else defaults["thinking_supported"]),
         **_layout_columns(layout),
     )
-    _apply_key(provider, req.api_key, PROVIDER_KEY_FIELD)
+    _apply_credentials(provider, req.credentials, _scheme_of(protocol),
+                       clear=req.clear_credentials)
     db.add(provider)
     await db.flush()
     return _provider_dict(provider, [])
@@ -408,8 +451,21 @@ async def update_provider(
 
     if "tts_model" in req.model_fields_set:
         provider.tts_model = (req.tts_model or "").strip() or None
+    old_scheme = _scheme_of(provider.protocol)
     if "protocol" in req.model_fields_set and req.protocol:
-        provider.protocol = _check_protocol(provider.kind, req.protocol)
+        new_protocol = _check_protocol(provider.kind, req.protocol)
+        if new_protocol != provider.protocol:
+            new_scheme = _scheme_of(new_protocol)
+            # 认证方案变了，旧字段键不能沿用；未同时提交新凭据时明确拒绝，不静默清空
+            if (new_scheme.key != old_scheme.key and provider.credentials_encrypted
+                    and req.credentials is None and not req.clear_credentials):
+                raise HTTPException(
+                    status_code=400,
+                    detail="切换认证方案后需要重新填写凭据",
+                )
+            if new_scheme.key != old_scheme.key:
+                provider.credentials_encrypted = None
+            provider.protocol = new_protocol
     if "ws_url" in req.model_fields_set:
         provider.ws_url = _pick_ws_url(provider.kind, req.ws_url)
     if provider.kind == "realtime" and not provider.ws_url:
@@ -435,7 +491,8 @@ async def update_provider(
         for column, value in _layout_columns(layout).items():
             setattr(provider, column, value)
 
-    _apply_key(provider, req.api_key, PROVIDER_KEY_FIELD)
+    _apply_credentials(provider, req.credentials, _scheme_of(provider.protocol),
+                       clear=req.clear_credentials)
     await db.flush()
     profiles = (await db.execute(
         select(UserApiProfile).where(UserApiProfile.provider_id == provider.id)
@@ -517,17 +574,21 @@ async def delete_provider(
 
 
 async def provider_api_key(db: AsyncSession, provider_id: int, user_id: int) -> str | None:
-    """这条厂商自己的 Key（解密后），没存就 None。
+    """这条厂商自己凭据中的 API Key（解密后），没有就 None。
 
     唯一用途：给「测试连通性 / 刷新模型清单」取 Key。**不回落用户账号级 Key**——
-    docs/dev/api_profiles.md 的铁律是「Key 绝不跨厂商借」，探测也不例外：
+    docs/dev/api_profiles.md 的约束是「Key 不跨厂商借」，探测也不例外：
     拿 DeepSeek 的 Key 去打 ollama 看似能通，实际把两条配置混成一条；
-    而只用本地模型、从没配过云端 Key 的用户会被一句「请先配置 API Key」挡在门外。
+    只用本地模型、从没配过云端 Key 的用户会被「请先配置 API Key」挡在门外。
     """
+    from app.services.agent.api_config_resolver import resolve_credentials
+
     provider = await _own_provider(db, provider_id, user_id)
-    if not provider.default_api_key_encrypted:
+    scheme = _scheme_of(provider.protocol)
+    values, ok = resolve_credentials(scheme.key, None, provider.credentials_encrypted)
+    if not ok or not values:
         return None
-    return decrypt_api_key(provider.default_api_key_encrypted)
+    return values.get("api_key")
 
 
 # ── 配置档 ────────────────────────────────────────────────────────────
@@ -551,10 +612,11 @@ async def create_profile(
         primary_model=req.primary_model,
         secondary_model=req.secondary_model,
     )
-    _apply_key(profile, req.api_key, PROFILE_KEY_FIELD)
+    scheme = _scheme_of(provider.protocol)
+    _apply_credentials(profile, req.credentials, scheme, clear=req.clear_credentials)
     db.add(profile)
     await db.flush()
-    return _profile_dict(profile)
+    return _profile_dict(profile, scheme)
 
 
 @router.put("/profiles/{profile_id}")
@@ -565,22 +627,26 @@ async def update_profile(
     db: AsyncSession = Depends(get_db),
 ):
     profile = await _own_profile(db, profile_id, current_user["user_id"])
+    provider = await db.get(UserApiProvider, profile.provider_id)
+    if provider is None:
+        raise HTTPException(status_code=404, detail="配置档所属厂商不存在")
+    scheme = _scheme_of(provider.protocol)
     if req.name is not None:
         profile.name = req.name
     if "primary_model" in req.model_fields_set:
         profile.primary_model = req.primary_model
     if "secondary_model" in req.model_fields_set:
         profile.secondary_model = req.secondary_model
-    _apply_key(profile, req.api_key, PROFILE_KEY_FIELD)
+    credentials_changed = req.credentials is not None or req.clear_credentials
+    _apply_credentials(profile, req.credentials, scheme, clear=req.clear_credentials)
     await db.flush()
     # 语音档是共享的：改完要把绑着它的 AI 全部重测一遍，否则界面还按旧结论说话
     # （2026-11-28：改档后既不测也不作废，是「明明修好了还报上一版错」的来源）。
-    if "api_key" in req.model_fields_set or "primary_model" in req.model_fields_set:
-        provider = await db.get(UserApiProvider, profile.provider_id)
-        if provider is not None and provider.kind == "voice":
+    if credentials_changed or "primary_model" in req.model_fields_set:
+        if provider.kind == "voice":
             from app.services.agent.voice_config import refresh_probes_for_profile
             await refresh_probes_for_profile(db, profile.id)
-    return _profile_dict(profile, (await _profile_usage(db, [profile.id])).get(profile.id))
+    return _profile_dict(profile, scheme, (await _profile_usage(db, [profile.id])).get(profile.id))
 
 
 @router.delete("/profiles/{profile_id}", status_code=status.HTTP_204_NO_CONTENT)

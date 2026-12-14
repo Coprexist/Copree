@@ -1103,8 +1103,15 @@ class PoolMemberUpdate(BaseModel):
 
 
 def _member_view(member, profile, provider) -> dict:
-    """一条池成员的展示形状：Key 只给脱敏预览，明文永不出接口。"""
-    key = profile.api_key_encrypted or provider.default_api_key_encrypted
+    """一条池成员的展示形状：凭据只给末四位预览，明文永不出接口。"""
+    from app.services.agent.api_config_resolver import auth_scheme_of, resolve_credentials
+    from app.services.agent.credential_view import first_secret_last4
+    from app.services.protocols.auth import scheme_for
+
+    values, ok = resolve_credentials(
+        auth_scheme_of(provider), profile.credentials_encrypted, provider.credentials_encrypted,
+    )
+    last4 = first_secret_last4(values or {}, scheme_for(auth_scheme_of(provider))) if ok else ""
     return {
         "id": member.id,
         "pool_id": member.pool_id,
@@ -1112,7 +1119,7 @@ def _member_view(member, profile, provider) -> dict:
         "name": profile.name or provider.name,
         "provider_name": provider.name,
         "base_url": provider.base_url or settings.deepseek_base_url,
-        "api_key_preview": mask_api_key(key),
+        "api_key_preview": ("****" + last4) if last4 else "",
         "is_active": bool(member.is_active),
         "priority": member.priority,
         "concurrent_limit": member.concurrent_limit,
@@ -1170,7 +1177,7 @@ async def create_platform_profile(
     """
     from app.models.api_pool import ApiPool, ApiPoolMember
     from app.models.api_profile import UserApiProfile, UserApiProvider
-    from app.utils.crypto import encrypt_api_key
+    from app.utils.credential_payload import encrypt_credentials
 
     base_url = req.api_base_url.strip() or settings.deepseek_base_url
     provider_name = (req.provider_name or req.name).strip()
@@ -1185,17 +1192,17 @@ async def create_platform_profile(
     if provider is None:
         provider = UserApiProvider(
             user_id=0, kind="llm", name=provider_name, base_url=base_url,
-            default_api_key_encrypted=encrypt_api_key(req.api_key),
+            credentials_encrypted=encrypt_credentials({"api_key": req.api_key}),
             default_primary=req.default_model or None,
         )
         db.add(provider)
         await db.flush()
-    elif not provider.default_api_key_encrypted:
-        provider.default_api_key_encrypted = encrypt_api_key(req.api_key)
+    elif not provider.credentials_encrypted:
+        provider.credentials_encrypted = encrypt_credentials({"api_key": req.api_key})
 
     profile = UserApiProfile(
         user_id=0, provider_id=provider.id, name=req.name.strip(),
-        api_key_encrypted=None,
+        credentials_encrypted=None,
         primary_model=req.default_model or None,
         secondary_model=None, is_default=False, sort_order=0,
     )
@@ -1366,8 +1373,8 @@ async def test_pool_member(
     """测通一条池成员：解密它指向的配置，探测供应商，顺手记下模型清单。"""
     from app.models.api_pool import ApiPoolMember
     from app.models.api_profile import UserApiProfile, UserApiProvider
+    from app.services.agent.api_config_resolver import auth_scheme_of, resolve_credentials
     from app.services.agent.api_probe import probe_provider
-    from app.utils.crypto import APIKeyDecryptError, decrypt_api_key
 
     member = await db.get(ApiPoolMember, member_id)
     if member is None:
@@ -1377,13 +1384,15 @@ async def test_pool_member(
     if profile is None or provider is None:
         raise HTTPException(status_code=404, detail="成员配置已删除")
 
-    encrypted = profile.api_key_encrypted or provider.default_api_key_encrypted
-    if not encrypted:
+    values, ok = resolve_credentials(
+        auth_scheme_of(provider), profile.credentials_encrypted, provider.credentials_encrypted,
+    )
+    if not ok:
+        return {"ok": False, "code": "decrypt_failed",
+                "message": "凭据解密失败：加密密钥与数据不一致，请重新填写", "models": []}
+    key = (values or {}).get("api_key")
+    if not key:
         return {"ok": False, "code": "no_key", "message": "这条配置与所属厂商都没有 Key", "models": []}
-    try:
-        key = decrypt_api_key(encrypted)
-    except APIKeyDecryptError as e:
-        return {"ok": False, "code": "decrypt_failed", "message": f"解密失败：{e}", "models": []}
 
     base_url = provider.base_url or settings.deepseek_base_url
     probe = await probe_provider(base_url, key, allow_private=True)

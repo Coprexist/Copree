@@ -21,7 +21,7 @@ async def _seed() -> None:
         ))
         await db.execute(text(
             "INSERT INTO user_api_providers "
-            "(id, user_id, kind, name, base_url, default_api_key_encrypted, "
+            "(id, user_id, kind, name, base_url, credentials_encrypted, "
             " default_primary, sort_order) VALUES "
             "(1, 0, 'llm', '福利厂商', 'https://api.deepseek.com', 'enc-key', "
             " 'deepseek-flash', 0) ON CONFLICT DO NOTHING"
@@ -61,7 +61,7 @@ async def test_selects_an_active_member_with_config_fields():
     assert cfg.name == "福利档"
     assert cfg.base_url == "https://api.deepseek.com"
     assert cfg.default_model == "deepseek-flash"
-    assert cfg.api_key_encrypted == "enc-key", "Key 从配置 → 厂商取，池成员里没有"
+    assert cfg.credentials_encrypted == "enc-key", "凭据从配置 → 厂商取，池成员里没有"
 
 
 async def test_inactive_member_is_not_a_candidate():

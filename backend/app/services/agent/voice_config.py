@@ -147,7 +147,7 @@ async def probe_now(
 
     eff = await _resolve_of(db, cfg)
     result = await probe_voice(
-        eff.provider, eff.base_url, eff.api_key or "",
+        eff.provider, eff.base_url, eff.credentials, protocol=eff.protocol,
         voice_id=eff.voice_id, model=eff.model or None,
         allow_private=allow_private,
     )

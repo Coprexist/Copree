@@ -22,7 +22,7 @@ class _VoiceStub:
 
 async def _seed() -> None:
     from app.database import async_session
-    from app.utils.crypto import encrypt_secret
+    from app.utils.credential_payload import encrypt_credentials
 
     async with async_session() as db:
         # 单进程全量跑时库在文件之间不清空：先按固定 id 清掉自己的行，
@@ -53,14 +53,14 @@ async def _seed() -> None:
         await db.execute(
             text(
                 "INSERT INTO user_api_profiles "
-                "(id, user_id, provider_id, name, api_key_encrypted, primary_model, "
+                "(id, user_id, provider_id, name, credentials_encrypted, primary_model, "
                 " is_default, sort_order) VALUES "
                 "(41, 0, 31, '平台通话档', :key, 'qwen-audio-4.0-realtime-preview', false, 0), "
                 "(42, 0, 32, '语音档', :key, '', false, 0), "
                 "(43, 1, 31, '个人通话档', :key, '', false, 0) "
-                "ON CONFLICT (id) DO UPDATE SET api_key_encrypted = EXCLUDED.api_key_encrypted"
+                "ON CONFLICT (id) DO UPDATE SET credentials_encrypted = EXCLUDED.credentials_encrypted"
             ),
-            {"key": encrypt_secret("sk-voice")},
+            {"key": encrypt_credentials({"api_key": "sk-voice"})},
         )
         await db.execute(text(
             "INSERT INTO api_pools (id, name, kind, is_active) VALUES "
@@ -83,7 +83,7 @@ async def test_bound_profile_is_used_with_its_own_voice():
         cfg = await resolve_realtime_config(db, _VoiceStub(41, "zhixia"))
 
     assert cfg.preset_key == "qwen-audio-live"
-    assert cfg.api_key == "sk-voice"
+    assert cfg.credentials["api_key"] == "sk-voice"
     assert cfg.model == "qwen-audio-4.0-realtime-preview"
     assert cfg.voice == "zhixia"
     assert cfg.profile_id == 41

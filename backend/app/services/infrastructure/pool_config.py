@@ -30,7 +30,8 @@ class PoolConfig:
     profile_id: int
     name: str
     base_url: str
-    api_key_encrypted: str | None
+    protocol: str
+    credentials_encrypted: str | None
     models: tuple[str, ...]
     default_model: str | None
     provider_name: str | None
@@ -76,14 +77,16 @@ async def select_pool_config(
     chosen = next((r for r in rows if r[0].id == best_id), None) or rows[0]
     member, profile, provider = chosen
 
-    key = profile.api_key_encrypted or provider.default_api_key_encrypted
+    # 凭据按整组回落：配置档填了凭据组就用它，否则用厂商的默认组
+    credentials = profile.credentials_encrypted or provider.credentials_encrypted
     return PoolConfig(
         member_id=member.id,
         pool_id=pool.id,
         profile_id=profile.id,
         name=profile.name or provider.name,
         base_url=provider.base_url or "",
-        api_key_encrypted=key,
+        protocol=provider.protocol or "openai-chat",
+        credentials_encrypted=credentials,
         models=_model_ids(provider.options),
         default_model=profile.primary_model or provider.default_primary,
         provider_name=provider.name,

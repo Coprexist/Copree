@@ -37,7 +37,7 @@ async def upsert_profile(
     只建配置档、不绑定——绑定是调用方的事（AI 级还是用户默认级不同）。
     """
     from app.models.api_profile import UserApiProvider, UserApiProfile
-    from app.utils.crypto import encrypt_api_key
+    from app.utils.credential_payload import encrypt_credentials
 
     base = (base_url or "").strip()
     if not base:
@@ -79,7 +79,7 @@ async def upsert_profile(
         await db.flush()
 
     if api_key is not None:
-        profile.api_key_encrypted = encrypt_api_key(api_key) if api_key else None
+        profile.credentials_encrypted = encrypt_credentials({"api_key": api_key}) if api_key else None
     if primary_model and not profile.primary_model:
         profile.primary_model = primary_model
     if secondary_model and not profile.secondary_model:

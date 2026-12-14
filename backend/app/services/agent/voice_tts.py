@@ -16,6 +16,8 @@
 """
 from __future__ import annotations
 
+from typing import Mapping
+
 import httpx
 
 from app.services.protocols.registry import speech_adapter
@@ -32,7 +34,7 @@ async def synthesize(
     *,
     provider: str,
     base_url: str,
-    api_key: str,
+    credentials: Mapping[str, str],
     voice_id: str,
     text: str,
     style: str = "",
@@ -40,7 +42,10 @@ async def synthesize(
     protocol: str = "",
     client: httpx.AsyncClient | None = None,
 ) -> bytes:
-    """合成一段语音，返回 mp3 字节；失败抛 VoiceSynthError（kind 与探针同口径）"""
+    """合成一段语音，返回 mp3 字节；失败抛 VoiceSynthError（kind 与探针同口径）
+
+    credentials 是认证方案声明的字段值（已解密）：单 Key 方案为 {"api_key": ...}。
+    """
     body_text = (text or "").strip()
     if not body_text:
         raise VoiceSynthError("bad_request", "没有要念的内容")
@@ -59,7 +64,7 @@ async def synthesize(
         client = httpx.AsyncClient(timeout=SYNTH_TIMEOUT)
     try:
         return await adapter.synthesize(
-            client, base_url=base_url, api_key=api_key, voice_id=voice_id,
+            client, base_url=base_url, credentials=credentials, voice_id=voice_id,
             text=body_text, style=style, model=model,
         )
     finally:

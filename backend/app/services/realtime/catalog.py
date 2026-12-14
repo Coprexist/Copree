@@ -1,13 +1,17 @@
-"""实时语音的端点装配：预设 + Key + 模型/音色 → 一条可连接的端点。
+"""实时语音的端点装配：预设 + 凭据 + 模型/音色 → 一条可连接的端点。
 
 只做拼装，不连网、不读库：连接与状态机在 live_session.py，配置从哪来由调用方决定。
 这样「端点怎么拼」能纯函数测，也和「这次用哪条配置」解耦。
+鉴权由协议适配器声明的认证方案与放置参数决定：分支传入认证方案与参数，这里只负责应用。
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Mapping
 from urllib.parse import quote
 
+from app.services.protocols.auth import apply_auth, scheme_for
+from app.services.protocols.auth.base import AuthRequest
 from app.services.protocols.registry import realtime_adapter
 from app.services.realtime.session import ProviderAdapter
 from app.utils.pure.provider_presets import ProviderPreset, get_preset
@@ -26,8 +30,8 @@ class RealtimeEndpoint:
     voice: str
 
 
-def realtime_endpoint(
-    preset_key: str = "", *, api_key: str, model: str = "", voice: str = "",
+async def realtime_endpoint(
+    preset_key: str = "", *, credentials: Mapping[str, str], model: str = "", voice: str = "",
     protocol: str = "", ws_url: str = "",
 ) -> RealtimeEndpoint:
     """拼一条通话端点：内置预设或自定义厂商，两路都走这里。
@@ -46,10 +50,10 @@ def realtime_endpoint(
     chosen_protocol = protocol or (preset.get("protocol") if preset else "") or ""
     if not chosen_protocol:
         raise ValueError("这条实时语音配置没有协议，无法确定事件格式")
-    adapter = realtime_adapter(str(chosen_protocol)).adapter
+    definition = realtime_adapter(str(chosen_protocol))
 
     resolved_model = (model or (preset["chat_model"] if preset else "") or "").strip()
-    if not resolved_model:
+    if definition.requires_model and not resolved_model:
         raise ValueError("这条实时语音配置没有模型名，请先填写模型")
 
     endpoint_url = (ws_url or (preset.get("ws_url") if preset else "") or "").strip()
@@ -58,10 +62,17 @@ def realtime_endpoint(
 
     resolved_voice = (voice or (preset["voice_id"] if preset else "")
                       or (_first_voice(preset) if preset else "")).strip()
+    url = _with_model(endpoint_url, resolved_model) if (
+        definition.model_in_query and resolved_model) else endpoint_url
+    req = AuthRequest("GET", url, dict(definition.fixed_headers))
+    req = await apply_auth(
+        scheme_for(definition.auth_scheme), req, credentials or {}, definition.auth_params,
+    )
+    adapter = definition.make_adapter() if definition.make_adapter is not None else definition.adapter
     return RealtimeEndpoint(
         adapter=adapter,
-        url=_with_model(endpoint_url, resolved_model),
-        headers=adapter.auth_headers(api_key),
+        url=req.url,
+        headers=dict(req.headers),
         model=resolved_model,
         voice=resolved_voice,
     )

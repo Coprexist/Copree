@@ -1603,7 +1603,7 @@ async def preview_voice_settings(
     try:
         audio = await synthesize(
             provider=eff.provider, protocol=eff.protocol, base_url=eff.base_url,
-            api_key=eff.api_key or "", voice_id=eff.voice_id,
+            credentials=dict(eff.credentials), voice_id=eff.voice_id,
             text="你好，这是我的声音。",
             style="自然、日常，像随口说的。", model=eff.model or "",
         )

@@ -15,9 +15,10 @@
 """
 import pytest
 
+from app.services.protocols.auth import AUTH_SCHEMES
 from app.services.protocols.base import ChatAdapter, RealtimeAdapter, SpeechAdapter
 from app.services.protocols.registry import (
-    ADAPTERS, FAMILIES, chat_adapter, protocol_label, protocols_for_kind,
+    ADAPTERS, FAMILIES, chat_adapter, protocol_info, protocol_label, protocols_for_kind,
     realtime_adapter, speech_adapter,
 )
 from app.utils.pure.protocols import PROTOCOL_KINDS
@@ -38,6 +39,18 @@ def test_every_adapter_has_display_fields():
         assert adapter.branch.strip(), f"{key} 缺少分支 key"
         assert adapter.branch_label.strip(), f"{key} 缺少分支显示名"
         assert adapter.branch_summary.strip(), f"{key} 缺少分支说明"
+
+
+def test_every_adapter_references_a_registered_auth_scheme():
+    for key, adapter in ADAPTERS.items():
+        scheme = AUTH_SCHEMES.get(adapter.auth_scheme)
+        assert scheme is not None, f"{key} 引用了未登记的认证方案 {adapter.auth_scheme}"
+        fields = [field.key for field in scheme.fields]
+        assert fields and len(fields) == len(set(fields)), f"{scheme.key} 的字段为空或重名"
+        info = protocol_info(key)
+        assert info["auth_scheme"]["key"] == scheme.key
+        assert [f["key"] for f in info["auth_scheme"]["fields"]] == fields
+        assert info["auth_scheme"]["label"] and info["auth_scheme"]["summary"]
 
 
 def test_every_adapter_belongs_to_a_registered_family():
@@ -73,22 +86,22 @@ def test_chat_adapter_builds_endpoint_and_auth():
     adapter = chat_adapter("openai-chat")
     assert isinstance(adapter, ChatAdapter)
 
-    url, headers = adapter.request_url_and_headers("https://api.deepseek.com", "sk-x")
+    url, headers = adapter.request_url_and_headers("https://api.deepseek.com", {"api_key": "sk-x"})
     assert url == "https://api.deepseek.com/v1/chat/completions"
     assert headers["Authorization"] == "Bearer sk-x"
 
     # 已有版本段的地址不再补 /v1（dashscope 的 compatible-mode 就是这种）
     url, _ = adapter.request_url_and_headers(
-        "https://dashscope.aliyuncs.com/compatible-mode/v1", None)
+        "https://dashscope.aliyuncs.com/compatible-mode/v1", {})
     assert url == "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions"
-    assert "Authorization" not in adapter.request_url_and_headers("https://x.test", None)[1]
+    assert "Authorization" not in adapter.request_url_and_headers("https://x.test", {})[1]
 
 
 def test_azure_chat_uses_api_key_header():
     """Azure 的 v1 端点与 OpenAI 同路径，差别只在鉴权头：api-key，不是 Bearer。"""
     adapter = chat_adapter("azure-openai-chat")
     url, headers = adapter.request_url_and_headers(
-        "https://r.openai.azure.com/openai/v1", "k")
+        "https://r.openai.azure.com/openai/v1", {"api_key": "k"})
     assert url == "https://r.openai.azure.com/openai/v1/chat/completions"
     assert headers["api-key"] == "k"
     assert "Authorization" not in headers
@@ -139,6 +152,8 @@ def test_protocols_for_kind_is_complete():
             assert row["label"] and row["summary"]
             assert row["family"] in FAMILIES and row["family_label"]
             assert row["family_summary"] and row["branch"] and row["branch_label"]
+            assert row["auth_scheme"]["key"] in AUTH_SCHEMES
+            assert row["auth_scheme"]["fields"]
         # 同族分支必须连续出现，前端把相邻行归到同一个族标题下
         families = [row["family"] for row in rows]
         collapsed = [f for i, f in enumerate(families) if i == 0 or families[i - 1] != f]

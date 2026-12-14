@@ -30,7 +30,7 @@ async def test_breeze_sends_style_as_instructions():
 
     async with _client(handler) as c:
         audio = await synthesize(
-            provider="breeze", base_url=BREEZE, api_key="brz-k", voice_id="voc_1",
+            provider="breeze", base_url=BREEZE, credentials={"api_key": "brz-k"}, voice_id="voc_1",
             text="晚安", style="轻快、好奇，尾音带一点笑", client=c,
         )
 
@@ -49,7 +49,7 @@ async def test_empty_style_is_omitted_not_sent_blank():
         return httpx.Response(200, content=AUDIO)
 
     async with _client(handler) as c:
-        await synthesize(provider="breeze", base_url=BREEZE, api_key="k",
+        await synthesize(provider="breeze", base_url=BREEZE, credentials={"api_key": "k"},
                          voice_id="voc_1", text="早", style="  ", client=c)
 
     assert "instructions" not in seen["body"]
@@ -68,7 +68,7 @@ async def test_minimax_audio_comes_back_as_hex_and_is_decoded():
 
     async with _client(handler) as c:
         audio = await synthesize(
-            provider="minimax-cn", base_url=MINIMAX, api_key="mm-k",
+            provider="minimax-cn", base_url=MINIMAX, credentials={"api_key": "mm-k"},
             voice_id="voice-1", text="在的", client=c,
         )
 
@@ -85,7 +85,7 @@ async def test_minimax_business_error_on_http_200_is_raised():
 
     async with _client(handler) as c:
         with pytest.raises(VoiceSynthError) as err:
-            await synthesize(provider="minimax-cn", base_url=MINIMAX, api_key="mm-k",
+            await synthesize(provider="minimax-cn", base_url=MINIMAX, credentials={"api_key": "mm-k"},
                              voice_id="v", text="喂", client=c)
 
     assert err.value.kind == "quota", "欠费归欠费，别当成普通失败"
@@ -101,7 +101,7 @@ async def test_openai_compatible_speech_endpoint():
 
     async with _client(handler) as c:
         audio = await synthesize(
-            provider="openai", base_url=OPENAI, api_key="sk", voice_id="alloy",
+            provider="openai", base_url=OPENAI, credentials={"api_key": "sk"}, voice_id="alloy",
             text="hi", model="tts-1-hd", client=c,
         )
 
@@ -116,7 +116,7 @@ async def test_missing_voice_id_says_what_to_fix():
 
     async with _client(handler) as c:
         with pytest.raises(VoiceSynthError) as err:
-            await synthesize(provider="breeze", base_url=BREEZE, api_key="k",
+            await synthesize(provider="breeze", base_url=BREEZE, credentials={"api_key": "k"},
                              voice_id="  ", text="喂", client=c)
 
     assert err.value.kind == "bad_request" and "音色" in err.value.message

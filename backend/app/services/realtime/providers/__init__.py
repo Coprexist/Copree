@@ -5,12 +5,21 @@
 """
 from __future__ import annotations
 
-from app.services.realtime.providers import openai_realtime, qwen_live
+from app.services.realtime.providers import (
+    elevenlabs_convai, gemini_live, iflytek_realtime, openai_realtime, qwen_live,
+    tencent_mps_realtime, volcengine_seeduplex, zhipu_realtime,
+)
 from app.services.realtime.session import ProviderAdapter
 
 ADAPTERS: dict[str, ProviderAdapter] = {
     qwen_live.ADAPTER.name: qwen_live.ADAPTER,
     openai_realtime.ADAPTER.name: openai_realtime.ADAPTER,
+    tencent_mps_realtime.ADAPTER.name: tencent_mps_realtime.ADAPTER,
+    zhipu_realtime.ADAPTER.name: zhipu_realtime.ADAPTER,
+    volcengine_seeduplex.ADAPTER.name: volcengine_seeduplex.ADAPTER,
+    iflytek_realtime.ADAPTER.name: iflytek_realtime.ADAPTER,
+    gemini_live.ADAPTER.name: gemini_live.ADAPTER,
+    elevenlabs_convai.ADAPTER.name: elevenlabs_convai.ADAPTER,
 }
 
 

@@ -1,7 +1,8 @@
 /**
- * 编辑「一家厂商」—— 只有这一处能改协议、地址、模型清单、默认 Key。
+ * 编辑「一家厂商」—— 只有这一处能改协议、地址、模型清单、默认凭据。
  *
  * 协议决定这些字段怎么用：文字填模型名，语音条填音色，实时语音还要一个 wss 通话端点。
+ * 凭据字段按协议引用的认证方案渲染：单 Key 方案是一个输入框，多字段方案按字段表排列。
  * 内置厂商的协议由预设决定、只读；自定义厂商按「协议族 → 协议分支」两级自选，
  * 列表来自后端注册表，只含已实现的分支。
  *
@@ -17,8 +18,10 @@ import { memo, useCallback, useEffect, useState } from 'react'
 import { Loader2, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { api, errorText } from '../../api/client'
 import { useT } from '../../i18n/I18nContext'
-import { Button, IconButton, Input, Modal, SecretInput, Select } from '../ui'
+import { Button, IconButton, Input, Modal, Select } from '../ui'
+import CredentialFields, { initialCredentialInputs } from './CredentialFields'
 import { groupProtocols } from './protocols'
+import { FALLBACK_AUTH_SCHEME } from './types'
 import type { ApiKind, ApiProtocol, ApiProvider, BuiltinPreset, ModelOption } from './types'
 
 const ROW_LABEL_PLACEHOLDER = 'display name'
@@ -79,7 +82,9 @@ export default function ProviderEditor({
   const [baseUrl, setBaseUrl] = useState('')
   const [wsUrl, setWsUrl] = useState('')
   const [ttsModel, setTtsModel] = useState('')
-  const [apiKey, setApiKey] = useState('')
+  const [credentialInputs, setCredentialInputs] = useState<Record<string, string>>({})
+  const [credentialTouched, setCredentialTouched] = useState<Record<string, boolean>>({})
+  const [clearCredentials, setClearCredentials] = useState(false)
   const [primary, setPrimary] = useState('')
   const [secondary, setSecondary] = useState('')
   const [options, setOptions] = useState<ModelOption[]>([])
@@ -93,6 +98,16 @@ export default function ProviderEditor({
   const [refreshNote, setRefreshNote] = useState<{ ok: boolean; text: string } | null>(null)
   const [reprobing, setReprobing] = useState(false)
   const [layoutNote, setLayoutNote] = useState('')
+
+  const schemeOf = useCallback((key: string) => {
+    return protocols.find((item) => item.key === key)?.auth_scheme || FALLBACK_AUTH_SCHEME
+  }, [protocols])
+
+  const resetCredentials = useCallback((key: string, state?: ApiProvider['credentials'], defaults = true) => {
+    setCredentialInputs(initialCredentialInputs(schemeOf(key), state, { defaults }))
+    setCredentialTouched({})
+    setClearCredentials(false)
+  }, [schemeOf])
 
   useEffect(() => {
     if (!open) return
@@ -114,7 +129,7 @@ export default function ProviderEditor({
         setBaseUrl(row.base_url || '')
         setWsUrl(row.ws_url || '')
         setTtsModel(row.tts_model || '')
-        setApiKey('')
+        resetCredentials(row.protocol || '', row.credentials, true)
         setPrimary(row.default_primary || '')
         setSecondary(row.default_secondary || '')
         setOptions(row.options || [])
@@ -137,7 +152,7 @@ export default function ProviderEditor({
         setBaseUrl(preset.base_url || '')
         setWsUrl(preset.ws_url || '')
         setTtsModel(preset.tts_model || '')
-        setApiKey('')
+        resetCredentials(preset.protocol || '', undefined, true)
         setPrimary(preset.chat_model || preset.voice_id || '')
         setSecondary(preset.work_model || '')
         setOptions((preset.models || preset.voices || []) as ModelOption[])
@@ -151,6 +166,24 @@ export default function ProviderEditor({
     return () => { alive = false }
   }, [open, kind, providerId, presetKey])
 
+  // 协议清单异步到达或协议变化时，为新增字段补上初始值（不覆盖已填写的内容）
+  useEffect(() => {
+    if (!open) return
+    const scheme = protocols.find((item) => item.key === protocol)?.auth_scheme
+    if (!scheme) return
+    setCredentialInputs((prev) => {
+      let changed = false
+      const next = { ...prev }
+      for (const field of scheme.fields) {
+        if (next[field.key] === undefined) {
+          next[field.key] = field.type === 'text' ? (field.default || '') : ''
+          changed = true
+        }
+      }
+      return changed ? next : prev
+    })
+  }, [open, protocol, protocols])
+
   // 稳定引用：OptionRow 是 memo 的，回调每次新建会让所有行都重渲染
   const patchOption = useCallback((index: number, patch: Partial<ModelOption>) => {
     setOptions((prev) => prev.map((x, j) => (j === index ? { ...x, ...patch } : x)))
@@ -158,6 +191,18 @@ export default function ProviderEditor({
   const removeOption = useCallback((index: number) => {
     setOptions((prev) => prev.filter((_, j) => j !== index))
   }, [])
+
+  const onChangeCredential = useCallback((key: string, value: string) => {
+    setCredentialInputs((prev) => ({ ...prev, [key]: value }))
+    setCredentialTouched((prev) => ({ ...prev, [key]: true }))
+    setClearCredentials(false)
+  }, [])
+
+  const onClearCredentials = useCallback(() => {
+    setClearCredentials(true)
+    setCredentialInputs(initialCredentialInputs(schemeOf(protocol), undefined, { defaults: true }))
+    setCredentialTouched({})
+  }, [protocol, schemeOf])
 
   /**
    * 从端点拉一次真实模型清单。
@@ -178,7 +223,7 @@ export default function ProviderEditor({
       // 绝不借用用户账号级 Key（Key 不跨厂商借，探测也不例外）
       const data = await api.post<{ ok: boolean; message: string; kind?: string; models?: string[] }>(
         '/user/test-api-connection',
-        { api_base_url: baseUrl.trim(), api_key: apiKey || null, provider_id: provider?.id ?? null },
+        { api_base_url: baseUrl.trim(), api_key: credentialInputs.api_key || null, provider_id: provider?.id ?? null },
       )
       if (!data.ok) {
         // 内网地址要先"登记"（保存过才允许探）——这是探针的安全策略，不是配置写错了，
@@ -251,6 +296,11 @@ export default function ProviderEditor({
       setError(t('apiConfig:wsUrlRequired'))
       return
     }
+    const scheme = schemeOf(protocol)
+    const credentialPatch: Record<string, string> = {}
+    for (const field of scheme.fields) {
+      if (credentialTouched[field.key]) credentialPatch[field.key] = credentialInputs[field.key] ?? ''
+    }
     const body: Record<string, unknown> = {
       name: name.trim(),
       protocol: protocol || undefined,
@@ -264,7 +314,8 @@ export default function ProviderEditor({
       thinking_supported: thinking,
       system_layout: layout || null,
     }
-    if (apiKey !== '') body.api_key = apiKey
+    if (clearCredentials) body.clear_credentials = true
+    else if (Object.keys(credentialPatch).length > 0) body.credentials = credentialPatch
     try {
       const saved = provider?.id
         ? await api.put<ApiProvider>('/user/api-config/providers/' + provider.id, body)
@@ -293,15 +344,17 @@ export default function ProviderEditor({
   const families = groupProtocols(protocols)
   const familyInfo = families.find((item) =>
     item.branches.some((branch) => branch.key === protocol)) || null
-  // 换族时落到该族的默认分支（分支列表的第一个）
+  const scheme = protocolInfo?.auth_scheme || provider?.auth_scheme || FALLBACK_AUTH_SCHEME
+  // 换族或换分支都重置凭据输入：字段表可能整体换掉
+  const chooseProtocol = (nextKey: string) => {
+    if (nextKey === protocol) return
+    setProtocol(nextKey)
+    resetCredentials(nextKey, undefined, true)
+  }
   const pickFamily = (familyKey: string) => {
     const next = families.find((item) => item.key === familyKey)?.branches[0]
-    if (next) setProtocol(next.key)
+    if (next) chooseProtocol(next.key)
   }
-  // 三类厂商共用一句 Key 说明：留空时由配置档提供，所以厂商默认 Key 不必填
-  const keyHint = provider?.has_key
-    ? t('apiConfig:keyEndsWith', { last4: provider.key_last4 })
-    : t('apiConfig:providerKeyHint')
   const dialogTitle = isRealtime
     ? (editing ? t('apiConfig:editTitleRealtime') : t('apiConfig:connectTitleRealtime'))
     : isVoice
@@ -364,7 +417,7 @@ export default function ProviderEditor({
                       value: item.key, label: item.branch_label,
                     }))}
                     value={protocol}
-                    onChange={(e) => setProtocol(e.target.value)}
+                    onChange={(e) => chooseProtocol(e.target.value)}
                   />
                 </div>
                 <p className="text-xs text-textMuted">
@@ -393,10 +446,18 @@ export default function ProviderEditor({
               value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} />
           )}
 
-          <SecretInput label={t('apiConfig:providerKey')} fieldSize="sm"
-            hint={keyHint}
-            autoFocus={!!autoFocusKey}
-            value={apiKey} onChange={(e) => setApiKey(e.target.value)} />
+          <CredentialFields
+            scheme={scheme}
+            values={credentialInputs}
+            state={provider?.credentials}
+            onChange={onChangeCredential}
+            onClear={provider?.has_key ? onClearCredentials : undefined}
+            clearPending={clearCredentials}
+            autoFocusKey={autoFocusKey}
+          />
+          <p className="text-3xs text-textMuted">
+            {clearCredentials ? t('apiConfig:credentialClearPending') : t('apiConfig:providerKeyHint')}
+          </p>
 
           {!isVoice && !isRealtime && (
             <div className="space-y-1.5">

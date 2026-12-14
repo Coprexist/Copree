@@ -9,7 +9,7 @@ import pytest
 
 async def _seed() -> None:
     from app.database import async_session
-    from app.utils.crypto import encrypt_secret
+    from app.utils.credential_payload import encrypt_credentials
 
     async with async_session() as db:
         # 单进程全量跑时库在文件之间不清空：先按固定 id 清掉自己的行，
@@ -34,7 +34,7 @@ async def _seed() -> None:
         await db.execute(text(
             "INSERT INTO user_api_providers "
             "(id, user_id, kind, name, preset_key, protocol, ws_url, base_url, "
-            " default_api_key_encrypted, default_primary, sort_order) VALUES "
+            " credentials_encrypted, default_primary, sort_order) VALUES "
             "(71, 0, 'realtime', '通话厂商-准备', 'qwen-audio-live', 'qwen-live', "
             " 'wss://dashscope.aliyuncs.com/api-ws/v1/realtime', "
             " 'https://dashscope.aliyuncs.com', NULL, "
@@ -43,11 +43,11 @@ async def _seed() -> None:
         await db.execute(
             text(
                 "INSERT INTO user_api_profiles "
-                "(id, user_id, provider_id, name, api_key_encrypted, primary_model, "
+                "(id, user_id, provider_id, name, credentials_encrypted, primary_model, "
                 " is_default, sort_order) VALUES (81, 0, 71, '通话档', :key, '', false, 0) "
-                "ON CONFLICT (id) DO UPDATE SET api_key_encrypted = EXCLUDED.api_key_encrypted"
+                "ON CONFLICT (id) DO UPDATE SET credentials_encrypted = EXCLUDED.credentials_encrypted"
             ),
-            {"key": encrypt_secret("sk-live")},
+            {"key": encrypt_credentials({"api_key": "sk-live"})},
         )
         await db.execute(text(
             "INSERT INTO agent_voice_configs (id, agent_id, provider, base_url, voice_id, model, "

@@ -14,7 +14,12 @@ from app.services.agent.api_config_resolver import (
     Candidate, _profile_candidate, resolve, resolve_voice_from, same_provider,
 )
 from app.utils.crypto import encrypt_api_key
+from app.utils.credential_payload import encrypt_credentials
 from app.utils.pure.prompting import resolve_model
+
+
+def _cred(key: str) -> str:
+    return encrypt_credentials({"api_key": key})
 
 DEEPSEEK = "https://api.deepseek.com"
 QWEN = "https://dashscope.aliyuncs.com/compatible-mode/v1"
@@ -22,9 +27,9 @@ LOCAL = "http://localhost:8080/v1"
 
 
 def _provider(**kw):
-    base = dict(base_url=DEEPSEEK, default_api_key_encrypted=None,
+    base = dict(base_url=DEEPSEEK, credentials_encrypted=None,
                 default_primary="provider-chat", default_secondary="provider-work",
-                preset_key="deepseek", kind="llm", name="测试厂商",
+                preset_key="deepseek", kind="llm", name="测试厂商", protocol="openai-chat",
                 options=[], system_layout="anywhere", system_layout_source="preset",
                 thinking_supported=False)
     base.update(kw)
@@ -32,7 +37,7 @@ def _provider(**kw):
 
 
 def _profile(**kw):
-    base = dict(provider_id=1, api_key_encrypted=None, name="家里",
+    base = dict(provider_id=1, credentials_encrypted=None, name="家里",
                 primary_model=None, secondary_model=None, user_id=1)
     base.update(kw)
     return SimpleNamespace(**base)
@@ -128,8 +133,8 @@ def test_remote_endpoint_without_key_skips_this_tier():
 
 def test_bad_key_skips_and_records_the_source():
     c = _profile_candidate(
-        LEVEL_BOUND, _profile(api_key_encrypted="not-a-valid-fernet-token"),
-        _provider(default_api_key_encrypted=encrypt_api_key("provider-key")))
+        LEVEL_BOUND, _profile(credentials_encrypted="not-a-valid-fernet-token"),
+        _provider(credentials_encrypted=_cred("provider-key")))
     assert c.reason == REASON_BAD_KEY
     assert c.decrypt_failures
     out = resolve(bound=c, pool=_cand(LEVEL_POOL, REASON_NO_QUOTA),
@@ -174,7 +179,7 @@ def test_profile_key_falls_back_only_within_its_provider():
     """配置档没填 Key → 用它所属厂商的默认 Key；绝不跨厂商"""
     c = _profile_candidate(
         LEVEL_BOUND, _profile(),
-        _provider(default_api_key_encrypted=encrypt_api_key("provider-key")))
+        _provider(credentials_encrypted=_cred("provider-key")))
     assert c.api_key == "provider-key"
     assert c.chat_model == "provider-chat"
 
@@ -189,7 +194,7 @@ def test_provider_info_shape_matches_channel():
     )
     c = _profile_candidate(
         LEVEL_BOUND,
-        _profile(primary_model="qwen3-flash", api_key_encrypted=encrypt_api_key("k")),
+        _profile(primary_model="qwen3-flash", credentials_encrypted=_cred("k")),
         provider)
     assert c.provider_info["models"] == ["qwen3-max", "qwen3-flash"]
     assert c.provider_info["default_model"] == "qwen3-flash"
@@ -205,9 +210,10 @@ def test_voice_profile_shares_the_same_shape():
                             voice_id="", model="", owner_user_id=1)
     out = resolve_voice_from(
         voice=voice,
-        profile=_profile(api_key_encrypted=encrypt_api_key("voice-key")),
+        profile=_profile(credentials_encrypted=_cred("voice-key")),
         provider=_provider(kind="voice", base_url="https://api.minimax.chat",
-                           preset_key="minimax-cn", default_primary="voice-a"),
+                           preset_key="minimax-cn", protocol="minimax-tts",
+                           default_primary="voice-a"),
     )
     assert out.source == "profile"
     assert out.api_key == "voice-key"
@@ -221,3 +227,27 @@ def test_voice_does_not_borrow_across_providers():
                             owner_user_id=1)
     out = resolve_voice_from(voice=voice, user=SimpleNamespace(api_key_encrypted=encrypt_api_key("other-key")))
     assert out.api_key is None
+
+def test_multifield_credentials_fall_back_as_a_whole_group():
+    """多字段方案的配置档凭据不完整时，整组回落到厂商默认，不拼接两个账号的字段。"""
+    provider = _provider(
+        protocol="tencent-tts",
+        credentials_encrypted=encrypt_credentials(
+            {"secret_id": "prov-id", "secret_key": "prov-key"}),
+    )
+    partial = _profile(credentials_encrypted=encrypt_credentials({"secret_id": "prof-id"}))
+    candidate = _profile_candidate(LEVEL_BOUND, partial, provider)
+    assert candidate.reason == REASON_OK
+    assert candidate.credentials == {"secret_id": "prov-id", "secret_key": "prov-key"}
+    assert candidate.api_key is None
+
+    full = _profile(credentials_encrypted=encrypt_credentials(
+        {"secret_id": "prof-id", "secret_key": "prof-key"}))
+    complete = _profile_candidate(LEVEL_BOUND, full, provider)
+    assert complete.credentials == {"secret_id": "prof-id", "secret_key": "prof-key"}
+
+
+def test_multifield_credentials_without_provider_default_report_no_key():
+    provider = _provider(protocol="tencent-tts", credentials_encrypted=None)
+    candidate = _profile_candidate(LEVEL_BOUND, _profile(), provider)
+    assert candidate.reason == REASON_NO_KEY

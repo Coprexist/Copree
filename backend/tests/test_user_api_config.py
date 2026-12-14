@@ -90,7 +90,7 @@ async def test_key_only_returns_last4(migrated_db):
         pid = (await list_providers("llm", _me(), db))["providers"][0]["id"]
         prof = await create_profile(ProfileIn(provider_id=pid, name="家里"), _me(), db)
 
-        await update_profile(prof["id"], ProfileIn(api_key="sk-abcdef123456"), _me(), db)
+        await update_profile(prof["id"], ProfileIn(credentials={"api_key": "sk-abcdef123456"}), _me(), db)
         listed = await list_providers("llm", _me(), db)
         profile = listed["providers"][0]["profiles"][0]
         assert profile["has_key"] is True
@@ -98,16 +98,16 @@ async def test_key_only_returns_last4(migrated_db):
         assert "sk-" not in str(listed), "接口不许回明文 Key"
 
         # 空串 = 清空覆盖，回到用厂商默认
-        await update_profile(prof["id"], ProfileIn(api_key=""), _me(), db)
+        await update_profile(prof["id"], ProfileIn(credentials={"api_key": ""}), _me(), db)
         listed = await list_providers("llm", _me(), db)
         assert listed["providers"][0]["profiles"][0]["has_key"] is False
 
 async def test_provider_key_is_saved_and_cleared(migrated_db):
     """厂商自己的默认 Key 必须真落库。
 
-    两张表的列名不同（厂商 default_api_key_encrypted / 配置档 api_key_encrypted），
-    写错名字不会报错——SQLAlchemy 允许在实例上挂任意属性，只是那一次保存落不了库。
-    表现就是「填了 Key、点保存、重开还是空」（2026-11-22 oxo 报）。
+    两张表各有一列 credentials_encrypted：写错列名不会报错——SQLAlchemy 允许在实例上
+    挂任意属性，只是那一次保存落不了库。表现就是「填了 Key、点保存、重开还是空」
+    （2026-11-22 oxo 报）。这里同时守厂商与配置档两条写入路径。
     """
     from app.database import async_session
     from app.routers.user_api_config import (
@@ -118,7 +118,7 @@ async def test_provider_key_is_saved_and_cleared(migrated_db):
         await _seed(db)
         created = await create_provider(
             ProviderIn(kind="llm", name="自建", base_url="https://example.invalid",
-                       api_key="sk-provider-9876"),
+                       credentials={"api_key": "sk-provider-9876"}),
             _me(), db,
         )
         assert created["has_key"] is True, "新建厂商时填的 Key 必须落库"
@@ -126,7 +126,7 @@ async def test_provider_key_is_saved_and_cleared(migrated_db):
         assert "sk-provider-9876" not in str(created), "接口不许回明文 Key"
 
         pid = created["id"]
-        await update_provider(pid, ProviderIn(api_key="sk-new-4321"), _me(), db)
+        await update_provider(pid, ProviderIn(credentials={"api_key": "sk-new-4321"}), _me(), db)
         provider = (await list_providers("llm", _me(), db))["providers"][0]
         assert provider["has_key"] is True and provider["key_last4"] == "4321"
 
@@ -135,7 +135,7 @@ async def test_provider_key_is_saved_and_cleared(migrated_db):
         assert (await list_providers("llm", _me(), db))["providers"][0]["has_key"] is True
 
         # 空串 = 清空
-        await update_provider(pid, ProviderIn(api_key=""), _me(), db)
+        await update_provider(pid, ProviderIn(credentials={"api_key": ""}), _me(), db)
         assert (await list_providers("llm", _me(), db))["providers"][0]["has_key"] is False
 
 
@@ -158,7 +158,7 @@ async def test_preset_fields_are_filled_once_and_restorable(migrated_db):
 
         # 接入：只给 key，其余字段从预设带出
         created = await create_provider(
-            ProviderIn(kind="llm", preset_key="deepseek", api_key="sk-abc-9999"), _me(), db)
+            ProviderIn(kind="llm", preset_key="deepseek", credentials={"api_key": "sk-abc-9999"}), _me(), db)
         assert created["name"] == preset["label"], "没填名字就沿用厂商名"
         assert created["base_url"] == preset["base_url"]
         assert created["default_primary"] == preset["chat_model"]
@@ -269,7 +269,7 @@ async def test_probe_uses_only_this_provider_key(migrated_db, monkeypatch):
         assert captured["key"] is None, "厂商没存 Key 时不许借用用户账号级 Key"
 
         # 这条厂商自己存了 Key → 用它
-        await update_provider(provider["id"], ProviderIn(api_key="sk-ollama"), me, db)
+        await update_provider(provider["id"], ProviderIn(credentials={"api_key": "sk-ollama"}), me, db)
         await db.commit()
         await test_api_connection(body, me, db)
         assert captured["key"] == "sk-ollama"
@@ -407,7 +407,7 @@ async def test_scenario_off_skips_the_whole_tier(migrated_db):
         await connect_presets(ConnectIn(kind="llm", preset_keys=["deepseek"]), _me(), db)
         pid = (await list_providers("llm", _me(), db))["providers"][0]["id"]
         profile = await create_profile(
-            ProfileIn(provider_id=pid, name="家里", api_key="sk-test"), _me(), db,
+            ProfileIn(provider_id=pid, name="家里", credentials={"api_key": "sk-test"}), _me(), db,
         )
         await add_route("agent_llm", RouteIn(profile_id=profile["id"]), _me(), db)
 
@@ -430,3 +430,56 @@ async def test_scenario_off_skips_the_whole_tier(migrated_db):
         probe = await resolve_user_llm(db, OWNER)
         assert probe.source == "none"
         assert not [s for s in probe.chain if s.level == LEVEL_SCENARIO]
+
+
+async def test_multifield_credentials_are_validated_and_masked(migrated_db):
+    """多字段凭据的保存、回显、未知字段、清空与切换方案校验。"""
+    from app.database import async_session
+    from app.routers.user_api_config import (
+        create_provider, update_provider, ProviderIn,
+    )
+
+    async with async_session() as db:
+        await _seed(db)
+        created = await create_provider(ProviderIn(
+            kind="voice", name="腾讯云", protocol="tencent-tts",
+            base_url="https://tts.tencentcloudapi.com", system_layout="anywhere",
+            credentials={"secret_id": "AKID123456", "secret_key": "SKsecret9876"},
+        ), _me(), db)
+        assert created["has_key"] is True
+        assert created["credentials"]["secret_id"] == {"has": True, "last4": "3456"}
+        assert created["credentials"]["secret_key"] == {"has": True, "last4": "9876"}
+        assert "SKsecret9876" not in str(created), "接口不返回明文凭据"
+
+        with pytest.raises(HTTPException) as err:
+            await create_provider(ProviderIn(
+                kind="voice", name="不完整", protocol="tencent-tts",
+                base_url="https://tts.tencentcloudapi.com", system_layout="anywhere",
+                credentials={"secret_id": "only-one"},
+            ), _me(), db)
+        assert err.value.status_code == 400 and "SecretKey" in err.value.detail
+
+        with pytest.raises(HTTPException) as unknown:
+            await update_provider(created["id"], ProviderIn(credentials={"api_key": "x"}),
+                                  _me(), db)
+        assert unknown.value.status_code == 400 and "api_key" in unknown.value.detail
+
+        cleared = await update_provider(created["id"], ProviderIn(clear_credentials=True),
+                                        _me(), db)
+        assert cleared["has_key"] is False
+
+        again = await create_provider(ProviderIn(
+            kind="voice", name="再填", protocol="tencent-tts",
+            base_url="https://tts.tencentcloudapi.com", system_layout="anywhere",
+            credentials={"secret_id": "AKID123456", "secret_key": "SKsecret9876"},
+        ), _me(), db)
+        with pytest.raises(HTTPException) as changed:
+            await update_provider(again["id"], ProviderIn(protocol="baidu-tts"), _me(), db)
+        assert changed.value.status_code == 400 and "切换认证方案" in changed.value.detail
+
+        updated = await update_provider(again["id"], ProviderIn(
+            protocol="baidu-tts", base_url="https://tsn.baidu.com",
+            credentials={"api_key": "bce-key-1234"},
+        ), _me(), db)
+        assert updated["protocol"] == "baidu-tts"
+        assert updated["credentials"]["api_key"] == {"has": True, "last4": "1234"}
