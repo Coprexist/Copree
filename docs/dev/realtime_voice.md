@@ -185,8 +185,8 @@ OpenAI 的会话配置按 GA 形状组装（音频格式与音色在 `session.au
 `wss://<WorkspaceId>.cn-beijing.maas.aliyuncs.com/api-ws/v1/live`。
 
 鉴权头由适配器给（`ProviderAdapter.auth_headers`）：OpenAI 除 Bearer 外还要声明
-`OpenAI-Beta: realtime=v1`；Azure 只发 `api-key`。新增一家 = 一个协议文件（`services/protocols/realtime/`）+ 一条预设，调用方不改。
-协议与厂商的分工、以及为什么协议用显式注册而不是自动发现，见 `docs/dev/api_config_chain.md` §2.3。
+`OpenAI-Beta: realtime=v1`；Azure 只发 `api-key`。同一族内新增一家厂商只加一条预设；新增带结构差异的变体在族内加一个分支（如 `realtime/azure_openai_realtime.py` 只替换鉴权头）；整份协议不同才新开族与分支。
+协议族、协议分支、厂商与配置档四层的关系、以及为什么协议用显式注册而不是自动发现，见 `docs/dev/api_config_chain.md` §2.3。
 
 端点装配只做拼装，不连网、不读库，因此可以纯函数测试（`tests/test_realtime_catalog.py`）。
 

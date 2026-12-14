@@ -108,46 +108,60 @@ class User:   default: Config | None
 
 ---
 
-### 2.3 协议是请求形状，厂商是地址与 Key
+### 2.3 协议族、协议分支、厂商与配置档
 
-以前「协议」藏在三条链路里：LLM 全走 OpenAI 兼容却没有字段；TTS 按厂商名分派；
-实时语音用 `adapter` 字段。现在协议提到厂商行上（`user_api_providers.protocol`），
-与厂商分成两个维度：
+API 配置分四层：前两层是结构（代码），后两层是数据（库）。
 
-| 维度 | 回答什么 | 存哪 |
+| 层 | 回答什么 | 存哪 |
 |---|---|---|
-| 协议 | 请求怎么发、回包怎么读：端点、鉴权头、消息结构、流式分片 | 代码（`services/protocols/<category>/<protocol>.py`）；行上只存 key |
-| 厂商 | 发给谁：地址、Key、模型或音色清单 | `user_api_providers` 一行 |
+| 协议族 | 这一类接口的共性：鉴权骨架、地址与路径规则、请求体、响应与事件解析、错误形状、转码 | 代码（`services/protocols/families.py`） |
+| 协议分支 | 族内只在个别点不同的变体：一个头、一条路径、一个输出格式枚举 | 代码（`services/protocols/<category>/<protocol>.py`）；行上只存协议 key |
+| 厂商 | 发给谁：地址、默认模型或音色清单、默认 Key | `user_api_providers` 一行 |
+| 配置档 | 这次用哪一把：名称、Key、模型覆盖 | `user_api_profiles` 一行 |
 
-已实现的协议：
+划分协议族的判据是三项基本一致：
 
-| 协议 | 类别 | 实现文件 |
-|---|---|---|
-| `openai-chat` | 文字 | `chat/openai_chat.py` |
-| `azure-openai-chat` | 文字 | `chat/azure_openai_chat.py` |
-| `breeze-tts` | 语音条 | `speech/breeze_tts.py` |
-| `elevenlabs-tts` | 语音条 | `speech/elevenlabs_tts.py` |
-| `minimax-tts` | 语音条 | `speech/minimax_tts.py` |
-| `openai-speech` | 语音条 | `speech/openai_speech.py` |
-| `azure-openai-speech` | 语音条 | `speech/azure_openai_speech.py` |
-| `qwen-live` | 通话 | `realtime/qwen_live.py` |
-| `openai-realtime` | 通话 | `realtime/openai_realtime.py` |
-| `azure-openai-realtime` | 通话 | `realtime/azure_openai_realtime.py` |
+- 接口形状：端点、路径、请求体字段、响应与事件结构；
+- 请求策略：鉴权方式、地址与路径规则、流式方式、错误与业务码形状；
+- 响应与转码：音频直出还是需要解码、转码，是否二次下载。
+
+三项一致归同族；只在个别点不同（一个头、一条路径、一个枚举）的做族内分支；有一项
+明显不同的另开族。族 key 取该族默认分支的协议 key。
+
+已实现的协议族与分支：
+
+| 协议族 | 分支 | 协议 key | 类别 | 实现文件 |
+|---|---|---|---|---|
+| `openai-chat`（OpenAI 兼容文字） | `openai` / `azure` | `openai-chat`、`azure-openai-chat` | 文字 | `chat/openai_chat.py`、`chat/azure_openai_chat.py` |
+| `openai-speech`（OpenAI 兼容语音合成） | `openai` / `azure` | `openai-speech`、`azure-openai-speech` | 语音条 | `speech/openai_speech.py`、`speech/azure_openai_speech.py` |
+| `openai-realtime`（OpenAI Realtime 实时语音） | `openai` / `azure` | `openai-realtime`、`azure-openai-realtime` | 通话 | `realtime/openai_realtime.py`、`realtime/azure_openai_realtime.py` |
+| `elevenlabs-tts`（ElevenLabs 风格语音合成） | `elevenlabs` / `breeze` | `elevenlabs-tts`、`breeze-tts` | 语音条 | `speech/elevenlabs_style.py`、`speech/elevenlabs_tts.py`、`speech/breeze_tts.py` |
+| `minimax-tts`（MiniMax 语音合成） | `minimax` | `minimax-tts` | 语音条 | `speech/minimax_tts.py` |
+| `qwen-live`（Qwen-Audio-Live 实时会话） | `qwen` | `qwen-live` | 通话 | `realtime/qwen_live.py` |
 
 规则：
 
-- 同一协议下的多家厂商只改地址、Key、模型或音色；换协议才改请求代码。
-- 自定义厂商必须选协议。语音条与通话没有默认协议：请求形状是厂商私有的，替用户猜一个
-  只会在第一次调用时报一个与配置无关的错。
+- 同一分支下的多家厂商只改地址、Key、模型或音色；换分支或换族才改请求代码。
+- 分支实现只写与族不同的点，共性在族模块里只写一份。例如 `chat/azure_openai_chat.py`
+  只给族里的 `build_request` 传鉴权头 `api-key`；`speech/openai_speech.py` 的
+  `build_synthesizer` 收鉴权头与提示词参数；`realtime/azure_openai_realtime.py` 只替换
+  `ProviderAdapter` 的鉴权头与名称。
+- 自定义厂商必须选协议族与协议分支。语音条与通话没有默认协议：请求形状是厂商私有的，
+  替用户猜一个只会在第一次调用时报一个与配置无关的错。
 - 实时语音另存 `ws_url`：`base_url` 是 https 根地址，通话连的是 wss 端点，两者不混。
-- 协议清单由 `GET /user/api-config/protocols?kind=` 给出，前端不写死协议名。
+- 协议清单由 `GET /user/api-config/protocols?kind=` 给出，每项带 `family` / `branch`
+  两级字段（含显示名与说明），前端按族分组再列分支，不写死协议名。
 
 新增协议：
 
-1. 在 `services/protocols/<category>/` 加一个文件，导出 `ADAPTER`（Chat / Speech / Realtime 三选一）。
-2. 在 `services/protocols/registry.py` 的导入与字典里登记。
-3. 在 `utils/pure/protocols.py` 的 `PROTOCOL_KINDS` 登记类别；测试会核对两张表一致。
-4. 需要内置预设时，在 `provider_presets.py` 加条目并写 `protocol`。
+1. 在 `services/protocols/<category>/` 加分支文件，导出 `ADAPTER`（Chat / Speech / Realtime
+   三选一），声明 `key`、`family`、`branch`、`branch_label`、`branch_summary`，
+   并复用族的共性实现。
+2. 新族先在 `services/protocols/families.py` 加一条 `ProtocolFamily`（key、label、summary、kind）。
+3. 在 `services/protocols/registry.py` 的导入与字典里登记；字典顺序就是前端选择器的顺序，
+   族内分支按此顺序。
+4. 在 `utils/pure/protocols.py` 的 `PROTOCOL_KINDS` 登记类别；测试会核对两张表与族的一致性。
+5. 需要内置预设时，在 `provider_presets.py` 加条目并写 `protocol`（分支的协议 key）。
 
 为什么不用自动发现：协议在每次调用必经路径上，import 即执行。扫目录加载会把「新增代码」
 伪装成「放一个文件」，模块导入失败时影响整张注册表；显式登记加一致性测试（漏登记即红）
