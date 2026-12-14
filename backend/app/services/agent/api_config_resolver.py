@@ -23,6 +23,7 @@ from dataclasses import dataclass
 
 from sqlalchemy import select
 
+from app.utils.pure.protocols import tts_protocol_of_provider
 from app.services.agent.resolver_core import (
     LEVEL_BOUND, LEVEL_DEFAULT, LEVEL_FAIL, LEVEL_POOL, LEVEL_SCENARIO,
     REASON_BAD_BIND, REASON_BAD_KEY, REASON_EXCLUDED, REASON_NO_BIND,
@@ -383,6 +384,7 @@ class ResolvedVoice:
     """一次语音合成该用的地址、Key、音色"""
 
     provider: str
+    protocol: str        # 语音合成的接入协议（breeze-tts / minimax-tts / openai-speech）
     base_url: str
     api_key: str | None
     voice_id: str
@@ -398,6 +400,8 @@ def resolve_voice_from(*, voice=None, user=None, profile=None, provider=None) ->
     if profile is not None and provider is not None:
         return ResolvedVoice(
             provider=provider.preset_key or "",
+            protocol=(getattr(provider, "protocol", "")
+                      or tts_protocol_of_provider(provider.preset_key)),
             base_url=provider.base_url or "",
             api_key=_decrypt(profile.api_key_encrypted)
             or _decrypt(provider.default_api_key_encrypted),
@@ -412,6 +416,7 @@ def resolve_voice_from(*, voice=None, user=None, profile=None, provider=None) ->
                       if voice.base_url else True)
         return ResolvedVoice(
             provider=getattr(voice, "provider", "") or "",
+            protocol=tts_protocol_of_provider(getattr(voice, "provider", "")),
             base_url=voice.base_url or "",
             api_key=_decrypt(getattr(voice, "api_key_encrypted", None))
             or (_decrypt(getattr(user, "api_key_encrypted", None)) if can_borrow else None),
@@ -420,8 +425,8 @@ def resolve_voice_from(*, voice=None, user=None, profile=None, provider=None) ->
             source="voice",
         )
 
-    return ResolvedVoice(provider="", base_url="", api_key=None, voice_id="", model="",
-                         source="none")
+    return ResolvedVoice(provider="", protocol="", base_url="", api_key=None, voice_id="",
+                         model="", source="none")
 
 
 async def resolve_voice_config(

@@ -1602,8 +1602,9 @@ async def preview_voice_settings(
                             detail="这套语音配置还不完整（缺 Base URL 或音色）")
     try:
         audio = await synthesize(
-            provider=eff.provider, base_url=eff.base_url, api_key=eff.api_key or "",
-            voice_id=eff.voice_id, text="你好，这是我的声音。",
+            provider=eff.provider, protocol=eff.protocol, base_url=eff.base_url,
+            api_key=eff.api_key or "", voice_id=eff.voice_id,
+            text="你好，这是我的声音。",
             style="自然、日常，像随口说的。", model=eff.model or "",
         )
     except VoiceSynthError as e:

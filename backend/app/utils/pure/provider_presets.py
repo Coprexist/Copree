@@ -5,6 +5,8 @@ LLM 厂商预设 — 常用 API 提供商的默认配置
 
 from typing import NotRequired, TypedDict
 
+from app.utils.pure.protocols import protocol_for_preset
+
 
 class ProviderPreset(TypedDict):
     """一家 API 提供商的预设——LLM 与语音（TTS）共用这一份形状。
@@ -36,12 +38,17 @@ class ProviderPreset(TypedDict):
     voice_id: NotRequired[str]       # 默认音色；用户可换成自己的（各家 id 体系不同，不校验格式）
     voices: NotRequired[list[dict]]  # 建议音色 {value, label}
     style_hint: NotRequired[bool]    # 是否吃自由语气描述（Breeze 的 instructions；MiniMax 只认枚举）
+    # ── 协议（三类共用）──
+    # 请求形状的 key，见 utils/pure/protocols.py。不写时按类别与条目推断
+    # （LLM → openai-chat；breeze → breeze-tts；minimax* → minimax-tts；
+    #  实时语音取 adapter）。新增预设请显式写。
+    protocol: NotRequired[str]
     # ── 实时语音（kind="realtime"）──
     # 一次通话、双向音频的事件适配器名（见 services/realtime/providers 的 ADAPTER），
-    # 例如 qwen-live / openai-realtime。
-    # base_url 仍是供应商根地址（https），通话端点单独放 ws_url：
-    # 两类地址互换没有任何好处，反而会让「这个预设是不是聊天端点」变得说不清。
+    # 例如 qwen-live / openai-realtime。历史字段，新代码用 protocol。
     adapter: NotRequired[str]
+    # 通话端点（wss）。base_url 仍是供应商根地址（https）：两类地址互换没有好处，
+    # 反而会让「这个预设是不是聊天端点」变得说不清。
     ws_url: NotRequired[str]
     # 标了它的预设会在启动时直接变成一条"配置项"（见 services/agent/provider_bootstrap）：
     # 主流厂商升级后本该就位，不该等使用者一个个去点。管理员删过的配置项不会再补。
@@ -643,6 +650,8 @@ def _normalized(p: ProviderPreset) -> ProviderPreset:
         "global_default_chat_model": p.get("global_default_chat_model"),
         "global_default_work_model": p.get("global_default_work_model"),
         "auto_config": p.get("auto_config", False),
+        # 协议：显式写的优先，没写的按类别与条目推断（单一来源在 protocols.py）
+        "protocol": protocol_for_preset(p),
         # 语音侧字段：LLM 预设没有就留空，前端按 kind 决定显示哪一半
         "adapter": p.get("adapter", ""),
         "ws_url": p.get("ws_url", ""),

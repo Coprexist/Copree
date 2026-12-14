@@ -1,5 +1,6 @@
 """用户自己的 API 配置 —— 两层结构的管理接口
 
+    GET    /user/api-config/protocols?kind=llm     可选的接入协议（只列已实现的）
     GET    /user/api-config/providers?kind=llm     厂商（带名下配置档）
     POST   /user/api-config/providers              新建/接入一家厂商
     POST   /user/api-config/providers/connect      从内置预设批量接入
@@ -12,7 +13,10 @@
 
 「默认配置」已于 2026-11-28 从「每个 kind 一条全局默认档」改成「每个场景一条有序序列」，
 相关接口拆到 routers/user_api_config_scenarios.py（清单、总开关、序列、红点已读）。
-本文件只管厂商与配置档本身。
+本文件只管协议清单、厂商与配置档本身。
+
+协议是「请求怎么发」（代码实现，见 services/protocols/），厂商是「发给谁」（地址与 Key）。
+两者分开之后，同一协议下的多家厂商只换数据，不换请求代码。
 
 Key 一律加密存、只回末四位；没有"读出明文"的接口——那接口等于把钥匙串挂在门上。
 
@@ -51,7 +55,11 @@ class ProviderIn(BaseModel):
     kind: str = "llm"
     name: str | None = Field(None, max_length=80)
     preset_key: str | None = Field(None, max_length=40)
+    # 接入协议：不传时 LLM 默认 openai-chat，其余类别必须显式选
+    protocol: str | None = Field(None, max_length=40)
     base_url: str | None = None
+    # 通话端点（wss），仅实时语音；自定义实时语音必须填
+    ws_url: str | None = None
     api_key: str | None = None          # 这家的默认 Key；空串 = 清空
     options: list[dict] | None = None   # [{value,label}]
     default_primary: str | None = Field(None, max_length=200)
@@ -136,6 +144,12 @@ async def _profile_usage(db: AsyncSession, profile_ids: list[int]) -> dict[int, 
     return usage
 
 
+def _protocol_label(protocol: str | None) -> str:
+    from app.services.protocols.registry import protocol_label
+
+    return protocol_label(protocol)
+
+
 def _provider_dict(p: UserApiProvider, profiles: list[UserApiProfile],
                    usage: dict[int, list[dict]] | None = None) -> dict:
     return {
@@ -143,7 +157,10 @@ def _provider_dict(p: UserApiProvider, profiles: list[UserApiProfile],
         "kind": p.kind,
         "name": p.name,
         "preset_key": p.preset_key,
+        "protocol": p.protocol or "openai-chat",
+        "protocol_label": _protocol_label(p.protocol),
         "base_url": p.base_url,
+        "ws_url": p.ws_url or "",
         "has_key": bool(p.default_api_key_encrypted),
         "key_last4": _last4(p.default_api_key_encrypted),
         "options": p.options or [],
@@ -166,6 +183,50 @@ def _check_kind(kind: str) -> str:
     return kind
 
 
+def _pick_ws_url(kind: str, value: str | None) -> str | None:
+    """通话端点只对实时语音有意义；其余类别一律存 NULL。"""
+    if kind != "realtime":
+        return None
+    url = (value or "").strip()
+    if not url:
+        return None
+    if not url.startswith("wss://") and not url.startswith("ws://"):
+        raise HTTPException(
+            status_code=400,
+            detail="通话端点要填 wss:// 地址（本地调试可用 ws://）",
+        )
+    return url
+
+
+def _check_protocol(kind: str, protocol: str | None) -> str:
+    """协议必须存在且与类别一致；LLM 不写就是 openai-chat。
+
+    其余类别没有默认值：语音条与通话的请求形状是各家私有，替用户猜一个
+    只会在第一次调用时报一个与配置无关的错。
+    """
+    from app.services.protocols.registry import ADAPTERS, protocol_label
+    from app.utils.pure.protocols import protocol_kind as known_kind
+
+    if not protocol:
+        if kind == "llm":
+            return "openai-chat"
+        raise HTTPException(status_code=400, detail="请选择接入协议")
+
+    actual = known_kind(protocol)
+    if actual is None:
+        raise HTTPException(status_code=400, detail=f"未知的接入协议：{protocol}")
+    if actual != kind:
+        raise HTTPException(
+            status_code=400,
+            detail=f"协议「{protocol_label(protocol)}」属于另一类配置，不能用在 {kind} 上",
+        )
+    # 类别表里有、实现表里没有 = 登记了但还没实现；这种情况在保存时就拦下，
+    # 而不是等第一次请求时才发现发不出去。
+    if protocol not in ADAPTERS:
+        raise HTTPException(status_code=400, detail=f"协议 {protocol} 尚未实现")
+    return protocol
+
+
 # 两张表的 Key 列名不同（厂商 default_api_key_encrypted / 配置档 api_key_encrypted），
 # 所以字段名必须显式传：写错的名字不会报错——SQLAlchemy 允许在实例上挂任意属性，只是
 # 那一次保存永远落不了库。表现就是「填了 Key、点保存、重开还是空」（2026-11-22 oxo 报）。
@@ -178,6 +239,23 @@ def _apply_key(model, raw: str | None, field: str) -> None:
     if raw is None:
         return
     setattr(model, field, encrypt_api_key(raw) if raw.strip() else None)
+
+
+# ── 协议 ──────────────────────────────────────────────────────────────
+
+@router.get("/protocols")
+async def list_protocols(
+    kind: str = "llm",
+    current_user: dict = Depends(get_current_user),
+):
+    """某类别可选的接入协议（前端「先选协议再选厂商」的数据源）。
+
+    只列已实现的协议：没写客户端的协议选了也发不出请求，列出来只会制造一次错误的配置。
+    """
+    from app.services.protocols.registry import protocols_for_kind
+
+    checked = _check_kind(kind)
+    return {"protocols": protocols_for_kind(checked)}
 
 
 # ── 厂商 ──────────────────────────────────────────────────────────────
@@ -227,7 +305,14 @@ async def create_provider(
     kind = _check_kind(req.kind)
     preset = _preset_of(req.preset_key, kind)
     defaults = _preset_values(preset)
+    protocol = _check_protocol(kind, req.protocol or defaults["protocol"])
     base_url = req.base_url or defaults["base_url"]
+    ws_url = _pick_ws_url(kind, req.ws_url or defaults["ws_url"])
+    if kind == "realtime" and not ws_url:
+        raise HTTPException(
+            status_code=400,
+            detail="实时语音需要填写通话端点（wss://…）；自定义厂商没有预设默认值",
+        )
     # 预设原地址就不用探测：平台已经给过结论，为每一家各等 5 秒换不来新信息；
     # 一旦地址被改成别处（中转站、本机服务），就必须重新认。
     layout = await _decide_layout(
@@ -244,6 +329,8 @@ async def create_provider(
         kind=kind,
         name=req.name or (preset["label"] if preset else "自定义厂商"),
         preset_key=defaults["preset_key"],
+        protocol=protocol,
+        ws_url=ws_url,
         base_url=base_url,
         options=req.options if req.options is not None else defaults["options"],
         default_primary=req.default_primary or defaults["default_primary"],
@@ -308,6 +395,13 @@ async def update_provider(
                   "thinking_supported", "options"):
         if field in req.model_fields_set and getattr(req, field) is not None:
             setattr(provider, field, getattr(req, field))
+
+    if "protocol" in req.model_fields_set and req.protocol:
+        provider.protocol = _check_protocol(provider.kind, req.protocol)
+    if "ws_url" in req.model_fields_set:
+        provider.ws_url = _pick_ws_url(provider.kind, req.ws_url)
+    if provider.kind == "realtime" and not provider.ws_url:
+        raise HTTPException(status_code=400, detail="实时语音需要填写通话端点（wss://…）")
 
     # 何时重算布局：用户手选了、或者地址/主型号变了（换了服务就该重新认一次）。
     # 只改名字、Key、模型清单时不重算：那不会改变对端模板。
@@ -528,8 +622,8 @@ def _preset_values(preset: ProviderPreset | None) -> dict:
     把预设值当作布局直接抄下来，正是自建地址拿到默认 anywhere、每轮 500 的来源。
     """
     if not preset:
-        return {"preset_key": None, "base_url": "", "options": None,
-                "default_primary": None, "default_secondary": None,
+        return {"preset_key": None, "protocol": None, "base_url": "", "ws_url": None,
+                "options": None, "default_primary": None, "default_secondary": None,
                 "thinking_supported": False}
     # 下拉项：LLM 取 models、语音取 voices，统一成 [{value,label}]
     rows = preset["models"] or preset["voices"]
@@ -537,7 +631,9 @@ def _preset_values(preset: ProviderPreset | None) -> dict:
                for r in rows if r.get("value")]
     return {
         "preset_key": preset["key"],
+        "protocol": preset["protocol"],
         "base_url": preset["base_url"],
+        "ws_url": preset.get("ws_url") or None,
         "options": options or None,
         # 主模型：LLM 是 chat_model、语音是 voice_id（同一个位置，两种叫法）
         "default_primary": preset["chat_model"] or preset["voice_id"] or None,

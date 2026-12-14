@@ -39,7 +39,16 @@ class UserApiProvider(Base):
         comment="归属用户（users.id）",
     )
     kind = Column(String(16), nullable=False, default="llm",
-                  comment="llm | voice：同表两类，界面互不串")
+                  comment="llm | voice | realtime：同表三类，界面互不串")
+    protocol = Column(
+        String(40), nullable=False, default="openai-chat", server_default="openai-chat",
+        comment="接入协议（utils/pure/protocols.py 的 key）：请求怎么发、回包怎么读。"
+                "kind 是协议的一阶投影，两者必须一致",
+    )
+    ws_url = Column(
+        Text, nullable=True,
+        comment="通话端点（wss），仅实时语音使用；NULL = 用内置预设默认值",
+    )
     name = Column(String(80), nullable=False,
                   comment="展示名，接入内置时可改（「通义」「通义·内网」）")
     preset_key = Column(

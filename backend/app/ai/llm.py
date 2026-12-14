@@ -318,12 +318,14 @@ def _request_timeout(api_base_url: str) -> float:
 
 
 def _build_request_url_and_headers(api_base_url: str, api_key: str | None) -> tuple[str, dict]:
-    """构建 LLM API 请求 URL 和 headers（流式/非流式共用）。"""
-    url = chat_completions_url(api_base_url)
-    headers = {"Content-Type": "application/json"}
-    if api_key:
-        headers["Authorization"] = f"Bearer {api_key}"
-    return url, headers
+    """构建 LLM API 请求 URL 和 headers（流式/非流式共用）。
+
+    形状归协议层：这里只声明「这次走 openai-chat」，端点与鉴权头由它给。
+    将来接 Anthropic / Gemini 时，换的是这里取的协议，不是再写一份拼 URL 的代码。
+    """
+    from app.services.protocols.registry import chat_adapter
+
+    return chat_adapter("openai-chat").request_url_and_headers(api_base_url, api_key)
 
 
 def _build_chat_payload(

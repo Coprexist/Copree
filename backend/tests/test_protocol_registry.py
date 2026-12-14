@@ -1,0 +1,82 @@
+"""协议注册表的一致性：纯数据表与实现表必须一一对应。
+
+这张测试替代「目录自动发现」的便利：新增协议仍要显式登记，但漏登记会立刻红，
+而不是等到某个厂商在前端出现、点下去报 404 才发现。
+
+守四件事：
+
+1. utils/pure/protocols.PROTOCOL_KINDS 与 services/protocols.ADAPTERS 是同一组 key；
+2. 每条协议的显示名与说明非空（前端选择器直接用）；
+3. chat 协议能给出端点与鉴权头，且不重复版本段；
+4. 按类别取协议时类别正确、每类至少一条。
+"""
+import pytest
+
+from app.services.protocols.base import ChatAdapter, RealtimeAdapter, SpeechAdapter
+from app.services.protocols.registry import (
+    ADAPTERS, chat_adapter, protocols_for_kind, realtime_adapter, speech_adapter,
+)
+from app.utils.pure.protocols import PROTOCOL_KINDS
+
+KINDS = ("llm", "voice", "realtime")
+
+
+def test_registry_and_kind_table_match():
+    assert set(ADAPTERS) == set(PROTOCOL_KINDS), (
+        "协议实现表与类别表必须一一对应：新增协议两处都要登记"
+    )
+
+
+def test_every_adapter_has_display_fields():
+    for key, adapter in ADAPTERS.items():
+        assert adapter.key == key
+        assert adapter.label.strip(), f"{key} 缺少显示名"
+        assert adapter.summary.strip(), f"{key} 缺少说明"
+
+
+def test_chat_adapter_builds_endpoint_and_auth():
+    adapter = chat_adapter("openai-chat")
+    assert isinstance(adapter, ChatAdapter)
+
+    url, headers = adapter.request_url_and_headers("https://api.deepseek.com", "sk-x")
+    assert url == "https://api.deepseek.com/v1/chat/completions"
+    assert headers["Authorization"] == "Bearer sk-x"
+
+    # 已有版本段的地址不再补 /v1（dashscope 的 compatible-mode 就是这种）
+    url, _ = adapter.request_url_and_headers(
+        "https://dashscope.aliyuncs.com/compatible-mode/v1", None)
+    assert url == "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions"
+    assert "Authorization" not in adapter.request_url_and_headers("https://x.test", None)[1]
+
+
+def test_speech_adapters_cover_three_shapes():
+    keys = {adapter.key for adapter in ADAPTERS.values() if isinstance(adapter, SpeechAdapter)}
+    assert keys == {"breeze-tts", "minimax-tts", "openai-speech"}
+    for key in keys:
+        assert callable(speech_adapter(key).synthesize)
+
+
+def test_realtime_adapters_expose_event_mapping():
+    for key in ("qwen-live", "openai-realtime"):
+        adapter = realtime_adapter(key)
+        assert isinstance(adapter, RealtimeAdapter)
+        assert adapter.adapter.name  # 事件映射对象自带名字
+        assert callable(adapter.adapter.parse_event)
+
+
+def test_wrong_kind_is_rejected():
+    with pytest.raises(KeyError):
+        chat_adapter("breeze-tts")
+    with pytest.raises(KeyError):
+        speech_adapter("openai-chat")
+    with pytest.raises(KeyError):
+        realtime_adapter("openai-chat")
+
+
+def test_protocols_for_kind_is_complete():
+    for kind in KINDS:
+        rows = protocols_for_kind(kind)
+        assert rows, f"{kind} 一条协议都没有"
+        for row in rows:
+            assert PROTOCOL_KINDS[row["key"]] == kind
+            assert row["label"] and row["summary"]

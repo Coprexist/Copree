@@ -73,6 +73,8 @@ async def prepare_call(
             api_key=resolved.api_key,
             model=resolved.model,
             voice=resolved.voice,
+            protocol=resolved.protocol,
+            ws_url=resolved.ws_url,
         )
     except (RealtimeNotConfigured, ValueError) as exc:
         logger.info("AI %s 没有可用的实时语音配置：%s", agent_id, exc)

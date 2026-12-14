@@ -274,8 +274,8 @@ async def test_send_voice_goes_through_intake(migrated_db, monkeypatch):
     async def _noop(*_a, **_kw):
         return None
 
-    eff = SimpleNamespace(provider="openai", base_url="http://x", api_key="k",
-                          voice_id="v", model="")
+    eff = SimpleNamespace(provider="openai", protocol="openai-speech",
+                          base_url="http://x", api_key="k", voice_id="v", model="")
     cfg = SimpleNamespace(probe_ok=True, probed_at=None, probe_message="")
 
     async def _fake_voice_of(*_a, **_kw):

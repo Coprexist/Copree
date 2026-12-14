@@ -119,6 +119,7 @@ class SendVoice(ToolPlugin):
         # 见 chat/gm.py 里 created_at 的说明）。
         # 先把要用的配置取成普通值，再结束事务去合成。
         provider = eff.provider
+        protocol = eff.protocol
         base_url = eff.base_url
         api_key = eff.api_key or ""
         voice_id = eff.voice_id
@@ -126,7 +127,7 @@ class SendVoice(ToolPlugin):
         await db.commit()
         try:
             audio = await synthesize(
-                provider=provider, base_url=base_url, api_key=api_key,
+                provider=provider, protocol=protocol, base_url=base_url, api_key=api_key,
                 voice_id=voice_id, text=text, style=style, model=model,
             )
         except VoiceSynthError as e:

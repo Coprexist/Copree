@@ -39,6 +39,8 @@ class RealtimeConfig:
     api_key: str
     model: str
     voice: str
+    protocol: str        # 接入协议（qwen-live / openai-realtime …）
+    ws_url: str          # 通话端点（wss）；自定义厂商由厂商行提供
     profile_id: int
     owner_user_id: int   # 配置档所属账号；0 = 平台
 
@@ -75,10 +77,12 @@ async def _from_profile(db: AsyncSession, profile_id: int, voice: str) -> Realti
     if not provider.preset_key:
         raise RealtimeNotConfigured("绑定的实时语音配置没有写明厂商预设，无法确定连接地址")
     return RealtimeConfig(
-        preset_key=provider.preset_key,
+        preset_key=provider.preset_key or "",
         api_key=api_key,
         model=profile.primary_model or provider.default_primary or "",
         voice=voice,
+        protocol=provider.protocol or "",
+        ws_url=provider.ws_url or "",
         profile_id=profile.id,
         owner_user_id=int(profile.user_id),
     )

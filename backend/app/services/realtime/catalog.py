@@ -8,7 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from urllib.parse import quote
 
-from app.services.realtime.providers import adapter_for
+from app.services.protocols.registry import realtime_adapter
 from app.services.realtime.session import ProviderAdapter
 from app.utils.pure.provider_presets import ProviderPreset, get_preset
 
@@ -27,33 +27,44 @@ class RealtimeEndpoint:
 
 
 def realtime_endpoint(
-    preset_key: str, *, api_key: str, model: str = "", voice: str = ""
+    preset_key: str = "", *, api_key: str, model: str = "", voice: str = "",
+    protocol: str = "", ws_url: str = "",
 ) -> RealtimeEndpoint:
-    """按预设拼一条端点。
+    """拼一条通话端点：内置预设或自定义厂商，两路都走这里。
 
-    模型与音色都允许覆盖：预设给的是「这家默认用哪个」，用户填了就以用户的为准。
-    没给模型又没默认值时显式报错——地址拼对了但模型为空，连上去也是 4xx。
+    模型、音色、协议与端点都允许覆盖：预设给的是「这家默认用哪个」，厂商行上的值优先。
+    自定义厂商没有预设，协议与 wss 地址由厂商行提供；两者缺一就显式报错——
+    地址拼对了但模型为空，连上去也是 4xx。
     """
-    preset = get_preset(preset_key)
-    if preset is None:
-        raise ValueError(f"未知的供应商预设：{preset_key}")
-    if preset["kind"] != REALTIME_KIND:
+    preset = get_preset(preset_key) if preset_key else None
+    if preset is not None and preset["kind"] != REALTIME_KIND:
         raise ValueError(
             f"预设 {preset_key} 不是实时语音类别（kind={preset['kind']}），"
             "实时语音请选 kind=realtime 的预设"
         )
-    adapter = adapter_for(preset["adapter"])
-    resolved_model = (model or preset["chat_model"] or "").strip()
+
+    chosen_protocol = (protocol or (preset.get("protocol") if preset else "")
+                       or (preset.get("adapter") if preset else "") or "")
+    if not chosen_protocol:
+        raise ValueError("这条实时语音配置没有协议，无法确定事件格式")
+    adapter = realtime_adapter(str(chosen_protocol)).adapter
+
+    resolved_model = (model or (preset["chat_model"] if preset else "") or "").strip()
     if not resolved_model:
-        raise ValueError(f"预设 {preset_key} 没有默认实时模型，请指定模型名")
-    if not preset["ws_url"]:
-        raise ValueError(f"预设 {preset_key} 没有通话端点（ws_url），无法建立连接")
+        raise ValueError("这条实时语音配置没有模型名，请先填写模型")
+
+    endpoint_url = (ws_url or (preset.get("ws_url") if preset else "") or "").strip()
+    if not endpoint_url:
+        raise ValueError("这条实时语音配置没有通话端点（wss_url），无法建立连接")
+
+    resolved_voice = (voice or (preset["voice_id"] if preset else "")
+                      or (_first_voice(preset) if preset else "")).strip()
     return RealtimeEndpoint(
         adapter=adapter,
-        url=_with_model(preset["ws_url"], resolved_model),
+        url=_with_model(endpoint_url, resolved_model),
         headers=adapter.auth_headers(api_key),
         model=resolved_model,
-        voice=(voice or preset["voice_id"] or _first_voice(preset)).strip(),
+        voice=resolved_voice,
     )
 
 

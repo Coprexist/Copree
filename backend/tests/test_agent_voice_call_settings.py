@@ -31,10 +31,13 @@ async def _seed() -> None:
         ))
         await db.execute(text(
             "INSERT INTO user_api_providers "
-            "(id, user_id, kind, name, preset_key, base_url, default_primary, sort_order) VALUES "
-            "(71, 1, 'realtime', '通话厂商-绑定', 'qwen-audio-live', "
+            "(id, user_id, kind, name, preset_key, protocol, ws_url, base_url, "
+            " default_primary, sort_order) VALUES "
+            "(71, 1, 'realtime', '通话厂商-绑定', 'qwen-audio-live', 'qwen-live', "
+            " 'wss://dashscope.aliyuncs.com/api-ws/v1/realtime', "
             " 'https://dashscope.aliyuncs.com', 'qwen-audio-4.0-realtime-preview', 0), "
-            "(72, 1, 'voice', '语音厂商-绑定', 'breeze', 'https://api.breeze.blue/v1', '', 0)"
+            "(72, 1, 'voice', '语音厂商-绑定', 'breeze', 'breeze-tts', NULL, "
+            " 'https://api.breeze.blue/v1', '', 0)"
         ))
         await db.execute(
             text(

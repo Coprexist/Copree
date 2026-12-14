@@ -57,9 +57,11 @@ def test_non_realtime_preset_is_rejected():
         realtime_endpoint("breeze", api_key="k")
 
 
-def test_unknown_preset_is_rejected():
-    with pytest.raises(ValueError, match="未知的供应商预设"):
-        realtime_endpoint("nope", api_key="k")
+def test_missing_protocol_and_endpoint_are_rejected():
+    with pytest.raises(ValueError, match="没有协议"):
+        realtime_endpoint("", api_key="k")
+    with pytest.raises(ValueError, match="没有通话端点"):
+        realtime_endpoint("", api_key="k", protocol="qwen-live", model="m")
 
 
 def test_adapter_registry_covers_both_families():
