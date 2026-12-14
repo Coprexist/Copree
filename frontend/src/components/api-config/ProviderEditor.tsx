@@ -76,6 +76,7 @@ export default function ProviderEditor({
   const [protocol, setProtocol] = useState('')
   const [baseUrl, setBaseUrl] = useState('')
   const [wsUrl, setWsUrl] = useState('')
+  const [ttsModel, setTtsModel] = useState('')
   const [apiKey, setApiKey] = useState('')
   const [primary, setPrimary] = useState('')
   const [secondary, setSecondary] = useState('')
@@ -110,6 +111,7 @@ export default function ProviderEditor({
         setProtocol(row.protocol || '')
         setBaseUrl(row.base_url || '')
         setWsUrl(row.ws_url || '')
+        setTtsModel(row.tts_model || '')
         setApiKey('')
         setPrimary(row.default_primary || '')
         setSecondary(row.default_secondary || '')
@@ -132,6 +134,7 @@ export default function ProviderEditor({
         setProtocol(preset.protocol || '')
         setBaseUrl(preset.base_url || '')
         setWsUrl(preset.ws_url || '')
+        setTtsModel(preset.tts_model || '')
         setApiKey('')
         setPrimary(preset.chat_model || preset.voice_id || '')
         setSecondary(preset.work_model || '')
@@ -253,6 +256,8 @@ export default function ProviderEditor({
       ws_url: kind === 'realtime' ? wsUrl.trim() : undefined,
       default_primary: primary.trim() || null,
       default_secondary: secondary.trim() || null,
+      // 语音没有副模型：合成模型单独一列，别借用 default_secondary
+      tts_model: isVoice ? (ttsModel.trim() || null) : undefined,
       options: options.filter((o) => o.value.trim()),
       thinking_supported: thinking,
       system_layout: layout || null,
@@ -384,15 +389,25 @@ export default function ProviderEditor({
             {isVoice ? (
               /* 音色 id 是账号资源，只能由用户填自己账号下的；清单（providerVoices）是他自己维护的，
                  只用来"点一下填进去"，不能反过来限制填什么。 */
-              <Input
-                label={t('apiConfig:providerVoicePrimary')}
-                fieldSize="sm"
-                className="font-mono"
-                value={primary}
-                onChange={(e) => setPrimary(e.target.value)}
-                placeholder={t('apiConfig:providerVoicePlaceholder')}
-                hint={t('apiConfig:providerVoiceHint')}
-              />
+              <>
+                <Input
+                  label={t('apiConfig:providerVoicePrimary')}
+                  fieldSize="sm"
+                  className="font-mono"
+                  value={primary}
+                  onChange={(e) => setPrimary(e.target.value)}
+                  placeholder={t('apiConfig:providerVoicePlaceholder')}
+                  hint={t('apiConfig:providerVoiceHint')}
+                />
+                <Input
+                  label={t('apiConfig:providerTtsModel')}
+                  fieldSize="sm"
+                  className="font-mono"
+                  value={ttsModel}
+                  onChange={(e) => setTtsModel(e.target.value)}
+                  hint={t('apiConfig:providerTtsModelHint')}
+                />
+              </>
             ) : (
               <Select
                 label={isRealtime ? t('apiConfig:providerPrimaryRealtime') : t('apiConfig:providerPrimary')}

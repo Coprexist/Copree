@@ -210,6 +210,7 @@ async def test_voice_preset_fills_nothing_private(migrated_db):
         assert provider["base_url"] == "https://api.breeze.blue/v1"
         assert provider["default_primary"] is None, "预设不代填音色（只在创建它的账号下有效）"
         assert provider["default_secondary"] is None, "语音没有副模型"
+        assert provider["tts_model"] == "breeze-tts-2", "预设的合成模型落在 tts_model"
         assert not provider["options"], "预设不带私有音色清单"
 
 

@@ -60,6 +60,8 @@ class ProviderIn(BaseModel):
     base_url: str | None = None
     # 通话端点（wss），仅实时语音；自定义实时语音必须填
     ws_url: str | None = None
+    # 语音合成模型，仅 kind=voice；不放进 default_secondary（语音没有副模型）
+    tts_model: str | None = Field(None, max_length=120)
     api_key: str | None = None          # 这家的默认 Key；空串 = 清空
     options: list[dict] | None = None   # [{value,label}]
     default_primary: str | None = Field(None, max_length=200)
@@ -166,6 +168,7 @@ def _provider_dict(p: UserApiProvider, profiles: list[UserApiProfile],
         "options": p.options or [],
         "default_primary": p.default_primary,
         "default_secondary": p.default_secondary,
+        "tts_model": p.tts_model or "",
         "thinking_supported": bool(p.thinking_supported),
         "system_layout": p.system_layout,
         # 布局的判定证据：source 为空表示"从未判定"，界面据此显示「自动识别」
@@ -331,6 +334,7 @@ async def create_provider(
         preset_key=defaults["preset_key"],
         protocol=protocol,
         ws_url=ws_url,
+        tts_model=req.tts_model or defaults["tts_model"],
         base_url=base_url,
         options=req.options if req.options is not None else defaults["options"],
         default_primary=req.default_primary or defaults["default_primary"],
@@ -391,11 +395,13 @@ async def update_provider(
 ):
     provider = await _own_provider(db, provider_id, current_user["user_id"])
     # system_layout 不在这份列表里：它不是"随手改的字段"，而是要重算的判定结论
-    for field in ("name", "base_url", "default_primary", "default_secondary",
+    for field in ("name", "base_url", "default_primary", "default_secondary", "tts_model",
                   "thinking_supported", "options"):
         if field in req.model_fields_set and getattr(req, field) is not None:
             setattr(provider, field, getattr(req, field))
 
+    if "tts_model" in req.model_fields_set:
+        provider.tts_model = (req.tts_model or "").strip() or None
     if "protocol" in req.model_fields_set and req.protocol:
         provider.protocol = _check_protocol(provider.kind, req.protocol)
     if "ws_url" in req.model_fields_set:
@@ -624,7 +630,7 @@ def _preset_values(preset: ProviderPreset | None) -> dict:
     if not preset:
         return {"preset_key": None, "protocol": None, "base_url": "", "ws_url": None,
                 "options": None, "default_primary": None, "default_secondary": None,
-                "thinking_supported": False}
+                "tts_model": None, "thinking_supported": False}
     # 下拉项：LLM 取 models、语音取 voices，统一成 [{value,label}]
     rows = preset["models"] or preset["voices"]
     options = [{"value": r.get("value", ""), "label": r.get("label") or r.get("value", "")}
@@ -637,8 +643,9 @@ def _preset_values(preset: ProviderPreset | None) -> dict:
         "options": options or None,
         # 主模型：LLM 是 chat_model、语音是 voice_id（同一个位置，两种叫法）
         "default_primary": preset["chat_model"] or preset["voice_id"] or None,
-        # 语音没有「工作模型」：这个位置放合成模型（openai-speech 的 model / Groq 的 Orpheus）
-        "default_secondary": preset["work_model"] or preset.get("tts_model") or None,
+        "default_secondary": preset["work_model"] or None,
+        # 语音合成模型单独一列：语音没有副模型，别借用 LLM 的工作模型字段
+        "tts_model": preset.get("tts_model") or None,
         "thinking_supported": preset["thinking_supported"],
     }
 

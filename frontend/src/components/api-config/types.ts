@@ -39,6 +39,8 @@ export interface ApiProvider {
   base_url: string
   /** 通话端点（wss），仅实时语音 */
   ws_url: string
+  /** 语音合成模型，仅语音条（openai-speech 的 model / Groq 的 Orpheus） */
+  tts_model: string
   has_key: boolean
   key_last4: string
   options: ModelOption[]
@@ -63,6 +65,7 @@ export interface BuiltinPreset {
   chat_model?: string
   work_model?: string
   voice_id?: string
+  tts_model?: string
   models?: ModelOption[]
   voices?: ModelOption[]
   thinking_supported: boolean
@@ -77,6 +80,7 @@ export const EMPTY_PROVIDER: Omit<ApiProvider, 'id'> = {
   protocol_label: '',
   base_url: '',
   ws_url: '',
+  tts_model: '',
   has_key: false,
   key_last4: '',
   options: [],

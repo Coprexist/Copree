@@ -49,6 +49,11 @@ class UserApiProvider(Base):
         Text, nullable=True,
         comment="通话端点（wss），仅实时语音使用；NULL = 用内置预设默认值",
     )
+    tts_model = Column(
+        String(120), nullable=True,
+        comment="语音合成模型（openai-speech 的 model / Groq 的 Orpheus）；仅 kind=voice 使用。"
+                "不塞进 default_secondary：那一列是 LLM 的工作模型，语音没有副模型",
+    )
     name = Column(String(80), nullable=False,
                   comment="展示名，接入内置时可改（「通义」「通义·内网」）")
     preset_key = Column(

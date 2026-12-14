@@ -406,7 +406,7 @@ def resolve_voice_from(*, voice=None, user=None, profile=None, provider=None) ->
             api_key=_decrypt(profile.api_key_encrypted)
             or _decrypt(provider.default_api_key_encrypted),
             voice_id=profile.primary_model or provider.default_primary or "",
-            model=provider.default_secondary or "",
+            model=getattr(provider, "tts_model", None) or "",
             source="profile",
         )
 
