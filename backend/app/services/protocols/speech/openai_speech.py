@@ -8,7 +8,9 @@ from __future__ import annotations
 import httpx
 
 from app.services.protocols.base import SpeechAdapter
-from app.services.protocols.speech.common import base_of, http_error, post, require_audio
+from app.services.protocols.speech.common import (
+    base_of, http_error, openai_speech_body, post, require_audio,
+)
 
 
 async def synthesize(
@@ -19,12 +21,7 @@ async def synthesize(
     resp = await post(
         client, f"{base_of(base_url)}/audio/speech",
         headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-        json={
-            "model": (model or "").strip() or "tts-1",
-            "input": text,
-            "voice": voice_id,
-            "response_format": "mp3",
-        },
+        json=openai_speech_body(text=text, voice_id=voice_id, model=model),
     )
     if resp.status_code != 200:
         raise http_error(resp, api_key, "语音合成失败")

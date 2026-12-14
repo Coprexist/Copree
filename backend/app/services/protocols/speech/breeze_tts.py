@@ -1,13 +1,13 @@
 """Breeze 语音合成：沿用 ElevenLabs 那套 /text-to-speech/{voice}。
 
-返回裸 mp3；instructions 字段就是「这句怎么说」。
+返回裸 mp3；instructions 字段就是「这句怎么说」。model 可选（Breeze 侧默认可用）。
 """
 from __future__ import annotations
 
 import httpx
 
 from app.services.protocols.base import SpeechAdapter
-from app.services.protocols.speech.common import base_of, http_error, post, require_audio
+from app.services.protocols.speech.elevenlabs_style import synthesize_style
 
 
 async def synthesize(
@@ -15,23 +15,15 @@ async def synthesize(
     base_url: str, api_key: str, voice_id: str, text: str,
     style: str = "", model: str = "",
 ) -> bytes:
-    body: dict = {"text": text}
-    if style.strip():
-        body["instructions"] = style.strip()
-    resp = await post(
-        client,
-        f"{base_of(base_url)}/text-to-speech/{voice_id}?output_format=mp3",
-        headers={"Content-Type": "application/json", "xi-api-key": api_key},
-        json=body,
+    return await synthesize_style(
+        client, base_url=base_url, api_key=api_key, voice_id=voice_id,
+        text=text, style=style, model=model, output_format="mp3", what="Breeze 合成",
     )
-    if resp.status_code != 200:
-        raise http_error(resp, api_key, "Breeze 合成失败")
-    return require_audio(resp.content, "Breeze ")
 
 
 ADAPTER = SpeechAdapter(
     key="breeze-tts",
-    label="Breeze 语音合成",
-    summary="POST /text-to-speech/{voice}，接受自由语气描述（instructions）。",
+    label="ElevenLabs 风格语音合成（Breeze 等）",
+    summary="POST /text-to-speech/{voice}，接受自由语气描述（instructions），按 mp3 返回。",
     synthesize=synthesize,
 )

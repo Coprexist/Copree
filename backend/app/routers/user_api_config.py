@@ -637,7 +637,8 @@ def _preset_values(preset: ProviderPreset | None) -> dict:
         "options": options or None,
         # 主模型：LLM 是 chat_model、语音是 voice_id（同一个位置，两种叫法）
         "default_primary": preset["chat_model"] or preset["voice_id"] or None,
-        "default_secondary": preset["work_model"] or None,
+        # 语音没有「工作模型」：这个位置放合成模型（openai-speech 的 model / Groq 的 Orpheus）
+        "default_secondary": preset["work_model"] or preset.get("tts_model") or None,
         "thinking_supported": preset["thinking_supported"],
     }
 

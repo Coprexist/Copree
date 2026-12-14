@@ -17,7 +17,7 @@ CONTRACT_FIELDS = (
     "chat_model", "work_model", "embedding_model",
     "thinking_supported", "system_layout", "models",
     "global_default_chat_model", "global_default_work_model",
-    "auto_config", "voice_id", "voices", "style_hint",
+    "auto_config", "voice_id", "voices", "tts_model", "style_hint",
 )
 
 

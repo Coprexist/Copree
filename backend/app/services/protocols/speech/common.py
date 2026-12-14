@@ -60,6 +60,16 @@ def http_error(resp: httpx.Response, secret: str | None, what: str) -> VoiceSynt
     )
 
 
+def openai_speech_body(*, text: str, voice_id: str, model: str) -> dict:
+    """OpenAI /audio/speech 的请求体：Azure 与 OpenAI 同形，只有鉴权头不同。"""
+    return {
+        "model": (model or "").strip() or "tts-1",
+        "input": text,
+        "voice": voice_id,
+        "response_format": "mp3",
+    }
+
+
 def require_audio(data: bytes, what: str) -> bytes:
     """音频至少 512 字节：更短的多半是错误页或空响应"""
     if len(data) < 512:
@@ -73,6 +83,7 @@ __all__ = [
     "VoiceSynthError",
     "base_of",
     "http_error",
+    "openai_speech_body",
     "post",
     "redact",
     "require_audio",

@@ -7,17 +7,22 @@ from __future__ import annotations
 from app.services.protocols.base import (
     ChatAdapter, ProtocolAdapter, RealtimeAdapter, SpeechAdapter,
 )
-from app.services.protocols.chat import openai_chat
+from app.services.protocols.chat import azure_openai_chat, openai_chat
 from app.services.protocols.realtime import openai_realtime, qwen_live
-from app.services.protocols.speech import breeze_tts, minimax_tts, openai_speech
+from app.services.protocols.speech import (
+    azure_openai_speech, breeze_tts, elevenlabs_tts, minimax_tts, openai_speech,
+)
 
 # 元组顺序就是前端选择器的顺序（常见、通用的排在前面），改顺序只改这个元组。
 ADAPTERS: dict[str, ProtocolAdapter] = {
     adapter.ADAPTER.key: adapter.ADAPTER
     for adapter in (
         openai_chat,
+        azure_openai_chat,
         breeze_tts,
+        elevenlabs_tts,
         openai_speech,
+        azure_openai_speech,
         minimax_tts,
         qwen_live,
         openai_realtime,

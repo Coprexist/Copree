@@ -15,9 +15,12 @@ KIND_REALTIME = "realtime"
 # 测试会核对两张表是否一致（缺一处就红）。
 PROTOCOL_KINDS: dict[str, str] = {
     "openai-chat": KIND_LLM,
+    "azure-openai-chat": KIND_LLM,
     "breeze-tts": KIND_VOICE,
+    "elevenlabs-tts": KIND_VOICE,
     "minimax-tts": KIND_VOICE,
     "openai-speech": KIND_VOICE,
+    "azure-openai-speech": KIND_VOICE,
     "qwen-live": KIND_REALTIME,
     "openai-realtime": KIND_REALTIME,
 }

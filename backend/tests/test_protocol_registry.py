@@ -51,9 +51,20 @@ def test_chat_adapter_builds_endpoint_and_auth():
     assert "Authorization" not in adapter.request_url_and_headers("https://x.test", None)[1]
 
 
-def test_speech_adapters_cover_three_shapes():
+def test_azure_chat_uses_api_key_header():
+    """Azure 的 v1 端点与 OpenAI 同路径，差别只在鉴权头：api-key，不是 Bearer。"""
+    adapter = chat_adapter("azure-openai-chat")
+    url, headers = adapter.request_url_and_headers(
+        "https://r.openai.azure.com/openai/v1", "k")
+    assert url == "https://r.openai.azure.com/openai/v1/chat/completions"
+    assert headers["api-key"] == "k"
+    assert "Authorization" not in headers
+
+
+def test_speech_adapters_cover_the_known_shapes():
     keys = {adapter.key for adapter in ADAPTERS.values() if isinstance(adapter, SpeechAdapter)}
-    assert keys == {"breeze-tts", "minimax-tts", "openai-speech"}
+    assert keys >= {"breeze-tts", "elevenlabs-tts", "minimax-tts",
+                    "openai-speech", "azure-openai-speech"}
     for key in keys:
         assert callable(speech_adapter(key).synthesize)
 

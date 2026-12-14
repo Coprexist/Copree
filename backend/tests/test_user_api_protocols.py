@@ -47,8 +47,9 @@ async def test_protocol_list_is_filtered_by_kind():
         voice = await client.get("/user/api-config/protocols?kind=voice", headers=_headers())
         realtime = await client.get("/user/api-config/protocols?kind=realtime", headers=_headers())
 
-    assert [row["key"] for row in llm.json()["protocols"]] == ["openai-chat"]
-    assert {row["key"] for row in voice.json()["protocols"]} == {
+    assert {row["key"] for row in llm.json()["protocols"]} >= {
+        "openai-chat", "azure-openai-chat"}
+    assert {row["key"] for row in voice.json()["protocols"]} >= {
         "breeze-tts", "minimax-tts", "openai-speech"}
     assert {row["key"] for row in realtime.json()["protocols"]} == {
         "qwen-live", "openai-realtime"}

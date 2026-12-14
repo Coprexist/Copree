@@ -124,9 +124,12 @@ class User:   default: Config | None
 | 协议 | 类别 | 实现文件 |
 |---|---|---|
 | `openai-chat` | 文字 | `chat/openai_chat.py` |
+| `azure-openai-chat` | 文字 | `chat/azure_openai_chat.py` |
 | `breeze-tts` | 语音条 | `speech/breeze_tts.py` |
+| `elevenlabs-tts` | 语音条 | `speech/elevenlabs_tts.py` |
 | `minimax-tts` | 语音条 | `speech/minimax_tts.py` |
 | `openai-speech` | 语音条 | `speech/openai_speech.py` |
+| `azure-openai-speech` | 语音条 | `speech/azure_openai_speech.py` |
 | `qwen-live` | 通话 | `realtime/qwen_live.py` |
 | `openai-realtime` | 通话 | `realtime/openai_realtime.py` |
 

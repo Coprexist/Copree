@@ -39,6 +39,12 @@
 
 - API 配置改为「先选接入协议，再选厂商」：同一协议下的厂商只改地址、Key 与模型清单，请求格式相同。自定义厂商也可选协议；语音条与实时语音的协议没有默认值，必须选择。
 
+- 内置厂商补齐：文字 42 家、语音条 7 家、实时语音 2 家。新增火山方舟、百度千帆、腾讯混元（TokenHub）、讯飞星火、MiniMax 文字、阶跃星辰、百川、商汤、华为云盘古、Nebius、SambaNova、Chutes、Venice、Cohere、DeepInfra、Novita、魔搭、Azure OpenAI 与 Anthropic（OpenAI 兼容层）；语音新增 OpenAI、Groq、硅基流动、ElevenLabs、Azure OpenAI。
+
+- 内置厂商的模型清单更新到 2026-12：OpenAI 补到 GPT-6.3、Gemini 补到第 4 代、Kimi 补到 K3.1、Qwen 补到 Qwen4、智谱补到 GLM-5.4、Grok 补到 4.7、Mistral 补到 Large 4，并清理已下线的模型（Kimi K2.5、Cerebras Gemma 4 等）。
+
+- 接入协议新增 Azure OpenAI 文字、ElevenLabs 语音合成与 Azure OpenAI 语音合成；协议清单仍由后端注册表给出，前端不写死协议名。
+
 ### 🐛 修复
 
 - 额度余额改为两位小数：此前按 token 扣 0.01 credit 会被整数列舍成 0，按秒结算扣 0.5 会变成 1，账目与余额对不上。已存余额原样保留。
