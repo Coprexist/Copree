@@ -146,21 +146,27 @@ async def _profile_usage(db: AsyncSession, profile_ids: list[int]) -> dict[int, 
     return usage
 
 
-def _protocol_label(protocol: str | None) -> str:
-    from app.services.protocols.registry import protocol_label
+def _protocol_info(protocol: str | None) -> dict:
+    from app.services.protocols.registry import protocol_info
 
-    return protocol_label(protocol)
+    return protocol_info(protocol) or {}
 
 
 def _provider_dict(p: UserApiProvider, profiles: list[UserApiProfile],
                    usage: dict[int, list[dict]] | None = None) -> dict:
+    protocol = p.protocol or "openai-chat"
+    protocol_info = _protocol_info(protocol)
     return {
         "id": p.id,
         "kind": p.kind,
         "name": p.name,
         "preset_key": p.preset_key,
-        "protocol": p.protocol or "openai-chat",
-        "protocol_label": _protocol_label(p.protocol),
+        "protocol": protocol,
+        "protocol_label": protocol_info.get("label", ""),
+        "protocol_family": protocol_info.get("family", ""),
+        "protocol_family_label": protocol_info.get("family_label", ""),
+        "protocol_branch": protocol_info.get("branch", ""),
+        "protocol_branch_label": protocol_info.get("branch_label", ""),
         "base_url": p.base_url,
         "ws_url": p.ws_url or "",
         "has_key": bool(p.default_api_key_encrypted),

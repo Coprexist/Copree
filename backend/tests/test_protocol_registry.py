@@ -1,21 +1,24 @@
-"""协议注册表的一致性：纯数据表与实现表必须一一对应。
+"""协议注册表的一致性：纯数据表、协议族与实现表必须相互对应。
 
 这张测试替代「目录自动发现」的便利：新增协议仍要显式登记，但漏登记会立刻红，
 而不是等到某个厂商在前端出现、点下去报 404 才发现。
 
-守五件事：
+守这些事：
 
 1. utils/pure/protocols.PROTOCOL_KINDS 与 services/protocols.ADAPTERS 是同一组 key；
-2. 每条协议的显示名与说明非空（前端选择器直接用）；
-3. chat 协议能给出端点与鉴权头，且不重复版本段；
-4. 按类别取协议时类别正确、每类至少一条；
-5. voice 与 realtime 预设显式声明协议，不依赖类别兜底。
+2. 每个协议分支属于一个已登记的协议族，族类别与协议类别一致，族内分支 key 不重复；
+3. 每条协议分支的显示名与说明非空（前端选择器直接用）；
+4. 协议显示名由族与分支组合：多分支拼「族 · 分支」，单分支只用族名；
+5. chat 协议能给出端点与鉴权头，且不重复版本段；
+6. 按类别取协议时类别正确、按族归拢、每类至少一条；
+7. voice 与 realtime 预设显式声明协议，不依赖类别兜底。
 """
 import pytest
 
 from app.services.protocols.base import ChatAdapter, RealtimeAdapter, SpeechAdapter
 from app.services.protocols.registry import (
-    ADAPTERS, chat_adapter, protocols_for_kind, realtime_adapter, speech_adapter,
+    ADAPTERS, FAMILIES, chat_adapter, protocol_label, protocols_for_kind,
+    realtime_adapter, speech_adapter,
 )
 from app.utils.pure.protocols import PROTOCOL_KINDS
 from app.utils.pure.provider_presets import get_all_presets
@@ -32,8 +35,38 @@ def test_registry_and_kind_table_match():
 def test_every_adapter_has_display_fields():
     for key, adapter in ADAPTERS.items():
         assert adapter.key == key
-        assert adapter.label.strip(), f"{key} 缺少显示名"
-        assert adapter.summary.strip(), f"{key} 缺少说明"
+        assert adapter.branch.strip(), f"{key} 缺少分支 key"
+        assert adapter.branch_label.strip(), f"{key} 缺少分支显示名"
+        assert adapter.branch_summary.strip(), f"{key} 缺少分支说明"
+
+
+def test_every_adapter_belongs_to_a_registered_family():
+    for key, adapter in ADAPTERS.items():
+        family = FAMILIES.get(adapter.family)
+        assert family is not None, f"{key} 的协议族 {adapter.family} 未登记"
+        assert family.kind == PROTOCOL_KINDS[key], (
+            f"{key} 的类别与协议族 {family.key} 的类别不一致"
+        )
+        assert family.label.strip() and family.summary.strip()
+
+
+def test_family_branches_are_unique_and_non_empty():
+    pairs = {(a.family, a.branch) for a in ADAPTERS.values()}
+    assert len(pairs) == len(ADAPTERS), "同一族下的分支 key 不能重复"
+    assert {a.family for a in ADAPTERS.values()} == set(FAMILIES), (
+        "登记的族没有分支，或分支引用了未登记的族"
+    )
+
+
+def test_protocol_label_combines_family_and_branch():
+    assert protocol_label("minimax-tts") == FAMILIES["minimax-tts"].label
+    assert protocol_label("openai-chat") == (
+        f"{FAMILIES['openai-chat'].label} · {ADAPTERS['openai-chat'].branch_label}"
+    )
+    assert protocol_label("azure-openai-chat") == (
+        f"{FAMILIES['openai-chat'].label} · {ADAPTERS['azure-openai-chat'].branch_label}"
+    )
+    assert protocol_label("nope") == ""
 
 
 def test_chat_adapter_builds_endpoint_and_auth():
@@ -104,3 +137,9 @@ def test_protocols_for_kind_is_complete():
         for row in rows:
             assert PROTOCOL_KINDS[row["key"]] == kind
             assert row["label"] and row["summary"]
+            assert row["family"] in FAMILIES and row["family_label"]
+            assert row["family_summary"] and row["branch"] and row["branch_label"]
+        # 同族分支必须连续出现，前端把相邻行归到同一个族标题下
+        families = [row["family"] for row in rows]
+        collapsed = [f for i, f in enumerate(families) if i == 0 or families[i - 1] != f]
+        assert collapsed == list(dict.fromkeys(families)), "同族分支必须连续排列"

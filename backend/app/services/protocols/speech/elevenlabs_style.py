@@ -1,8 +1,8 @@
-"""ElevenLabs 风格的语音合成：POST /text-to-speech/{voice_id}，xi-api-key 鉴权。
+"""ElevenLabs 风格语音合成族（elevenlabs-tts）的公共实现：POST /text-to-speech/{voice_id}，xi-api-key 鉴权。
 
-Breeze 与 ElevenLabs 共用这一形状，差别只有两处，做成参数：
-- output_format：Breeze 收 mp3，ElevenLabs 要 mp3_44100_128；
-- 模型字段：两家都叫 model_id，Breeze 可省略、ElevenLabs 必须给。
+族写请求形状与响应处理；两个分支只在两处参数上不同：
+- output_format：ElevenLabs 用 mp3_44100_128，Breeze 用 mp3；
+- 模型字段：两家都叫 model_id，ElevenLabs 默认 eleven_multilingual_v2，Breeze 可省略。
 """
 from __future__ import annotations
 

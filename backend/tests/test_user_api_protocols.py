@@ -56,6 +56,21 @@ async def test_protocol_list_is_filtered_by_kind():
     for row in llm.json()["protocols"]:
         assert row["label"] and row["summary"]
 
+    # 协议族与分支：同族的多家厂商共用一个族，只在分支上不同
+    llm_rows = {row["key"]: row for row in llm.json()["protocols"]}
+    assert llm_rows["openai-chat"]["family"] == llm_rows["azure-openai-chat"]["family"]
+    assert llm_rows["openai-chat"]["family_label"] == llm_rows["azure-openai-chat"]["family_label"]
+    assert llm_rows["openai-chat"]["branch"] != llm_rows["azure-openai-chat"]["branch"]
+
+    voice_rows = {row["key"]: row for row in voice.json()["protocols"]}
+    assert voice_rows["openai-speech"]["family"] == voice_rows["azure-openai-speech"]["family"]
+    assert voice_rows["elevenlabs-tts"]["family"] == voice_rows["breeze-tts"]["family"]
+    assert voice_rows["breeze-tts"]["family"] != voice_rows["openai-speech"]["family"]
+
+    realtime_rows = {row["key"]: row for row in realtime.json()["protocols"]}
+    assert (realtime_rows["openai-realtime"]["family"]
+            == realtime_rows["azure-openai-realtime"]["family"])
+
 
 async def test_custom_speech_provider_declares_protocol():
     await _seed()
@@ -70,6 +85,10 @@ async def test_custom_speech_provider_declares_protocol():
     body = resp.json()
     assert body["protocol"] == "openai-speech"
     assert body["protocol_label"]
+    assert body["protocol_family"] == "openai-speech"
+    assert body["protocol_family_label"]
+    assert body["protocol_branch"] == "openai"
+    assert body["protocol_branch_label"]
 
 
 async def test_protocol_must_match_kind():

@@ -1,4 +1,4 @@
-"""ElevenLabs 原生语音合成：与 Breeze 同形，输出格式与模型字段按 ElevenLabs 的取值。"""
+"""ElevenLabs 语音分支：ElevenLabs 风格语音合成族，差异是输出格式与默认模型。"""
 from __future__ import annotations
 
 import httpx
@@ -23,7 +23,9 @@ async def synthesize(
 
 ADAPTER = SpeechAdapter(
     key="elevenlabs-tts",
-    label="ElevenLabs 语音合成",
-    summary="POST /text-to-speech/{voice}，xi-api-key 鉴权，model_id 选模型，输出 mp3。",
+    family="elevenlabs-tts",
+    branch="elevenlabs",
+    branch_label="ElevenLabs",
+    branch_summary="output_format=mp3_44100_128；model_id 默认 eleven_multilingual_v2。",
     synthesize=synthesize,
 )

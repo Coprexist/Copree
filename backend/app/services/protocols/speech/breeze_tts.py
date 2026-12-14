@@ -1,7 +1,4 @@
-"""Breeze 语音合成：沿用 ElevenLabs 那套 /text-to-speech/{voice}。
-
-返回裸 mp3；instructions 字段就是「这句怎么说」。model 可选（Breeze 侧默认可用）。
-"""
+"""Breeze 语音分支：ElevenLabs 风格语音合成族，差异是输出格式与可省略的模型字段。"""
 from __future__ import annotations
 
 import httpx
@@ -23,7 +20,9 @@ async def synthesize(
 
 ADAPTER = SpeechAdapter(
     key="breeze-tts",
-    label="ElevenLabs 风格语音合成（Breeze 等）",
-    summary="POST /text-to-speech/{voice}，接受自由语气描述（instructions），按 mp3 返回。",
+    family="elevenlabs-tts",
+    branch="breeze",
+    branch_label="Breeze",
+    branch_summary="output_format=mp3；model_id 可省略。",
     synthesize=synthesize,
 )

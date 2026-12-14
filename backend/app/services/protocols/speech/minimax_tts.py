@@ -1,4 +1,4 @@
-"""MiniMax 语音合成：t2a_v2。
+"""MiniMax 语音合成族（minimax-tts）：t2a_v2。
 
 两个与别家不同的地方，都收在这个文件里：
 - 音频在 JSON 的 data.audio 里，是 hex 字符串，不在 HTTP body；
@@ -68,7 +68,9 @@ async def synthesize(
 
 ADAPTER = SpeechAdapter(
     key="minimax-tts",
-    label="MiniMax 语音合成",
-    summary="POST /t2a_v2，语气只能用 emotion 枚举，不接受自由描述。",
+    family="minimax-tts",
+    branch="minimax",
+    branch_label="MiniMax",
+    branch_summary="音频为 data.audio 的 hex 字符串；先解 base_resp.status_code 判业务错误。",
     synthesize=synthesize,
 )
