@@ -314,7 +314,7 @@ export default function ProviderEditor({
           {error && <p className="text-xs text-rose-400">{error}</p>}
 
           {/* 协议：内置厂商只读（由预设决定），自定义可选。放在最前，因为它决定了下面字段的含义。
-              只读值不借用输入框外观：不可编辑的值做成文本行，避免被误认为禁用态的输入框。 */}
+              只读值不套用输入框样式：显示为文本行，避免被误认为禁用态的输入框。 */}
           <div className="space-y-1.5">
             <div className="flex items-baseline justify-between gap-2">
               <span className="text-sm font-medium text-textSecondary">{t('apiConfig:protocolLabel')}</span>
