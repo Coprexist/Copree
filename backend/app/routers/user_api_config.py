@@ -193,7 +193,7 @@ def _pick_ws_url(kind: str, value: str | None) -> str | None:
     if not url.startswith("wss://") and not url.startswith("ws://"):
         raise HTTPException(
             status_code=400,
-            detail="通话端点要填 wss:// 地址（本地调试可用 ws://）",
+            detail="通话端点须为 wss:// 地址（本地调试可用 ws://）",
         )
     return url
 
@@ -201,8 +201,8 @@ def _pick_ws_url(kind: str, value: str | None) -> str | None:
 def _check_protocol(kind: str, protocol: str | None) -> str:
     """协议必须存在且与类别一致；LLM 不写就是 openai-chat。
 
-    其余类别没有默认值：语音条与通话的请求形状是各家私有，替用户猜一个
-    只会在第一次调用时报一个与配置无关的错。
+    其余类别没有默认值：语音条与通话的请求形状各家不同，替用户猜一个
+    只会让第一次调用报出与配置无关的错误。
     """
     from app.services.protocols.registry import ADAPTERS, protocol_label
     from app.utils.pure.protocols import protocol_kind as known_kind
@@ -218,12 +218,12 @@ def _check_protocol(kind: str, protocol: str | None) -> str:
     if actual != kind:
         raise HTTPException(
             status_code=400,
-            detail=f"协议「{protocol_label(protocol)}」属于另一类配置，不能用在 {kind} 上",
+            detail=f"协议「{protocol_label(protocol)}」与当前配置类别不匹配",
         )
     # 类别表里有、实现表里没有 = 登记了但还没实现；这种情况在保存时就拦下，
     # 而不是等第一次请求时才发现发不出去。
     if protocol not in ADAPTERS:
-        raise HTTPException(status_code=400, detail=f"协议 {protocol} 尚未实现")
+        raise HTTPException(status_code=400, detail=f"协议「{protocol}」尚未实现")
     return protocol
 
 
@@ -311,7 +311,7 @@ async def create_provider(
     if kind == "realtime" and not ws_url:
         raise HTTPException(
             status_code=400,
-            detail="实时语音需要填写通话端点（wss://…）；自定义厂商没有预设默认值",
+            detail="实时语音必须填写通话端点（wss://…）。自定义厂商没有预设值可继承。",
         )
     # 预设原地址就不用探测：平台已经给过结论，为每一家各等 5 秒换不来新信息；
     # 一旦地址被改成别处（中转站、本机服务），就必须重新认。
@@ -401,7 +401,7 @@ async def update_provider(
     if "ws_url" in req.model_fields_set:
         provider.ws_url = _pick_ws_url(provider.kind, req.ws_url)
     if provider.kind == "realtime" and not provider.ws_url:
-        raise HTTPException(status_code=400, detail="实时语音需要填写通话端点（wss://…）")
+        raise HTTPException(status_code=400, detail="实时语音必须填写通话端点（wss://…）")
 
     # 何时重算布局：用户手选了、或者地址/主型号变了（换了服务就该重新认一次）。
     # 只改名字、Key、模型清单时不重算：那不会改变对端模板。

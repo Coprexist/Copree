@@ -8,7 +8,7 @@ from app.services.agent.voice_tts import VoiceSynthError, synthesize
 
 pytestmark = pytest.mark.anyio
 
-AUDIO = b"ID3" + b"\x00" * 2048          # 足够长，过"不像音频"的最小长度检查
+AUDIO = b"ID3" + b"\x00" * 2048          # 足够长，过最小长度检查
 BREEZE = "https://api.breeze.blue/v1"
 MINIMAX = "https://api.minimaxi.com/v1"
 OPENAI = "https://api.openai.com/v1"

@@ -1,7 +1,7 @@
 /**
  * 编辑「一家厂商」—— 只有这一处能改协议、地址、模型清单、默认 Key。
  *
- * 协议决定这些字段怎么用：文字看模型名，语音条看音色，实时语音还要一个 wss 通话端点。
+ * 协议决定这些字段怎么用：文字填模型名，语音条填音色，实时语音还要一个 wss 通话端点。
  * 内置厂商的协议由预设决定、只读；自定义厂商自己选（列表来自后端注册表，只含已实现协议）。
  *
  * 配置档里不许再放一份厂商字段（2026-11-22 定的）：两处都能改就会各自漂，
@@ -282,13 +282,10 @@ export default function ProviderEditor({
   // 内置厂商的协议由预设决定；自定义厂商自己选（只有已实现的协议才会出现在列表里）
   const protocolLocked = !!provider?.preset_key || !!presetKey
   const protocolInfo = protocols.find((item) => item.key === protocol) || null
+  // 三类厂商共用一句 Key 说明：留空时由配置档提供，所以厂商默认 Key 不必填
   const keyHint = provider?.has_key
     ? t('apiConfig:keyEndsWith', { last4: provider.key_last4 })
-    : isRealtime
-      ? t('apiConfig:providerKeyHintRealtime')
-      : isVoice
-        ? t('apiConfig:providerKeyHintVoice')
-        : t('apiConfig:providerKeyHint')
+    : t('apiConfig:providerKeyHint')
   const dialogTitle = isRealtime
     ? (editing ? t('apiConfig:editTitleRealtime') : t('apiConfig:connectTitleRealtime'))
     : isVoice

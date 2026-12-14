@@ -63,7 +63,7 @@ def http_error(resp: httpx.Response, secret: str | None, what: str) -> VoiceSynt
 def require_audio(data: bytes, what: str) -> bytes:
     """音频至少 512 字节：更短的多半是错误页或空响应"""
     if len(data) < 512:
-        raise VoiceSynthError("http_error", f"{what}只返回了 {len(data)} 字节，不像音频")
+        raise VoiceSynthError("http_error", f"{what}只返回了 {len(data)} 字节，不足 512 字节，不是有效音频")
     return data
 
 

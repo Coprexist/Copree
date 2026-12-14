@@ -11,6 +11,6 @@ from app.services.realtime.providers.qwen_live import ADAPTER as _MAPPING
 ADAPTER = RealtimeAdapter(
     key="qwen-live",
     label="Qwen-Audio-Live 实时会话",
-    summary="WebSocket 事件名形如 session.*，开场由 session.update 下发。",
+    summary="WebSocket 长连接，事件名以 session.* 开头。",
     adapter=_MAPPING,
 )

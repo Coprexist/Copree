@@ -1,7 +1,7 @@
 """OpenAI 兼容语音合成：POST /audio/speech。
 
-多数转售、自建网关与部分云厂商沿用这一形状，所以它下面可以挂多家厂商，
-换厂商只换地址、Key 与模型名。
+多数转售、自建网关与部分云厂商沿用这一协议，所以它下面可以挂多家厂商，
+换厂商只改地址、Key 与模型名。
 """
 from __future__ import annotations
 
@@ -34,6 +34,6 @@ async def synthesize(
 ADAPTER = SpeechAdapter(
     key="openai-speech",
     label="OpenAI 兼容语音合成",
-    summary="POST /audio/speech，model + voice + input；多数转售与自建网关沿用这一形状。",
+    summary="POST /audio/speech，请求体含 model、voice、input。多数转售与自建网关沿用这一协议。",
     synthesize=synthesize,
 )

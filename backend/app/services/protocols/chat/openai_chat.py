@@ -24,6 +24,6 @@ def request_url_and_headers(api_base_url: str, api_key: str | None) -> tuple[str
 ADAPTER = ChatAdapter(
     key="openai-chat",
     label="OpenAI 兼容 /chat/completions",
-    summary="消息体为 messages 数组，流式走 SSE。DeepSeek、Kimi、Qwen、智谱等多数厂商共用这一形状。",
+    summary="请求体为 messages 数组，流式走 SSE。DeepSeek、Kimi、Qwen、智谱等多数厂商共用这一协议。",
     request_url_and_headers=request_url_and_headers,
 )

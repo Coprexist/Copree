@@ -81,7 +81,7 @@ async def test_protocol_must_match_kind():
             headers=_headers(),
         )
     assert resp.status_code == 400
-    assert "另一类配置" in resp.json()["detail"]
+    assert "不匹配" in resp.json()["detail"]
 
 
 async def test_unknown_protocol_is_rejected():

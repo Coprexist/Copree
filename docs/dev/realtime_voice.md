@@ -166,7 +166,7 @@ kind=`realtime`）。没绑定就显式失败。
 |---|---|
 | `base_url` | 供应商根地址（https），与其它预设一致 |
 | `ws_url` | 通话端点（wss），模型以 `?model=` 拼在其后；接入后存在厂商行 `user_api_providers.ws_url`，自定义厂商可填 |
-| `adapter` | 适配器名：`qwen-live` / `openai-realtime` |
+| `adapter` | 历史字段：事件映射名（`qwen-live` / `openai-realtime`）；协议已走到厂商行 `protocol`，新预设请写 `protocol` |
 | `chat_model` / `models` | 默认实时模型与可选项，用户可覆盖 |
 | `voices` | 音色建议值，不校验格式（各家 id 体系不同） |
 

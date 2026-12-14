@@ -7,6 +7,6 @@ from app.services.realtime.providers.openai_realtime import ADAPTER as _MAPPING
 ADAPTER = RealtimeAdapter(
     key="openai-realtime",
     label="OpenAI Realtime",
-    summary="WebSocket 事件名形如 input_audio_buffer.* / response.*，鉴权需带 OpenAI-Beta 头。",
+    summary="WebSocket 长连接，事件名以 input_audio_buffer.* 与 response.* 开头。",
     adapter=_MAPPING,
 )
