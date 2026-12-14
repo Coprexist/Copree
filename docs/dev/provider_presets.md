@@ -40,6 +40,10 @@ get_all_presets(kind="llm") -> list[...]      # 一批（kind="*" 取全部）
 - 新增厂商时字段可缺（`NotRequired`），归一化会补空——不需要为了不崩而把每个键都写一遍
 - `auto_config` 只给云端 LLM 预设：启动时由 `provider_bootstrap` 补成平台配置项；本地推理引擎
   （ollama、llama.cpp、lmstudio、vllm）不标，管理员删过的记在 `dismissed_providers`、不再自动补入
+- 语音（`kind="voice"`）预设不写 `voice_id` 与 `voices`：音色属于账号资源，由用户按自己的账号填写；
+  实时语音（`kind="realtime"`）预设可以写模型清单与建议音色
+- 语音与实时语音预设必须显式写 `protocol`（协议分支的 key）；凭据字段由该分支引用的认证方案声明，
+  预设里不写任何密钥或字段值
 
 ## 取舍：为什么是一个「胖」形状，而不是两个 TypedDict
 

@@ -159,15 +159,16 @@ kind=`realtime`）。没绑定就显式失败。
 
 ### 11.2 预设与端点装配
 
-预设新增一类 `kind="realtime"`（Qwen-Audio-Live、OpenAI Realtime、Azure OpenAI），与 TTS 分开列：
-一个是「文字转成声音」，一个是「边说边听」，端点、计费口径、能力面都不同。
+预设新增一类 `kind="realtime"`（Qwen-Audio-Live、OpenAI Realtime、Azure OpenAI、腾讯云 MPS、
+智谱 GLM-Realtime、火山引擎 Seeduplex、讯飞超拟人、Gemini Live、ElevenLabs ConvAI），与 TTS
+分开列：一个是「文字转成声音」，一个是「边说边听」，端点、计费口径、能力面都不同。
 
 | 字段 | 说明 |
 |---|---|
 | `base_url` | 供应商根地址（https），与其它预设一致 |
-| `ws_url` | 通话端点（wss），模型以 `?model=` 拼在其后；接入后存在厂商行 `user_api_providers.ws_url`，自定义厂商可填 |
-| `adapter` | 历史字段：事件映射名（`qwen-live` / `openai-realtime`）；协议已走到厂商行 `protocol`，新预设请写 `protocol` |
-| `chat_model` / `models` | 默认实时模型与可选项，用户可覆盖 |
+| `ws_url` | 通话端点（wss）；模型以 `?model=` 拼在其后的协议才拼，首帧传模型的协议（Gemini Live、火山 Seeduplex、讯飞超拟人、ElevenLabs ConvAI）在分支上声明 `model_in_query=False`。接入后存在厂商行 `user_api_providers.ws_url`，自定义厂商可填 |
+| `adapter` | 历史字段：事件映射名；协议已走到厂商行 `protocol`，新预设请写 `protocol` |
+| `chat_model` / `models` | 默认实时模型与可选项，用户可覆盖；ElevenLabs ConvAI 由 Agent 配置决定模型，预设留空 |
 | `voices` | 音色建议值，不校验格式（各家 id 体系不同） |
 
 音色落在「这个 AI 的语音设置」里（`agent_voice_configs.realtime_voice`），不在配置档上：
@@ -184,11 +185,28 @@ OpenAI 的会话配置按 GA 形状组装（音频格式与音色在 `session.au
 `api-version`。Qwen-Audio-Live 预设保留旧端点，新开通账号可手填
 `wss://<WorkspaceId>.cn-beijing.maas.aliyuncs.com/api-ws/v1/live`。
 
-鉴权头由适配器给（`ProviderAdapter.auth_headers`）：OpenAI 除 Bearer 外还要声明
-`OpenAI-Beta: realtime=v1`；Azure 只发 `api-key`。同一族内新增一家厂商只加一条预设；新增带结构差异的变体在族内加一个分支（如 `realtime/azure_openai_realtime.py` 只替换鉴权头）；整份协议不同才新开族与分支。
-协议族、协议分支、厂商与配置档四层的关系、以及为什么协议用显式注册而不是自动发现，见 `docs/dev/api_config_chain.md` §2.3。
+鉴权由协议分支引用的认证方案给（见 `services/protocols/auth/`）：OpenAI 用 `api-key` 放
+Bearer 头，并额外带协议固定头 `OpenAI-Beta: realtime=v1`；Azure 用 `api-key` 放在 `api-key` 头；
+腾讯云 MPS 用 `tencent-mps` 给查询参数签名；讯飞超拟人用 `iflytek-ws` 生成握手地址签名；
+ElevenLabs ConvAI 用 `elevenlabs-convai` 先换取签名地址。同一族内新增一家厂商只加一条预设；
+新增带结构差异的变体在族内加一个分支；整份协议不同才新开族与分支。协议族、协议分支、
+认证方案、厂商与配置档的关系见 `docs/dev/api_config_chain.md` §2.3。
 
-端点装配只做拼装，不连网、不读库，因此可以纯函数测试（`tests/test_realtime_catalog.py`）。
+已实现的实时语音协议与分支：
+
+| 协议族 / 分支 | 协议 key | 认证方案 | 就绪事件 | 下行音频 |
+|---|---|---|---|---|
+| OpenAI Realtime · OpenAI / Azure | `openai-realtime`、`azure-openai-realtime` | `api-key` | `session.updated` | 24 kHz PCM |
+| Qwen-Audio-Live | `qwen-live` | `api-key` | `session.updated` | 协议默认（浏览器按 16 kHz 处理） |
+| 腾讯云 MPS | `tencent-mps-realtime` | `tencent-mps` | `session.updated` | 24 kHz PCM |
+| 智谱 GLM-Realtime | `zhipu-realtime` | `api-key` | `session.updated` | 24 kHz PCM |
+| 火山引擎 Seeduplex | `volcengine-realtime` | `api-key`（`X-Api-Key`） | `session.created` / `session.updated` | 24 kHz PCM16 |
+| 讯飞超拟人交互 | `iflytek-realtime` | `iflytek-ws` | 首帧受理的 header-only 响应 | 协议默认 16 kHz，按响应字段声明 |
+| Gemini Live | `gemini-live` | `api-key`（`x-goog-api-key`） | `setupComplete` | 24 kHz PCM |
+| ElevenLabs ConvAI | `elevenlabs-convai` | `elevenlabs-convai` | `conversation_initiation_metadata` | 由会话元数据声明 |
+
+端点装配不读库。多数协议的装配只做字符串拼装，可纯函数测试；ElevenLabs ConvAI 在装配时用
+API Key 换取签名地址，因此 `realtime_endpoint` 是异步函数（`tests/test_realtime_catalog.py`）。
 
 ### 11.3 连接路径
 
@@ -219,7 +237,7 @@ sequenceDiagram
 | 上行 | `text` | `text`：一段文字，写成用户消息 |
 | 上行 | `hangup` | 无 |
 | 下行 | `ready` | 会话配置已生效，可以开始推音频 |
-| 下行 | `audio` | `data`：Base64 的下行音频分片 |
+| 下行 | `audio` | `data`：Base64 的下行音频分片；`sample_rate`：采样率（Hz），缺省按 16000 处理 |
 | 下行 | `transcript` / `user_transcript` | `text`：模型字幕 / 用户字幕增量 |
 | 下行 | `delegation` | `call_id` + `summary`：模型派了一个任务 |
 | 下行 | `usage` / `closed` | `seconds`：累计会话时长 |

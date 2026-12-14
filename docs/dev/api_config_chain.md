@@ -108,25 +108,28 @@ class User:   default: Config | None
 
 ---
 
-### 2.3 协议族、协议分支、厂商与配置档
+### 2.3 协议族、协议分支、认证方案、厂商与配置档
 
-API 配置分四层：前两层是结构（代码），后两层是数据（库）。
+API 配置由结构层的三类定义与数据层的两类记录组成：协议族与协议分支描述请求怎样发送、响应怎样解析，
+认证方案描述身份怎样证明；厂商与配置档保存地址、模型清单与凭据值。
 
 | 层 | 回答什么 | 存哪 |
 |---|---|---|
-| 协议族 | 这一类接口的共性：鉴权骨架、地址与路径规则、请求体、响应与事件解析、错误形状、转码 | 代码（`services/protocols/families.py`） |
+| 协议族 | 这一类接口的共性：地址与路径规则、请求体、响应与事件解析、错误形状、转码 | 代码（`services/protocols/families.py`） |
 | 协议分支 | 族内只在个别点不同的变体：一个头、一条路径、一个输出格式枚举 | 代码（`services/protocols/<category>/<protocol>.py`）；行上只存协议 key |
-| 厂商 | 发给谁：地址、默认模型或音色清单、默认 Key | `user_api_providers` 一行 |
-| 配置档 | 这次用哪一把：名称、Key、模型覆盖 | `user_api_profiles` 一行 |
+| 认证方案 | 身份怎么证明：需要哪几个字段、如何把字段值放进请求头、查询参数或签名 | 代码（`services/protocols/auth/`）；协议分支用 `auth_scheme` 引用 |
+| 厂商 | 发给谁：协议、地址、默认模型或音色清单、默认凭据组 | `user_api_providers` 一行 |
+| 配置档 | 这次用哪组凭据：名称、凭据组覆盖、模型覆盖 | `user_api_profiles` 一行 |
 
 划分协议族的判据是三项基本一致：
 
 - 接口形状：端点、路径、请求体字段、响应与事件结构；
-- 请求策略：鉴权方式、地址与路径规则、流式方式、错误与业务码形状；
+- 请求策略：地址与路径规则、流式方式、错误与业务码形状；
 - 响应与转码：音频直出还是需要解码、转码，是否二次下载。
 
 三项一致归同族；只在个别点不同（一个头、一条路径、一个枚举）的做族内分支；有一项
-明显不同的另开族。族 key 取该族默认分支的协议 key。
+明显不同的另开族。族 key 取该族默认分支的协议 key。鉴权算法不参与族划分：同一把 Key 换位置
+（请求头名或前缀）属于协议差异，由分支声明放置参数；字段集合或签名算法变化属于认证方案差异。
 
 已实现的协议族与分支：
 
@@ -137,31 +140,89 @@ API 配置分四层：前两层是结构（代码），后两层是数据（库�
 | `openai-realtime`（OpenAI Realtime 实时语音） | `openai` / `azure` | `openai-realtime`、`azure-openai-realtime` | 通话 | `realtime/openai_realtime.py`、`realtime/azure_openai_realtime.py` |
 | `elevenlabs-tts`（ElevenLabs 风格语音合成） | `elevenlabs` / `breeze` | `elevenlabs-tts`、`breeze-tts` | 语音条 | `speech/elevenlabs_style.py`、`speech/elevenlabs_tts.py`、`speech/breeze_tts.py` |
 | `minimax-tts`（MiniMax 语音合成） | `minimax` | `minimax-tts` | 语音条 | `speech/minimax_tts.py` |
+| `dashscope-tts`（通义语音合成） | `dashscope` | `dashscope-tts` | 语音条 | `speech/dashscope_tts.py` |
+| `volcengine-tts`（火山引擎语音合成） | `volcengine` | `volcengine-tts` | 语音条 | `speech/volcengine_tts.py` |
+| `tencent-tts`（腾讯云语音合成） | `tencent` | `tencent-tts` | 语音条 | `speech/tencent_tts.py` |
+| `iflytek-tts`（讯飞在线语音合成） | `iflytek` | `iflytek-tts` | 语音条 | `speech/iflytek_tts.py` |
+| `baidu-tts`（百度语音合成） | `baidu` | `baidu-tts` | 语音条 | `speech/baidu_tts.py` |
+| `zhipu-tts`（智谱语音合成） | `zhipu` | `zhipu-tts` | 语音条 | `speech/zhipu_tts.py` |
+| `fish-tts`（Fish Audio 语音合成） | `fish` | `fish-tts` | 语音条 | `speech/fish_tts.py` |
+| `cartesia-tts`（Cartesia 语音合成） | `cartesia` | `cartesia-tts` | 语音条 | `speech/cartesia_tts.py` |
+| `gemini-tts`（Gemini 语音合成） | `gemini` | `gemini-tts` | 语音条 | `speech/gemini_tts.py` |
+| `azure-speech`（Azure AI Speech 语音合成） | `azure` | `azure-speech` | 语音条 | `speech/azure_speech.py` |
+| `googlecloud-tts`（Google Cloud 语音合成） | `googlecloud` | `googlecloud-tts` | 语音条 | `speech/googlecloud_tts.py` |
+| `polly-tts`（Amazon Polly 语音合成） | `polly` | `polly-tts` | 语音条 | `speech/polly_tts.py` |
 | `qwen-live`（Qwen-Audio-Live 实时会话） | `qwen` | `qwen-live` | 通话 | `realtime/qwen_live.py` |
+| `tencent-mps-realtime`（腾讯云 MPS 实时语音） | `tencent` | `tencent-mps-realtime` | 通话 | `realtime/tencent_mps_realtime.py` |
+| `zhipu-realtime`（智谱 GLM-Realtime） | `zhipu` | `zhipu-realtime` | 通话 | `realtime/zhipu_realtime.py` |
+| `volcengine-realtime`（火山引擎豆包实时语音） | `volcengine` | `volcengine-realtime` | 通话 | `realtime/volcengine_realtime.py` |
+| `iflytek-realtime`（讯飞超拟人交互） | `iflytek` | `iflytek-realtime` | 通话 | `realtime/iflytek_realtime.py` |
+| `gemini-live`（Gemini Live 实时语音） | `gemini` | `gemini-live` | 通话 | `realtime/gemini_live.py` |
+| `elevenlabs-convai`（ElevenLabs ConvAI 实时会话） | `elevenlabs` | `elevenlabs-convai` | 通话 | `realtime/elevenlabs_convai.py` |
+
+已实现的认证方案：
+
+| 方案 | 字段 | 应用方式 | 使用分支 |
+|---|---|---|---|
+| `api-key` | API Key | 按分支放置参数放进请求头或查询参数 | OpenAI、Azure、ElevenLabs TTS、MiniMax、通义、火山、百度、智谱、Fish、Cartesia、Gemini TTS、Google Cloud、Polly（放置参数不同） |
+| `tencent-tc3` | SecretId、SecretKey、可选地域 | 请求头 TC3-HMAC-SHA256 签名 | `tencent-tts` |
+| `iflytek-ws` | AppID、APIKey、APISecret | WebSocket 握手地址的 HMAC-SHA256 授权参数 | `iflytek-tts`、`iflytek-realtime` |
+| `aws-sigv4` | AccessKey ID、Secret Access Key、地域、可选 Session Token | 请求头 SigV4 签名 | `polly-tts` |
+| `tencent-mps` | SecretId、SecretKey、AppID | WebSocket 地址查询参数 TC3 签名 | `tencent-mps-realtime` |
+| `elevenlabs-convai` | API Key、Agent ID | 服务端用 API Key 换取签名地址后连接 | `elevenlabs-convai` |
+| `azure-speech` | 订阅密钥、区域 | 订阅密钥放 Ocp-Apim-Subscription-Key，区域拼端点 | `azure-speech` |
+
+认证方案的规则：
+
+- 一个协议分支目前只引用一个认证方案。用户不选择认证方案：选完协议分支后，前端按该方案的
+  字段表渲染表单。
+- 字段表是唯一来源：`GET /user/api-config/protocols` 返回 `auth_scheme`（含字段、类型、
+  是否必填、默认值），前端按它渲染，后端按同一份字段表校验与回显；密钥字段只回末四位。
+- 凭据值统一存为 `credentials_encrypted`（Fernet 加密的 JSON），厂商行与配置档行各一列；
+  `api_key_encrypted` 与 `default_api_key_encrypted` 已由迁移 0161 合并删除。
+- 回落按整组：配置档的凭据集完整时整组使用，否则整组使用厂商默认；保存时必填字段不齐即拒绝，
+  不存半组。切换协议分支若改变了认证方案，需要重新填写凭据。
+- 地址模板中的 `<region>`、`<appid>`、`<WorkspaceId>` 占位符由对应字段或凭据替换，
+  地址本身仍保存在厂商行的 `base_url` / `ws_url`。
+
+**多认证方式暂不建选择层**：官方同时提供两种认证方式的产品确实存在——讯飞在线语音合成的
+单个 `x-api-key` 与 AppID + APIKey + APISecret 签名、百度短文本合成的 API Key 与
+AK/SK 换 access_token、火山引擎 V3 的 `X-Api-Key` 与旧版 `X-Api-App-Id` + `X-Api-Access-Key`、
+Azure AI Speech 的订阅密钥与 OAuth、Google Cloud TTS 与 Gemini Live 的 API Key 与
+OAuth/临时令牌、AWS 的静态 AK/SK 与环境变量、profile、IAM 角色链。当前每个分支只实现并
+默认其中一种（多数产品日常只有一个常用方式），没有实现「同一分支列出多种认证方案供用户
+选择」。结构化扩展点已保留：需要时给分支增加可选方案列表、给配置档增加认证方式字段，凭据
+仍按所选方案的字段表整组存储；协议族与协议分支的划分不变。
 
 规则：
 
-- 同一分支下的多家厂商只改地址、Key、模型或音色；换分支或换族才改请求代码。
+- 同一分支下的多家厂商只改地址、凭据、模型或音色；换分支或换族才改请求代码。
 - 分支实现只写与族不同的点，共性在族模块里只写一份。例如 `chat/azure_openai_chat.py`
-  只给族里的 `build_request` 传鉴权头 `api-key`；`speech/openai_speech.py` 的
-  `build_synthesizer` 收鉴权头与提示词参数；`realtime/azure_openai_realtime.py` 只替换
-  `ProviderAdapter` 的鉴权头与名称。
+  只给族里的 `build_request` 传凭据放置参数；`speech/openai_speech.py` 的
+  `build_synthesizer` 收放置参数与提示词参数；`realtime/azure_openai_realtime.py` 只改
+  凭据放置参数与名称。
 - 自定义厂商必须选协议族与协议分支。语音条与通话没有默认协议：请求形状是厂商私有的，
   替用户猜一个只会在第一次调用时报一个与配置无关的错。
 - 实时语音另存 `ws_url`：`base_url` 是 https 根地址，通话连的是 wss 端点，两者不混。
+  模型放在首帧配置里的协议（Gemini Live、火山 Seeduplex、讯飞超拟人、ElevenLabs ConvAI）
+  在分支上声明 `model_in_query=False`，连接地址不拼 `?model=`。
 - 协议清单由 `GET /user/api-config/protocols?kind=` 给出，每项带 `family` / `branch`
-  两级字段（含显示名与说明），前端按族分组再列分支，不写死协议名。
+  两级字段与 `auth_scheme` 字段表，前端按族分组再列分支，不写死协议名。
 
 新增协议：
 
 1. 在 `services/protocols/<category>/` 加分支文件，导出 `ADAPTER`（Chat / Speech / Realtime
-   三选一），声明 `key`、`family`、`branch`、`branch_label`、`branch_summary`，
-   并复用族的共性实现。
+   三选一），声明 `key`、`family`、`branch`、`branch_label`、`branch_summary`、
+   `auth_scheme`，并复用族的共性实现。
 2. 新族先在 `services/protocols/families.py` 加一条 `ProtocolFamily`（key、label、summary、kind）。
-3. 在 `services/protocols/registry.py` 的导入与字典里登记；字典顺序就是前端选择器的顺序，
+3. 需要新认证方式时，在 `services/protocols/auth/` 加方案文件（字段表 + `apply`，需要换取
+   令牌时加异步 `prepare`），在 `auth/registry.py` 登记；不改字段集合或算法的放置差异放在
+   分支的 `auth_params`。
+4. 在 `services/protocols/registry.py` 的导入与字典里登记；字典顺序就是前端选择器的顺序，
    族内分支按此顺序。
-4. 在 `utils/pure/protocols.py` 的 `PROTOCOL_KINDS` 登记类别；测试会核对两张表与族的一致性。
-5. 需要内置预设时，在 `provider_presets.py` 加条目并写 `protocol`（分支的协议 key）。
+5. 在 `utils/pure/protocols.py` 的 `PROTOCOL_KINDS` 登记类别；测试会核对两张表与族、认证方案
+   引用的一致性。
+6. 需要内置预设时，在 `provider_presets.py` 加条目并写 `protocol`（分支的协议 key）。
 
 为什么不用自动发现：协议在每次调用必经路径上，import 即执行。扫目录加载会把「新增代码」
 伪装成「放一个文件」，模块导入失败时影响整张注册表；显式登记加一致性测试（漏登记即红）
@@ -257,11 +318,11 @@ API 配置分四层：前两层是结构（代码），后两层是数据（库�
 
 ```
 配置（不新增形状）
-  user_api_providers    厂商：base_url / default_api_key_encrypted / options / default_primary
-                        / default_secondary / thinking_supported / system_layout(+source/hash/checked_at)
-                        / preset_key / kind
-  user_api_profiles     配置档：name / provider_id / api_key_encrypted / primary_model / secondary_model
-                        / is_default（deprecated，见下）/ sort_order / user_id
+  user_api_providers    厂商：protocol / base_url / ws_url / credentials_encrypted / options
+                        / default_primary / default_secondary / tts_model / thinking_supported
+                        / system_layout(+source/hash/checked_at) / preset_key / kind
+  user_api_profiles     配置档：name / provider_id / credentials_encrypted / primary_model
+                        / secondary_model / is_default（deprecated，见下）/ sort_order / user_id
                         平台那个账号（user_id=0）名下的是池用的配置，与个人配置同表同形
 
 场景（2026-11-28 引入，§3.4）
@@ -271,6 +332,10 @@ API 配置分四层：前两层是结构（代码），后两层是数据（库�
                             最近一次尝试状态，供红点与站内消息使用；唯一键同上
   user_api_scenario_off     (user_id, scenario)
                             场景总开关的关闭记录（只存关掉的，没有记录即开启）
+
+`credentials_encrypted` 自迁移 0161 起承载整组凭据：Fernet 加密的 JSON，键由协议分支引用的
+认证方案字段表声明。旧的 `default_api_key_encrypted`（厂商）与 `api_key_encrypted`（配置档）
+已由 0161 搬成 `{"api_key": ...}` 后删除，读取端只认 `credentials_encrypted`。
 
 池（只有调度语义）
   api_pools             id / name / kind(llm|voice) / is_active / note

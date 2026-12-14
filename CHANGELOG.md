@@ -51,9 +51,17 @@
 
 - 接入协议拆为「协议族 → 协议分支」两级：协议族写一类接口形状与请求策略的共性，协议分支只写与族不同的点。添加厂商弹窗按「协议族 → 分支 → 厂商」分组，自定义厂商按同两级选择；多分支族的协议名称显示为「族 · 分支」。
 
+- 语音合成新增 12 家内置协议与预设：通义百炼（Qwen-Audio-TTS）、火山引擎 Seed-TTS、腾讯云 TTS、讯飞在线语音合成、百度语音合成、智谱 GLM-TTS、Fish Audio、Cartesia、Gemini TTS、Azure AI Speech、Google Cloud TTS、Amazon Polly。每家按协议族与协议分支登记，凭据由对应认证方案声明；支持直接输出 mp3 的协议直出 mp3，只返回 WAV 的智谱与 Gemini 由平台转为 mp3。
+
+- 实时语音新增 6 家内置协议与预设：腾讯云 MPS、智谱 GLM-Realtime、火山引擎豆包实时语音（Seeduplex）、讯飞超拟人交互、Gemini Live、ElevenLabs ConvAI。各协议按官方事件结构接入，流式事件映射到同一套字幕、音频、任务与错误事件。
+
+- 接入厂商与配置档的凭据表单支持多字段认证方案：按所选协议分支显示对应字段，例如腾讯云为 SecretId 与 SecretKey，讯飞为 AppID、APIKey 与 APISecret，AWS 为 Access Key ID、Secret Access Key 与地域，Azure AI Speech 为订阅密钥与区域，ElevenLabs ConvAI 为 API Key 与 Agent ID。密钥字段只显示末四位，可整组清除凭据。
+
 ### 🐛 修复
 
 - 额度余额改为两位小数：此前按 token 扣 0.01 credit 会被整数列舍成 0，按秒结算扣 0.5 会变成 1，账目与余额对不上。已存余额原样保留。
+
+- 实时语音下行音频按协议声明的采样率播放：此前播放缓冲固定为 16 kHz，24 kHz 输出会变慢变调；现在音频帧携带 `sample_rate`，浏览器按该采样率创建缓冲并交由设备重采样。
 
 ### 🔧 变更
 
@@ -71,9 +79,15 @@
 
 - 平台启动时自动补齐的 LLM 厂商配置项从 5 家扩大到全部云端大厂与主流云厂商（40 家文字预设）：升级后管理端「已配置的供应商」新增 DeepSeek、OpenAI、Azure OpenAI、通义千问、Kimi、智谱、火山方舟、百度千帆、腾讯混元、讯飞星火、MiniMax、Anthropic 等；本地推理引擎（Ollama、llama.cpp、LM Studio、vLLM）不自动补，管理员删过的厂商不会再次加入。
 
+- 凭据存储统一为整组加密 JSON（迁移 0161）：厂商与配置档各保留一列 `credentials_encrypted`，原有 Key 搬为 `{"api_key": ...}` 后删除旧列。通用回落规则为配置档凭据完整时整组使用，否则整组使用厂商默认；保存时必填字段不齐会拒绝，切换协议若更换认证方案需要重新填写凭据。
+
 ### 📝 文档与工程
 
 - 手册第 3 节按「有域名 / 已有反向代理 / 无公网 IP / 纯内网」四种部署形态重写，并更正「WebSocket 需要 HTTPS」的旧说法：需要安全上下文的是麦克风。
+
+### 📦 依赖更新
+
+- 新增 `lameenc` 1.9.0：在进程内把 PCM 或 WAV 编码为 mp3，不依赖系统 ffmpeg。
 
 ## [v1.0.0-preview.9] - 2026-12-13
 ### ✨ 新增
