@@ -159,7 +159,7 @@ kind=`realtime`）。没绑定就显式失败。
 
 ### 11.2 预设与端点装配
 
-预设新增一类 `kind="realtime"`（Qwen-Audio-Live、OpenAI Realtime），与 TTS 分开列：
+预设新增一类 `kind="realtime"`（Qwen-Audio-Live、OpenAI Realtime、Azure OpenAI），与 TTS 分开列：
 一个是「文字转成声音」，一个是「边说边听」，端点、计费口径、能力面都不同。
 
 | 字段 | 说明 |
@@ -174,11 +174,18 @@ kind=`realtime`）。没绑定就显式失败。
 同一条配置档可以被几个 AI 共用，各自的音色不应互相覆盖；留空则用所选预设的默认音色。
 Qwen-Audio-Live 的音色 id 是 `zhixia`（官方推荐）/ `yunshu`（默认）/ `xiaoman` /
 `wanfeng` / `qingyou` / `poxiao` / `maiya` / `wulong` / `xuesong`；
-OpenAI 是 `alloy` / `ash` / `ballad` / `coral` / `echo` / `sage` /
-`shimmer` / `verse`。两家都可以手填清单外的 id。
+OpenAI 是 `alloy` / `ash` / `ballad` / `coral` / `cedar` / `echo` /
+`marin` / `sage` / `shimmer` / `verse`。两家都可以手填清单外的 id。
+
+OpenAI 的会话配置按 GA 形状组装（音频格式与音色在 `session.audio.input/output`，
+输出事件是 `response.output_audio.*`）；旧预览名 `response.audio.*` 仍能被解析，
+存量连接不受影响。Azure OpenAI 事件与 OpenAI 同源，端点形如
+`wss://<resource>.openai.azure.com/openai/v1/realtime`，鉴权用 `api-key` 头、不需要
+`api-version`。Qwen-Audio-Live 预设保留旧端点，新开通账号可手填
+`wss://<WorkspaceId>.cn-beijing.maas.aliyuncs.com/api-ws/v1/live`。
 
 鉴权头由适配器给（`ProviderAdapter.auth_headers`）：OpenAI 除 Bearer 外还要声明
-`OpenAI-Beta: realtime=v1`。新增一家 = 一个协议文件（`services/protocols/realtime/`）+ 一条预设，调用方不改。
+`OpenAI-Beta: realtime=v1`；Azure 只发 `api-key`。新增一家 = 一个协议文件（`services/protocols/realtime/`）+ 一条预设，调用方不改。
 协议与厂商的分工、以及为什么协议用显式注册而不是自动发现，见 `docs/dev/api_config_chain.md` §2.3。
 
 端点装配只做拼装，不连网、不读库，因此可以纯函数测试（`tests/test_realtime_catalog.py`）。

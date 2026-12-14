@@ -28,21 +28,25 @@ def _event_id() -> str:
 
 
 def session_update(config: SessionConfig) -> dict:
+    """GA 形状：音频格式与音色收进 session.audio.input/output。
+
+    旧预览版的 input_audio_format / output_audio_format / voice 顶层字段在 GA 已被移除，
+    继续发会被拒；这里按 GA 组装，parse_event 同时认新旧事件名，兼容存量连接。
+    """
+    audio_input: dict = {"format": {"type": "audio/pcm", "rate": 24000}}
+    audio_output: dict = {"format": {"type": "audio/pcm", "rate": 24000}}
+    # 全双工：不做服务端 VAD 断句；否则交给 server_vad 断句
+    audio_input["turn_detection"] = None if config.duplex else {"type": "server_vad"}
+    if config.voice:
+        audio_output["voice"] = config.voice
     session: dict = {
         "type": "realtime",
         "model": config.model,
-        "modalities": ["text", "audio"],
-        "input_audio_format": "pcm16",
-        "output_audio_format": "pcm16",
+        "output_modalities": ["audio"],
+        "audio": {"input": audio_input, "output": audio_output},
     }
     if config.instructions:
         session["instructions"] = config.instructions
-    if config.voice:
-        session["voice"] = config.voice
-    if config.duplex:
-        session["turn_detection"] = None          # 全双工：不做服务端 VAD 断句
-    else:
-        session["turn_detection"] = {"type": "server_vad"}
     if config.tools:
         session["tools"] = list(config.tools)
     return {"type": "session.update", "event_id": _event_id(), "session": session}
@@ -89,9 +93,10 @@ def parse_event(payload: dict) -> ServerEvent | None:
     kind = payload.get("type", "")
     if kind == "session.updated":
         return ServerEvent(type=EV_READY)
-    if kind == "response.audio.delta":
+    # GA 改名 response.output_audio.*；旧预览名继续认，存量连接不断
+    if kind in ("response.output_audio.delta", "response.audio.delta"):
         return ServerEvent(type=EV_AUDIO, audio=_audio(payload))
-    if kind == "response.audio_transcript.delta":
+    if kind in ("response.output_audio_transcript.delta", "response.audio_transcript.delta"):
         return ServerEvent(type=EV_TRANSCRIPT, text=payload.get("delta", ""))
     if kind == "conversation.item.input_audio_transcription.completed":
         return ServerEvent(type=EV_USER_TRANSCRIPT, text=payload.get("transcript", ""))

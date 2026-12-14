@@ -23,6 +23,7 @@ PROTOCOL_KINDS: dict[str, str] = {
     "azure-openai-speech": KIND_VOICE,
     "qwen-live": KIND_REALTIME,
     "openai-realtime": KIND_REALTIME,
+    "azure-openai-realtime": KIND_REALTIME,
 }
 
 

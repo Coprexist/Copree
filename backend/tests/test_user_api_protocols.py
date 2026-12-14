@@ -51,7 +51,7 @@ async def test_protocol_list_is_filtered_by_kind():
         "openai-chat", "azure-openai-chat"}
     assert {row["key"] for row in voice.json()["protocols"]} >= {
         "breeze-tts", "minimax-tts", "openai-speech"}
-    assert {row["key"] for row in realtime.json()["protocols"]} == {
+    assert {row["key"] for row in realtime.json()["protocols"]} >= {
         "qwen-live", "openai-realtime"}
     for row in llm.json()["protocols"]:
         assert row["label"] and row["summary"]

@@ -132,6 +132,7 @@ class User:   default: Config | None
 | `azure-openai-speech` | 语音条 | `speech/azure_openai_speech.py` |
 | `qwen-live` | 通话 | `realtime/qwen_live.py` |
 | `openai-realtime` | 通话 | `realtime/openai_realtime.py` |
+| `azure-openai-realtime` | 通话 | `realtime/azure_openai_realtime.py` |
 
 规则：
 

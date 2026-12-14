@@ -8,7 +8,9 @@ from app.services.protocols.base import (
     ChatAdapter, ProtocolAdapter, RealtimeAdapter, SpeechAdapter,
 )
 from app.services.protocols.chat import azure_openai_chat, openai_chat
-from app.services.protocols.realtime import openai_realtime, qwen_live
+from app.services.protocols.realtime import (
+    azure_openai_realtime, openai_realtime, qwen_live,
+)
 from app.services.protocols.speech import (
     azure_openai_speech, breeze_tts, elevenlabs_tts, minimax_tts, openai_speech,
 )
@@ -26,6 +28,7 @@ ADAPTERS: dict[str, ProtocolAdapter] = {
         minimax_tts,
         qwen_live,
         openai_realtime,
+        azure_openai_realtime,
     )
 }
 

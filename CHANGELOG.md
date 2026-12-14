@@ -45,6 +45,8 @@
 
 - 接入协议新增 Azure OpenAI 文字、ElevenLabs 语音合成与 Azure OpenAI 语音合成；协议清单仍由后端注册表给出，前端不写死协议名。
 
+- 实时语音补齐：OpenAI 升级到 GA 字段与 gpt-realtime-2.1、2.1-mini，音色加到 10 个；新增 Azure OpenAI 实时语音（api-key 鉴权、事件与 OpenAI 同源）；通义千问的模型清单更新为 Qwen Audio 4.0 与 3.1 Flash。
+
 ### 🐛 修复
 
 - 额度余额改为两位小数：此前按 token 扣 0.01 credit 会被整数列舍成 0，按秒结算扣 0.5 会变成 1，账目与余额对不上。已存余额原样保留。

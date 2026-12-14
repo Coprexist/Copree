@@ -31,7 +31,7 @@ def test_openai_endpoint_declares_beta_header():
     endpoint = realtime_endpoint("openai-realtime", api_key="sk-test")
 
     assert endpoint.adapter.name == "openai-realtime"
-    assert endpoint.url == "wss://api.openai.com/v1/realtime?model=gpt-realtime"
+    assert endpoint.url == "wss://api.openai.com/v1/realtime?model=gpt-realtime-2.1"
     assert endpoint.headers["OpenAI-Beta"] == "realtime=v1"
     assert endpoint.headers["Authorization"] == "Bearer sk-test"
     assert endpoint.voice == "alloy"
