@@ -12,7 +12,7 @@
  * base URL 与 Bearer 头仍复用 api/client 的同一份来源（嵌入模式的宿主代理前缀
  * 只有那里知道），不再手拼 /api。
  */
-import { api, errorText, getApiBaseUrl } from '../api/client'
+import { api, authHeaders, errorText, getApiBaseUrl } from '../api/client'
 
 /** 服务端不可达时的兜底值。**真实阈值来自 `/user/config/upload-limits`**（见 getUploadLimits），
  *  这里只是「拉不到时也别让上传直接崩」的最后一道保险，不是真相。 */
@@ -148,11 +148,6 @@ interface UploadDoneResponse {
   upload_id: string
   size: number
   sha256?: string
-}
-
-function authHeaders(): Record<string, string> {
-  const token = localStorage.getItem('access_token')
-  return token ? { Authorization: '`Bearer ${token}`' } : {}
 }
 
 function isAbortError(error: unknown): boolean {

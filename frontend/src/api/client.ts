@@ -40,6 +40,17 @@ function fileDownloadUrl(fileId: number): string {
 
 export { getApiBaseUrl, fileDownloadUrl }
 
+/**
+ * 当前登录态的鉴权头 —— 全站唯一来源。
+ *
+ * 分片上传、文件上传与下载等直接 fetch 的模块也从这里取，不再各自拼 Bearer：
+ * 分片上传曾把模板字符串写进单引号，Authorization 变成字面量「`Bearer ${token}`」，
+ * 所有分片请求返回 401，超过直传阈值的文件无法上传。 */
+export function authHeaders(): Record<string, string> {
+  const token = localStorage.getItem('access_token')
+  return token ? { Authorization: `Bearer ${token}` } : {}
+}
+
 /** 401 统一处理：嵌入模式通知宿主（不整页跳转，避免 iframe 跳出宿主）；独立模式清 token 跳登录页 */
 function handleUnauthorized(path: string) {
   if (path.endsWith('/auth/login') || path.endsWith('/auth/register')) return
@@ -98,21 +109,16 @@ async function request<T = any>(
   path: string,
   options: RequestInit = {},
 ): Promise<T> {
-  const token = localStorage.getItem('access_token')
-
   const body = options.body
   const isFormData = body instanceof FormData
 
   const headers: Record<string, string> = {
     ...(options.headers as Record<string, string>),
+    ...authHeaders(),
   }
   // FormData 让浏览器自动设置 Content-Type（含 boundary），不要手动盖
   if (!isFormData) {
     headers['Content-Type'] = 'application/json'
-  }
-
-  if (token) {
-    headers['Authorization'] = `Bearer ${token}`
   }
 
   let res: Response
@@ -210,15 +216,11 @@ async function request<T = any>(
  *  fields 是同一张表单里的文本字段（如表情包的 name / caption）：
  *  这些字段与文件是**同一次写入**的语义，分成两个请求就会出现"图传了、说明没传"的半截数据 */
 async function uploadFile(path: string, file: File, fields?: Record<string, string>): Promise<any> {
-  const token = localStorage.getItem('access_token')
   const formData = new FormData()
   formData.append('file', file)
   for (const [key, value] of Object.entries(fields || {})) formData.append(key, value)
 
-  const headers: Record<string, string> = {}
-  if (token) {
-    headers['Authorization'] = `Bearer ${token}`
-  }
+  const headers: Record<string, string> = authHeaders()
 
   const res = await fetch(`${getApiBaseUrl()}${path}`, {
     method: 'POST',
@@ -288,9 +290,7 @@ function filenameFromDisposition(header: string | null): string {
  *  init 支持 POST（如 docx：先 POST 拿二进制）。落盘交给 utils/download.saveBlob。 */
 async function downloadFile(path: string, fallbackName: string,
                             init: { method?: string; body?: any } = {}): Promise<void> {
-  const token = localStorage.getItem('access_token')
-  const headers: Record<string, string> = {}
-  if (token) headers['Authorization'] = `Bearer ${token}`
+  const headers: Record<string, string> = authHeaders()
   if (init.body !== undefined) headers['Content-Type'] = 'application/json'
   const res = await fetch(`${getApiBaseUrl()}${path}`, {
     method: init.method || 'GET',
