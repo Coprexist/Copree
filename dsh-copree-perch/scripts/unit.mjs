@@ -11,6 +11,7 @@ import { join } from 'node:path'
 import {
   AI_FRAME_KEY,
   Deliverer,
+  EventLoop,
   Landings,
   Presence,
   SINGLE_FRAME_KEY,
@@ -560,5 +561,130 @@ test('状态回传失败只记日志，不抛异常也不回显令牌', async ()
     assert.ok(!warnings[0].includes('cpe_secret'), '日志里不该出现令牌')
   } finally {
     globalThis.fetch = original
+  }
+})
+
+// ── 启动重试 ─────────────────────────────────────────────────────────
+
+/** 构造只够跑启动流程的 EventLoop 替身：MCP 按脚本成功或失败，其余依赖都是空实现。 */
+function makeStartLoop({ initialize, log, startRetryInitialMs, startRetryMaxMs }) {
+  return new EventLoop({
+    ctx: { logger: () => log, on: () => () => undefined, agents: { get: () => undefined } },
+    mcp: {
+      initialize,
+      listTools: async () => [],
+      fetchEvents: async () => ({ events: [], nextCursor: 0 }),
+    },
+    profile: {
+      fetch: async () => ({
+        identity: { name: '大肥鱼', state: 'active', id: 73, user_id: 253 },
+        groups: [],
+        avatar: { url: '', etag: '' },
+        endpoint: { id: 3 },
+      }),
+    },
+    ring: undefined,
+    store: {},
+    landings: {
+      isFirstRun: false,
+      agentState: { landing: 'single', memory: 'platform', cursor: 0 },
+      sessionId: '',
+      load: async () => {},
+      saveAgent: async () => {},
+      keyFor: () => 'single',
+      advance: async () => {},
+      touch: async () => {},
+      snapshot: () => [],
+    },
+    deliverer: { clear: () => undefined, deliver: () => undefined },
+    presence: { stop: () => undefined },
+    log,
+    presetId: 'copree-perch',
+    memory: 'platform',
+    pollIntervalMs: 60_000,
+    toolRefreshMs: 60_000,
+    maxEventsPerFetch: 50,
+    maxRetries: 0,
+    allowWakeFrame: false,
+    startRetryInitialMs,
+    startRetryMaxMs,
+  })
+}
+
+function captureLogs() {
+  const logs = []
+  const push = (message) => { logs.push(message) }
+  return { logs, info: push, warn: push, error: push }
+}
+
+test('启动失败后按退避重试，后端恢复后进入轮询', async () => {
+  const log = captureLogs()
+  let attempts = 0
+  const loop = makeStartLoop({
+    initialize: async () => {
+      attempts += 1
+      if (attempts === 1) throw new Error('fetch failed')
+    },
+    log,
+    startRetryInitialMs: 5,
+    startRetryMaxMs: 20,
+  })
+  try {
+    assert.equal(await loop.start(), true)
+    assert.equal(attempts, 2)
+    assert.ok(
+      log.logs.some((line) => line.includes('栖木启动失败（5 毫秒后重试）：fetch failed')),
+      log.logs.join('\n'),
+    )
+    assert.ok(log.logs.some((line) => line.includes('栖木启动：')))
+    const snap = loop.snapshot()
+    assert.equal(snap.starting, false)
+    assert.equal(snap.startError, undefined)
+  } finally {
+    await loop.stop()
+  }
+})
+
+test('启动重试等待期间 stop 立即结束，不再重试', async () => {
+  const log = captureLogs()
+  let attempts = 0
+  const loop = makeStartLoop({
+    initialize: async () => {
+      attempts += 1
+      throw new Error('fetch failed')
+    },
+    log,
+    startRetryInitialMs: 60_000,
+    startRetryMaxMs: 60_000,
+  })
+  const started = loop.start()
+  await new Promise((resolve) => setTimeout(resolve, 30))
+  await loop.stop()
+  assert.equal(await started, false)
+  assert.equal(attempts, 1)
+})
+
+test('启动重试间隔逐次翻倍并封顶', async () => {
+  const log = captureLogs()
+  let attempts = 0
+  const loop = makeStartLoop({
+    initialize: async () => {
+      attempts += 1
+      if (attempts <= 4) throw new Error('fetch failed')
+    },
+    log,
+    startRetryInitialMs: 10,
+    startRetryMaxMs: 25,
+  })
+  try {
+    assert.equal(await loop.start(), true)
+    assert.equal(attempts, 5)
+    const retries = log.logs.filter((line) => line.includes('后重试'))
+    assert.deepEqual(
+      retries.map((line) => line.match(/（(.+?)后重试）/)?.[1]),
+      ['10 毫秒', '20 毫秒', '25 毫秒', '25 毫秒'],
+    )
+  } finally {
+    await loop.stop()
   }
 })

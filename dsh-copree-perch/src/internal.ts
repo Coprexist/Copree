@@ -10,6 +10,7 @@ export { StateStore } from './core/store.ts'
 export { Landings, safeSegment } from './core/landing.ts'
 export { Deliverer, SessionGone } from './core/delivery.ts'
 export { Presence } from './core/presence.ts'
+export { EventLoop } from './core/loop.ts'
 export {
   buildCopreeEventMessage,
 } from './prompt/message.ts'

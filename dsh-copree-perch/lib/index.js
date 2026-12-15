@@ -992,6 +992,11 @@ var ToolInstaller = class {
 
 // src/core/loop.ts
 var RING_SAFE_POLL_MS = 3e4;
+var START_RETRY_INITIAL_MS = 1e3;
+var START_RETRY_MAX_MS = 6e4;
+function formatRetryDelay(ms) {
+  return ms >= 1e3 ? `${Math.round(ms / 1e3)} \u79D2` : `${Math.round(ms)} \u6BEB\u79D2`;
+}
 var PROFILE_REFRESH_MS = 5 * 6e4;
 var EventLoop = class {
   constructor(options) {
@@ -1021,36 +1026,61 @@ var EventLoop = class {
   lastError;
   eventsProcessed = 0;
   // ── 生命周期 ──
+  /**
+   * 启动：初始化 MCP、落点、工具清单与资料，成功后进入轮询。
+   *
+   * 启动失败必须重试。2026-12-14 的实例就是 DSH 比 aischat 先起，initialize 一次 fetch failed
+   * 之后循环再没起来，两个栖木实例停摆一天。失败按退避重试直到成功或被 stop：首次间隔
+   * startRetryInitialMs（1 秒），逐次翻倍，封顶 startRetryMaxMs（60 秒）。
+   *
+   * 返回 true 表示已进入轮询；false 表示等待重试时被 stop 取消，调用方不应再启动响铃、
+   * 写入实例台账。
+   */
   async start() {
     this.running = true;
-    this.abort = new AbortController();
-    try {
-      await this.options.mcp.initialize();
-      await this.options.landings.load();
-      const state = this.options.landings.agentState;
-      this.options.log.info(
-        `\u6816\u6728\u542F\u52A8\uFF1Alanding=${state.landing} memory=${state.memory} cursor=${state.cursor} ring=${this.options.ring?.status ?? "off"}`
-      );
-      if (state.endpointId !== void 0) {
-        this.options.log.info(`\u5916\u9A7B\u8EAB\u4EFD\uFF08\u6765\u81EA\u4E0A\u6B21\uFF09\uFF1Aendpoint_id=${state.endpointId} agent_id=${state.agentId}`);
+    this.starting = true;
+    this.startError = void 0;
+    const initial = Math.max(1, this.options.startRetryInitialMs ?? START_RETRY_INITIAL_MS);
+    const cap = Math.max(initial, this.options.startRetryMaxMs ?? START_RETRY_MAX_MS);
+    let delay = initial;
+    while (this.running) {
+      this.abort = new AbortController();
+      try {
+        await this.options.mcp.initialize();
+        await this.options.landings.load();
+        if (!this.running) break;
+        const state = this.options.landings.agentState;
+        this.options.log.info(
+          `\u6816\u6728\u542F\u52A8\uFF1Alanding=${state.landing} memory=${state.memory} cursor=${state.cursor} ring=${this.options.ring?.status ?? "off"}`
+        );
+        if (state.endpointId !== void 0) {
+          this.options.log.info(`\u5916\u9A7B\u8EAB\u4EFD\uFF08\u6765\u81EA\u4E0A\u6B21\uFF09\uFF1Aendpoint_id=${state.endpointId} agent_id=${state.agentId}`);
+        }
+        await this.skipHistoryOnFirstRun();
+        await this.refreshCatalog().catch((error) => {
+          this.options.log.warn(`\u9996\u6B21\u53D6\u5DE5\u5177\u6E05\u5355\u5931\u8D25\uFF08\u7A0D\u540E\u91CD\u8BD5\uFF09\uFF1A${String(error)}`);
+        });
+        await this.refreshProfile().catch((error) => {
+          this.options.log.warn(`\u53D6 AI \u8D44\u6599\u5931\u8D25\uFF08\u9762\u677F\u4F1A\u663E\u793A\u914D\u7F6E\u7684\u952E\u540D\uFF09\uFF1A${String(error)}`);
+        });
+        if (!this.running) break;
+        this.registerTurnListener();
+        this.loopPromise = this.loop();
+        this.starting = false;
+        this.startError = void 0;
+        return true;
+      } catch (error) {
+        this.startError = error instanceof Error ? error.message : String(error);
+        if (!this.running) break;
+        this.options.log.error(
+          `\u6816\u6728\u542F\u52A8\u5931\u8D25\uFF08${formatRetryDelay(delay)}\u540E\u91CD\u8BD5\uFF09\uFF1A${this.startError}`
+        );
+        await this.waitForWake(delay);
+        delay = Math.min(delay * 2, cap);
       }
-      await this.skipHistoryOnFirstRun();
-      await this.refreshCatalog().catch((error) => {
-        this.options.log.warn(`\u9996\u6B21\u53D6\u5DE5\u5177\u6E05\u5355\u5931\u8D25\uFF08\u7A0D\u540E\u91CD\u8BD5\uFF09\uFF1A${String(error)}`);
-      });
-      await this.refreshProfile().catch((error) => {
-        this.options.log.warn(`\u53D6 AI \u8D44\u6599\u5931\u8D25\uFF08\u9762\u677F\u4F1A\u663E\u793A\u914D\u7F6E\u7684\u952E\u540D\uFF09\uFF1A${String(error)}`);
-      });
-      this.registerTurnListener();
-      this.loopPromise = this.loop();
-    } catch (error) {
-      this.startError = error instanceof Error ? error.message : String(error);
-      this.running = false;
-      this.starting = false;
-      this.options.log.error(`\u6816\u6728\u542F\u52A8\u5931\u8D25\uFF1A${this.startError}`);
-      throw error;
     }
     this.starting = false;
+    return false;
   }
   async stop() {
     this.running = false;
@@ -2200,20 +2230,24 @@ function apply(ctx, config) {
     log.info(
       `\u6816\u6728\u63D2\u4EF6\u52A0\u8F7D\uFF1AdataDir=${resolved.dataDir} workspaceRoot=${resolved.workspaceRoot} preset=${resolved.presetId} landing=${resolved.landing} workspace=${resolved.workspaceMode} memory=${resolved.memory}`
     );
-    void loop.start().then(() => ring?.start()).then(() => recordInstance({
-      key,
-      dataDir: resolved.dataDir,
-      statusPath,
-      configPath,
-      landing: landings.agentState.landing,
-      memory: landings.agentState.memory,
-      // 台账写生效值：启动后 load() 可能已用状态里的会话覆盖配置默认值
-      sessionId: landings.sessionId,
-      ...landings.agentState.agentId === void 0 ? {} : { agentId: landings.agentState.agentId },
-      ...landings.agentState.endpointId === void 0 ? {} : { endpointId: landings.agentState.endpointId },
-      ...landings.agentState.agentName === void 0 ? {} : { agentName: landings.agentState.agentName },
-      updatedAt: (/* @__PURE__ */ new Date()).toISOString()
-    })).catch((error) => {
+    void loop.start().then((started) => {
+      if (!started) return;
+      ring?.start();
+      return recordInstance({
+        key,
+        dataDir: resolved.dataDir,
+        statusPath,
+        configPath,
+        landing: landings.agentState.landing,
+        memory: landings.agentState.memory,
+        // 台账写生效值：启动后 load() 可能已用状态里的会话覆盖配置默认值
+        sessionId: landings.sessionId,
+        ...landings.agentState.agentId === void 0 ? {} : { agentId: landings.agentState.agentId },
+        ...landings.agentState.endpointId === void 0 ? {} : { endpointId: landings.agentState.endpointId },
+        ...landings.agentState.agentName === void 0 ? {} : { agentName: landings.agentState.agentName },
+        updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+      });
+    }).catch((error) => {
       log.error(`\u6816\u6728\u542F\u52A8\u5F02\u5E38\uFF1A${error instanceof Error ? error.stack ?? error.message : String(error)}`);
     });
     return () => {

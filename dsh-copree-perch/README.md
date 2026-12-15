@@ -194,6 +194,7 @@ plugin_manager action=install_bundle target=/绝对路径/dsh-copree-perch
 
 | 类别 | 处理 |
 |---|---|
+| 启动时初始化失败 | 按退避重试：首次 1 秒，逐次翻倍，封顶 60 秒，直到成功或插件停止。DSH 与 Copree 同时重启时 `initialize` 会先失败一次，不重试就会一直停摆 |
 | 协议错误（JSON-RPC `error`） | 记日志、**不动游标**、退避 60s；修配置后自然恢复 |
 | HTTP 401 | 令牌失效或已撤销；退避 60s |
 | 网络 / 5xx | 记日志、退避 5s，游标不动 |
@@ -205,7 +206,7 @@ plugin_manager action=install_bundle target=/绝对路径/dsh-copree-perch
 ## 8 自测
 
 ```bash
-bash scripts/selftest.sh --offline   # 环境 + 18 项离线单测，不碰后端
+bash scripts/selftest.sh --offline   # 环境 + 离线单测，不碰后端
 bash scripts/selftest.sh             # 再加联调探针（真实后端：帧指针、错误分类、响铃换票）
 ```
 

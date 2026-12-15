@@ -344,21 +344,25 @@ export function apply(ctx: HostContextLike, config: Config): void {
     // 响铃在事件循环就绪之后再连：首次启动的「跳过历史事件」要先完成，
     // 否则刚到达的新事件会被当成历史一起跳过。
     void loop.start()
-      .then(() => ring?.start())
-      .then(() => recordInstance({
-        key,
-        dataDir: resolved.dataDir,
-        statusPath,
-        configPath,
-        landing: landings.agentState.landing,
-        memory: landings.agentState.memory,
-        // 台账写生效值：启动后 load() 可能已用状态里的会话覆盖配置默认值
-        sessionId: landings.sessionId,
-        ...(landings.agentState.agentId === undefined ? {} : { agentId: landings.agentState.agentId }),
-        ...(landings.agentState.endpointId === undefined ? {} : { endpointId: landings.agentState.endpointId }),
-        ...(landings.agentState.agentName === undefined ? {} : { agentName: landings.agentState.agentName }),
-        updatedAt: new Date().toISOString(),
-      }))
+      .then((started) => {
+        // 等待重试期间被 stop：没有循环可连，也不写实例台账
+        if (!started) return
+        ring?.start()
+        return recordInstance({
+          key,
+          dataDir: resolved.dataDir,
+          statusPath,
+          configPath,
+          landing: landings.agentState.landing,
+          memory: landings.agentState.memory,
+          // 台账写生效值：启动后 load() 可能已用状态里的会话覆盖配置默认值
+          sessionId: landings.sessionId,
+          ...(landings.agentState.agentId === undefined ? {} : { agentId: landings.agentState.agentId }),
+          ...(landings.agentState.endpointId === undefined ? {} : { endpointId: landings.agentState.endpointId }),
+          ...(landings.agentState.agentName === undefined ? {} : { agentName: landings.agentState.agentName }),
+          updatedAt: new Date().toISOString(),
+        })
+      })
       .catch((error: unknown) => {
         log.error(`栖木启动异常：${error instanceof Error ? error.stack ?? error.message : String(error)}`)
       })

@@ -70,11 +70,22 @@ export interface LoopOptions {
   toolRefreshMs: number
   maxEventsPerFetch: number
   maxRetries: number
+  /** 启动失败重试的退避：起始毫秒数与封顶毫秒数。不给就用默认（1 秒起、60 秒封顶）；单测注入小值。 */
+  startRetryInitialMs?: number
+  startRetryMaxMs?: number
   /** `single` 落点不注册跨帧唤醒。 */
   allowWakeFrame: boolean
 }
 
 const RING_SAFE_POLL_MS = 30_000
+/** 启动失败重试的退避：首次间隔与封顶。DSH 与 aischat 同时重启时，initialize 会先失败一次。 */
+const START_RETRY_INITIAL_MS = 1_000
+const START_RETRY_MAX_MS = 60_000
+
+/** 重试间隔的可读写法：秒以下写毫秒，单测注入小值也读得懂。 */
+function formatRetryDelay(ms: number): string {
+  return ms >= 1_000 ? `${Math.round(ms / 1_000)} 秒` : `${Math.round(ms)} 毫秒`
+}
 /** AI 资料的刷新间隔：名字与头像不常变，但用户改了名字要能在一轮对话内看到。 */
 const PROFILE_REFRESH_MS = 5 * 60_000
 
@@ -109,38 +120,64 @@ export class EventLoop {
 
   // ── 生命周期 ──
 
-  async start(): Promise<void> {
+  /**
+   * 启动：初始化 MCP、落点、工具清单与资料，成功后进入轮询。
+   *
+   * 启动失败必须重试。2026-12-14 的实例就是 DSH 比 aischat 先起，initialize 一次 fetch failed
+   * 之后循环再没起来，两个栖木实例停摆一天。失败按退避重试直到成功或被 stop：首次间隔
+   * startRetryInitialMs（1 秒），逐次翻倍，封顶 startRetryMaxMs（60 秒）。
+   *
+   * 返回 true 表示已进入轮询；false 表示等待重试时被 stop 取消，调用方不应再启动响铃、
+   * 写入实例台账。
+   */
+  async start(): Promise<boolean> {
     this.running = true
-    this.abort = new AbortController()
-    try {
-      await this.options.mcp.initialize()
-      await this.options.landings.load()
-      const state = this.options.landings.agentState
-      this.options.log.info(
-        `栖木启动：landing=${state.landing} memory=${state.memory} cursor=${state.cursor} `
-        + `ring=${this.options.ring?.status ?? 'off'}`,
-      )
-      if (state.endpointId !== undefined) {
-        this.options.log.info(`外驻身份（来自上次）：endpoint_id=${state.endpointId} agent_id=${state.agentId}`)
+    this.starting = true
+    this.startError = undefined
+    const initial = Math.max(1, this.options.startRetryInitialMs ?? START_RETRY_INITIAL_MS)
+    const cap = Math.max(initial, this.options.startRetryMaxMs ?? START_RETRY_MAX_MS)
+    let delay = initial
+    while (this.running) {
+      this.abort = new AbortController()
+      try {
+        await this.options.mcp.initialize()
+        await this.options.landings.load()
+        // initialize 期间被 stop 也要退出：否则会留下一个没人停止的循环
+        if (!this.running) break
+        const state = this.options.landings.agentState
+        this.options.log.info(
+          `栖木启动：landing=${state.landing} memory=${state.memory} cursor=${state.cursor} `
+          + `ring=${this.options.ring?.status ?? 'off'}`,
+        )
+        if (state.endpointId !== undefined) {
+          this.options.log.info(`外驻身份（来自上次）：endpoint_id=${state.endpointId} agent_id=${state.agentId}`)
+        }
+        await this.skipHistoryOnFirstRun()
+        await this.refreshCatalog().catch((error: unknown) => {
+          this.options.log.warn(`首次取工具清单失败（稍后重试）：${String(error)}`)
+        })
+        await this.refreshProfile().catch((error: unknown) => {
+          // 取不到只影响面板上的名字：显示配置的键名，功能一点不受影响
+          this.options.log.warn(`取 AI 资料失败（面板会显示配置的键名）：${String(error)}`)
+        })
+        if (!this.running) break
+        this.registerTurnListener()
+        this.loopPromise = this.loop()
+        this.starting = false
+        this.startError = undefined
+        return true
+      } catch (error) {
+        this.startError = error instanceof Error ? error.message : String(error)
+        if (!this.running) break
+        this.options.log.error(
+          `栖木启动失败（${formatRetryDelay(delay)}后重试）：${this.startError}`,
+        )
+        await this.waitForWake(delay)
+        delay = Math.min(delay * 2, cap)
       }
-      await this.skipHistoryOnFirstRun()
-      await this.refreshCatalog().catch((error: unknown) => {
-        this.options.log.warn(`首次取工具清单失败（稍后重试）：${String(error)}`)
-      })
-      await this.refreshProfile().catch((error: unknown) => {
-        // 取不到只影响面板上的名字：显示配置的键名，功能一点不受影响
-        this.options.log.warn(`取 AI 资料失败（面板会显示配置的键名）：${String(error)}`)
-      })
-      this.registerTurnListener()
-      this.loopPromise = this.loop()
-    } catch (error) {
-      this.startError = error instanceof Error ? error.message : String(error)
-      this.running = false
-      this.starting = false
-      this.options.log.error(`栖木启动失败：${this.startError}`)
-      throw error
     }
     this.starting = false
+    return false
   }
 
   async stop(): Promise<void> {
