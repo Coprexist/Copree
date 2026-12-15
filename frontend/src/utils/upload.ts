@@ -109,7 +109,7 @@ export class ChunkUploadError extends Error {
 }
 
 export interface ChunkUploadProgress {
-  /** 已发送字节（含刚发完的这一片） */
+  /** 已发送字节：已发完的片 + 当前片已发送的部分 */
   sent: number
   /** 文件总字节 */
   total: number
@@ -124,7 +124,7 @@ export interface UploadOptions {
   filename: string
   /** 业务标记，默认 generic；导入传 chat_import */
   purpose?: UploadPurpose
-  /** 只有分片路径会回调（直传是一次请求，没有中间进度） */
+  /** 分片路径逐片回调，按整数百分比去重；直传是一次请求，没有中间进度 */
   onProgress?: (progress: ChunkUploadProgress) => void
   /** 取消信号：abort 后本函数会 DELETE 掉半截上传，并抛 code='canceled' 的错误 */
   signal?: AbortSignal
@@ -171,6 +171,16 @@ async function parseJson<T>(res: Response): Promise<T> {
     return JSON.parse(text) as T
   } catch {
     return {} as T
+  }
+}
+
+/** 从响应体文本取错误原文：XHR 分支与 fetch 分支共用同一套 detail 优先级 */
+function errorDetailFromText(text: string, status: number): string {
+  try {
+    const data = text ? JSON.parse(text) as { detail?: unknown } | null : null
+    return errorText(data?.detail, `HTTP ${status}`)
+  } catch {
+    return `HTTP ${status}`
   }
 }
 
@@ -230,6 +240,49 @@ async function uploadDirect(file: Blob, options: UploadOptions): Promise<UploadR
   return { uploadId: data.upload_id, size: Number(data.size) || file.size, sha256: data.sha256 || '' }
 }
 
+/** 单片 PUT 的返回：状态码与响应文本，供调用方按 2xx 口径判定成败 */
+interface ChunkPutResult {
+  status: number
+  text: string
+}
+
+/**
+ * 发送一片：使用 XHR。
+ *
+ * fetch 不提供上传方向的字节进度，片内进度只能由 XHR 的 upload.onprogress 给出；
+ * 大文件的分片进度条依赖这份进度。状态判定与错误 detail 的解析规则与其余上传一致。
+ */
+function putChunk(
+  url: string,
+  chunk: Blob,
+  signal: AbortSignal | undefined,
+  onUploaded: (loaded: number) => void,
+): Promise<ChunkPutResult> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new ChunkUploadError('canceled', 'upload canceled'))
+      return
+    }
+    const xhr = new XMLHttpRequest()
+    xhr.open('PUT', url)
+    for (const [key, value] of Object.entries(authHeaders())) xhr.setRequestHeader(key, value)
+    xhr.setRequestHeader('Content-Type', 'application/octet-stream')
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable) onUploaded(event.loaded)
+    }
+    const onAbort = () => xhr.abort()
+    signal?.addEventListener('abort', onAbort, { once: true })
+    const settle = (fn: () => void) => {
+      signal?.removeEventListener('abort', onAbort)
+      fn()
+    }
+    xhr.onload = () => settle(() => resolve({ status: xhr.status, text: xhr.responseText }))
+    xhr.onerror = () => settle(() => reject(new ChunkUploadError('chunk_failed', 'upload chunk request failed')))
+    xhr.onabort = () => settle(() => reject(new ChunkUploadError('canceled', 'upload canceled')))
+    xhr.send(chunk)
+  })
+}
+
 /**
  * 分片：init → 逐片 PUT → complete。顺序发片（不并发）：进度单调、失败点明确、
  * 后端按 index 落盘也不会因为乱序出现空洞。
@@ -264,19 +317,31 @@ export async function uploadInChunks(file: Blob, options: UploadOptions): Promis
     const total = file.size
     // 空文件也发一片（后端需要至少一个 chunk 才能 complete）——正常会话正文不会为空
     const chunkCount = Math.max(1, Math.ceil(total / chunkSize))
+    // XHR 的 upload 事件每秒触发数十次，按整数百分比去重后回调；片结束强制回调一次，
+    // 让调用方拿到片序号，也不依赖最后一次事件恰好落在片尾字节上
+    let lastPercent = -1
+    let lastSent = -1
+    const reportProgress = (sent: number, chunkIndex: number, force = false) => {
+      const clamped = Math.max(0, Math.min(total, sent))
+      const percent = total > 0 ? Math.round((clamped / total) * 100) : 100
+      // 同一字节位置只回调一次；force 跳过百分比去重，保证片尾字节也回调
+      if (clamped === lastSent || (!force && percent === lastPercent)) return
+      lastPercent = percent
+      lastSent = clamped
+      onProgress?.({ sent: clamped, total, chunkIndex, chunkCount })
+    }
     for (let index = 0; index < chunkCount; index++) {
       const start = index * chunkSize
       const end = Math.min(total, start + chunkSize)
-      const res = await fetch(`${getApiBaseUrl()}/uploads/${uploadId}/chunks/${index}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/octet-stream', ...authHeaders() },
-        body: file.slice(start, end),
+      const chunkBytes = end - start
+      const { status, text } = await putChunk(
+        `${getApiBaseUrl()}/uploads/${uploadId}/chunks/${index}`,
+        file.slice(start, end),
         signal,
-      })
-      if (!res.ok) throw new ChunkUploadError('chunk_failed', await readErrorDetail(res))
-      // 契约返回 {received,chunks}；把 body 读掉，连接才能尽快释放
-      await res.text().catch(() => '')
-      onProgress?.({ sent: end, total, chunkIndex: index + 1, chunkCount })
+        (loaded) => reportProgress(start + Math.min(loaded, chunkBytes), index + 1),
+      )
+      if (status < 200 || status >= 300) throw new ChunkUploadError('chunk_failed', errorDetailFromText(text, status))
+      reportProgress(end, index + 1, true)
     }
 
     const done = await postJson<UploadDoneResponse>(
@@ -335,18 +400,26 @@ const CLAIM_ENDPOINTS: Record<string, string> = {
  *
  * 大小上限仍由业务端点说了算：前端只是「不再把大文件整块塞进一个请求」，
  * 不是绕过限制——后端认领时会按当前配置再校验一次。
+ *
+ * onProgress 按已发送字节回调，两条路径口径一致：直传的 total 含 multipart 表单开销，
+ * 分片的 total 为文件字节数；直传与分片分别由 api.upload 与 uploadBlob 上报。
  */
 export async function uploadFileAdaptive(
   path: string,
   file: File,
   fields?: Record<string, string>,
+  onProgress?: (sent: number, total: number) => void,
 ): Promise<any> {
   const claim = CLAIM_ENDPOINTS[path]
   const limits = await getUploadLimits()
   if (!claim || file.size <= limits.direct_max_bytes) {
-    return api.upload(path, file, fields) as Promise<any>
+    return api.upload(path, file, fields, onProgress) as Promise<any>
   }
-  const uploaded = await uploadBlob(file, { filename: file.name, purpose: 'attachment' })
+  const uploaded = await uploadBlob(file, {
+    filename: file.name,
+    purpose: 'attachment',
+    onProgress: onProgress ? ({ sent, total }) => onProgress(sent, total) : undefined,
+  })
   try {
     return await postJson<Record<string, unknown>>(
       claim,

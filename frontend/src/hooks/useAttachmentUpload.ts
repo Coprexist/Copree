@@ -6,6 +6,7 @@
  */
 import { useCallback, useRef, useState } from 'react'
 import { uploadFileAdaptive } from '../utils/upload'
+import { uploadPercent } from '../utils/uploadProgress'
 
 export interface PendingAttachment {
   id: string
@@ -16,6 +17,8 @@ export interface PendingAttachment {
   size: number
   mime_type: string
   uploading: boolean
+  /** 上传进度，整数百分比 0–100；上传完成后为 100 */
+  progress: number
   error?: string
 }
 
@@ -118,20 +121,26 @@ export function useAttachmentUpload({ maxFileMB, imagesOnly = false }: Attachmen
       const base = { id, name: file.name, size: file.size, mime_type: file.type || 'application/octet-stream' }
       if (imagesOnly && !isImageFile(file)) {
         // 类型不符：同样以错误态入列，用户看得见、能移除（不静默丢弃）
-        setItems((prev) => [...prev, { ...base, file: null, uploading: false, error: IMAGE_ONLY_ERROR }])
+        setItems((prev) => [...prev, { ...base, file: null, uploading: false, progress: 0, error: IMAGE_ONLY_ERROR }])
         continue
       }
       if (maxMB > 0 && file.size > maxMB * 1024 * 1024) {
         // 超限：以错误态入列，用户看得见、能移除（不静默丢弃）
-        setItems((prev) => [...prev, { ...base, file: null, uploading: false, error: `超出 ${maxMB}MB 上限` }])
+        setItems((prev) => [...prev, { ...base, file: null, uploading: false, progress: 0, error: `超出 ${maxMB}MB 上限` }])
         continue
       }
-      setItems((prev) => [...prev, { ...base, file, uploading: true }])
+      setItems((prev) => [...prev, { ...base, file, uploading: true, progress: 0 }])
       try {
-        // 大文件自动走分片 + 认领，小文件仍是一次 multipart
-        const r = await uploadFileAdaptive('/fs/upload-attachment', file)
+        // 大文件自动走分片 + 认领，小文件仍是一次 multipart；两条路径都按已发送字节回调
+        const r = await uploadFileAdaptive('/fs/upload-attachment', file, undefined, (sent, total) => {
+          const percent = uploadPercent(sent, total)
+          // 进度只增不减：回调乱序或取整结果回退时不更新
+          setItems((prev) => prev.map((a) => a.id === id && percent > a.progress
+            ? { ...a, progress: percent }
+            : a))
+        })
         setItems((prev) => prev.map((a) => a.id === id
-          ? { ...a, file: null, file_id: r.file_id, path: r.path, uploading: false }
+          ? { ...a, file: null, file_id: r.file_id, path: r.path, uploading: false, progress: 100 }
           : a))
       } catch (e: any) {
         setItems((prev) => prev.map((a) => a.id === id

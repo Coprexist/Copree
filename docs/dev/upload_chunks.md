@@ -106,8 +106,11 @@ data/uploads/chunks/{upload_id}/      # app/paths.py 的 UPLOAD_CHUNKS_DIR
 2. 落盘入库；
 3. `discard(upload_id)` 删掉临时聚合文件——同一个文件不留两份。
 
-前端对应 `uploadFileAdaptive(path, file, fields)`：小文件仍走一次 multipart，
+前端对应 `uploadFileAdaptive(path, file, fields, onProgress)`：小文件仍走一次 multipart，
 大文件先分片、再调认领端点。它只切换「怎么传」，**上限仍由业务端点说了算**。
+`onProgress(sent, total)` 按已发送字节回调：直传由 multipart 请求的 `XMLHttpRequest.upload`
+事件上报（`total` 含表单开销），分片由每片 PUT 的 `upload` 事件上报（`total` 为文件字节数）；
+分片回调按整数百分比去重，片尾字节保证回调。
 
 ### 6.2 解析（文本类业务）
 

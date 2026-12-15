@@ -1,7 +1,6 @@
 {
   "src/components/ActivityBar.tsx": 2,
   "src/components/AgentSettingsModal.tsx": 4,
-  "src/components/AttachmentChips.tsx": 2,
   "src/components/ChannelContent.tsx": 1,
   "src/components/ChatArea.tsx": 5,
   "src/components/ChatSidebar.tsx": 4,

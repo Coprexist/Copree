@@ -425,6 +425,7 @@ node scripts/check-voice-bars.mjs
 | 输入框 | `<Input>` / `<Select>` 或 `.field` |
 | 卡片 | `.card .card-pad` 或 `<Card>` |
 | 徽标 | `<Badge tone=…>` 或 `.chip .chip-* ` |
+| 附件上传进度 | `AttachmentChips` 上传中的条目以底色作为进度条：浅色主题为浅灰底 `bg-elevated` 至纯白 `bg-surface`，深色主题为 `bg-surface` 至 `bg-elevated`（已完成部分比底亮一档），填充宽度取 `uploadPercent(sent, total)`；进度来自上传通道的已发送字节，不使用定时动画 |
 | 悬浮玻璃面板 | `.glass-float`：圆角 22 + 半透明底 + 模糊 + 软投影，**只给浮在内容之上、要让下面透出来**的块用（手机底部导航、聊天输入框）。普通卡片仍走 `.card`——两者不是同一种东西，别再手拼 `rounded-[22px] backdrop-blur-*` 那一串 |
 | 浮层让位 | 浮在内容上的块（输入区、底部导航）不占布局，就得由容器声明让位量 `--xxx-inset`，见下面「浮层让位」 |
 | 通栏灯带（出血条） | 状态条/横幅要横向出血时：外层 `relative left-1/2 w-screen -translate-x-1/2` 撑到视口宽，滚动容器加 `overflow-x-hidden` 裁边（**不要**用 `overflow-x-auto`，会多出横向滚动条）；条里的文字必须再包一层 `width: var(--page-content-w)` + `mx-auto`，才能和内容列左对齐——否则字会跑到侧栏底下（2026-11-14 概览页踩过） |

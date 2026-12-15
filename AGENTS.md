@@ -22,6 +22,7 @@ node scripts/check-ui.mjs
 node scripts/check-voice-bars.mjs
 node scripts/check-realtime-voice.mjs
 node scripts/check-route-guard.mjs
+node scripts/check-upload-progress.mjs
 node scripts/check-i18n.mjs && node scripts/check-i18n-keys.mjs && node scripts/check-i18n-parity.mjs && node scripts/check-i18n-hardcoded.mjs
 ```
 
@@ -69,6 +70,10 @@ en 少一个键、ja 少一个 `{count}` 都不会崩、不会报错，只在某
 `utils/routeGuard.ts`，由一张断言表钉住。重点是**路径按段比较、尾斜杠不算差别**：`/setup/`
 与 `/setup` 是同一处，`/agents/create/step2` 算向导内部，而 `/agents/create-other` 不算——
 用 `startsWith` 会在这两处各错一次，错的表现只是「用户被莫名其妙弹回向导」，很难查。
+
+前端有一条 **上传进度闸**（`frontend/scripts/check-upload-progress.mjs`，`npm run upload:check`）：
+附件进度条的百分比换算是纯函数（`utils/uploadProgress.ts`），按断言表钉住三项：整数取整、
+越界与非有限值夹在 0–100、`sent` 递增时百分比不下降。改动 `uploadPercent` 或进度条口径前运行这道闸。
 
 前端还有一条 **硬编码文案闸**（`frontend/scripts/check-i18n-hardcoded.mjs`，同样随 `npm run i18n:check` 跑）：
 上面三条都以「文案已经走了 `t()`」为前提，看不见「压根没走 i18n 的可见文案」。这条用 TypeScript AST

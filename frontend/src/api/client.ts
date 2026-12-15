@@ -211,48 +211,66 @@ async function request<T = any>(
   return data
 }
 
+/** 上传进度的观察者：loaded 为已发送字节，total 为请求体总字节（multipart 含表单开销） */
+export type UploadProgressListener = (loaded: number, total: number) => void
+
 /** 上传文件（multipart/form-data），返回 {file_id, name, path, size, mime_type}
  *
  *  fields 是同一张表单里的文本字段（如表情包的 name / caption）：
- *  这些字段与文件是**同一次写入**的语义，分成两个请求就会出现"图传了、说明没传"的半截数据 */
-async function uploadFile(path: string, file: File, fields?: Record<string, string>): Promise<any> {
+ *  这些字段与文件是**同一次写入**的语义，分成两个请求就会出现"图传了、说明没传"的半截数据。
+ *
+ *  上传通道使用 XMLHttpRequest：fetch 不提供上传方向的字节进度。进度条按已发送字节推进，
+ *  下载、普通请求仍使用 fetch。状态码、401 跳转、413 文案、JSON 解析与错误 detail 的
+ *  处理规则与原 fetch 版本一致。 */
+async function uploadFile(
+  path: string,
+  file: File,
+  fields?: Record<string, string>,
+  onProgress?: UploadProgressListener,
+): Promise<any> {
   const formData = new FormData()
   formData.append('file', file)
   for (const [key, value] of Object.entries(fields || {})) formData.append(key, value)
 
-  const headers: Record<string, string> = authHeaders()
-
-  const res = await fetch(`${getApiBaseUrl()}${path}`, {
-    method: 'POST',
-    headers,
-    body: formData,
+  const { status, text } = await new Promise<{ status: number; text: string }>((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    xhr.open('POST', `${getApiBaseUrl()}${path}`)
+    for (const [key, value] of Object.entries(authHeaders())) xhr.setRequestHeader(key, value)
+    if (onProgress) {
+      xhr.upload.onprogress = (event) => {
+        if (event.lengthComputable && event.total > 0) onProgress(event.loaded, event.total)
+      }
+    }
+    xhr.onload = () => resolve({ status: xhr.status, text: xhr.responseText })
+    xhr.onerror = () => reject(new ApiError('服务连接中断', 0))
+    xhr.onabort = () => reject(new ApiError('上传已取消', 0))
+    xhr.send(formData)
   })
 
   // 401 且不是登录请求 → token 过期/无效（嵌入模式通知宿主，独立模式跳登录页）
-  if (res.status === 401 && !path.endsWith('/auth/login') && !path.endsWith('/auth/register')) {
+  if (status === 401 && !path.endsWith('/auth/login') && !path.endsWith('/auth/register')) {
     handleUnauthorized(path)
     throw new ApiError('Unauthorized', 401)
   }
 
   // 友好提示：413 文件过大（代理/后端任意层拦截）
-  if (res.status === 413) {
+  if (status === 413) {
     throw new ApiError('文件过大，请检查文件大小限制', 413)
   }
 
   // 安全解析 JSON：处理空 body / 非 JSON 响应
   let data: any
   try {
-    const text = await res.text()
     data = text ? JSON.parse(text) : {}
   } catch {
-    if (!res.ok) {
-      throw new ApiError(`上传失败 (${res.status})`, res.status)
+    if (status < 200 || status >= 300) {
+      throw new ApiError(`上传失败 (${status})`, status)
     }
     return {}
   }
 
-  if (!res.ok) {
-    throw new ApiError(errorText(data.detail, `上传失败 (${res.status})`), res.status)
+  if (status < 200 || status >= 300) {
+    throw new ApiError(errorText(data.detail, `上传失败 (${status})`), status)
   }
   return data
 }
