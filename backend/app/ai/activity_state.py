@@ -89,14 +89,24 @@ def touch(conv_key: str, user_id: int, ttl: float) -> bool:
     return True
 
 
-def clear(conv_key: str, user_id: int) -> None:
-    """收掉一条活动状态（一轮结束）。幂等。"""
+def clear(conv_key: str, user_id: int, *, generation: str | None = None) -> bool:
+    """收掉一条活动状态（一轮结束）。幂等。
+
+    generation 为空时无条件删除（旧的收尾口径）；给出 generation 时只删除仍属于该
+    generation 的条目，返回是否删除。后者用于避免旧事件或旧轮次收尾时清掉新消息刚写入的状态。
+    """
     bucket = _thinking_state.get(conv_key)
     if bucket is None:
-        return
+        return False
+    entry = bucket.get(int(user_id))
+    if entry is None:
+        return False
+    if generation is not None and entry.get("generation") != generation:
+        return False
     bucket.pop(int(user_id), None)
     if not bucket:
         _thinking_state.pop(conv_key, None)
+    return True
 
 
 # 对外可见的三个字段。过期时刻与 generation 是内部凭据：单调时钟的数值给前端没有

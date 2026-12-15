@@ -29,6 +29,8 @@
 >
 
 ## [未发布]
+
+## [v1.0.0-preview.11] - 2026-12-16
 ### 🐛 修复
 
 - 超过 8 MB 的文件无法上传：分片上传的 Authorization 头写成了字面量「`Bearer ${token}`」（模板字符串误放进单引号），所有分片请求返回 401；小文件走一次请求，不受影响。鉴权头改由 `api/client` 的 `authHeaders` 统一生成，普通请求、文件上传、下载与分片通道共用这一处；上传策略请求同样使用该头，此前失败后回落到 32 MB 兜底值，管理台上调附件上限因此不生效。
@@ -40,6 +42,16 @@
 - 长会话里点引用条跳不回原消息：引用跳转改由消息列表的 `scrollToMessage` 定位，虚拟列表下目标不在渲染窗口时先按高度表滚动到目标附近再对齐，不再用 `getElementById` 查找。
 
 - 未读数与首条未读位置改由后端下发：已读位统一为消息 id（群聊 `group_members.last_read_message_id`，私信 `dm_sessions.user1_last_read_message_id` 与 `user2_last_read_message_id`），会话列表返回 `first_unread_message_id`；读取消息不再自动推进已读位，已读位只由 `POST /groups/{group_id}/read`、`POST /dm/{session_id}/read` 与发送私信时的回复即已读推进。迁移 0162 按旧的 `last_read_at` 与 `read_at` 回填。
+
+- 进入对话后的滚动位置在 3 秒内闪动：语音文稿与图片晚到导致消息高度变化时，贴底改在 ResizeObserver 回调内同步执行；滚动容器高度变化（活动提示条出现或消失）时同样补回底部。此前贴底只在 React layout effect 中执行，高度变化到执行之间先露出一帧偏移。
+
+- 私信发送后不立即显示「思考中」：消息入队后立即为目标 AI 写入并广播思考状态，事件提前返回或处理结束时按代次收尾；单条 WebSocket 写入增加 5 秒超时，连接不读取时摘除该连接。此前 worker 调用 `send_voice` 时被 WebSocket 广播阻塞 36 秒，第二条消息在队列中等待 28 秒，期间没有任何状态广播。
+
+- 私信历史以 assistant 消息结尾时 DeepSeek 返回 400，导致第二条消息没有回复：携带 tools 且未关闭 thinking 的请求在构造层为缺少 `reasoning_content` 的历史 assistant 消息补空字符串，同轮工具循环已有的思考内容保持不变。
+
+### 🔧 变更
+
+- 上传通道上报字节进度：`api.upload` 改用 `XMLHttpRequest`（fetch 不提供上传方向的字节进度），`uploadFileAdaptive` 增加 `onProgress(sent, total)` 回调；分片 PUT 同样改用 XHR，`ChunkUploadProgress.sent` 改为包含当前片已发送部分，回调按整数百分比去重，片结束时回调一次。附件进度百分比统一由 `utils/uploadProgress.ts` 的 `uploadPercent` 换算，并由 `scripts/check-upload-progress.mjs` 断言闸门钉住。
 
 ### 🎨 界面与交互
 
@@ -55,6 +67,8 @@
 - 输入区高度变化（多行输入、拖拽调整、附件与活动栏出现）时，滚动条轨道与滑块按新的 `data-composer-inset` 重测。此前轨道停在旧高度。
 
 - 拖拽调整输入框高度的手柄贴在输入框顶边：活动状态栏、附件预览与引用条位于手柄上方。此前手柄位于输入区最顶部，落在活动状态栏与附件预览的上方。
+
+- 上传中的附件预览条以底色作为进度条：浅色主题从浅灰（`bg-elevated`）推进到纯白（`bg-surface`），深色主题从 `bg-surface` 推进到 `bg-elevated`，已完成部分按上传百分比自左向右替换未完成部分。移除按钮的标题与无障碍名称改用 `common:remove`，失败提示默认取 `chat:uploadFailed`。此前上传中的条目只有整块灰底与脉冲动画，不显示进度；`AttachmentChips` 的移除按钮与默认失败提示为硬编码中文。
 
 ### 📝 文档与工程
 

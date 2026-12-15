@@ -227,6 +227,26 @@ flowchart LR
 - 范围边界：世界对话走 `app/services/world/world_chat_service.py::_stream_llm_once`，有独立的 payload 构造（固定 `max_tokens = 32000`、DeepSeek `thinking` 对象），不适用本节规则；摘要与短判断类调用显式传 `thinking_enabled=False`（`app/services/memory/context_compression_service.py`、`app/services/brain/proxy_judge.py`）。
 - 响应侧字段名兼容：DeepSeek 用 `reasoning_content`，ollama 用 `reasoning`，解析侧两个都读（`app/ai/llm.py` 的响应处理）；本节只讨论请求开关。
 
+## 历史思考回传：带 tools 的 thinking 请求
+
+**结论**：DeepSeek 在 thinking 模式下，请求携带 `tools` 参数时要求历史 assistant 消息回传 `reasoning_content`；缺少该字段会返回 400（`The reasoning_content in the thinking mode must be passed back to the API`）。账本只保存渲染后的对话文本，跨轮历史缺少该字段；请求构造层为缺失字段的 assistant 消息补空字符串。
+
+### 规则与阈值
+
+- 以下条件同时成立时补齐：请求携带 `tools`、通道支持 thinking、`thinking_enabled` 未显式关闭、端点不是本地服务。
+- 已有 `reasoning_content`（含空字符串）原样保留；兼容层返回 `reasoning` 且缺少 `reasoning_content` 时，以 `reasoning` 作为回传值。
+- 不修改调用方消息列表；`backfill_reasoning_content` 返回新列表，只复制需要补字段的 assistant 消息。
+
+### 为什么
+
+2026-12-16 00:29 私信会话 `1_242` 的第二轮请求返回 400。当时消息历史以 assistant 消息结尾，且请求携带 tools 与 thinking；使用原请求体复现同一错误，为历史 assistant 补 `reasoning_content: ""` 后返回 200。思考正文属于私有内容，账本不按轮保存；在请求层补齐可以保持账本字节稳定，也不改变前缀缓存内容。
+
+### 代码位置与自检
+
+- 回填函数：`app/utils/pure/llm_thinking.py::backfill_reasoning_content`。
+- 调用位置：`app/ai/llm.py::_build_chat_payload`（流式与非流式共用）。
+- 测试：`tests/test_llm_thinking.py` 覆盖字段补齐、已有值保留、非 assistant 不补字段、无 tools、关闭 thinking、通道不支持与本地端点不补、`leading` 系统布局同样补齐。
+
 ## 本地通道的输出上限
 
 **结论**：本地通道只在**明确关闭思考**时发送 `max_tokens`；开着思考或不表态时不发送，由服务端默认值决定何时停止。公网通道继续发送上限。

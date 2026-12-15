@@ -30,6 +30,7 @@ from app.utils.pure.llm_capability import (
 from app.utils.pure.tool_text_protocol import (
     parse_tool_calls, project_for_text_tools, render_tool_protocol,
 )
+from app.utils.pure.llm_thinking import backfill_reasoning_content
 from app.utils.pure.llm_usage import normalize_usage
 from app.utils.pure.prompting import (
     resolve_model, build_personality_segment, format_message_time,
@@ -358,9 +359,16 @@ def _build_chat_payload(
     从通道能力里读出来，`fit_system_layout` 按它调整。`anywhere` 原对象返回，payload
     与今天逐字节一致——DeepSeek 的前缀缓存不受这个功能影响。"""
     _is_local = is_local_endpoint(api_base_url)
+    _thinking_ok = provider_supports_thinking if provider_supports_thinking is not None else settings.is_deepseek_api
+    prompt_messages = fit_system_layout(messages, system_layout)
+    # DeepSeek thinking 模式携带 tools 时，所有历史 assistant 都必须回传 reasoning_content；
+    # 账本不保存私有思考，缺失时补空串。未开启思考、不带工具或本地端点保持原样，
+    # 避免向不识别该字段的通道发送多余内容。
+    if tools and not _is_local and _thinking_ok and thinking_enabled is not False:
+        prompt_messages = backfill_reasoning_content(prompt_messages)
     payload = {
         "model": model,
-        "messages": fit_system_layout(messages, system_layout),
+        "messages": prompt_messages,
         "temperature": temperature,
         "top_p": top_p,
     }
@@ -394,7 +402,6 @@ def _build_chat_payload(
     #   本地     → {"reasoning_effort": "none"} 表示关；"开"不表态（思考型模型默认就思考，
     #              ollama 的档位对 Qwen3 这类只认开关的模型没有可测差别，2026-11-24 实测）
     #   其它公网 → 不表态，不替厂商做主（未知字段有的直接 400）
-    _thinking_ok = provider_supports_thinking if provider_supports_thinking is not None else settings.is_deepseek_api
     if _is_local:
         # 本地端点认 reasoning_effort、不认 DeepSeek 的 thinking 对象；只在明确关闭时发。
         if thinking_enabled is False:

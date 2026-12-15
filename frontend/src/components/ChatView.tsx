@@ -672,7 +672,13 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
       // 贴底时内容变高后保持贴底；不贴底时只补偿视口上方的差值，视口内与视口下方不变
       const stick = isAtBottomRef.current
       let changed = false
+      let viewportChanged = false
       for (const entry of entries) {
+        if (entry.target === container) {
+          // 活动提示条出现/消失、窗口缩放会改变滚动容器高度；贴底时同样要补回底部
+          viewportChanged = true
+          continue
+        }
         const el = entry.target as HTMLElement
         const id = observedRef.current.get(el)
         if (id == null) continue
@@ -686,9 +692,15 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
           el.getBoundingClientRect().bottom - containerTop, next - (prev ?? next))
         if (shift) container.scrollTop += shift
       }
+      // 在 ResizeObserver 回调内同步贴底。高度变化到 React layout effect 执行之间隔着一次
+      // 状态更新，等待它会先露出一帧偏移；语音文稿、图片与活动提示条都是迟到变化。
+      if (stick && (changed || viewportChanged)) {
+        container.scrollTop = container.scrollHeight
+      }
       if (changed) setMeasureVersion((v) => v + 1)
     })
     observerRef.current = observer
+    observer.observe(container)
     observedRef.current.forEach((_id, el) => observer.observe(el))
     return () => {
       observer.disconnect()

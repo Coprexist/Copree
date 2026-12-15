@@ -2503,14 +2503,14 @@ def test_activity_indicator_keeps_one_id_space():
 
     状态的内存字典已收进 `app/ai/activity_state.py`（内置推理与外驻回传共用一份），
     所以断言对象从"直接写字典"换成语义调用 `begin_activity` / `clear_activity`——
-    判定内容不变：群聊那条取 `agent.user_id`，私信那条取 `agent_user_id`，两处都必须是
-    user 侧 id。
+    判定内容不变：群聊那条取 `agent.user_id`，私信那条取 `agent_user_id`（轮次收尾经
+    `_finish_dm_thinking` 按代次清理），两处都必须是 user 侧 id。
     """
     src = (PLUGIN_PATH.parents[2] / "app" / "ai" / "response_worker.py").read_text()
     assert "begin_activity(conv_key, agent.user_id" in src
     assert "begin_activity(conv_key, agent_user_id" in src
     assert "clear_activity(conv_key, agent.user_id)" in src
-    assert "clear_activity(conv_key, agent_user_id)" in src
+    assert "clear_activity(conv_key, agent_user_id, generation=generation)" in src
     assert '"user_id": agent_user_id' in src
     assert ".pop(agent.id, None)" not in src
 

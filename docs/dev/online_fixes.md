@@ -1109,3 +1109,12 @@ effective 快照。后者留下一笔长期代价：新能力要等这个会话 
   `message_id` 按条取、跨群 id 读不到、私信 TEXT 的 `'null'`/`'[]'` 同样跳过）；
   `test_attachment_fetch.py` 补「按 message_id 收引用那条」。迁移 SQL 已在线上库事务内演练
   （UPDATE 4968 行、约束可加、ROLLBACK 干净）。
+
+## 本轮线上问题修复（2026-12-16：私信思考中延迟、第二轮无回复、入会话滚动闪动）
+
+- **发送第二条私信后没有立即显示「思考中」**：2026-12-16 00:28:40 的私信回合调用 `send_voice`，TTS 在 00:29:05 返回、文件在 00:29:06 落库，但工具卡在 WebSocket 广播上直到 00:29:42 超时转后台。用户第二条消息 00:29:20 入队，worker 单线程在 00:29:48 才取出，中间 28 秒没有状态广播；用户在 00:29:48 收到的 400 见下一条。
+  **修法**：① `app/chat/dm_delivery.py` 在 `wake_dm_ai` 入队后立即为接收方 AI 写入并广播 `ai_thinking`，状态代次为 `queue:{message_id}`；worker 轮次开始时以 `turn:{message_id}:{随机 8 位 hex}` 接管，`_finish_dm_thinking` 按代次清理，旧事件不会清掉后一条消息或新一轮的状态；同一消息的轮次已经开始时，入队提示不再覆盖状态。② `_process_dm_event` 的外层 finally 对提前返回路径按同一代次兜底收尾。③ `app/services/connection_manager.py` 的 `_send` 增加 `SEND_TIMEOUT_SECONDS = 5.0` 超时；连接不读取时返回 False 并摘除，广播不再无限等待。
+  **验证**：`tests/test_ws_send_timeout.py` 覆盖慢连接超时与正常发送；`tests/test_activity_state_generation.py` 覆盖代次清理；`tests/test_busy_interrupts.py`、`tests/test_busy_message.py`、`tests/test_agent_endpoint_activity.py` 通过。
+- **第二条私信没有回复，DeepSeek 返回 400**：00:29:48 第二轮请求的历史以 assistant 消息结尾，且缺失 `reasoning_content`；日志错误为 `The reasoning_content in the thinking mode must be passed back to the API`。用原请求体复现 400，为历史 assistant 补空字符串后返回 200。修法见 `docs/dev/chat_template_compat.md` 的「历史思考回传」一节；新增 `app/utils/pure/llm_thinking.py::backfill_reasoning_content`，由 `_build_chat_payload` 在携带 tools、通道支持 thinking、未显式关闭 thinking 且非本地端点时调用。验证：`tests/test_llm_thinking.py` 9 条用例全部通过。
+- **进入会话后的滚动位置在 3 秒内闪动**：语音文稿与图片晚到导致消息高度变化；旧实现只在 React `useLayoutEffect` 中贴底，ResizeObserver 回调到 layout effect 之间隔着一次状态更新，先露出一帧偏移。修法：`frontend/src/components/ChatView.tsx` 在 ResizeObserver 回调内同步设置 `scrollTop = scrollHeight`，并观察滚动容器本身，活动提示条出现或消失时同样贴底；非贴底状态仍按 `measureCompensation` 补偿视口上方的高度差。
+  **验证**：`tsc -p tsconfig.json --noEmit`、`scripts/check-scroll-anchoring.mjs`、`scripts/check-ui.mjs` 通过。

@@ -45,6 +45,31 @@ async def resolve_dm_sender_names(db, messages) -> dict[int, str]:
     return await display_names(db, {m.sender_id for m in messages})
 
 
+async def resolve_dm_ai_target(db: AsyncSession, session_id: str, sender_id: int):
+    """解析私信的接收方 AI：返回 (ai_user, agent)；接收方不是 AI 时返回 None。
+
+    发送方必须是会话成员。worker 触发回复与入队时的「思考中」提示共用这一个入口，
+    避免两处各自查询时把接收方算错。
+    """
+    session = (await db.execute(
+        select(DMSession).where(DMSession.session_id == session_id)
+    )).scalar_one_or_none()
+    if session is None or sender_id not in (session.user1_id, session.user2_id):
+        return None
+    receiver_id = session.user2_id if session.user1_id == sender_id else session.user1_id
+    ai_user = (await db.execute(
+        select(User).where(User.id == receiver_id, User.type == "ai")
+    )).scalar_one_or_none()
+    if ai_user is None:
+        return None
+    agent = (await db.execute(
+        select(Agent).where(Agent.user_id == receiver_id)
+    )).scalar_one_or_none()
+    if agent is None:
+        return None
+    return ai_user, agent
+
+
 def dm_message_entry(message, *, agent_name: str, agent_user_id: int | None,
                      sender_name: str | None = None,
                      transcripts: dict[int, str] | None = None,

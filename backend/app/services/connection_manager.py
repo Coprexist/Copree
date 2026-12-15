@@ -38,6 +38,9 @@ class ConnectionManager:
     # 心跳参数
     HEARTBEAT_INTERVAL = 30  # ping 发送间隔（秒）
     HEARTBEAT_TIMEOUT = 90   # 无活动超时（秒）
+    # 单条 WebSocket 写入超时：客户端不读导致写缓冲满时，send_json 会一直挂起，
+    # 进而拖住消息投递、工具调用与状态广播。超时即视为连接失效并摘除。
+    SEND_TIMEOUT_SECONDS = 5.0
 
     def __init__(self):
         # 群聊连接：{group_id: {user_id: {websocket, ...}}}
@@ -188,7 +191,9 @@ class ConnectionManager:
 
     async def _send(self, ws: WebSocket, payload: dict) -> bool:
         try:
-            await ws.send_json(payload)
+            await asyncio.wait_for(
+                ws.send_json(payload), timeout=self.SEND_TIMEOUT_SECONDS,
+            )
             return True
         except Exception:
             return False

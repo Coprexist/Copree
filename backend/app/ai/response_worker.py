@@ -16,6 +16,7 @@ import json
 import logging
 import re
 import time
+import uuid
 from datetime import datetime, timezone, timedelta
 from sqlalchemy import select
 from app.database import work_session
@@ -411,45 +412,43 @@ async def _process_trigger_event(db, event: InboundEvent):
 # 私信事件处理
 # ============================================================
 
+async def _finish_dm_thinking(
+    session_id: str, *, agent_user_id: int, agent_id: int, agent_name: str,
+    agent_avatar: str | None, generation: str,
+) -> None:
+    """收掉指定代次的私信思考态；本次确实收掉状态时才广播结束。
+
+    按 generation 清理，旧事件或旧轮次的收尾不会清掉后一条消息或新一轮的状态。
+    """
+    conv_key = activity_key("dm", session_id=session_id)
+    if not clear_activity(conv_key, agent_user_id, generation=generation):
+        return
+    await chat_api.broadcast_to_dm(session_id, {
+        "type": "ai_thinking_end",
+        "conversation_type": "dm",
+        "data": {
+            "user_id": agent_user_id,
+            "agent_id": agent_id,
+            "agent_name": agent_name,
+            "agent_avatar_url": agent_avatar,
+            "session_id": session_id,
+            "trigger": "user",
+        },
+    })
+
+
 async def _process_dm_event(db, event: InboundEvent):
-    """处理私信事件：检查对方是否是 AI，如果是则触发回复"""
+    """处理私信事件：解析接收方 AI、判定外驻接管，并负责整条事件的收尾。"""
     session_id = event.session_id
     message_id = event.message_id
-    content = event.content
     sender_id = event.sender_id
-    chain_depth = event.chain_depth
-    force_own_key = event.force_own_key
 
-    from app.models.dm import DMSession
-    from app.models.user import User
-    from app.models.agent import Agent as AgentModel
+    from app.chat.dm import resolve_dm_ai_target
 
-    # 找到会话
-    sess_result = await db.execute(
-        select(DMSession).where(DMSession.session_id == session_id)
-    )
-    session = sess_result.scalar_one_or_none()
-    if session is None:
+    target = await resolve_dm_ai_target(db, session_id, sender_id)
+    if target is None:
         return
-
-    # 找到接收方
-    receiver_id = session.user2_id if session.user1_id == sender_id else session.user1_id
-
-    # 检查是否是 AI
-    user_result = await db.execute(
-        select(User).where(User.id == receiver_id, User.type == "ai")
-    )
-    ai_user = user_result.scalar_one_or_none()
-    if ai_user is None:
-        return
-
-    # 找到对应的 agent
-    agent_result = await db.execute(
-        select(AgentModel).where(AgentModel.user_id == receiver_id)
-    )
-    agent = agent_result.scalar_one_or_none()
-    if agent is None:
-        return
+    _, agent = target
 
     logger.info(f"私信 {session_id} 触发 AI {agent.name}({agent.id}) 回复")
 
@@ -458,6 +457,33 @@ async def _process_dm_event(db, event: InboundEvent):
     if _remote is not None:
         await _endpoint_events.record(db, event, agent_id=agent.id, endpoint=_remote)
         return
+
+    # 入队时按 queue:{message_id} 写入过思考态；只记未读、链路过深、blocked、限流等
+    # 提前返回路径不会走到轮次自身的 finally，这里按同一代次兜底收尾。
+    agent_id = agent.id
+    agent_user_id = agent.user_id
+    agent_name = agent.name
+    agent_avatar = agent.avatar_url
+    try:
+        await _handle_dm_event(db, agent, event)
+    finally:
+        if message_id is not None:
+            await _finish_dm_thinking(
+                session_id,
+                agent_user_id=agent_user_id, agent_id=agent_id,
+                agent_name=agent_name, agent_avatar=agent_avatar,
+                generation=f"queue:{message_id}",
+            )
+
+
+async def _handle_dm_event(db, agent, event: InboundEvent):
+    """在目标与外驻归属确认后处理一条私信事件：维护会话帧并触发本轮回复。"""
+    session_id = event.session_id
+    message_id = event.message_id
+    content = event.content
+    sender_id = event.sender_id
+    chain_depth = event.chain_depth
+    force_own_key = event.force_own_key
 
     # 重启/异常留下的残影帧：先清理，不然它们占着 active，新刺激永远排不上队
     try:
@@ -1579,9 +1605,11 @@ async def _trigger_dm_ai_reply(
 
     logger.info(f"🚀 AI {agent_name}: 开始 DM 回复 (session={session_id})")
 
-    conv_key = f"dm:{session_id}"
+    conv_key = activity_key("dm", session_id=session_id)
+    turn_generation = f"turn:{trigger_message_id or 0}:{uuid.uuid4().hex[:8]}"
     begin_activity(conv_key, agent_user_id, name=agent_name,
-                   avatar_url=agent_avatar, state="thinking")
+                   avatar_url=agent_avatar, state="thinking",
+                   generation=turn_generation)
     try:
         await chat_api.broadcast_to_dm(
             session_id,
@@ -1639,21 +1667,11 @@ async def _trigger_dm_ai_reply(
     except Exception as e:
         logger.error(f"❌ AI {agent_name} DM 回复异常 (session={session_id}): {e}", exc_info=True)
     finally:
-        clear_activity(conv_key, agent_user_id)
-        await chat_api.broadcast_to_dm(
+        await _finish_dm_thinking(
             session_id,
-            {
-                "type": "ai_thinking_end",
-                "conversation_type": "dm",
-                "data": {
-                    "user_id": agent_user_id,
-                    "agent_id": agent_id,
-                    "agent_name": agent_name,
-                    "agent_avatar_url": agent_avatar,
-                    "session_id": session_id,
-                    "trigger": "user",
-                },
-            },
+            agent_user_id=agent_user_id, agent_id=agent_id,
+            agent_name=agent_name, agent_avatar=agent_avatar,
+            generation=turn_generation,
         )
     logger.info(f"✅ AI {agent_name}: DM 回复完成")
 
