@@ -1,7 +1,7 @@
 """
 群聊与消息路由
 """
-from datetime import datetime, timezone
+from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, status, Query, UploadFile, File
 from fastapi.responses import Response
 from sqlalchemy import select
@@ -12,7 +12,7 @@ from app.schemas.group import (
     GroupCreateRequest, GroupInviteRequest, GroupJoinRequestCreate, GroupResponse,
     GroupUpdateRequest, AnnouncementRequest, RoleChangeRequest,
     SetDndRequest, UnreadSummaryItem, UnreadSummaryResponse, UnreadResponse,
-    FederationShareRequest, GroupFederationStatus,
+    MarkReadRequest, FederationShareRequest, GroupFederationStatus,
 )
 from app.models.group import DEFAULT_CONCURRENT_AI_LIMIT
 from app.chat.gm import (
@@ -30,7 +30,7 @@ from app.chat.gm import (
     leave_group,
     disband_group,
     get_unread_info,
-    update_last_read,
+    mark_group_read,
 )
 from app.chat.delivery import (
     set_group_dnd,
@@ -745,22 +745,24 @@ async def unread_info(
 @router.post("/groups/{group_id}/read")
 async def mark_read(
     group_id: int,
+    body: MarkReadRequest | None = None,
     current_user: dict = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """标记当前用户已读该群消息（进入群聊时调用）。"""
-    updated = await update_last_read(db, group_id, "human", current_user["user_id"])
-    # 成员记录缺失时尝试补创建（重建容器后 group_members 可能不完整）
-    if not updated:
-        try:
-            db.add(GroupMember(
-                group_id=group_id, member_type="human", member_id=current_user["user_id"],
-                role="member", last_read_at=datetime.now(timezone.utc).replace(tzinfo=None),
-            ))
-            await db.flush()
-            updated = True
-        except Exception:
-            pass
+    """推进当前用户在该群的已读位。
+
+    body.last_read_message_id 不传时取该群当前最大消息 id。
+    传入的消息不属于该群时返回 400。
+    """
+    try:
+        updated = await mark_group_read(
+            db,
+            group_id,
+            current_user["user_id"],
+            last_read_message_id=body.last_read_message_id if body else None,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     return {"ok": True, "updated": updated}
 
 

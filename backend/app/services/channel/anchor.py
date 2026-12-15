@@ -207,8 +207,16 @@ async def ensure_channel_user(
             )
         )).scalar_one_or_none()
         if member is None:
+            from sqlalchemy import func, select
+
+            from app.models.message import Message
+
+            max_message_id = (await db.execute(
+                select(func.max(Message.id)).where(Message.group_id == join_group)
+            )).scalar()
             db.add(GroupMember(
                 group_id=join_group, member_type="human", member_id=row.id, role="member",
+                last_read_message_id=max_message_id,
             ))
             await db.flush()
 
@@ -322,11 +330,17 @@ async def merge_channel_accounts(db: Any, *, from_id: int, to_id: int) -> bool:
                         else session.user2_dnd_until)
             peer_dnd = (session.user2_dnd_until if int(session.user1_id) == src
                         else session.user1_dnd_until)
+            keep_read = (session.user1_last_read_message_id if int(session.user1_id) == src
+                         else session.user2_last_read_message_id)
+            peer_read = (session.user2_last_read_message_id if int(session.user1_id) == src
+                         else session.user1_last_read_message_id)
             left, right = sorted((dst, peer))
             db.add(DMSession(
                 session_id=target_id, user1_id=left, user2_id=right,
                 user1_dnd_until=keep_dnd if left == dst else peer_dnd,
                 user2_dnd_until=keep_dnd if right == dst else peer_dnd,
+                user1_last_read_message_id=keep_read if left == dst else peer_read,
+                user2_last_read_message_id=keep_read if right == dst else peer_read,
                 last_message_id=session.last_message_id,
                 last_message_at=session.last_message_at,
                 created_at=session.created_at,
@@ -345,6 +359,16 @@ async def merge_channel_accounts(db: Any, *, from_id: int, to_id: int) -> bool:
             if last is not None:
                 existing.last_message_id = last.id
                 existing.last_message_at = last.created_at
+            # 已读位按合并后的两端分别取较大值，避免历史消息被算成未读
+            mapped_read = {dst: keep_read, peer: peer_read}
+            for attr, uid in (
+                ("user1_last_read_message_id", int(existing.user1_id)),
+                ("user2_last_read_message_id", int(existing.user2_id)),
+            ):
+                incoming = mapped_read.get(uid)
+                current = getattr(existing, attr)
+                if incoming is not None and (current is None or incoming > current):
+                    setattr(existing, attr, incoming)
 
     await db.flush()
     await db.delete(drop)

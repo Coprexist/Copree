@@ -27,6 +27,11 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["私信"])
 
 
+class MarkDMReadRequest(BaseModel):
+    """标记私信已读请求（可选指定最后已读消息 id）"""
+    last_read_message_id: int | None = None
+
+
 @router.post("/dm/{target_user_id}")
 async def create_or_get_dm(
     target_user_id: int,
@@ -145,7 +150,7 @@ async def get_dm_message_list(
     current_user: dict = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """获取私信消息列表（游标分页，自动标记已读）"""
+    """获取私信消息列表（游标分页）。读取消息不更新已读位。"""
     try:
         return await get_dm_messages(
             db, session_id, current_user["user_id"],
@@ -158,16 +163,22 @@ async def get_dm_message_list(
 @router.post("/dm/{session_id}/read")
 async def mark_dm_read_endpoint(
     session_id: str,
+    body: MarkDMReadRequest | None = None,
     current_user: dict = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """标记该私信已读（与群聊 /groups/{id}/read 对称）。
+    """推进当前用户在该私信会话中的已读位（与群聊 /groups/{id}/read 对称）。
 
-    消息在"对方发来的那一刻"才成为未读，所以不拉消息也要能标：
-    人贴在会话底部时前端收到推送就调这里，把已读同步回后端。
+    body.last_read_message_id 不传时取会话当前最大消息 id。
+    传入的消息不属于该会话时返回 400。
     """
     try:
-        read_count = await mark_dm_read(db, session_id, current_user["user_id"])
+        read_count = await mark_dm_read(
+            db,
+            session_id,
+            current_user["user_id"],
+            last_read_message_id=body.last_read_message_id if body else None,
+        )
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     return {"ok": True, "read_count": read_count}

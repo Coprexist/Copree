@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, desc, and_, or_, update, delete, func as sqlfunc
 from app.models.group import DEFAULT_CONCURRENT_AI_LIMIT, Group, GroupMember
 from app.models.message import Message
+from app.chat.unread import group_unread_map
 from app.models.agent import Agent as AgentModel
 from app.utils.message_serializer import mention_names, preview_of, revoked_preview
 from app.utils.text import render_mention_with_names
@@ -178,27 +179,13 @@ async def list_user_groups(db: AsyncSession, user_id: int) -> list[dict]:
     user = (await db.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
     username = user.username if user else ""
 
-    # 未读数按群分组一次算。基线是"上次读到哪"（没读过就按入群时间）：两个都为空时
-    # SQL 的 NULL 比较天然不成立，与原先"没有基线就记 0 条"同一结果
-    unread = {
-        gid: n for gid, n in (await db.execute(
-            select(Message.group_id, sqlfunc.count(Message.id))
-            .join(GroupMember, and_(
-                GroupMember.group_id == Message.group_id,
-                GroupMember.member_type == "human",
-                GroupMember.member_id == user_id,
-            ))
-            .where(Message.group_id.in_(group_ids))
-            .where(Message.created_at > sqlfunc.coalesce(GroupMember.last_read_at, GroupMember.joined_at))
-            .where(~((Message.sender_type == "human") & (Message.sender_id == user_id)))
-            .group_by(Message.group_id)
-        )).all()
-    }
+    # 未读数与首条未读消息 id 由未读模块统一计算：基线是成员行上的已读位消息 id
+    unread = await group_unread_map(db, group_ids, user_id)
 
     # 点名只在有未读的群里找（没未读就不可能有"新消息里点了我"）。两种写法都算 @ 到我：
     # 新的是 <@!id>（入口归一之后正文里就是它），旧的是 @名字（历史消息）
     has_mention: set[int] = set()
-    unread_group_ids = [gid for gid, n in unread.items() if n > 0]
+    unread_group_ids = [gid for gid, info in unread.items() if info["unread_count"] > 0]
     if username and unread_group_ids:
         mention_rows = (await db.execute(
             select(Message.group_id)
@@ -208,7 +195,7 @@ async def list_user_groups(db: AsyncSession, user_id: int) -> list[dict]:
                 GroupMember.member_id == user_id,
             ))
             .where(Message.group_id.in_(unread_group_ids))
-            .where(Message.created_at > sqlfunc.coalesce(GroupMember.last_read_at, GroupMember.joined_at))
+            .where(Message.id > sqlfunc.coalesce(GroupMember.last_read_message_id, 0))
             .where(Message.content.contains(f"@{username}") | Message.content.contains(mention_token(user_id)))
             .distinct()
         )).all()
@@ -320,7 +307,10 @@ async def list_user_groups(db: AsyncSession, user_id: int) -> list[dict]:
         if group.announcement:
             announcement = group.announcement[:100] if len(group.announcement) > 100 else group.announcement
 
-        unread_count = unread.get(group.id, 0)
+        unread_info = unread.get(group.id) or {
+            "unread_count": 0, "first_unread_message_id": None,
+        }
+        unread_count = unread_info["unread_count"]
 
         # 三个字段同源，一起从纯函数拿（没有消息时三个都是 None）：
         # 形状与默认值只维护在 last_message_summary 一处，循环里不再自己初始化。
@@ -336,6 +326,7 @@ async def list_user_groups(db: AsyncSession, user_id: int) -> list[dict]:
             "announcement": announcement,
             "my_role": m.role,
             "unread_count": unread_count,
+            "first_unread_message_id": unread_info["first_unread_message_id"],
             "has_mention": group.id in has_mention,
             "last_message_preview": last_message_preview,
             # 撤回那行要把名字单独给出去：侧栏要"宽度不够先缩名字"，得能分开渲染
@@ -389,11 +380,17 @@ async def add_member(
                 await db.flush()
         return existing
 
+    # 新成员的已读位记为该群当前最大消息 id：入群之前的历史消息不计入未读，
+    # 空群没有消息时保持 NULL。
+    max_message_id = (await db.execute(
+        select(sqlfunc.max(Message.id)).where(Message.group_id == group_id)
+    )).scalar()
     member = GroupMember(
         group_id=group_id,
         member_type=resolved_type,
         member_id=resolved_id,
         role=role,
+        last_read_message_id=max_message_id,
     )
     db.add(member)
     await db.flush()
@@ -905,6 +902,65 @@ async def update_last_read(db: AsyncSession, group_id: int, member_type: str, me
     return False
 
 
+async def mark_group_read(
+    db: AsyncSession,
+    group_id: int,
+    user_id: int,
+    last_read_message_id: int | None = None,
+) -> bool:
+    """推进人类成员在群里的已读位，并把 last_read_at 写为当前时间。
+
+    传入 last_read_message_id 时校验该消息属于 group_id，不属于该群时抛出 ValueError。
+    未传入时取该群当前最大消息 id；空群保持原已读位不变。
+    已读位只前进不回退：新值小于等于旧值时保留旧值。
+    成员记录缺失时补建 human 成员行，补建后仍返回 True。
+    """
+    target = last_read_message_id
+    if target is not None:
+        belongs = (await db.execute(
+            select(Message.id).where(
+                Message.id == target,
+                Message.group_id == group_id,
+            )
+        )).scalar_one_or_none()
+        if belongs is None:
+            raise ValueError("消息不属于该群聊")
+    else:
+        target = (await db.execute(
+            select(sqlfunc.max(Message.id)).where(Message.group_id == group_id)
+        )).scalar()
+
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    member = await _get_member(db, group_id, "human", user_id)
+    if member is None:
+        member = GroupMember(
+            group_id=group_id,
+            member_type="human",
+            member_id=user_id,
+            role="member",
+            last_read_at=now,
+            last_read_message_id=target,
+        )
+        db.add(member)
+        try:
+            await db.flush()
+        except Exception:
+            logger.warning(
+                "mark_group_read: 补建成员失败 group=%s user=%s",
+                group_id, user_id, exc_info=True,
+            )
+            return False
+        return True
+
+    member.last_read_at = now
+    if target is not None and (
+        member.last_read_message_id is None or target > member.last_read_message_id
+    ):
+        member.last_read_message_id = target
+    await db.flush()
+    return True
+
+
 async def get_approver_group_ids(db: AsyncSession, user_id: int) -> list[int]:
     """我拥有审批权的群（群主/管理员）。红点统计与申请列表共用一个口径。"""
     rows = await db.execute(
@@ -1227,27 +1283,27 @@ async def get_unread_info(
     """
     获取用户在指定群聊的未读信息。
 
-    返回: {unread_count, has_mention, has_announcement, last_message}
+    返回: {unread_count, first_unread_message_id, has_mention, has_announcement, last_message}
+    未读数与首条未读消息 id 由未读模块按已读位计算；has_announcement 仍按 last_read_at 判断。
     """
-    # 获取成员记录，查 last_read_at
     member = await _get_member(db, group_id, "human", user_id)
     last_read = member.last_read_at if member else None
 
-    # 统计未读消息数（last_read 为 NULL 时用 joined_at 兜底）
-    read_baseline = last_read or (member.joined_at if member else None)
-    base_query = select(Message).where(Message.group_id == group_id)
-    if read_baseline:
-        base_query = base_query.where(Message.created_at > read_baseline)
+    unread_info = (await group_unread_map(db, [group_id], user_id)).get(group_id) or {
+        "unread_count": 0, "first_unread_message_id": None,
+    }
+    read_pos = member.last_read_message_id if member else None
 
-    # 排除自己的消息
-    base_query = base_query.where(
-        ~((Message.sender_type == "human") & (Message.sender_id == user_id))
+    # 未读消息列表用于点名判断与最后一条摘要，条件与未读模块的已读位口径一致
+    unread_query = select(Message).where(
+        Message.group_id == group_id,
+        Message.id > (read_pos or 0),
+        ~((Message.sender_type == "human") & (Message.sender_id == user_id)),
     )
-
-    unread_result = await db.execute(base_query.order_by(Message.created_at.desc()))
+    unread_result = await db.execute(unread_query.order_by(Message.created_at.desc()))
     unread_messages = unread_result.scalars().all()
 
-    unread_count = len(unread_messages)
+    unread_count = unread_info["unread_count"]
 
     # 检查是否有 @提及
     has_mention = False
@@ -1291,6 +1347,7 @@ async def get_unread_info(
 
     return {
         "unread_count": unread_count,
+        "first_unread_message_id": unread_info["first_unread_message_id"],
         "has_mention": has_mention,
         "has_announcement": has_announcement,
         "last_message": last_message,

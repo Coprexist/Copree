@@ -1470,11 +1470,12 @@ async def _dm_session_list_block(
     2026-11-03 线上：AI 在群里被问"你能看到私信吗"，答"看不到"——它手上根本没有这份清单，
     工具（view_unread / read_conversation / send_dm）都在，但没人告诉它私信存在。
     """
-    from sqlalchemy import func, or_
+    from sqlalchemy import or_
 
     if not getattr(agent, "user_id", None):
         return ""
-    from app.models.dm import DMMessage, DMSession
+    from app.chat.unread import dm_unread_map
+    from app.models.dm import DMSession
 
     rows = (await db.execute(
         select(DMSession)
@@ -1486,6 +1487,7 @@ async def _dm_session_list_block(
     if not rows:
         return ""
 
+    unread_map = await dm_unread_map(db, [ds.session_id for ds in rows], agent.user_id)
     lines = [
         "## 📂 你的私信会话",
         "（这些是别的会话，消息不在这里：看内容用 read_conversation（target_user_id=对方 users.id），"
@@ -1494,15 +1496,7 @@ async def _dm_session_list_block(
     for ds in rows:
         other_id = ds.user2_id if ds.user1_id == agent.user_id else ds.user1_id
         oname = await display_name(db, other_id)
-        unread = (await db.execute(
-            select(func.count())
-            .select_from(DMMessage)
-            .where(
-                DMMessage.session_id == ds.session_id,
-                DMMessage.sender_id == other_id,
-                DMMessage.read_at.is_(None),
-            )
-        )).scalar() or 0
+        unread = unread_map.get(ds.session_id, {}).get("unread_count", 0)
         # 时间必须带时区名：这一行是给 AI 看的，与账本消息行的 [Shanghai 11-30 23:19]
         # 同一口径。裸的 11:47 它无法判断是哪个时区，跨天时会算错「多久没联系」。
         last_t = (format_message_time(ds.last_message_at, settings.display_timezone or "UTC")

@@ -157,6 +157,15 @@ export default function MobileScrollbar({ containerRef, always = false }: Props)
     // 而且再怎么加载也不恢复——这是"切个聊天滑块就变很长"的直接原因。
     let structure: MutationObserver | null = null
     let structureFrame = 0
+    // 输入区高度随多行输入、附件与活动栏的出现而变化，ChatView 将新高度写入容器的
+    // data-composer-inset。轨道底边与可走距离都读取该属性；不重测时轨道停在旧高度
+    let insetObserver: MutationObserver | null = null
+    const watchInset = (el: HTMLElement) => {
+      insetObserver?.disconnect()
+      if (!containerRef?.current) return
+      insetObserver = new MutationObserver(() => schedule())
+      insetObserver.observe(el, { attributes: true, attributeFilter: ['data-composer-inset'] })
+    }
     const watchStructure = (el: HTMLElement) => {
       structure?.disconnect()
       structure = new MutationObserver(() => {
@@ -185,6 +194,8 @@ export default function MobileScrollbar({ containerRef, always = false }: Props)
         observed = []
         structure?.disconnect()
         structure = null
+        insetObserver?.disconnect()
+        insetObserver = null
         if (structureFrame) { cancelAnimationFrame(structureFrame); structureFrame = 0 }
         detachTimeline(target)
         detachScroll()
@@ -204,6 +215,7 @@ export default function MobileScrollbar({ containerRef, always = false }: Props)
           // passive：滚动监听里不阻止默认行为，交给合成线程处理，别拖住滚动
           target.addEventListener('scroll', onScroll, { passive: true })
           watchStructure(target)
+          watchInset(target)
         }
       }
       if (!target || (!nav && !containerRef?.current)) {
@@ -296,6 +308,7 @@ export default function MobileScrollbar({ containerRef, always = false }: Props)
       observer?.disconnect()
       contentObserver?.disconnect()
       structure?.disconnect()
+      insetObserver?.disconnect()
       detachTimeline(target)
       detachScroll()
       mutation.disconnect()

@@ -50,6 +50,8 @@ interface ChatInputProps {
   groupMembers?: Array<{ type: string; id: number; name: string; state?: string }>
   /** 用户拖出来的最低高度（总高）；null = 只按内容自动长 */
   inputHeight?: number | null
+  /** 传入后，输入框顶边显示拖拽调整高度的手柄，回调参数是新高度（像素） */
+  onResizeHeight?: (height: number) => void
   /** 覆盖默认占位文案（默认按会话类型取群聊/私信那两句） */
   placeholder?: string
   /** 单次输入字数上限（创建助手这类有字数限制的场景） */
@@ -64,7 +66,7 @@ interface ChatInputProps {
 /**
  * 独立输入框。管理自身 value 和 @mention 状态，打字不触发父组件重渲染。
  */
-const ChatInputFunc = ({ conversationType, conversationId, t, onSend, onSendFile, connected, hasAttachments, groupMembers, inputHeight, placeholder, maxLength, busy = false, onStop, showTools = true }: ChatInputProps, ref: React.ForwardedRef<HTMLTextAreaElement>) => {
+const ChatInputFunc = ({ conversationType, conversationId, t, onSend, onSendFile, connected, hasAttachments, groupMembers, inputHeight, onResizeHeight, placeholder, maxLength, busy = false, onStop, showTools = true }: ChatInputProps, ref: React.ForwardedRef<HTMLTextAreaElement>) => {
   const [value, setValue] = useState('')
   // 内容自然高度（已按单行下限与 3 行上限裁剪）：输入框高度 = max(它, 用户拖出来的高度)
   const [contentH, setContentH] = useState(CHAT_INPUT_MIN_H)
@@ -258,6 +260,32 @@ const ChatInputFunc = ({ conversationType, conversationId, t, onSend, onSendFile
     // 一张卡片装下输入与工具栏（照 DSH 主输入框）：输入在上，工具在左下、发送在右下；
     // 整块用 focus-within 出焦点环，内部各元素不再各带一圈边
     <div className="relative shrink-0">
+      {/* 拖拽调整输入框高度：手柄贴在输入框顶边，调用方把活动状态栏、附件预览与引用条排在其上方。
+          仅在桌面端显示：手机上拖动手柄与消息列表的滚动手势冲突。平时是一条 8px 的透明带，
+          悬停时显示细把手 */}
+      {onResizeHeight && (
+        <div
+          className="group/handle hidden md:flex absolute inset-x-0 -top-1 h-2 items-center justify-center cursor-row-resize"
+          title={t('chat:dragToResize')}
+          onMouseDown={(e) => {
+            const startY = e.clientY
+            // 从当前视觉高度起拖：inputHeight 保存总高的下限，内容自动增长的部分已包含在内
+            const startTotalH = Math.max(CHAT_INPUT_MIN_H, textareaRef.current?.offsetHeight || 0)
+            const onMove = (ev: MouseEvent) => {
+              onResizeHeight(Math.max(CHAT_INPUT_MIN_H, startTotalH + startY - ev.clientY))
+            }
+            const onUp = () => {
+              window.removeEventListener('mousemove', onMove)
+              window.removeEventListener('mouseup', onUp)
+            }
+            window.addEventListener('mousemove', onMove)
+            window.addEventListener('mouseup', onUp)
+          }}
+        >
+          <span className="h-[3px] w-10 rounded-full bg-textMuted/0 transition-colors group-hover/handle:bg-textMuted/45" />
+        </div>
+      )}
+
       {/* 没 @ 到人的提醒：@ 是全字匹配，漏了括号后缀对方根本收不到；给一键补全 */}
       {mentionFix && (
         <div className="absolute bottom-full left-4 mb-1 flex items-center gap-2 rounded-control border border-border bg-elevated px-3 py-1.5 text-2xs text-textSecondary shadow-lg z-modal">

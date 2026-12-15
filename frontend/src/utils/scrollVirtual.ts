@@ -97,6 +97,20 @@ export function shouldVirtualize(count: number): boolean {
   return count > VIRTUALIZE_FROM
 }
 
+/**
+ * 进对话时是否定位到首条未读。
+ *
+ * 判据是首条未读落在最新 recentLimit 条之内。满足时把视口放到首条未读；否则保持视口在
+ * 最新，由未读通知提示条数并提供跳转入口。
+ */
+export function shouldLocateUnread(
+  firstUnreadIndex: number,
+  count: number,
+  recentLimit: number,
+): boolean {
+  return firstUnreadIndex >= 0 && count - firstUnreadIndex <= recentLimit
+}
+
 /** 渲染窗口 [start, end)：视口上下各多留 overscanPx 像素、overscanCount 条 */
 export function visibleRange(
   cum: number[],

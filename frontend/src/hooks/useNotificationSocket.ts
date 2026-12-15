@@ -4,6 +4,7 @@ import { getWsUrl } from '../utils/platform'
 import { safeParse } from '../utils/result'
 import { notifyRequestsChanged } from './usePendingRequests'
 import { CHAT_REFRESH_EVENT } from '../constants'
+import { useAuth } from '../context/AuthContext'
 import { applyIncomingMessage, refreshChatLists, useChatLists } from './useChatLists'
 
 /**
@@ -207,6 +208,10 @@ export function useNotificationSocket(): NotificationFeed {
   const [items, setItems] = useState<NotificationItem[]>([])
   // 名字/头像/免打扰都从会话列表派生：列表一变缓存就跟着变，不需要谁去刷它
   const { groups, sessions } = useChatLists()
+  // 当前用户：用于判断一条消息是否由自己发出（自己发出的消息不计未读）
+  const { user } = useAuth()
+  const meRef = useRef<number | null>(user?.id ?? null)
+  meRef.current = user?.id ?? null
   const cache = useMemo(() => buildSessionCache(groups, sessions), [groups, sessions])
   const cacheRef = useRef<SessionCache>(cache)
   cacheRef.current = cache
@@ -260,6 +265,8 @@ export function useNotificationSocket(): NotificationFeed {
           preview: summarize(message, payload.data?.preview),
           at: message?.created_at ?? null,
           mentionedMe: payload.data?.mentioned_me === true,
+          // 群聊 sender_type='human'；私信没有 sender_type，sender_id 就是用户 id
+          isOwn: message?.sender_id != null && Number(message.sender_id) === meRef.current,
         })
       }
       const item = toItem(kind, { ...payload.data, message }, cacheRef.current)

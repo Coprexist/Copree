@@ -2,7 +2,7 @@
 群聊模型
 """
 from sqlalchemy import (
-    Column, Integer, String, Boolean, DateTime, CheckConstraint, func, Text, text,
+    BigInteger, Column, Integer, String, Boolean, DateTime, CheckConstraint, func, Text, text,
     ForeignKey, PrimaryKeyConstraint, Index, UniqueConstraint,
 )
 from app.database import Base
@@ -104,7 +104,10 @@ class GroupMember(Base):
     # 免打扰挡的是常规消息：@/@all/公告/特别关心都穿透
     dnd_until = Column(DateTime, nullable=True)
     muted_until = Column(DateTime, nullable=True)  # 屏蔽截止时间，期间 @/公告也不穿透
-    last_read_at = Column(DateTime, nullable=True)  # 用户上次查看群聊的时间
+    last_read_at = Column(DateTime, nullable=True)  # 用户上次查看群聊的时间（公告判断与 AI 未读基线）
+    # 已读位：该成员最后一条已读消息的 id，单调不回退。NULL 按 0 计算，
+    # 群内 id 大于已读位且不是自己发的消息即未读。
+    last_read_message_id = Column(BigInteger, nullable=True, comment="最后已读消息 ID（单调不回退）")
     joined_at = Column(DateTime, server_default=func.now())
 
     __table_args__ = (

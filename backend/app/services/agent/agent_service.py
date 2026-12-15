@@ -574,7 +574,15 @@ async def _transplant_ai_assets(db, agent_id: int, ai_user_id: int | None, owner
         )).scalar_one_or_none()
         if row is None:
             # 主人不在群里时先把他加进来：群主是一个不在群里的人，之后就没人能管这个群了
-            row = GroupMember(group_id=group.id, member_type="human", member_id=owner_id, role="owner")
+            from app.models.message import Message
+
+            max_message_id = (await db.execute(
+                select(func.max(Message.id)).where(Message.group_id == group.id)
+            )).scalar()
+            row = GroupMember(
+                group_id=group.id, member_type="human", member_id=owner_id, role="owner",
+                last_read_message_id=max_message_id,
+            )
             db.add(row)
         row.role = "owner"
         group.owner_type, group.owner_id = "human", owner_id

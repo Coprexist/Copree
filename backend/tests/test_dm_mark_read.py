@@ -1,9 +1,10 @@
-"""私信「标记已读」的唯一入口 —— 贴底时前端主动同步走的就是它。
+"""私信「标记已读」入口：贴底时前端主动调用 POST /dm/{session_id}/read。
 
-未读的真相只有 dm_messages.read_at 一处；拉消息、拉会话详情、贴在底部时的主动同步
-三条路径共用 mark_dm_read。这里守两件事：
+私信未读按 dm_sessions 上的已读位与消息 id 计算，mark_dm_read 同时推进当前用户的已读位，
+并把已读位以内对方消息的 read_at 标为当前时间。这里守三件事：
 1. 「已读」只吃对方发来的那条（自己发的 read_at 记的是"对方看没看"，不能动）；
-2. 不拉消息只标已读，未读数要真的跟着变——侧边栏红数泡就靠这个。
+2. 不拉消息只标已读，未读数要真的跟着变——侧边栏红数泡就靠这个；
+3. 读取消息与会话详情不再自动标记已读。
 """
 import httpx
 from sqlalchemy import text
@@ -93,21 +94,26 @@ async def test_outsider_is_rejected(migrated_db):
             raise AssertionError(f"{session_id} / {user_id} 不该被放行")
 
 
-async def test_reading_messages_still_marks_read(migrated_db):
-    """拉消息顺带标已读这条老行为不变（三条路径合并成一个 UPDATE 之后）"""
-    from app.chat.dm import get_dm_messages
+async def test_reading_messages_does_not_mark_read(migrated_db):
+    """拉消息不再自动标已读：已读只由 POST /dm/{id}/read 与 send_dm_message 的回复即已读更新"""
+    from app.chat.dm import get_dm_messages, get_dm_session
     from app.database import async_session
 
     await _seed()
     async with async_session() as db:
         await get_dm_messages(db, "1_41", 1)
+        await get_dm_session(db, "1_41", 1)
         await db.commit()
 
     async with async_session() as db:
         left = (await db.execute(text(
             "SELECT count(*) FROM dm_messages WHERE sender_id != 1 AND read_at IS NULL"
         ))).scalar()
-    assert left == 0
+        pos = (await db.execute(text(
+            "SELECT user1_last_read_message_id FROM dm_sessions WHERE session_id = '1_41'"
+        ))).scalar()
+    assert left == 2, "拉消息与拉会话详情都不该把对方消息标成已读"
+    assert pos is None, "读取动作不该推进已读位"
 
 
 async def test_endpoint_clears_the_sidebar_badge(migrated_db):

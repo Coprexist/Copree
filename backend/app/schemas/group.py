@@ -63,6 +63,7 @@ class GroupResponse(BaseModel):
     concurrent_ai_limit: int = DEFAULT_CONCURRENT_AI_LIMIT
     my_role: str | None = None
     unread_count: int = 0
+    first_unread_message_id: int | None = None
     has_mention: bool = False
     last_message_preview: str | None = None
     last_message_at: str | None = None
@@ -119,9 +120,15 @@ class RoleChangeRequest(BaseModel):
 class UnreadResponse(BaseModel):
     """单个群聊的未读信息"""
     unread_count: int
+    first_unread_message_id: int | None = None
     has_mention: bool
     has_announcement: bool
     last_message: dict | None = None  # {content, sender_name, created_at}
+
+
+class MarkReadRequest(BaseModel):
+    """标记已读请求（可选指定最后已读消息 id）"""
+    last_read_message_id: int | None = None
 
 
 class UnreadSummaryItem(BaseModel):

@@ -42,9 +42,22 @@ function subscribe(fn: () => void): () => void {
   return () => { listeners.delete(fn) }
 }
 
+/** 订阅会话列表变化（非组件场景：进入会话时等列表加载完成后补取未读快照） */
+export function subscribeChatLists(fn: () => void): () => void {
+  return subscribe(fn)
+}
+
 /** 订阅会话列表（侧栏渲染、未读计数都用它） */
 export function useChatLists(): ChatLists {
   return useSyncExternalStore(subscribe, () => state)
+}
+
+/**
+ * 读此刻的会话列表快照（非组件代码用，如进入会话时取未读快照）。
+ * 组件里要用响应式版本，用 useChatLists。
+ */
+export function getChatLists(): ChatLists {
+  return state
 }
 
 let inflight: Promise<ChatLists> | null = null
@@ -122,9 +135,14 @@ export interface IncomingMessage {
   preview: string | null
   at: string | null
   mentionedMe?: boolean
+  /** 自己发出的消息：只更新预览与时间，不计未读 */
+  isOwn?: boolean
 }
 
-/** 新消息就地落到列表上：预览、时间、未读 +1（我正贴在那个会话底部时保持 0） */
+/** 新消息就地落到列表上：预览、时间与未读数 +1（当前用户贴在该会话底部时保持 0）。
+ *
+ *  自己发出的消息不计未读：这条消息的未读只属于接收方。isOwn 由常驻通知连接按当前用户
+ *  判定（见 useNotificationSocket）。 */
 export function applyIncomingMessage(ev: IncomingMessage, retried = false): void {
   if (!state.loaded) {
     // 列表还没到（页面刚打开）：等这一次拉取落地再改，否则这条就白丢了。只重试一次
@@ -138,6 +156,8 @@ export function applyIncomingMessage(ev: IncomingMessage, retried = false): void
     lastApplied.set(key, ev.messageId)
   }
   const reading = readingKey() === key
+  // 正在读这个会话（贴底且页面可见）时未读数由 reading 判定为 0；自己发出的消息只更新预览
+  const bumpUnread = !ev.isOwn && !reading
 
   if (ev.conversationType === 'group') {
     const id = Number(ev.conversationId)
@@ -146,8 +166,8 @@ export function applyIncomingMessage(ev: IncomingMessage, retried = false): void
       ...g,
       last_message_preview: ev.preview ?? g.last_message_preview,
       last_message_at: ev.at ?? g.last_message_at,
-      unread_count: reading ? 0 : (g.unread_count || 0) + 1,
-      has_mention: reading ? false : (g.has_mention || ev.mentionedMe === true),
+      unread_count: reading ? 0 : bumpUnread ? (g.unread_count || 0) + 1 : (g.unread_count || 0),
+      has_mention: reading ? false : (g.has_mention || (bumpUnread && ev.mentionedMe === true)),
     } : g) })
     return
   }
@@ -157,7 +177,7 @@ export function applyIncomingMessage(ev: IncomingMessage, retried = false): void
     ...s,
     last_message_preview: ev.preview ?? s.last_message_preview,
     last_message_at: ev.at ?? s.last_message_at,
-    unread_count: reading ? 0 : (s.unread_count || 0) + 1,
+    unread_count: reading ? 0 : bumpUnread ? (s.unread_count || 0) + 1 : (s.unread_count || 0),
   } : s) })
 }
 
@@ -165,15 +185,15 @@ export function applyIncomingMessage(ev: IncomingMessage, retried = false): void
 export function markConversationRead(type: 'group' | 'dm', id: number | string): void {
   if (type === 'group') {
     const gid = Number(id)
-    if (!state.groups.some((g) => g.id === gid && (g.unread_count > 0 || g.has_mention))) return
+    if (!state.groups.some((g) => g.id === gid && (g.unread_count > 0 || g.has_mention || g.first_unread_message_id))) return
     setState({ ...state, groups: state.groups.map((g) => g.id === gid
-      ? { ...g, unread_count: 0, has_mention: false } : g) })
+      ? { ...g, unread_count: 0, has_mention: false, first_unread_message_id: null } : g) })
     return
   }
   const sid = String(id)
-  if (!state.sessions.some((s) => s.session_id === sid && s.unread_count > 0)) return
+  if (!state.sessions.some((s) => s.session_id === sid && (s.unread_count > 0 || s.first_unread_message_id))) return
   setState({ ...state, sessions: state.sessions.map((s) => s.session_id === sid
-    ? { ...s, unread_count: 0 } : s) })
+    ? { ...s, unread_count: 0, first_unread_message_id: null } : s) })
 }
 
 /** 就地改一项（置顶、头像、在线人数这些局部变化，不必为它重拉整张表） */

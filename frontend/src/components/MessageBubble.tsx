@@ -5,7 +5,6 @@ import { formatMessageTime } from '../utils/time'
 import { formatFileSize } from '../utils/format'
 import { avatarGradient, avatarShadowColor } from '../utils/avatar'
 import { getChatStyle, chatStyleClasses } from '../utils/providers.tsx'
-import { scrollToInContainer } from '../utils/scroll'
 import { copyText } from '../utils/clipboard'
 import { useLang, useT } from '../i18n/I18nContext'
 import { api, fileDownloadUrl } from '../api/client'
@@ -87,6 +86,8 @@ interface MessageBubbleProps {
   replyTo?: { id: number; sender: string; content: string; image?: { file_id: number; name?: string } } | null
   onAvatarClick?: (type: string, id: number, name: string, state?: string) => void
   onReply?: (messageId: number, senderName: string, content: string) => void
+  /** 点引用条跳回被引用的消息：由消息列表提供，消息列表按自身高度表定位（虚拟列表下目标可在渲染窗口外） */
+  onJumpToMessage?: (messageId: number) => void
   /** 这条被撤回了：正文不再显示，只留一句占位 */
   revoked?: boolean
   onRevoke?: (messageId: number) => void
@@ -119,7 +120,7 @@ import QuotedMessage from './shared/QuotedMessage'
 
 const MessageBubble = memo(function MessageBubble({
   senderName, senderAvatarUrl, content, isMine, createdAt, state,
-  senderType, senderId, thinking, isTyping, sourcePublicId, via, attachments, messageType, onAvatarClick, messageId, replyTo, onReply, revoked, onRevoke, transcripts,
+  senderType, senderId, thinking, isTyping, sourcePublicId, via, attachments, messageType, onAvatarClick, messageId, replyTo, onReply, onJumpToMessage, revoked, onRevoke, transcripts,
 }: MessageBubbleProps) {
   const lang = useLang()
   const t = useT()
@@ -458,7 +459,7 @@ const MessageBubble = memo(function MessageBubble({
   // 这里是撤回的**唯一出口**：下面的气泡代码不必再判 revoked（判了也是死条件）。
   if (revoked) {
     return (
-      <div id={messageId ? `msg-${messageId}` : undefined} className={`flex justify-center ${mb} msg-enter`}>
+      <div className={`flex justify-center ${mb} msg-enter`}>
         {/* 名字与后半句分开排：宽度不够时先缩名字（truncate），后半句不缩 */}
         <span className="chip chip-muted select-none max-w-full">
           <span className="min-w-0 truncate">{senderName}</span>
@@ -492,7 +493,7 @@ const MessageBubble = memo(function MessageBubble({
   ].join(' ')
 
   return (<>
-    <div id={messageId ? `msg-${messageId}` : undefined} className={`flex ${gap} ${mb} msg-enter group ${isMine ? 'flex-row-reverse' : ''}`}>
+    <div className={`flex ${gap} ${mb} msg-enter group ${isMine ? 'flex-row-reverse' : ''}`}>
       <div className="relative shrink-0">
         {!isMine && (thinking || isTyping) && (
           <div className="absolute -inset-0.5 rounded-full ai-pulse-active" />
@@ -551,14 +552,7 @@ const MessageBubble = memo(function MessageBubble({
           <div className={`bubble-content relative ${bareShell ? (onlyVoice ? '' : 'pr-5') : 'px-2.5 py-2 md:px-4 md:py-2.5'} text-sm leading-relaxed break-words ${bubbleText} ${layoutCls}`} style={tableVars}>
           {replyTo != null && (
             <div className={`flex items-start gap-1.5 mb-1.5 pb-1.5 border-b ${isMine ? 'border-white/20' : 'border-border'} cursor-pointer hover:opacity-80 transition-opacity`}
-              onClick={() => {
-                // 只滚动消息列表容器本身（scrollIntoView 会连带滚动外层 main/Layout，把标题栏滚出视口）
-                const target = document.getElementById(`msg-${replyTo.id}`)
-                const list = target?.closest('.overflow-y-auto') as HTMLElement | null
-                if (target && list) {
-                  scrollToInContainer(list, target, { smooth: true, offset: -list.clientHeight / 2 })
-                }
-              }}>
+              onClick={() => onJumpToMessage?.(replyTo.id)}>
               {/* 引用的样子只有一处实现（shared/QuotedMessage）：竖线、顺序、配色都跟着那边走 */}
               <QuotedMessage
                 sender={replyTo.sender}

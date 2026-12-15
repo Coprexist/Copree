@@ -461,7 +461,7 @@ node scripts/check-voice-bars.mjs
 | 谁 | 读什么 | 怎么读 |
 |----|--------|--------|
 | 滚动区的底部留白 | `--xxx-inset`（CSS 变量） | `.chat-scroll { padding-bottom: calc(var(--composer-inset, 7rem) + 0.75rem) }`——只有 CSS 能读变量 |
-| 滚动条轨道底边 | `data-xxx-inset`（属性） | `MobileScrollbar` 只在量轨道几何时读 `el.dataset.composerInset`；滚动回调不读变量也不读属性——读变量要 `getComputedStyle`，每帧一次强制样式重算，见「滚动条」 |
+| 滚动条轨道底边 | `data-xxx-inset`（属性） | `MobileScrollbar` 只在量轨道几何时读 `el.dataset.composerInset`，并用属性观察器盯它的变化重测（输入框变高、附件与活动栏出现都会改它）；滚动回调不读变量也不读属性——读变量要 `getComputedStyle`，每帧一次强制样式重算，见「滚动条」 |
 | 贴着浮层上沿的东西 | `--xxx-inset` 或同一个整数 | 例如"回到底部"按钮 `bottom: composerH + 16`、活动状态条 `bottomOffset`——**不要**写 `bottom-4`，那会落进输入框 |
 
 规则：
@@ -651,7 +651,19 @@ cd frontend
 - 200 条以下不虚拟化（`shouldVirtualize`），交给浏览器原生滚动，它自带滚动锚定。
 
 判据都在 `utils/scrollVirtual.ts`，由 `npm run scroll:check` 的断言表钉住：宽度单位（中文 2、
-英文 1）、行数与高度估算、虚拟化阈值、渲染窗口边界、补偿规则。改这套计算先跑它。
+英文 1）、行数与高度估算、虚拟化阈值、渲染窗口边界、补偿规则、进对话默认定位。改这套计算先跑它。
+
+**进对话的默认定位与已读**
+
+- 首条未读落在最新 `AUTO_LOCATE_RECENT`（10）条内时定位到它，否则停在最新（`shouldLocateUnread`）。
+- 贴底时内容变高（实测回填、图片与字体迟到加载、输入区变高抬高底部留白）后保持贴底。此前初始定位
+  按 `scrollHeight` 计算，图片加载完成后列表变高，滚动位置不动，视口停在中间。
+- 定位到某条消息统一由 `scrollToMessage` 完成：点引用条跳回原消息、跳到首条未读、回到最新。
+  虚拟列表下目标不在渲染窗口时，先按高度表滚动到该消息附近，渲染后对齐。
+- 未读状态来自后端会话列表的 `unread_count` 与 `first_unread_message_id`（已读位是消息 id）。
+  进入会话时取一次快照：标记已读会清掉列表项的未读数，红线与未读通知保留到本次会话结束。
+- 已读只在到达最新时上报：合并 800 毫秒内的多次触发，请求体带 `last_read_message_id`；
+  滚离底部或停在未读处不推进已读位。
 
 ### 真实页面长什么样（控制台 → 对话日志）
 

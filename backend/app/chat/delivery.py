@@ -14,7 +14,7 @@
 import logging
 from datetime import datetime, timedelta, timezone
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, and_, or_, update, desc, func as sqlfunc
+from sqlalchemy import select, and_, or_, update, desc, case, func as sqlfunc
 from app.models.group import Group, GroupMember, MemberSilence
 from app.models.message import PendingMessage, Message
 from app.models.agent import Agent
@@ -371,15 +371,16 @@ async def check_unread(db: AsyncSession, agent_id: int) -> list[dict]:
 
 
 async def check_unread_dms(db: AsyncSession, agent_id: int) -> list[dict]:
-    """AI 还没处理的私信（按会话聚合）。
+    """AI 尚未处理的私信（按会话聚合）。
 
-    私信不另存一份"暂存"：**`dm_messages.read_at` 就是唯一真相** —— 对方打开会话、
-    AI 回复（send_dm_message 的"回复即阅读"）都会把它标上。pending_messages 是群聊那条
-    投递链的账本，私信再记一份等于同一件事两处真相，迟早对不上。
-    所以这里只做"读出来"，不加表、不加迁移。
+    未读口径由 chat.unread.dm_unread_map 统一计算：私信已读位存 dm_sessions 上当前 AI
+    对应的 user1_last_read_message_id 或 user2_last_read_message_id，未读消息满足 id 大于
+    已读位且发送者不是当前 AI。dm_messages.read_at 只记录阅读时间，不再独立决定未读数。
+    pending_messages 只记群聊投递链，私信不另存暂存行。
 
-    会话行、对方名字、每个会话的最后一条各一次查完——它们都是「有几条未读会话」的倍数。
+    会话行、未读数、对方名字、每个会话的最后一条未读各一次查询完成。
     """
+    from app.chat.unread import dm_unread_map
     from app.models.dm import DMMessage, DMSession
     from app.utils.display_name import display_names
 
@@ -388,66 +389,72 @@ async def check_unread_dms(db: AsyncSession, agent_id: int) -> list[dict]:
         return []
     me = agent.user_id
 
-    rows = (await db.execute(
-        select(
-            DMMessage.session_id,
-            sqlfunc.count(DMMessage.id).label("unread_count"),
-            sqlfunc.max(DMMessage.created_at).label("last_message_at"),
-        )
-        .join(DMSession, DMSession.session_id == DMMessage.session_id)
-        .where(
-            or_(DMSession.user1_id == me, DMSession.user2_id == me),
-            DMMessage.sender_id != me,
-            DMMessage.read_at.is_(None),
-        )
-        .group_by(DMMessage.session_id)
-    )).all()
-    if not rows:
+    sessions = (await db.execute(
+        select(DMSession).where(or_(DMSession.user1_id == me, DMSession.user2_id == me))
+    )).scalars().all()
+    if not sessions:
         return []
-    session_ids = [row[0] for row in rows]
 
-    sessions = {
-        s.session_id: s for s in (await db.execute(
-            select(DMSession).where(DMSession.session_id.in_(session_ids))
-        )).scalars().all()
-    }
+    session_ids = [s.session_id for s in sessions]
+    unread = await dm_unread_map(db, session_ids, me)
+    unread_ids = [
+        sid for sid in session_ids if unread.get(sid, {}).get("unread_count", 0) > 0
+    ]
+    if not unread_ids:
+        return []
+
+    sessions_by_id = {s.session_id: s for s in sessions}
     peer_ids = {
-        sid: (s.user2_id if s.user1_id == me else s.user1_id) for sid, s in sessions.items()
+        sid: (
+            sessions_by_id[sid].user2_id
+            if sessions_by_id[sid].user1_id == me
+            else sessions_by_id[sid].user1_id
+        )
+        for sid in unread_ids
     }
     names = await display_names(db, set(peer_ids.values()))
 
+    read_pos = case(
+        (DMSession.user1_id == me, sqlfunc.coalesce(DMSession.user1_last_read_message_id, 0)),
+        else_=sqlfunc.coalesce(DMSession.user2_last_read_message_id, 0),
+    )
     ranked = (
         select(
             DMMessage.session_id.label("sid"),
             DMMessage.content.label("content"),
+            DMMessage.created_at.label("created_at"),
             sqlfunc.row_number().over(
-                partition_by=DMMessage.session_id, order_by=DMMessage.created_at.desc()
+                partition_by=DMMessage.session_id,
+                order_by=(DMMessage.created_at.desc(), DMMessage.id.desc()),
             ).label("rn"),
         )
+        .join(DMSession, DMSession.session_id == DMMessage.session_id)
         .where(
-            DMMessage.session_id.in_(session_ids),
+            DMMessage.session_id.in_(unread_ids),
             DMMessage.sender_id != me,
-            DMMessage.read_at.is_(None),
+            DMMessage.id > read_pos,
         )
         .subquery()
     )
     previews = {
-        sid: content for sid, content in (await db.execute(
-            select(ranked.c.sid, ranked.c.content).where(ranked.c.rn == 1)
+        sid: (content, created_at) for sid, content, created_at in (await db.execute(
+            select(ranked.c.sid, ranked.c.content, ranked.c.created_at)
+            .where(ranked.c.rn == 1)
         )).all()
     }
 
     summaries = []
-    for session_id, unread_count, last_message_at in rows:
+    for session_id in unread_ids:
+        info = unread[session_id]
         peer_id = peer_ids.get(session_id)
         peer_name = names.get(peer_id) if peer_id is not None else None
-        preview = previews.get(session_id)
+        preview, last_message_at = previews.get(session_id, (None, None))
 
         summaries.append({
             "session_id": session_id,
             "peer_id": peer_id,
             "peer_name": peer_name or f"用户{peer_id}",
-            "unread_count": unread_count,
+            "unread_count": info["unread_count"],
             "last_message_preview": (preview or "")[:100] or None,
             "last_message_at": str(last_message_at) if last_message_at else None,
         })

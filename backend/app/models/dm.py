@@ -1,10 +1,11 @@
 """
 私信（DM）模型
-- dm_sessions: 会话表，session_id 为排序拼接的 "min_id_max_id"
+- dm_sessions: 会话表，session_id 为排序拼接的 "min_id_max_id"；
+  user1_last_read_message_id / user2_last_read_message_id 记录双方已读位
 - dm_messages: 消息表，read_at 记录对方阅读时间
 """
 from sqlalchemy import (
-    Column, Integer, String, Text, DateTime, ForeignKey, func, UniqueConstraint,
+    BigInteger, Column, Integer, String, Text, DateTime, ForeignKey, func, UniqueConstraint,
     Index, text,
 )
 from app.database import Base
@@ -22,6 +23,14 @@ class DMSession(Base):
     # per-session 免打扰（每方独立）
     user1_dnd_until = Column(DateTime)
     user2_dnd_until = Column(DateTime)
+
+    # 双方各自的已读位：最后一条已读消息的 id，单调不回退。NULL 按 0 计算。
+    user1_last_read_message_id = Column(
+        BigInteger, nullable=True, comment="user1 最后已读消息 ID（单调不回退）",
+    )
+    user2_last_read_message_id = Column(
+        BigInteger, nullable=True, comment="user2 最后已读消息 ID（单调不回退）",
+    )
 
     last_message_id = Column(Integer)
     last_message_at = Column(DateTime)

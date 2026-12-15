@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, and_, or_, update, func
 
 from app.models.dm import DMSession, DMMessage
+from app.chat.unread import dm_unread_map
 from app.models.user import User
 from app.models.agent import Agent
 from app.models.federation import FederatedEntity
@@ -233,7 +234,7 @@ async def list_dm_sessions(db: AsyncSession, user_id: int) -> list[dict]:
                 DMSession.user1_id == user_id,
                 DMSession.user2_id == user_id,
             )
-        ).order_by(DMSession.last_message_at.desc().nullslast())
+        ).order_by(DMSession.last_message_at.desc().nullslast(), DMSession.session_id.asc())
     )
     sessions = result.scalars().all()
     if not sessions:
@@ -245,15 +246,8 @@ async def list_dm_sessions(db: AsyncSession, user_id: int) -> list[dict]:
         s.user2_id if s.user1_id == user_id else s.user1_id for s in sessions
     ])
 
-    unread = {
-        sid: n for sid, n in (await db.execute(
-            select(DMMessage.session_id, func.count(DMMessage.id)).where(
-                DMMessage.session_id.in_(session_ids),
-                DMMessage.sender_id != user_id,
-                DMMessage.read_at.is_(None),
-            ).group_by(DMMessage.session_id)
-        )).all()
-    }
+    # 未读数与首条未读消息 id 由未读模块统一计算：私信以会话行上的已读位为基线
+    unread = await dm_unread_map(db, session_ids, user_id)
 
     # 最后一条：last_message_id 本来就在会话行上，一次按 id 取回来
     last_msgs: dict[int, DMMessage] = {}
@@ -308,6 +302,9 @@ async def list_dm_sessions(db: AsyncSession, user_id: int) -> list[dict]:
                 revoked_name = None
                 last_message_preview = preview_of(last_msg, names, max_len=100)
 
+        unread_info = unread.get(s.session_id) or {
+            "unread_count": 0, "first_unread_message_id": None,
+        }
         dm_list.append({
             "session_id": s.session_id,
             "partner": partners.get(partner_id) or {
@@ -317,7 +314,8 @@ async def list_dm_sessions(db: AsyncSession, user_id: int) -> list[dict]:
             # 撤回那行要把名字单独给出去：侧栏要"宽度不够先缩名字"，得能分开渲染
             "last_message_revoked_name": revoked_name,
             "last_message_at": to_iso(s.last_message_at),
-            "unread_count": unread.get(s.session_id, 0),
+            "unread_count": unread_info["unread_count"],
+            "first_unread_message_id": unread_info["first_unread_message_id"],
             "my_dnd_until": str(my_dnd_until) if my_dnd_until else None,
             "is_federated": s.session_id in federated,
             "is_pinned": False,
@@ -339,28 +337,68 @@ async def _require_session(db: AsyncSession, session_id: str, user_id: int) -> D
     return session
 
 
-async def mark_dm_read(db: AsyncSession, session_id: str, user_id: int) -> int:
-    """把"对方发来、我还没读"的消息标成已读，返回标记条数。
+async def mark_dm_read(
+    db: AsyncSession,
+    session_id: str,
+    user_id: int,
+    last_read_message_id: int | None = None,
+) -> int:
+    """推进当前用户在会话中的已读位，并把已读位以内的对方消息标为已读。
 
-    读的三条路径——拉消息、拉会话详情、贴在会话底部时的主动同步——共用一个 UPDATE。
-    私信不另存未读账，dm_messages.read_at 就是唯一真相（见 chat/delivery.py 的说明）。
+    未传入 last_read_message_id 时取会话当前最大消息 id；传入时校验该消息属于 session_id，
+    不属于该会话时抛出 ValueError。已读位只前进不回退。
+    返回本次新增 read_at 的对方消息条数。
     """
-    await _require_session(db, session_id, user_id)
+    session = await _require_session(db, session_id, user_id)
+    target = last_read_message_id
+    if target is not None:
+        belongs = (await db.execute(
+            select(DMMessage.id).where(
+                DMMessage.id == target,
+                DMMessage.session_id == session_id,
+            )
+        )).scalar_one_or_none()
+        if belongs is None:
+            raise ValueError("消息不属于该会话")
+    else:
+        target = (await db.execute(
+            select(func.max(DMMessage.id)).where(DMMessage.session_id == session_id)
+        )).scalar()
+
+    if target is not None:
+        if session.user1_id == user_id:
+            current = session.user1_last_read_message_id
+            if current is None or target > current:
+                session.user1_last_read_message_id = target
+        else:
+            current = session.user2_last_read_message_id
+            if current is None or target > current:
+                session.user2_last_read_message_id = target
+
+    if target is None:
+        await db.flush()
+        return 0
+
     result = await db.execute(
         update(DMMessage)
         .where(
             DMMessage.session_id == session_id,
             DMMessage.sender_id != user_id,
             DMMessage.read_at.is_(None),
+            DMMessage.id <= target,
         )
         .values(read_at=datetime.now(timezone.utc).replace(tzinfo=None))
     )
+    await db.flush()
     return result.rowcount or 0
 
 
 async def get_dm_session(db: AsyncSession, session_id: str, user_id: int,
                           message_limit: int = 50, summary: bool = False) -> dict:
-    """获取会话详情（summary=True 时跳过消息加载，仅返回元数据）"""
+    """获取会话详情（summary=True 时跳过消息加载，仅返回元数据）。
+
+    读取会话不更新已读位与 read_at；已读只由 POST /dm/{session_id}/read 与回复即已读更新。
+    """
     session = await _require_session(db, session_id, user_id)
 
     partner_id = session.user2_id if session.user1_id == user_id else session.user1_id
@@ -369,7 +407,6 @@ async def get_dm_session(db: AsyncSession, session_id: str, user_id: int,
     if summary:
         messages = []
     else:
-        await mark_dm_read(db, session_id, user_id)
         messages = await _get_messages(db, session_id, limit=message_limit)
 
     my_dnd_until = session.user1_dnd_until if session.user1_id == user_id else session.user2_dnd_until
@@ -395,8 +432,11 @@ async def get_dm_session(db: AsyncSession, session_id: str, user_id: int,
 async def get_dm_messages(db: AsyncSession, session_id: str, user_id: int,
                            limit: int = 50, before_id: int | None = None,
                            after_id: int | None = None) -> list[dict]:
-    """获取私信消息列表（游标分页），同时标记已读"""
-    await mark_dm_read(db, session_id, user_id)
+    """获取私信消息列表（游标分页）。
+
+    读取消息不更新已读位与 read_at；已读只由 POST /dm/{session_id}/read 与回复即已读更新。
+    """
+    await _require_session(db, session_id, user_id)
 
     return await _get_messages(db, session_id, limit=limit, before_id=before_id, after_id=after_id)
 
@@ -466,16 +506,23 @@ async def send_dm_message(
 
     await track_attachments(db, attachments, "human", sender_id)
 
-    # 回复即阅读：标记对方未读消息为已读
+    # 回复即已读：发送者的已读位推进到本条消息，并把本条之前的对方未读消息标上 read_at
     await db.execute(
         update(DMMessage)
         .where(
             DMMessage.session_id == session_id,
             DMMessage.sender_id != sender_id,
             DMMessage.read_at.is_(None),
+            DMMessage.id <= msg.id,
         )
         .values(read_at=now)
     )
+    if sender_id == session.user1_id:
+        if session.user1_last_read_message_id is None or msg.id > session.user1_last_read_message_id:
+            session.user1_last_read_message_id = msg.id
+    elif sender_id == session.user2_id:
+        if session.user2_last_read_message_id is None or msg.id > session.user2_last_read_message_id:
+            session.user2_last_read_message_id = msg.id
 
     session.last_message_id = msg.id
     session.last_message_at = now

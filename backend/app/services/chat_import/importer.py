@@ -7,7 +7,8 @@
    一次几千条既慢又会把会话刷成实时消息。导入是一次性补历史，直接批量写行。
 2. **时间用原始时间。** 拿不到才退回导入时间；整段缺时间的按 1ms 递增排，
    否则几百条挤在同一秒，翻记录时顺序会随机。
-3. **历史算已读。** read_at 直接置为导入时间，不把用户的未读数顶成 99+。
+3. **历史算已读。** read_at 置为导入时间，会话双方的已读位推进到最后一条导入消息，
+   历史不进入未读计数。
 4. **账本只放投影，且水位一次推到底。** 消息全量进 DM，但上下文账本只注入一份有选择的
    投影（第一条完整、其余 user 折 30/20、AI 只留最后 6 条，规则见 projection.py）；
    每条投影都带 ref=DM id，apply 之后 sync_dm_history 不会再把整段补一遍。
@@ -181,6 +182,12 @@ async def import_transcript(
         if session.last_message_at is None or (latest.created_at or now) > session.last_message_at:
             session.last_message_at = latest.created_at
             session.last_message_id = latest.id
+        # 导入的历史消息全部视为已读：会话双方的已读位推进到最后一条导入消息
+        latest_id = max(int(m.id) for m in rows)
+        for attr in ("user1_last_read_message_id", "user2_last_read_message_id"):
+            current = getattr(session, attr)
+            if current is None or latest_id > current:
+                setattr(session, attr, latest_id)
 
     # 初步摘要先写，投影紧随其后：读起来是「先说清我们在别处聊过，下面是投影」。
     # 投影会顺带把同步水位推到导入段末尾，下一次 sync_dm_history 不会重放整段。

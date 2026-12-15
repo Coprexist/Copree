@@ -43,7 +43,7 @@ class ViewUnread(ToolPlugin):
         )
         memberships = member_result.scalars().all()
 
-        # 私信未读来自 dm_messages.read_at（单一真相），不额外记账
+        # 私信未读由 chat.unread 按会话已读位统一计算，不额外记账
         dms = await check_unread_dms(db, agent_id)
 
         if not memberships:

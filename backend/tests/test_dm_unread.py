@@ -1,9 +1,8 @@
-"""私信「未读」的单一真相：dm_messages.read_at（用户 2026-09-23）。
+"""私信未读口径：会话已读位（dm_sessions 两端各一列）与消息 id。
 
-本来打算给 pending_messages 加私信支持（文档 §4.3 的模型里有 dm_session_id），但私信
-已经有 read_at 在管「对方看没看」：对方打开会话、AI 回复（send_dm_message 的「回复即阅读」）
-都会把它标上。再存一份暂存 = 同一件事两处真相、迟早对不上。
-所以走「读出来」：不加表、不加迁移，pending_messages 只记群聊那条投递链的账。
+未读消息满足 id 大于当前用户已读位且发送者不是当前用户，由 chat.unread.dm_unread_map
+统一计算；dm_messages.read_at 只记录阅读时间，由 POST /dm/{id}/read 与发送私信时同步写入。
+私信不写 pending_messages，那里只记群聊投递链的账。
 """
 from sqlalchemy import text
 

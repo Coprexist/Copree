@@ -19,6 +19,7 @@ const mod = await import('data:text/javascript;base64,' + Buffer.from(js).toStri
 const {
   charUnits, textUnits, estimateLines, estimateItemHeight, cumulativeHeights,
   shouldVirtualize, visibleRange, measureCompensation, anchorCompensation,
+  shouldLocateUnread,
   LINE_UNITS, LINE_HEIGHT, BASE_HEIGHT, ATTACHMENT_HEIGHT, IMAGE_HEIGHT, VIRTUALIZE_FROM,
 } = mod
 
@@ -96,6 +97,15 @@ check('变矮也补（负值）', measureCompensation(-100, -30), -30)
 check('锚点下移补正', anchorCompensation(10, 130), 120)
 check('锚点上移补负', anchorCompensation(130, 10), -120)
 check('锚点不动补 0', anchorCompensation(50, 50), 0)
+
+// ── 7. 进对话的默认定位 ──
+// 首条未读落在最新 10 条内才跳过去；更早或没有未读时停在最新
+check('未读恰在最新 10 条内：定位', shouldLocateUnread(10, 20, 10), true)
+check('未读只在最新 1 条：定位', shouldLocateUnread(19, 20, 10), true)
+check('未读在最新 11 条：停最新', shouldLocateUnread(9, 20, 10), false)
+check('首条未读是最旧一条：停最新', shouldLocateUnread(0, 20, 10), false)
+check('没有首条未读：停最新', shouldLocateUnread(-1, 20, 10), false)
+check('只有一条未读且它就是最新', shouldLocateUnread(0, 1, 10), true)
 
 if (bad > 0) {
   console.error(`\n${bad} 项不符`)
