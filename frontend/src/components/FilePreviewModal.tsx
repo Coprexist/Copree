@@ -163,12 +163,8 @@ export default function FilePreviewModal({ fileId, fileName, fileSize, mimeType,
     }
 
     if (!previewable) {
-      // 不可预览 → 直接触发下载
-      const a = document.createElement('a')
-      a.href = dlUrl
-      a.download = fileName
-      a.click()
-      onClose()
+      // 不可预览：不取文本，也不自动下载；弹窗显示通用文件卡（下载在卡上与头部按钮）
+      setLoading(false)
       return
     }
 
@@ -296,9 +292,6 @@ export default function FilePreviewModal({ fileId, fileName, fileSize, mimeType,
       setExportingPng(false)
     }
   }, [svgSource, side, sideOk, exportingPng, stripBg, svgBaseName, t])
-
-  if (!previewable) return null
-
 
   // 非全屏默认宽度/高度
   const defaultWidth = 'md:w-[800px]'
@@ -493,7 +486,22 @@ export default function FilePreviewModal({ fileId, fileName, fileSize, mimeType,
               免得像之前那样漏掉一支就整块滚不动。图片与 iframe 是例外：图片靠 scale 缩放、
               布局尺寸不变，溢出得由它自己那个容器接；iframe 则要撑满、由内部自己滚。 */}
           <div className="flex-1 min-h-0 overflow-auto bg-canvas md:rounded-b-2xl">
-            {loading ? (
+            {!previewable ? (
+              /* 通用文件卡：所有没有专属预览样式的类型（exe、压缩包、视频等）共用这一种，
+                 不再点击即静默下载；卡上的下载按钮与头部按钮是同一动作 */
+              <div className="w-full h-full flex flex-col items-center justify-center gap-3 px-6 py-16 text-center">
+                <FileIcon size={40} className="text-textMuted" />
+                <div className="space-y-1 min-w-0 max-w-full">
+                  <p className="text-sm font-medium text-textPrimary break-all">{fileName}</p>
+                  <p className="text-xs text-textMuted">{formatFileSize(fileSize)}</p>
+                </div>
+                <p className="text-xs text-textMuted max-w-xs">{t('filePreview:notPreviewable')}</p>
+                <button onClick={handleDownload} className="btn btn-sm btn-primary">
+                  <Download size={14} />
+                  {t('common:download')}
+                </button>
+              </div>
+            ) : loading ? (
               <div className="flex items-center justify-center py-20 w-full h-full">
                 <Loader2 size={24} className="animate-spin text-textMuted" />
               </div>
