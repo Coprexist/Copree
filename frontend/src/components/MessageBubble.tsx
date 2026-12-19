@@ -6,6 +6,8 @@ import { formatFileSize } from '../utils/format'
 import { avatarGradient, avatarShadowColor } from '../utils/avatar'
 import { getChatStyle, chatStyleClasses } from '../utils/providers.tsx'
 import { copyText } from '../utils/clipboard'
+import { isMarkdownFile } from '../utils/mime'
+import { downloadMarkdownAsWord, wordDownloadErrorText } from '../utils/markdownExport'
 import { useLang, useT } from '../i18n/I18nContext'
 import { api, fileDownloadUrl } from '../api/client'
 import { voiceCollectName } from '../utils/voiceCollectName'
@@ -137,6 +139,12 @@ const MessageBubble = memo(function MessageBubble({
   // 文稿默认展开；收了之后这条消息记住（只在这一条上生效，不落库）
   const [showTranscript, setShowTranscript] = useState(true)
   const [copied, setCopied] = useState(false)
+  const [wordError, setWordError] = useState('')
+  useEffect(() => {
+    if (!wordError) return
+    const timer = setTimeout(() => setWordError(''), 4000)
+    return () => clearTimeout(timer)
+  }, [wordError])
   const [avatarBroken, setAvatarBroken] = useState(false)
   // 发送者备注：群里的成员被设过备注时，头像首字与名字都按「备注（原名）」显示
   const { value: senderRemark } = useRemark('user', senderId ?? 0)
@@ -258,6 +266,16 @@ const MessageBubble = memo(function MessageBubble({
     a.href = fileDownloadUrl(att.file_id)
     a.download = att.name || 'file'
     a.click()
+  }
+  /** 把这份 Markdown 附件下载为 Word；失败在气泡内显示原因并自动清除 */
+  const downloadAttachmentAsWord = async (att: { file_id?: number; name?: string }) => {
+    if (!att.file_id) return
+    setWordError('')
+    try {
+      await downloadMarkdownAsWord(att.file_id, att.name || 'document.md')
+    } catch (e) {
+      setWordError(wordDownloadErrorText(e, t('common:downloadAsWordFailed')))
+    }
   }
 
   // 通道把卡片/聊天记录拍平成了正文：能还原就还原，认不出就照原样显示（解析器是纯函数，见 utils/channelText）
@@ -420,6 +438,11 @@ const MessageBubble = memo(function MessageBubble({
         <MenuItem onClick={() => { setOpenMenuKey(null); downloadAttachment(att) }}>
           {t('chat:download')}
         </MenuItem>
+        {isMarkdownFile(att.name || '', att.mime_type || '') && (
+          <MenuItem onClick={() => { setOpenMenuKey(null); void downloadAttachmentAsWord(att) }}>
+            {t('common:downloadAsWord')}
+          </MenuItem>
+        )}
         <MenuItem onClick={() => collectAttachment(att)}>{collectLabelFor(fid)}</MenuItem>
         {String(att.mime_type || '').startsWith('audio/') && transcriptOf(att) && (
           <MenuItem onClick={() => { setOpenMenuKey(null); setShowTranscript(v => !v) }}>
@@ -647,6 +670,9 @@ const MessageBubble = memo(function MessageBubble({
                 )
               })}
             </div>
+          )}
+          {wordError && (
+            <p className="mt-1 text-3xs text-rose-400 break-words" role="alert">{wordError}</p>
           )}
           {/* 只有元数据的附件：说清「无原文件」——它有名字、但没有原图可打开。
               不做成按钮，因为点开也没有东西；悬停给一句解释就够。 */}

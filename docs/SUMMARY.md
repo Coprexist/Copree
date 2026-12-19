@@ -150,6 +150,7 @@
 | [跨状态交接](./dev/cross_state_context.md) | 开发者 | 换会话时怎么接上线头：原文尾巴（保底）+ 跨状态便签（投递制、40 次调用窗口），以及它们和前缀缓存锁的关系 |
 | [会话历史与前缀缓存](./dev/conversation_history.md) | 开发者 | 两卷历史 + 轮末结算 + 两级压缩；账本分层、三段请求体、阈值三档、解锁与迁移（设计稿，落地进度见 §13） |
 | [文档读取（Word / PowerPoint / Excel / PDF）](./dev/document_reading.md) | 开发者 | **单一来源**：支持格式与抽取规则、缓存模型（`document_text` / `document_meta`）、限制与降级、上下文注入、工具面与会话边界、缓存命中约束、扩展方式 |
+| [Markdown 下载为 Word](./dev/markdown_export.md) | 开发者 | 转换元素与字体、图片权限与限额、文件与知识库下载接口、前端入口与错误码 |
 | [Repository 化重构进度](./dev/repository_refactor_progress.md) | 开发者 | 重构进度的唯一权威存档，接续工作前先读 |
 | [重构实施开发文档](./dev/重构实施开发文档.md) | 开发者 | 后端重构实施细节 |
 | [AI↔AI 私信规则与限额](./dev/ai_ai_dm_quota.md) | 开发者 | 私信规则、配额与限额 |

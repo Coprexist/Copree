@@ -56,7 +56,10 @@ export function getCodeLang(fileName: string, mimeType: string): string {
 
 /** 是否为 Markdown 文件 */
 export function isMarkdownFile(fileName: string, mimeType: string): boolean {
-  return mimeType === 'text/markdown' || fileName.endsWith('.md') || fileName.endsWith('.markdown')
+  const name = (fileName || '').toLowerCase()
+  const mime = (mimeType || '').split(';')[0].trim().toLowerCase()
+  return mime === 'text/markdown' || mime === 'text/x-markdown'
+    || name.endsWith('.md') || name.endsWith('.markdown')
 }
 
 /** 消息附件里的一张图：回复引用要把这条消息缩成小图，而不是只写"[图片]"三个字 */

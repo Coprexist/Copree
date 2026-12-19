@@ -48,6 +48,8 @@
 
 - 栖木单会话切换改为事务：在已绑定会话后选择另一条会话或新建会话时，暂停取数并等待旧会话空闲，读取旧会话所属工作区及其模式、权限预设与模型；新建会话按旧模式在原会话所属工作区内创建并挂入，复制权限与模型；已有会话逐项校验这三项设置，不一致返回 `409`。新建会话通过不唤醒的 `inject` 写入交接摘要（原会话 id、工作区、游标与最近 5 条事件摘要）。提交时同步写入 `*` 帧映射、`agent.json`（含工作区）与 `instances.json`；任一步失败回滚并恢复取数；成功后旧会话卸载 Copree 工具。旧会话不属于任何已注册工作区、目标已有会话不在同一工作区、权限为 `custom`、缺少权限预设或模型接口、旧会话 60 秒内未空闲时拒绝切换。单会话记忆插件状态不随切换迁移，响应的 `warnings` 与面板提示说明该限制。
 
+- 新增 Markdown 下载为 Word（.docx）：文件预览弹窗对带 `fileId` 的 Markdown 文件提供「下载 Markdown」与「下载为 Word（.docx）」格式菜单，聊天附件菜单、知识库预览弹窗与世界对话附件增加 Word 下载入口，原 `.md` 下载保留。后端新增 `GET /fs/download/{file_id}?format=docx` 与 `GET /agents/{agent_id}/knowledge/{knowledge_id}/download`，复用文件读权限与 AI 访问权限；转换由 `python-docx` 完成，支持标题、段落、强调、行内代码、代码块、引用、嵌套列表、GFM 表格、分隔线与可点击超链接，中文显式设置 `eastAsia` 字体（正文宋体、标题黑体、代码 Consolas / NSimSun）。Markdown 源文件上限 2 MB、正文上限 500,000 字符；源文件所在目录子树内且当前用户可读的 PNG/JPEG/GIF/BMP 图片按单张 5 MB、最多 20 张、总量 20 MB 嵌入并按 6 英寸宽等比缩小，其余本地图片与外链图片不抓取，降级为说明文字与链接。转换不写 `file_metadata` 与临时文件，不占文件配额。行为与限制见 `docs/dev/markdown_export.md`，首版未做项见 `docs/dev/TODO.md`。
+
 ### 🐛 修复
 
 - 旧版 `.doc`、`.ppt`、`.xls` 不再返回另存提示；安装 LibreOffice 组件后可转换读取，组件缺失时给出安装提示。docx、pptx、xlsx、pdf 文本读取与 PDF 页图不受组件影响。

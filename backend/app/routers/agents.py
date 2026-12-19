@@ -25,6 +25,12 @@ from app.schemas.agent import (
 )
 from app.schemas.opencli import OpenCLIExecuteRequest
 from app.services.content.opencli_service import execute_opencli
+from app.services.content.markdown_docx import DOCX_MEDIA_TYPE, MarkdownDocxError
+from app.services.content.markdown_export import (
+    docx_response_headers,
+    export_knowledge_markdown_to_docx,
+    is_markdown_file,
+)
 from app.services.agent import knowledge_service as kb
 from app.chat.delivery import check_unread
 from app.ai.group_logic import (
@@ -1229,6 +1235,51 @@ async def get_agent_knowledge(
         return await kb.read_entry(db, agent_id, knowledge_id)
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
+
+
+@router.get("/{agent_id}/knowledge/{knowledge_id}/download")
+async def download_agent_knowledge(
+    agent_id: int,
+    knowledge_id: int,
+    format: str | None = Query(None, description="转换格式：docx 表示把 Markdown 条目实时转换为 Word 下载"),
+    current_user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """把知识库 Markdown 条目实时转换为 Word 下载"""
+    await _require_agent_access(agent_id, current_user, db)
+    if format not in (None, "", "docx"):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="不支持的下载格式")
+
+    try:
+        entry = await kb.read_entry(db, agent_id, knowledge_id)
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
+
+    if not is_markdown_file(entry.get("path") or ""):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="只有 Markdown 条目可以转换为 Word")
+    physical = kb.knowledge_root(agent_id) / str(entry.get("path") or "")
+    if not physical.is_file():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="知识库文件不存在")
+
+    try:
+        result, filename = export_knowledge_markdown_to_docx(
+            content=entry.get("content") or "",
+            title=entry.get("title") or "",
+            path=entry.get("path") or "",
+        )
+    except MarkdownDocxError as e:
+        code = e.status_code if 400 <= int(e.status_code) < 600 else 500
+        raise HTTPException(status_code=code, detail=e.message)
+    except Exception as e:
+        logger.error("转换知识库条目 %s 为 Word 失败: %s", knowledge_id, e, exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="转换 Markdown 为 Word 失败",
+        )
+    return Response(
+        content=result.data,
+        media_type=DOCX_MEDIA_TYPE,
+        headers=docx_response_headers(filename),
+    )
 
 
 @router.patch("/{agent_id}/knowledge/{knowledge_id}")

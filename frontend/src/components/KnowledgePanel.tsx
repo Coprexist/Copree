@@ -7,12 +7,14 @@
  * 关掉开关只是不进索引，正文还在，随时可以再打开。
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { BookOpen, Eye, FileText, Loader2, Move, Plus, Trash2, Upload } from 'lucide-react'
+import { BookOpen, Download, Eye, FileText, Loader2, Move, Plus, Trash2, Upload } from 'lucide-react'
 import { api } from '../api/client'
 import { useT } from '../i18n/I18nContext'
 import Toggle from './Toggle'
 import { EmptyState, Modal } from './ui'
 import { formatFileSize } from '../utils/format'
+import { isMarkdownFile } from '../utils/mime'
+import { downloadKnowledgeAsWord, wordDownloadErrorText } from '../utils/markdownExport'
 
 /** 与后端 knowledge_service.TEXT_SUFFIXES 同一批后缀：能传的必须是"看得懂原文"的文本 */
 const UPLOAD_ACCEPT = '.md,.markdown,.txt,.json,.csv,.yaml,.yml,.html,.htm,.xml,.log,.py,.js,.ts,.css'
@@ -44,7 +46,8 @@ export default function KnowledgePanel({ agentId }: { agentId: number }) {
   const [draft, setDraft] = useState<KnowledgeDraft | null>(null)
   const [saving, setSaving] = useState(false)
   const [uploading, setUploading] = useState(false)
-  const [preview, setPreview] = useState<{ title: string; content: string } | null>(null)
+  const [preview, setPreview] = useState<{ id: number; title: string; content: string; path: string } | null>(null)
+  const [previewError, setPreviewError] = useState('')
   const [deleteTarget, setDeleteTarget] = useState<KnowledgeEntry | null>(null)
   const [deleting, setDeleting] = useState(false)
   const [moveTarget, setMoveTarget] = useState<KnowledgeEntry | null>(null)
@@ -98,11 +101,22 @@ export default function KnowledgePanel({ agentId }: { agentId: number }) {
     }
   }
 
+  const downloadPreviewWord = async () => {
+    if (!preview) return
+    setPreviewError('')
+    try {
+      await downloadKnowledgeAsWord(agentId, preview.id, preview.title || preview.path)
+    } catch (e) {
+      setPreviewError(wordDownloadErrorText(e, t('common:downloadAsWordFailed')))
+    }
+  }
+
   const openPreview = async (entry: KnowledgeEntry) => {
     setError('')
+    setPreviewError('')
     try {
       const full = await api.get<{ content: string }>(`/agents/${agentId}/knowledge/${entry.id}`)
-      setPreview({ title: entry.title, content: full.content || '' })
+      setPreview({ id: entry.id, title: entry.title, content: full.content || '', path: entry.path })
     } catch (e: any) {
       setError(e?.message || t('agentDetail:knowledgeFailed'))
     }
@@ -319,7 +333,25 @@ export default function KnowledgePanel({ agentId }: { agentId: number }) {
 
       {/* 预览 */}
       {preview && (
-        <Modal open onClose={() => setPreview(null)} size="lg" title={preview.title}>
+        <Modal
+          open
+          onClose={() => { setPreview(null); setPreviewError('') }}
+          size="lg"
+          title={preview.title}
+          footer={isMarkdownFile(preview.path || '', '') ? (
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              onClick={() => void downloadPreviewWord()}
+            >
+              <Download size={14} />
+              {t('common:downloadAsWord')}
+            </button>
+          ) : undefined}
+        >
+          {previewError && (
+            <p className="mb-2 rounded-control bg-rose-500/10 px-3 py-2 text-xs text-rose-400" role="alert">{previewError}</p>
+          )}
           <pre className="whitespace-pre-wrap break-words text-xs leading-relaxed text-textSecondary bg-canvas rounded-control border border-border p-3 max-h-[60vh] overflow-auto">
             {preview.content || t('agentDetail:knowledgeEmptyContent')}
           </pre>

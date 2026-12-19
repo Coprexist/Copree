@@ -11,6 +11,7 @@ import VoiceMessage from './VoiceMessage'
 import ForwardFileModal from './ForwardFileModal'
 import { Button, Dialog, HelpTip, Input, MenuItem, MenuPanel, Modal, ResizeEdges } from './ui'
 import { saveBlob } from '../utils/download'
+import { downloadMarkdownAsWord, wordDownloadErrorText } from '../utils/markdownExport'
 import {
   readSvg, rasterizeSvg, outputSize, suggestedSide,
   EXPORT_SIDE_MIN, EXPORT_SIDE_MAX, EXPORT_SIDE_PRESETS, type SvgSource,
@@ -53,6 +54,7 @@ export default function FilePreviewModal({ fileId, fileName, fileSize, mimeType,
   const [keeping, setKeeping] = useState(false)
   const [kept, setKept] = useState(false)
   const [keepError, setKeepError] = useState('')
+  const [dlError, setDlError] = useState('')
   // 富文本（md/html/代码）渲染 ↔ 原文切换：看渲染效果或源码
 
   const dlUrl = src ?? (fileId != null ? fileDownloadUrl(fileId) : '')
@@ -61,6 +63,7 @@ export default function FilePreviewModal({ fileId, fileName, fileSize, mimeType,
   useEffect(() => {
     setKept(false)
     setKeepError('')
+    setDlError('')
   }, [fileId])
 
   // 模态框尺寸状态
@@ -153,6 +156,8 @@ export default function FilePreviewModal({ fileId, fileName, fileSize, mimeType,
   const isAudio = resolvedMime.startsWith('audio/')
   const previewable = isImage || isPDF || isDocx || isText || isHtml || isAudio
   const isMd = isMarkdownFile(fileName, resolvedMime)
+  // 只有拿得到 fileId 才走转换接口；只有 src 的场景（世界设计页等）仍是原文件下载
+  const canWord = isMd && fileId != null
   const codeLang = isHtml ? '' : getCodeLang(fileName, resolvedMime)  // HTML 用 iframe 渲染
   const isRichText = isMd || isHtml || !!codeLang
   const [showSource, setShowSource] = useState(false)
@@ -232,6 +237,16 @@ export default function FilePreviewModal({ fileId, fileName, fileSize, mimeType,
     a.download = fileName
     a.click()
   }, [dlUrl, fileName])
+
+  const handleDownloadWord = useCallback(async () => {
+    if (fileId == null) return
+    setDlError('')
+    try {
+      await downloadMarkdownAsWord(fileId, fileName)
+    } catch (e) {
+      setDlError(wordDownloadErrorText(e, t('common:downloadAsWordFailed')))
+    }
+  }, [fileId, fileName, t])
 
   /** 收进我的文件：把同一份字节硬链接一份到自己的空间，从此占配额、不被自动清（§7.3） */
   const handleKeep = useCallback(async () => {
@@ -435,7 +450,7 @@ export default function FilePreviewModal({ fileId, fileName, fileSize, mimeType,
         <span className="hidden sm:inline">{t('forward:send')}</span>
       </button>
 
-      {isSvg ? (
+      {isSvg || canWord ? (
         <div className="relative shrink-0">
           <button
             onClick={() => setDlMenu((v) => !v)}
@@ -451,12 +466,25 @@ export default function FilePreviewModal({ fileId, fileName, fileSize, mimeType,
               {/* 点空白处收起：模态框里没有全局点击关闭，自己铺一层透明遮罩 */}
               <div className="fixed inset-0 z-overlay" onClick={() => setDlMenu(false)} />
               <MenuPanel className="absolute right-0 top-full mt-1 w-44 z-modal">
-                <MenuItem onClick={() => { setDlMenu(false); handleDownload() }}>
-                  {t('filePreview:downloadAsSvg')}
-                </MenuItem>
-                <MenuItem onClick={() => void openPngDialog()}>
-                  {t('filePreview:downloadAsPng')}
-                </MenuItem>
+                {isSvg ? (
+                  <>
+                    <MenuItem onClick={() => { setDlMenu(false); handleDownload() }}>
+                      {t('filePreview:downloadAsSvg')}
+                    </MenuItem>
+                    <MenuItem onClick={() => void openPngDialog()}>
+                      {t('filePreview:downloadAsPng')}
+                    </MenuItem>
+                  </>
+                ) : (
+                  <>
+                    <MenuItem onClick={() => { setDlMenu(false); handleDownload() }}>
+                      {t('common:downloadMarkdown')}
+                    </MenuItem>
+                    <MenuItem onClick={() => { setDlMenu(false); void handleDownloadWord() }}>
+                      {t('common:downloadAsWord')}
+                    </MenuItem>
+                  </>
+                )}
               </MenuPanel>
             </>
           )}
@@ -489,6 +517,9 @@ export default function FilePreviewModal({ fileId, fileName, fileSize, mimeType,
           {/* 收不进我的文件时（最常见是配额满）把理由摊在这里，别只在按钮上闪一下 */}
           {keepError && (
             <p className="px-4 py-2 text-xs text-rose-400 bg-rose-500/10 shrink-0">{keepError}</p>
+          )}
+          {dlError && (
+            <p className="px-4 py-2 text-xs text-rose-400 bg-rose-500/10 shrink-0">{dlError}</p>
           )}
 
           {/* 内容区 —— 滚动只在这一层：文字类分支（Markdown / docx / 源码）都不自己写滚动条，

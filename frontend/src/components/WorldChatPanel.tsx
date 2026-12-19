@@ -13,6 +13,8 @@ import { useT } from '../i18n/I18nContext'
 import { useElementWidth } from '../hooks/useElementWidth'
 import ExpressionModeSwitch from './ExpressionModeSwitch'
 import { copyText } from '../utils/clipboard'
+import { isMarkdownFile } from '../utils/mime'
+import { markdownWordUrl } from '../utils/markdownExport'
 
 // 运行模式三档（后端 world_ai_mode.MODES 是权威定义；这里只管展示与切换）
 // 顺序 = 菜单从上到下：计划 / 自动 / 审阅
@@ -424,15 +426,27 @@ const WorldChatPanel = memo(forwardRef<WorldChatHandle, WorldChatPanelProps>(({ 
             <div className="flex flex-wrap gap-1.5 mb-1">
               {m.attachments.map((att, ai) => {
                 const url = fileDownloadUrl(att.file_id)
-                return isImageAttachment(att) ? (
-                  <a key={ai} href={url} target="_blank" rel="noreferrer" title={att.name}>
-                    <img src={url} alt={att.name} className={`max-h-40 max-w-full rounded border border-border/60 ${attachmentImageSizing(att)}`} />
-                  </a>
-                ) : (
-                  <a key={ai} href={url} target="_blank" rel="noreferrer" title={att.name}
-                     className="text-3xs text-primary-400 hover:underline">
-                    {att.name}
-                  </a>
+                if (isImageAttachment(att)) {
+                  return (
+                    <a key={ai} href={url} target="_blank" rel="noreferrer" title={att.name}>
+                      <img src={url} alt={att.name} className={`max-h-40 max-w-full rounded border border-border/60 ${attachmentImageSizing(att)}`} />
+                    </a>
+                  )
+                }
+                return (
+                  <span key={ai} className="inline-flex items-baseline gap-1.5 max-w-full min-w-0">
+                    <a href={url} target="_blank" rel="noreferrer" title={att.name}
+                       className="text-3xs text-primary-400 hover:underline truncate">
+                      {att.name}
+                    </a>
+                    {isMarkdownFile(att.name || '', att.mime_type || '') && (
+                      <a href={markdownWordUrl(att.file_id)}
+                         title={t('common:downloadAsWord')}
+                         className="text-3xs text-primary-400 hover:underline shrink-0">
+                        {t('common:word')}
+                      </a>
+                    )}
+                  </span>
                 )
               })}
             </div>

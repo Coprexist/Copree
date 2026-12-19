@@ -7,7 +7,7 @@ import uuid
 import logging
 from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, Query, Form
 from pydantic import BaseModel, Field
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_db
 from app.models.file import FileMetadata, FileReference, FileCollaborator
@@ -23,6 +23,12 @@ from app.services.content.file_service import (
     _remove_forward_reference,
     list_viewed_files,
     user_space_dir, user_chat_dir, StorageQuotaExceeded, keep_to_my_files,
+)
+from app.services.content.markdown_docx import DOCX_MEDIA_TYPE, MarkdownDocxError
+from app.services.content.markdown_export import (
+    docx_response_headers,
+    export_markdown_file_to_docx,
+    is_markdown_file,
 )
 from app.utils.pure.timeutil import to_iso
 
@@ -362,10 +368,14 @@ async def serve_avatar(filename: str, thumb: bool = Query(False)):
 @router.get("/download/{file_id}")
 async def download_file(
     file_id: int,
+    format: str | None = Query(None, description="转换格式：docx 表示把 Markdown 文件实时转换为 Word 下载"),
     current_user: dict = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """下载文件（含权限检查）"""
+    """下载文件（含权限检查）；format=docx 时把 Markdown 实时转换为 Word"""
+    if format not in (None, "", "docx"):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="不支持的下载格式")
+
     try:
         metadata = await get_file(db, file_id)
     except Exception as e:
@@ -389,6 +399,28 @@ async def download_file(
     if not os.path.exists(physical_path):
         logger.error(f"下载文件 {file_id}: 物理文件不存在 path={physical_path} metadata.path={metadata.path}")
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"物理文件不存在")
+
+    if format == "docx":
+        if not is_markdown_file(os.path.basename(metadata.path), metadata.mime_type):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="只有 Markdown 文件可以转换为 Word")
+        try:
+            result, filename = await export_markdown_file_to_docx(
+                db, metadata=metadata, physical_path=physical_path, user_id=current_user["user_id"],
+            )
+        except MarkdownDocxError as e:
+            code = e.status_code if 400 <= int(e.status_code) < 600 else 500
+            raise HTTPException(status_code=code, detail=e.message)
+        except Exception as e:
+            logger.error(f"转换 Markdown 文件 {file_id} 为 Word 失败: {e}", exc_info=True)
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="转换 Markdown 为 Word 失败",
+            )
+        await track_file_reference(db, file_id, "human", current_user["user_id"], "read")
+        return Response(
+            content=result.data,
+            media_type=DOCX_MEDIA_TYPE,
+            headers=docx_response_headers(filename),
+        )
 
     # 追踪引用
     await track_file_reference(db, file_id, "human", current_user["user_id"], "read")
