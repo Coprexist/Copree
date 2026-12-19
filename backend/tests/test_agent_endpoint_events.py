@@ -403,8 +403,8 @@ async def test_wake_runs_normally_without_endpoint(migrated_db, monkeypatch):
 async def test_friend_request_is_handed_off_when_agent_is_remote(migrated_db, monkeypatch):
     """好友申请要不要通过，判断权跟着执行位置走。
 
-    这条不走队列（friend_service 同步调用），所以接管判定写在它自己的入口；
-    漏了就会「外驻收到了、平台也答了一次」——两处各答一次比完全不答更难查。
+    这条不走队列（friend_service 同步调用），接管判定写在它自己的入口；
+    即使目标 AI 的 auto_respond 关闭，外驻也必须收到事件，由外驻决定通过或拒绝。
     """
     from sqlalchemy import select
 
@@ -429,6 +429,7 @@ async def test_friend_request_is_handed_off_when_agent_is_remote(migrated_db, mo
     async with async_session() as db:
         await alarm._process_friend_request_event(db, InboundEvent.friend_request(
             agent_id=agent_id, requester_id=5, requester_name="小王", message="想加你",
+            request_id=58, requester_type="human",
         ))
         await db.commit()
 
@@ -436,7 +437,52 @@ async def test_friend_request_is_handed_off_when_agent_is_remote(migrated_db, mo
     async with async_session() as db:
         rows = (await db.execute(select(AgentEvent))).scalars().all()
     assert [row.kind for row in rows] == ["friend_request"]
-    assert rows[0].payload["requester"]["id"] == 5
+    assert rows[0].payload["request_id"] == 58
+    assert rows[0].payload["requester"] == {"type": "human", "id": 5, "name": "小王"}
+
+
+async def test_friend_request_stays_pending_without_auto_respond_or_endpoint(migrated_db, monkeypatch):
+    """未外驻且 auto_respond=false：不写事件、不唤醒平台内置推理，申请保持待处理。"""
+    from sqlalchemy import select, text
+
+    from app.ai import alarm
+    from app.database import async_session
+    from app.models.agent_event import AgentEvent
+    from app.services.inbound.event import InboundEvent
+
+    agent_id = await _seed_agent()
+    turns: list[tuple] = []
+
+    async def fake_turn(*args, **kwargs):
+        turns.append(args)
+
+    monkeypatch.setattr(alarm, "_standalone_agent_turn", fake_turn)
+
+    async with async_session() as db:
+        await alarm._process_friend_request_event(db, InboundEvent.friend_request(
+            agent_id=agent_id, requester_id=5, requester_name="小王", message="想加你",
+            request_id=58, requester_type="human",
+        ))
+        await db.commit()
+        rows = (await db.execute(select(AgentEvent))).scalars().all()
+
+    assert turns == []
+    assert rows == []
+
+    async with async_session() as db:
+        await db.execute(text(
+            "UPDATE agents SET auto_respond_friend_request = true WHERE id = :id"
+        ), {"id": agent_id})
+        await db.commit()
+
+    async with async_session() as db:
+        await alarm._process_friend_request_event(db, InboundEvent.friend_request(
+            agent_id=agent_id, requester_id=5, requester_name="小王", message="想加你",
+            request_id=58, requester_type="human",
+        ))
+        await db.commit()
+
+    assert len(turns) == 1, "开启自动响应后，未外驻 AI 才进入平台内置处理"
 
 
 async def test_fetch_is_bounded(migrated_db):

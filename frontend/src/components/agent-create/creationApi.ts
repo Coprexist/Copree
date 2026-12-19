@@ -6,7 +6,7 @@
  *
  * 这里不用 utils/sse.ts 的 streamSse：那条是 GET 重连流，断线重发等于重跑一轮对话。
  */
-import { api, errorText, getApiBaseUrl } from '../../api/client'
+import { api, authHeaders, errorText, getAccessToken, getApiBaseUrl } from '../../api/client'
 import { ChunkUploadError } from '../../utils/upload'
 import type { AgentForm } from './types'
 
@@ -71,7 +71,7 @@ export const deleteDraft = (id: number) => api.delete(`/agent-creator/drafts/${i
  * 两条路径都失败静默：这只是优化，不该在离开页面的路上弹错。
  */
 export function compactDraftOnLeave(draftId: number): void {
-  const token = localStorage.getItem('access_token') || ''
+  const token = getAccessToken()
   const url = `${getApiBaseUrl()}/agent-creator/drafts/${draftId}/compact`
   const body = '{}'
   try {
@@ -80,7 +80,7 @@ export function compactDraftOnLeave(draftId: number): void {
       keepalive: true,
       headers: {
         'Content-Type': 'application/json',
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...authHeaders(),
       },
       body,
     }).catch(() => { /* 请求失败也静默：后端有 6h 兜底，不在这里重试 */ })
@@ -89,7 +89,7 @@ export function compactDraftOnLeave(draftId: number): void {
   try {
     // Blob 的 type 决定 Content-Type：字符串会被发成 text/plain，后端按 JSON 解析会 422
     navigator.sendBeacon?.(
-      `${url}?token=${encodeURIComponent(token)}`,
+      `${url}?token=${encodeURIComponent(token || '')}`,
       new Blob([body], { type: 'application/json' }),
     )
   } catch { /* 离开页面的路上装死 */ }
@@ -99,12 +99,11 @@ export function compactDraftOnLeave(draftId: number): void {
 export async function runCreatorTurn(
   draftId: number, message: string, onFrame: (frame: TurnFrame) => void, signal: AbortSignal,
 ): Promise<void> {
-  const token = localStorage.getItem('access_token')
   const res = await fetch(`${getApiBaseUrl()}/agent-creator/drafts/${draftId}/turns`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...authHeaders(),
     },
     body: JSON.stringify({ message }),
     signal,
@@ -145,12 +144,11 @@ export async function resolveChatImportUpload<T = {
   warnings: string[]
   suggested_summary?: string
 }>(uploadId: string, signal?: AbortSignal): Promise<T> {
-  const token = localStorage.getItem('access_token')
   const res = await fetch(`${getApiBaseUrl()}/chat-import/resolve-upload`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...authHeaders(),
     },
     body: JSON.stringify({ upload_id: uploadId }),
     signal,

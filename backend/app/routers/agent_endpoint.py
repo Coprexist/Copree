@@ -5,6 +5,7 @@
 - `GET  /agent-endpoint/profile`              这个外驻在跑谁（AI 基础资料 + 所在群）
 - `GET  /agents/{agent_id}/endpoints`         列出这个 AI 的接入点
 - `POST /agents/{agent_id}/endpoints`         新建接入点（明文令牌只返回这一次）
+- `PATCH /agents/{agent_id}/endpoints/{id}`   修改名称、作用群与工具范围
 - `DELETE /agents/{agent_id}/endpoints/{id}`  撤销
 
 为什么是 MCP 而不是自定一套 RPC：工具声明（name / description / inputSchema）与调用
@@ -48,6 +49,50 @@ router = APIRouter(tags=["外部 AI 接入点"])
 _TOOL_SCOPES = ("all", "minimal", "none")
 
 
+def _normalize_endpoint_name(value: str) -> str:
+    """外驻名称去除首尾空白后不能为空；创建与修改共用同一口径。"""
+    name = value.strip()
+    if not name:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="外驻名称不能为空。",
+        )
+    return name
+
+
+def _require_tool_scope(value: str) -> str:
+    """工具范围只接受 all、minimal、none；创建与修改共用同一口径。"""
+    if value not in _TOOL_SCOPES:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"tool_scope 取值只能是：{'、'.join(_TOOL_SCOPES)}。",
+        )
+    return value
+
+
+async def _require_scope_group(db: AsyncSession, agent: Agent, group_id: int) -> None:
+    """作用群必须是这个 AI 已加入的群。
+
+    判定与 `endpoint_service.scope_groups` 同一口径：群成员表里 AI 用虚拟账号
+    （users.id）表示，不是 agents.id。创建与修改共用这一处。
+    """
+    group = await db.get(Group, group_id)
+    if group is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="指定的作用群不存在。")
+    member = await db.execute(
+        select(GroupMember).where(
+            GroupMember.group_id == group_id,
+            GroupMember.member_type == "ai",
+            GroupMember.member_id == agent.user_id,
+        )
+    )
+    if member.scalar_one_or_none() is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="这个 AI 不是该群成员。请先将它加入该群，再绑定为作用群。",
+        )
+
+
 class EndpointCreate(BaseModel):
     """新建接入点的请求体。"""
 
@@ -58,6 +103,29 @@ class EndpointCreate(BaseModel):
         description="作用群；不填 = 没有群上下文，只能调用不依赖群的工具",
     )
     tool_scope: str = Field(default="all", description="工具集范围：all|minimal|none")
+
+
+class EndpointUpdate(BaseModel):
+    """修改外驻配置的请求体。
+
+    只列可以改的三项：名称、作用群与工具范围。令牌、协议族与创建时间不随修改变化。
+    用 `exclude_unset` 区分「不修改」与「清空作用群」：传 null 才是取消绑定。
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = Field(
+        default=None, min_length=1, max_length=60,
+        description="外驻名称；去除首尾空白后不能为空",
+    )
+    scope_group_id: int | None = Field(
+        default=None,
+        description="作用群；null = 取消绑定",
+    )
+    tool_scope: str | None = Field(
+        default=None,
+        description="工具集范围：all|minimal|none",
+    )
 
 
 class ActivityReport(BaseModel):
@@ -480,38 +548,20 @@ async def create_endpoint(
     令牌明文只在这个响应里出现一次：之后再查列表只有前缀。丢了就撤销重发——
     能查回明文的凭证等于没有凭证。
     """
-    if body.tool_scope not in _TOOL_SCOPES:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=f"tool_scope 取值只能是：{'、'.join(_TOOL_SCOPES)}。",
-        )
+    name = _normalize_endpoint_name(body.name)
+    tool_scope = _require_tool_scope(body.tool_scope)
 
     if body.scope_group_id is not None:
-        group = await db.get(Group, body.scope_group_id)
-        if group is None:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="指定的作用群不存在。")
-        # 群成员表里 AI 用虚拟账号（users.id）表示，不是 agents.id（见 GroupMember 注释）
-        member = await db.execute(
-            select(GroupMember).where(
-                GroupMember.group_id == body.scope_group_id,
-                GroupMember.member_type == "ai",
-                GroupMember.member_id == agent.user_id,
-            )
-        )
-        if member.scalar_one_or_none() is None:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="这个 AI 不是该群成员。请先将它加入该群，再绑定为作用群。",
-            )
+        await _require_scope_group(db, agent, body.scope_group_id)
 
     try:
         endpoint, plaintext = await endpoint_service.create_endpoint(
             db,
             agent_id=agent.id,
-            name=body.name.strip(),
+            name=name,
             created_by=current_user["user_id"],
             scope_group_id=body.scope_group_id,
-            tool_scope=body.tool_scope,
+            tool_scope=tool_scope,
         )
     except endpoint_service.EndpointAlreadyActive as exc:
         raise HTTPException(
@@ -519,6 +569,64 @@ async def create_endpoint(
             detail="这个 AI 已有一个生效的外驻。一个 AI 同一时刻只能有一个外驻；请先撤销当前外驻，再创建新的。",
         ) from exc
     return {**endpoint_service.public_view(endpoint), "token": plaintext}
+
+
+@router.patch("/agents/{agent_id}/endpoints/{endpoint_id}")
+async def update_endpoint(
+    endpoint_id: int,
+    body: EndpointUpdate,
+    agent: Agent = Depends(require_agent_access),
+    db: AsyncSession = Depends(get_db),
+):
+    """修改生效外驻的名称、作用群与工具范围。
+
+    令牌与协议族不随修改变化：换配置不换凭证，已连接的运行时不需要重新配置令牌。
+    已撤销的外驻是历史记录，修改返回 409；需要继续使用时创建新的外驻。
+    """
+    changes = body.model_dump(exclude_unset=True)
+    if not changes:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="至少指定一个要修改的字段。",
+        )
+    if "name" in changes:
+        if changes["name"] is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="外驻名称不能为空。",
+            )
+        changes["name"] = _normalize_endpoint_name(changes["name"])
+    if "tool_scope" in changes:
+        if changes["tool_scope"] is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="tool_scope 不能为空。",
+            )
+        changes["tool_scope"] = _require_tool_scope(changes["tool_scope"])
+    if "scope_group_id" in changes and changes["scope_group_id"] is not None:
+        await _require_scope_group(db, agent, changes["scope_group_id"])
+
+    try:
+        endpoint = await endpoint_service.update_endpoint(
+            db,
+            agent_id=agent.id,
+            endpoint_id=endpoint_id,
+            changes=changes,
+        )
+    except endpoint_service.EndpointRevoked as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="这个外驻已撤销，不能修改。请创建新的外驻。",
+        ) from exc
+    if endpoint is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="这个外驻不存在，或不属于这个 AI。")
+
+    groups = await endpoint_service.scope_groups(db, agent)
+    names = {group["id"]: group["name"] for group in groups}
+    return {
+        **endpoint_service.public_view(endpoint),
+        "scope_group_name": names.get(endpoint.scope_group_id),
+    }
 
 
 @router.delete("/agents/{agent_id}/endpoints/{endpoint_id}")

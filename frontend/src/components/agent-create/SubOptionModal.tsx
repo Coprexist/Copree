@@ -19,7 +19,7 @@ export default function SubOptionModal({
   return (
     <div className="fixed inset-0 md:bg-black/60 flex items-center justify-center z-toast bg-surface" onClick={onClose}>
       <div
-        className="bg-elevated border border-border rounded-none md:rounded-dialog p-6 w-full max-w-full md:max-w-md mx-0 md:mx-4 shadow-2xl shadow-black/30 md:animate-pop-in h-full md:h-auto flex flex-col"
+        className="bg-elevated border border-border rounded-none md:rounded-dialog p-6 w-full max-w-full md:max-w-md mx-0 md:mx-4 elev-2xl  md:animate-pop-in h-full md:h-auto flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
         {/* 移动端头部 */}

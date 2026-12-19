@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import secrets
 import uuid
 from datetime import timedelta
@@ -28,6 +29,8 @@ from app.models.agent_endpoint import AgentEndpoint
 from app.services.tool_registry import dispatch_tool_call
 from app.utils.pure.timeutil import as_utc, utc_now
 from app.utils.pure.tool_spec import ToolSpec
+
+logger = logging.getLogger(__name__)
 
 # 明文前缀：用户在一个列表里认出自己配过的那把令牌；也是鉴权前的廉价早退条件
 TOKEN_PREFIX = "cpe_"
@@ -67,6 +70,17 @@ class EndpointAlreadyActive(Exception):
     def __init__(self, agent_id: int) -> None:
         self.agent_id = agent_id
         super().__init__(f"AI {agent_id} 已有生效的外驻")
+
+
+class EndpointRevoked(Exception):
+    """已撤销的外驻不能再修改配置。
+
+    撤销记录作为历史保留；修改一条失效记录不会让它重新生效，只会让历史与事实不一致。
+    """
+
+    def __init__(self, endpoint_id: int) -> None:
+        self.endpoint_id = endpoint_id
+        super().__init__(f"外驻 {endpoint_id} 已撤销")
 
 
 async def create_endpoint(
@@ -178,6 +192,37 @@ async def revoke(db: AsyncSession, *, endpoint_id: int, agent_id: int) -> bool:
     return True
 
 
+async def update_endpoint(
+    db: AsyncSession,
+    *,
+    agent_id: int,
+    endpoint_id: int,
+    changes: dict,
+) -> AgentEndpoint | None:
+    """修改生效外驻的名称、作用群与工具范围。
+
+    令牌哈希、展示前缀与创建时间不在这里改：令牌不可变，换配置不换凭证。
+    只接受白名单字段，避免调用方把无关列名带进来。
+    """
+    result = await db.execute(
+        select(AgentEndpoint).where(
+            AgentEndpoint.id == endpoint_id,
+            AgentEndpoint.agent_id == agent_id,
+        )
+    )
+    endpoint = result.scalar_one_or_none()
+    if endpoint is None:
+        return None
+    if endpoint.revoked_at is not None:
+        raise EndpointRevoked(endpoint_id)
+    for field in ("name", "scope_group_id", "tool_scope"):
+        if field in changes:
+            setattr(endpoint, field, changes[field])
+    await db.commit()
+    await db.refresh(endpoint)
+    return endpoint
+
+
 async def active_for_user(db: AsyncSession, user_id: int) -> list[AgentEndpoint]:
     """这个用户名下所有 AI 的生效外驻。
 
@@ -276,13 +321,29 @@ async def allowed_specs(db: AsyncSession, endpoint: AgentEndpoint) -> list[ToolS
     delay_allowed = await _is_delay_reply_allowed(db, agent)
 
     from app.tools.base import ToolRegistry
-    return ToolRegistry.get_allowed_specs(
+    specs = ToolRegistry.get_allowed_specs(
         agent.state or "active",
         thinking_enabled=bool(agent.thinking_enabled),
         delay_reply_allowed=delay_allowed,
         tool_scope=endpoint.tool_scope or "all",
         caps=caps,
     )
+
+    # 世界侧技能与平台内置群 AI 同一份来源（绑定世界 + 绑定类型）；
+    # 执行层 ToolRegistry.dispatch 已支持按绑定世界执行文件式技能，这里补上工具面。
+    if (endpoint.tool_scope or "all") == "none" or agent.state == "blocked":
+        return specs
+    try:
+        from app.services.world.world_frame_service import world_skill_specs_for_agent
+
+        names = {spec.name for spec in specs}
+        for spec in await world_skill_specs_for_agent(db, agent, endpoint.scope_group_id):
+            if spec.name not in names:
+                specs.append(spec)
+                names.add(spec.name)
+    except Exception as e:
+        logger.warning(f"外驻世界技能注入失败（agent={endpoint.agent_id}）: {e}")
+    return specs
 
 
 async def fetch_events(

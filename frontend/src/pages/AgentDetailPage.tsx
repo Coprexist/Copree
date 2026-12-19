@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, type ReactNode } from 'react'
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom'
-import { api } from '../api/client'
+import { api, authHeaders, errorMessage, errorText } from '../api/client'
 import { useAuth } from '../context/AuthContext'
 import { STATE_BADGE_COLORS, AI_TYPE_LABEL } from '../constants'
 import Toggle from '../components/Toggle'
@@ -21,14 +21,16 @@ import AgentProfileDialog from '../components/AgentProfileDialog'
 import AvatarEditor from '../components/AvatarEditor'
 import AgentApiPanel from '../components/AgentApiPanel'
 import AgentEndpointPanel from '../components/AgentEndpointPanel'
-import { Button, ContentColumn, Dialog, EditableText, EmptyState, IconButton, Select, UnderlineTabs } from '../components/ui'
+import { Button, ContentColumn, Dialog, EditableText, EmptyState, IconButton, Select, UnderlineTabs, confirmAsync } from '../components/ui'
 import TintedCard from '../components/ui/TintedCard'
+import AvatarImage from '../components/ui/AvatarImage'
 import FilePreviewModal from '../components/FilePreviewModal'
 import ChannelCard from '../components/channels/ChannelCard'
 import EmojiPacksPanel from '../components/EmojiPacksPanel'
 
 import LogBrowser from '../components/shared/LogBrowser'
 import KnowledgePanel from '../components/KnowledgePanel'
+import { notifyFail } from '../utils/toast'
 
 /** 扩展名→MIME 类型映射（后端未返回 mime_type 时 fallback） */
 const EXT_MIME_MAP: Record<string, string> = {
@@ -334,12 +336,23 @@ export default function AgentDetailPage() {
     setSearchParams(next, { replace: true })
   }, [tabParam, searchParams, setSearchParams])
   const activeTab = (TABS as readonly string[]).includes(tabParam ?? '') ? (tabParam as Tab) : 'info'
+  // 访问令牌页的「添加外驻」会跳到 ?tab=endpoint&create=1；外驻面板消费这个参数后
+  // 立即从地址里删掉，刷新页面不会再次弹出创建弹窗。
+  const autoCreateEndpoint = activeTab === 'endpoint' && searchParams.get('create') === '1'
+  const clearAutoCreateEndpoint = useCallback(() => {
+    if (searchParams.get('create') !== '1') return
+    const next = new URLSearchParams(searchParams)
+    next.delete('create')
+    setSearchParams(next, { replace: true })
+  }, [searchParams, setSearchParams])
   const setActiveTab = (tab: Tab) => {
     const next = new URLSearchParams(searchParams)
     if (tab === 'info') next.delete('tab')
     else next.set('tab', tab)
     // 换页签等于换一屏，日志那段状态的选择不该跟着漂过去
     next.delete('log')
+    // 创建外驻是跳到外驻页签时的一次性动作，换页签后不应残留
+    next.delete('create')
     setSearchParams(next, { replace: true })
   }
   // 页签文案：一张表代替七层三元表达式；每项都写成字面量 key（不要用变量拼），
@@ -477,23 +490,24 @@ export default function AgentDetailPage() {
       setCollabSearch(''); setCollabSearchResults([])
       setNewCollabPerms({ can_edit: true, can_delete: false, can_manage_collaborators: false })
       await loadCollaborators()
-    } catch (e: any) { alert(e?.detail || e?.message || '添加失败') }
+    } catch (e: any) { notifyFail(errorMessage(e) || '添加失败') }
     finally { setAddingCollab(false) }
   }
 
   const handleRemoveCollaborator = async (userId: number) => {
-    if (!confirm('确认移除该合作者？')) return
+    const ok = await confirmAsync({ message: '确认移除该合作者？', danger: true })
+    if (!ok) return
     try {
       await api.delete(`/agents/${agentId}/collaborators/${userId}`)
       await loadCollaborators()
-    } catch (e: any) { alert(e?.detail || e?.message || '移除失败') }
+    } catch (e: any) { notifyFail(errorMessage(e) || '移除失败') }
   }
 
   const handleUpdateCollaborator = async (userId: number, perms: Partial<typeof newCollabPerms>) => {
     try {
       await api.put(`/agents/${agentId}/collaborators/${userId}`, perms)
       await loadCollaborators()
-    } catch (e: any) { alert(e?.detail || e?.message || '更新失败') }
+    } catch (e: any) { notifyFail(errorMessage(e) || '更新失败') }
   }
 
   const loadAgent = useCallback(async () => {
@@ -577,7 +591,7 @@ export default function AgentDetailPage() {
       refreshUser()
       navigate('/agents')
     } catch (err: any) {
-      alert(err.message || t('error:saveFailed'))
+      notifyFail(errorMessage(err) || t('error:saveFailed'))
     } finally {
       setDeleting(false)
     }
@@ -607,7 +621,7 @@ export default function AgentDetailPage() {
       setDeleteFileRefs(null)
       loadStorage()
     } catch (err: any) {
-      alert(err.message || err.detail || t('error:saveFailed'))
+      notifyFail(errorMessage(err) || t('error:saveFailed'))
     } finally {
       setDeletingFile(false)
     }
@@ -620,7 +634,7 @@ export default function AgentDetailPage() {
       setAgent(data)
       return true
     } catch (err: any) {
-      alert(err.message || err.detail || t('error:saveFailed'))
+      notifyFail(errorMessage(err) || t('error:saveFailed'))
       return false
     }
   }
@@ -631,7 +645,7 @@ export default function AgentDetailPage() {
       const data = await api.put(`/agents/${agentId}/config`, { delay_reply_enabled: value })
       setAgent(data)
     } catch (err: any) {
-      alert(err.message || t('error:saveFailed'))
+      notifyFail(errorMessage(err) || t('error:saveFailed'))
     }
   }
 
@@ -641,7 +655,7 @@ export default function AgentDetailPage() {
       setAgent(data)
       return true
     } catch (err: any) {
-      alert(err.message || err.detail || t('error:saveFailed'))
+      notifyFail(errorMessage(err) || t('error:saveFailed'))
       return false
     }
   }
@@ -655,7 +669,7 @@ export default function AgentDetailPage() {
       setTokenMasked(null) // refresh
       await loadToken()
     } catch (err: any) {
-      alert(err.message || t('error:operationFailed'))
+      notifyFail(errorMessage(err) || t('error:operationFailed'))
     } finally {
       setGeneratingToken(false)
     }
@@ -666,23 +680,27 @@ export default function AgentDetailPage() {
     try {
       await api.download(`/agents/${agentId}/export`, `soul_${agent?.name || 'agent'}.json`)
     } catch (err: any) {
-      alert(t('error:exportFailed'))
+      notifyFail(t('error:exportFailed'))
     }
   }
 
   // Copy JSON
   const handleCopyExport = async () => {
     try {
-      const token = localStorage.getItem('access_token')
       const res = await fetch(`/api/agents/${agentId}/export`, {
-        headers: { Authorization: `Bearer ${token}` },
+        headers: authHeaders(),
       })
+      if (!res.ok) {
+        let detail: unknown
+        try { detail = (await res.json())?.detail } catch { /* 非 JSON 就用状态码 */ }
+        throw new Error(errorText(detail, `HTTP ${res.status}`))
+      }
       const text = await res.text()
       await navigator.clipboard.writeText(text)
       setCopied(true)
       setTimeout(() => setCopied(false), 2000)
-    } catch {
-      alert(t('common:copied') + ' ' + t('error:operationFailed'))
+    } catch (e) {
+      notifyFail(errorMessage(e))
     }
   }
 
@@ -694,10 +712,9 @@ export default function AgentDetailPage() {
     try {
       const formData = new FormData()
       formData.append('file', file)
-      const token = localStorage.getItem('access_token')
       const res = await fetch(`/api/agents/import?import_memories=true`, {
         method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
+        headers: authHeaders(),
         body: formData,
       })
       if (!res.ok) {
@@ -707,7 +724,7 @@ export default function AgentDetailPage() {
       const data = await res.json()
       navigate(`/agents/${data.id}`)
     } catch (err: any) {
-      alert(err.message || t('error:operationFailed'))
+      notifyFail(errorMessage(err) || t('error:operationFailed'))
     } finally {
       setImporting(false)
     }
@@ -784,11 +801,12 @@ export default function AgentDetailPage() {
                       height: stacked ? 'clamp(112px, 34vw, 176px)' : 'clamp(96px, 12vw, 128px)',
                     }}
                   >
-                    {agent.avatar_url ? (
-                      <img src={agent.avatar_url} alt={agent.name} className="w-full h-full object-cover" />
-                    ) : (
-                      <Bot className="text-primary-400" style={{ width: '42%', height: '42%' }} />
-                    )}
+                    <AvatarImage
+                      src={agent.avatar_url}
+                      alt={agent.name}
+                      className="w-full h-full object-cover"
+                      fallback={<Bot className="text-primary-400" style={{ width: '42%', height: '42%' }} />}
+                    />
                   </button>
 
                   {/* 排版：头像 → 状态徽章 → 名称 → 个性状态，四行居中（名称不再和徽章挤一行）
@@ -1179,7 +1197,11 @@ export default function AgentDetailPage() {
 
         {/* 外驻：不是加一个聊天通道，而是把这台 AI 的本体接到用户自己的运行时 */}
         {activeTab === 'endpoint' && (
-          <AgentEndpointPanel agentId={agent.id} />
+          <AgentEndpointPanel
+            agentId={agent.id}
+            autoCreate={autoCreateEndpoint}
+            onAutoCreateHandled={clearAutoCreateEndpoint}
+          />
         )}
 
         {activeTab === 'knowledge' && (
@@ -1363,11 +1385,12 @@ export default function AgentDetailPage() {
                     {collabSearchResults.map(u => (
                       <div key={u.id} className="flex items-center justify-between px-3 py-2 rounded-control bg-canvas border border-border/60">
                         <div className="flex items-center gap-2">
-                          {u.avatar_url ? (
-                            <img src={u.avatar_url} alt="" className="w-6 h-6 rounded-full object-cover" />
-                          ) : (
-                            <div className="w-6 h-6 rounded-full bg-elevated flex items-center justify-center text-xs text-textMuted">?</div>
-                          )}
+                          <AvatarImage
+                            src={u.avatar_url}
+                            alt=""
+                            className="w-6 h-6 rounded-full object-cover"
+                            fallback={<div className="w-6 h-6 rounded-full bg-elevated flex items-center justify-center text-xs text-textMuted">?</div>}
+                          />
                           <span className="text-sm text-textPrimary">{u.username}</span>
                         </div>
                         <Button
@@ -1393,13 +1416,16 @@ export default function AgentDetailPage() {
                   {collaborators.map(c => (
                     <div key={c.id} className="flex items-center justify-between px-3 py-2 rounded-control bg-canvas border border-border/60">
                       <div className="flex items-center gap-2">
-                        {c.avatar_url ? (
-                          <img src={c.avatar_url} alt="" className="w-7 h-7 rounded-full object-cover" />
-                        ) : (
-                          <div className="w-7 h-7 rounded-full bg-primary-500/10 flex items-center justify-center text-xs text-primary-400 font-medium">
-                            {(c.username || '?')[0].toUpperCase()}
-                          </div>
-                        )}
+                        <AvatarImage
+                          src={c.avatar_url}
+                          alt=""
+                          className="w-7 h-7 rounded-full object-cover"
+                          fallback={(
+                            <div className="w-7 h-7 rounded-full bg-primary-500/10 flex items-center justify-center text-xs text-primary-400 font-medium">
+                              {(c.username || '?')[0].toUpperCase()}
+                            </div>
+                          )}
+                        />
                         <div>
                           <span className="text-sm text-textPrimary">{c.username || `ID:${c.user_id}`}</span>
                           <div className="flex gap-1 mt-0.5">
@@ -1604,7 +1630,7 @@ export default function AgentDetailPage() {
       {/* 文件删除确认弹窗 */}
       {deleteFileTarget && (
         <Dialog onClose={() =>  { setDeleteFileTarget(null); setDeleteFileRefs(null) } } layer="toast" className="flex items-center justify-center p-4">
-          <div className="bg-elevated border border-border rounded-dialog p-6 w-full max-w-md shadow-2xl" onClick={(e) => e.stopPropagation()}>
+          <div className="bg-elevated border border-border rounded-dialog p-6 w-full max-w-md elev-2xl" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center gap-2 mb-4">
               <div className="w-8 h-8 rounded-full bg-rose-500/10 flex items-center justify-center">
                 <Trash2 size={16} className="text-rose-400" />

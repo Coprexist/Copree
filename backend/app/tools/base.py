@@ -45,6 +45,8 @@ class ToolErrorCode:
 
 # 「精简工具集」白名单：只放**不说就办不成事**的那几个——发言、收尾、读被折叠的原文。
 # 记忆 / 群管理 / 文件 / 闹钟 / 自我配置一律不给：轻聊档的用户要的就是「像别人家那样说话」。
+# 界面外驻配置弹窗的最小集说明与这份名单保持一致
+# （frontend/src/i18n/ns/agentEndpoint.ts 的 scopeMinimalTools）。
 MINIMAL_TOOL_NAMES = frozenset({
     "send_gm", "send_dm", "send_file", "send_voice",
     "expand_message", "recall_message", "end_turn",
