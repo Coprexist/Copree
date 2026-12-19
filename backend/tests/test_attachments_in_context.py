@@ -4,7 +4,6 @@
 而群聊的渲染（gm_message_entry）只读 content —— AI 那一轮收到的条目里连文件名都没有。
 私信侧一直有这一步，群聊漏了。
 """
-import base64
 import json
 import os
 import tempfile
@@ -12,6 +11,17 @@ from datetime import datetime
 
 from app.utils.multimodal import attachment_segments, text_attachment_blocks
 from app.utils.pure.message_block import render_segments
+from _document_fixtures import (
+    DOCX_MIME,
+    PDF_MIME,
+    PNG_1PX,
+    PPTX_MIME,
+    XLSX_MIME,
+    pdf_bytes,
+    pptx_bytes,
+    write_docx,
+    xlsx_bytes,
+)
 
 TXT = {"name": "幻想小说创作自测试卷.txt", "path": "attachments/幻想小说创作自测试卷.txt",
        "size": 13943, "mime_type": "text/plain", "file_id": 167}
@@ -178,27 +188,10 @@ async def test_picture_followed_by_a_text_message_still_reaches_the_ai():
 
 # ── 文档附件：内联正文、截断提示、降级原因与触发范围 ─────────────────────────
 
-DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 DOCX = {
     "file_id": 77, "name": "报告.docx", "path": "attachments/报告.docx",
     "size": 1234, "mime_type": DOCX_MIME,
 }
-PNG_1PX = base64.b64decode(
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
-)
-
-
-def _write_docx_file(data_dir: str, rel: str, paragraphs) -> None:
-    from docx import Document
-
-    path = os.path.join(data_dir, rel)
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    doc = Document()
-    for p in paragraphs:
-        doc.add_paragraph(p)
-    doc.save(path)
-
-
 def _write_bytes(data_dir: str, rel: str, blob: bytes) -> None:
     path = os.path.join(data_dir, rel)
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -210,7 +203,7 @@ async def test_document_attachment_is_inlined_with_read_hint():
     from app.ai.llm import _attach_attachments_to_message
 
     with tempfile.TemporaryDirectory() as data_dir:
-        _write_docx_file(data_dir, DOCX["path"], ["文档正文第一行。", "字" * 4000])
+        write_docx(os.path.join(data_dir, DOCX["path"]), ["文档正文第一行。", "字" * 4000])
         messages = [{"role": "user", "content": "- 文件 报告.docx（1.2 KB）〔file_id=77〕 帮我看"}]
         injected = await _attach_attachments_to_message(
             None, messages, 0, _Msg("帮我看", [DOCX]), data_dir)
@@ -228,7 +221,7 @@ async def test_short_document_also_names_the_full_text_reader():
     from app.ai.llm import _attach_attachments_to_message
 
     with tempfile.TemporaryDirectory() as data_dir:
-        _write_docx_file(data_dir, DOCX["path"], ["短文档正文"])
+        write_docx(os.path.join(data_dir, DOCX["path"]), ["短文档正文"])
         messages = [{"role": "user", "content": "- 文件 报告.docx（1.2 KB）〔file_id=77〕"}]
         await _attach_attachments_to_message(
             None, messages, 0, _Msg("", [DOCX]), data_dir)
@@ -276,7 +269,7 @@ async def test_allow_images_false_still_inlines_text_and_document():
     with tempfile.TemporaryDirectory() as data_dir:
         _write_bytes(data_dir, png["path"], PNG_1PX)
         _write(data_dir, txt["path"], "文本附件也要内联")
-        _write_docx_file(data_dir, DOCX["path"], ["关闭视觉也要内联的正文"])
+        write_docx(os.path.join(data_dir, DOCX["path"]), ["关闭视觉也要内联的正文"])
         messages = [{"role": "user", "content": "图、文本与文档"}]
         injected = await _attach_attachments_to_message(
             None, messages, 0, _Msg("图、文本与文档", [png, txt, DOCX]), data_dir,
@@ -301,7 +294,7 @@ async def test_only_latest_attachment_message_gets_inline_text():
     assert _latest_readable_index(msgs) == 1, "先文档后文字：仍取带文档的那条"
 
     with tempfile.TemporaryDirectory() as data_dir:
-        _write_docx_file(data_dir, DOCX["path"], ["只出现一次"])
+        write_docx(os.path.join(data_dir, DOCX["path"]), ["只出现一次"])
         messages = [{"role": "user", "content": "先发文档"}, {"role": "user", "content": "再补一句"}]
         await _attach_attachments_to_message(
             None, messages, 0, first, data_dir, allow_text=False)
@@ -356,3 +349,27 @@ async def test_turn_attachment_messages_includes_non_image_attachments():
     found = await _turn_attachment_messages(_Db(), slots, object, 4, rows[203])
 
     assert found == [(1, rows[200]), (4, rows[203])], found
+
+
+async def test_pptx_xlsx_pdf_are_inlined_in_latest_message():
+    from app.ai.llm import _attach_attachments_to_message
+
+    cases = [
+        ("汇报.pptx", PPTX_MIME, pptx_bytes(), "第一页正文"),
+        ("台账.xlsx", XLSX_MIME, xlsx_bytes(), "备注说明"),
+        ("说明.pdf", PDF_MIME, pdf_bytes(), "Hello Page One"),
+    ]
+    for idx, (name, mime, blob, expected) in enumerate(cases):
+        att = {
+            "file_id": 400 + idx, "name": name, "path": f"attachments/{name}",
+            "size": len(blob), "mime_type": mime,
+        }
+        with tempfile.TemporaryDirectory() as data_dir:
+            _write_bytes(data_dir, att["path"], blob)
+            messages = [{"role": "user", "content": f"- 文件 {name}"}]
+            await _attach_attachments_to_message(
+                None, messages, 0, _Msg("", [att]), data_dir)
+        content = messages[0]["content"]
+        assert f"[文件内容] {name}" in content, name
+        assert expected in content, name
+        assert f"attachment_read(file_id={att['file_id']}" in content, name

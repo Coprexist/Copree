@@ -5,21 +5,16 @@
 - 同一轮多条带附件消息，只有最新一条带可读附件的消息内联正文；
 - 较早的附件消息只有文件段，不含正文。
 """
-import base64
 import hashlib
 import json
 import os
 
 import pytest
-from docx import Document
 from sqlalchemy import select, text
 
-pytestmark = pytest.mark.anyio
+from _document_fixtures import DOCX_MIME, PNG_1PX, docx_bytes
 
-DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-PNG_1PX = base64.b64decode(
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
-)
+pytestmark = pytest.mark.anyio
 
 
 async def _seed(db):
@@ -44,16 +39,6 @@ async def _seed(db):
         "(59, 'ai', 2, 'member'), (59, 'human', 1, 'owner')"
     ))
     await db.commit()
-
-
-def _docx_blob(paragraph: str) -> bytes:
-    doc = Document()
-    doc.add_paragraph(paragraph)
-    path = os.path.join(os.environ["DATA_DIR"], "test-docx-fixture.docx")
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    doc.save(path)
-    with open(path, "rb") as f:
-        return f.read()
 
 
 async def _add_file(db, *, rel: str, name: str, mime: str, blob: bytes) -> int:
@@ -98,7 +83,7 @@ async def test_document_inlined_when_image_injection_disabled(migrated_db):
     async with async_session() as db:
         await _seed(db)
         rel = "users/1/chat/群文档.docx"
-        blob = _docx_blob("关闭视觉也能读到的正文")
+        blob = docx_bytes(["关闭视觉也能读到的正文"])
         fid = await _add_file(db, rel=rel, name="群文档.docx", mime=DOCX_MIME, blob=blob)
         png_rel = "users/1/chat/群图.png"
         png_id = await _add_file(db, rel=png_rel, name="群图.png", mime="image/png", blob=PNG_1PX)
@@ -124,10 +109,10 @@ async def test_only_latest_attachment_message_inlines_text(migrated_db):
     async with async_session() as db:
         await _seed(db)
         rel1 = "users/1/chat/第一份.docx"
-        blob1 = _docx_blob("第一份文档的正文")
+        blob1 = docx_bytes(["第一份文档的正文"])
         fid1 = await _add_file(db, rel=rel1, name="第一份.docx", mime=DOCX_MIME, blob=blob1)
         rel2 = "users/1/chat/第二份.docx"
-        blob2 = _docx_blob("第二份文档的正文")
+        blob2 = docx_bytes(["第二份文档的正文"])
         fid2 = await _add_file(db, rel=rel2, name="第二份.docx", mime=DOCX_MIME, blob=blob2)
         await _add_message(db, 3, content="先看第一份", attachments=[{
             "file_id": fid1, "path": rel1, "name": "第一份.docx",

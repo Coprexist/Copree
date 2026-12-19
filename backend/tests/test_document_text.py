@@ -7,46 +7,32 @@
 - 缓存命中不重复解析，失败同样缓存；文件覆盖写入后缓存失效；收进文件空间时缓存随行复制。
 """
 import hashlib
-import io
 import os
 import zipfile
 
-from docx import Document
 from sqlalchemy import text
 
 from app.services.content import document_text as dt
 from app.services.content.document_text import (
     EXTRACTOR_VERSION,
-    MAX_TEXT_CHARS,
     detect_document_format,
     extract_document,
 )
-
-DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-
-
-def _docx_bytes(blocks) -> bytes:
-    """blocks: 字符串段落 / ("heading", 文本, level) / ("table", rows)。"""
-    doc = Document()
-    for block in blocks:
-        if isinstance(block, tuple) and block[0] == "heading":
-            doc.add_heading(block[1], level=int(block[2]) if len(block) > 2 else 1)
-        elif isinstance(block, tuple) and block[0] == "table":
-            rows = block[1]
-            table = doc.add_table(rows=len(rows), cols=len(rows[0]))
-            for i, row in enumerate(rows):
-                for j, cell in enumerate(row):
-                    table.cell(i, j).text = cell
-        else:
-            doc.add_paragraph(str(block))
-    buf = io.BytesIO()
-    doc.save(buf)
-    return buf.getvalue()
-
-
-def _write_docx(path: str, blocks) -> None:
-    with open(path, "wb") as f:
-        f.write(_docx_bytes(blocks))
+from _document_fixtures import (
+    DOCX_MIME,
+    PDF_MIME,
+    PPTX_MIME,
+    XLSX_MIME,
+    blank_pdf_bytes,
+    docx_bytes,
+    encrypted_pdf_bytes,
+    pdf_bytes,
+    pptx_bytes,
+    write_bytes,
+    write_docx,
+    xlsx_bytes,
+    xlsx_rows_bytes,
+)
 
 
 def test_detect_formats_by_extension_and_mime():
@@ -64,7 +50,7 @@ def test_detect_formats_by_extension_and_mime():
 
 def test_docx_extracts_headings_paragraphs_and_tables(tmp_path):
     path = str(tmp_path / "报告.docx")
-    _write_docx(path, [
+    write_docx(path, [
         "正文第一段。",
         ("heading", "第一章", 1),
         ("table", [["姓名", "成绩"], ["小明", "90"]]),
@@ -86,7 +72,7 @@ def test_docx_extracts_headings_paragraphs_and_tables(tmp_path):
 
 def test_docx_extraction_is_deterministic(tmp_path):
     path = str(tmp_path / "报告.docx")
-    _write_docx(path, ["甲", ("heading", "标题", 2), ("table", [["A", "B"], ["1", "2"]])])
+    write_docx(path, ["甲", ("heading", "标题", 2), ("table", [["A", "B"], ["1", "2"]])])
 
     first = extract_document(path, name="报告.docx")
     second = extract_document(path, name="报告.docx")
@@ -108,8 +94,7 @@ def test_legacy_formats_return_unsupported_hint(tmp_path):
 
 def test_corrupt_docx_fails_cleanly(tmp_path):
     path = str(tmp_path / "坏.docx")
-    with open(path, "wb") as f:
-        f.write(b"not a zip file")
+    write_bytes(path, b"not a zip file")
     result = extract_document(path, name="坏.docx")
     assert result.status == "failed"
     assert result.error
@@ -124,7 +109,7 @@ def test_missing_file_fails_cleanly(tmp_path):
 
 def test_oversized_source_fails(tmp_path, monkeypatch):
     path = str(tmp_path / "大.docx")
-    _write_docx(path, ["内容"])
+    write_docx(path, ["内容"])
     monkeypatch.setattr(dt, "MAX_SOURCE_BYTES", os.path.getsize(path) - 1)
     result = extract_document(path, name="大.docx")
     assert result.status == "failed"
@@ -133,7 +118,7 @@ def test_oversized_source_fails(tmp_path, monkeypatch):
 
 def test_zip_bomb_is_rejected(tmp_path, monkeypatch):
     path = str(tmp_path / "炸弹.docx")
-    _write_docx(path, ["内容"])
+    write_docx(path, ["内容"])
     monkeypatch.setattr(dt, "MAX_ZIP_UNCOMPRESSED_BYTES", 1)
     result = extract_document(path, name="炸弹.docx")
     assert result.status == "failed"
@@ -148,7 +133,7 @@ def test_zip_bomb_is_rejected(tmp_path, monkeypatch):
 
 def test_empty_document_is_reported(tmp_path):
     path = str(tmp_path / "空.docx")
-    _write_docx(path, [])
+    write_docx(path, [])
     result = extract_document(path, name="空.docx")
     assert result.status == "failed"
     assert "未提取到" in result.error
@@ -156,7 +141,7 @@ def test_empty_document_is_reported(tmp_path):
 
 def test_text_over_limit_fails_with_reason(tmp_path, monkeypatch):
     path = str(tmp_path / "长.docx")
-    _write_docx(path, ["字" * 200])
+    write_docx(path, ["字" * 200])
     monkeypatch.setattr(dt, "MAX_TEXT_CHARS", 50)
 
     result = extract_document(path, name="长.docx")
@@ -169,7 +154,7 @@ def test_text_over_limit_fails_with_reason(tmp_path, monkeypatch):
 def test_zip_members_guard_reads_real_docx(tmp_path):
     """真实 docx 是一个 zip 包；守卫必须放行正常文档。"""
     path = str(tmp_path / "正常.docx")
-    _write_docx(path, ["可以读"])
+    write_docx(path, ["可以读"])
     assert zipfile.is_zipfile(path)
     result = extract_document(path, name="正常.docx")
     assert result.status == "ok"
@@ -198,7 +183,7 @@ async def test_document_text_for_caches_and_reuses(migrated_db, tmp_path):
     rel = "users/1/chat/报告.docx"
     path = tmp_path / rel
     path.parent.mkdir(parents=True, exist_ok=True)
-    blob = _docx_bytes(["缓存测试正文"])
+    blob = docx_bytes(["缓存测试正文"])
     path.write_bytes(blob)
 
     async with async_session() as db:
@@ -239,7 +224,7 @@ async def test_document_name_without_extension_falls_back_to_path(migrated_db, t
     rel = "users/1/chat/无后缀存储.docx"
     path = tmp_path / rel
     path.parent.mkdir(parents=True, exist_ok=True)
-    blob = _docx_bytes(["靠路径后缀识别"])
+    blob = docx_bytes(["靠路径后缀识别"])
     path.write_bytes(blob)
 
     async with async_session() as db:
@@ -304,7 +289,7 @@ async def test_overwriting_file_clears_document_cache(migrated_db, tmp_path, mon
     monkeypatch.setattr(settings, "data_dir", str(tmp_path))
     async with async_session() as db:
         old = await upload_file(
-            db, "users/1/chat", "覆盖测试.docx", _docx_bytes(["第一版正文"]),
+            db, "users/1/chat", "覆盖测试.docx", docx_bytes(["第一版正文"]),
             DOCX_MIME, "human", 1,
         )
         await db.commit()
@@ -313,7 +298,7 @@ async def test_overwriting_file_clears_document_cache(migrated_db, tmp_path, mon
         await db.commit()
 
         new = await upload_file(
-            db, "users/1/chat", "覆盖测试.docx", _docx_bytes(["第二版正文"]),
+            db, "users/1/chat", "覆盖测试.docx", docx_bytes(["第二版正文"]),
             DOCX_MIME, "human", 1, overwrite=True,
         )
         await db.commit()
@@ -344,7 +329,7 @@ async def test_ai_write_file_overwrite_clears_document_cache(migrated_db, tmp_pa
         rel = f"agents/{agent_id}/报告.docx"
         physical = tmp_path / rel
         physical.parent.mkdir(parents=True, exist_ok=True)
-        blob = _docx_bytes(["旧正文"])
+        blob = docx_bytes(["旧正文"])
         physical.write_bytes(blob)
         row = FileMetadata(
             path=rel, owner_type="ai", owner_id=agent_id, size=len(blob),
@@ -377,7 +362,7 @@ async def test_adopting_file_copies_document_cache(migrated_db, tmp_path, monkey
     monkeypatch.setattr(settings, "data_dir", str(tmp_path))
     async with async_session() as db:
         src = await upload_file(
-            db, "users/1/chat", "来源.docx", _docx_bytes(["要复制的正文"]),
+            db, "users/1/chat", "来源.docx", docx_bytes(["要复制的正文"]),
             DOCX_MIME, "human", 1, collaboration_mode="open",
         )
         await db.commit()
@@ -391,3 +376,155 @@ async def test_adopting_file_copies_document_cache(migrated_db, tmp_path, monkey
         assert "要复制的正文" in (new_row.document_text or "")
         assert new_row.document_meta["status"] == "ok"
         assert new_row.document_meta["extractor_version"] == EXTRACTOR_VERSION
+
+
+# ── pptx / xlsx / pdf ───────────────────────────────────────────────────────
+
+
+def test_pptx_extracts_slides_text_notes_and_tables(tmp_path):
+    path = str(tmp_path / "汇报.pptx")
+    write_bytes(path, pptx_bytes())
+
+    result = extract_document(path, name="汇报.pptx")
+
+    assert result.status == "ok"
+    assert result.meta["format"] == "pptx"
+    assert result.meta["slides"] == 2
+    assert "## 第 1 张幻灯片" in result.text
+    assert "第一页标题" in result.text
+    assert "第一页正文" in result.text
+    assert "第一页备注" in result.text
+    assert "## 第 2 张幻灯片" in result.text
+    assert "| 指标 | 数值 |" in result.text
+    assert "| 收入 | 100 |" in result.text
+
+
+def test_xlsx_extracts_sheets_and_cells(tmp_path):
+    path = str(tmp_path / "台账.xlsx")
+    write_bytes(path, xlsx_bytes())
+
+    result = extract_document(path, name="台账.xlsx")
+
+    assert result.status == "ok"
+    assert result.meta["format"] == "xlsx"
+    assert result.meta["sheets"] == 2
+    assert "## 工作表：收入" in result.text
+    assert "| 月份 | 金额 |" in result.text
+    assert "| 1月 | 100 |" in result.text
+    assert "## 工作表：说明" in result.text
+    assert "备注说明" in result.text
+    assert "共 3 行 × 2 列" in result.text
+
+
+def test_xlsx_caps_rows_per_sheet_and_reports_totals(tmp_path, monkeypatch):
+    path = str(tmp_path / "长表.xlsx")
+    rows = [[f"行{i}", i] for i in range(10)]
+    with open(path, "wb") as f:
+        f.write(xlsx_rows_bytes("明细", rows))
+    monkeypatch.setattr(dt, "MAX_XLSX_ROWS_PER_SHEET", 2)
+
+    result = extract_document(path, name="长表.xlsx")
+
+    assert result.status == "ok"
+    assert "行0" in result.text
+    assert "行1" in result.text
+    assert "行9" not in result.text
+    assert "共 10 行" in result.text
+    assert "仅显示前 2 行" in result.text
+
+
+def test_pdf_extracts_pages(tmp_path):
+    path = str(tmp_path / "说明.pdf")
+    write_bytes(path, pdf_bytes())
+
+    result = extract_document(path, name="说明.pdf")
+
+    assert result.status == "ok"
+    assert result.meta["format"] == "pdf"
+    assert result.meta["pages"] == 2
+    assert "## 第 1 页" in result.text
+    assert "Hello Page One" in result.text
+    assert "## 第 2 页" in result.text
+    assert "Second Page" in result.text
+
+
+def test_encrypted_pdf_reports_reason(tmp_path):
+    path = str(tmp_path / "加密.pdf")
+    write_bytes(path, encrypted_pdf_bytes())
+
+    result = extract_document(path, name="加密.pdf")
+
+    assert result.status == "failed"
+    assert "加密" in result.error
+
+
+def test_pdf_without_text_reports_scanned_hint(tmp_path):
+    path = str(tmp_path / "扫描件.pdf")
+    write_bytes(path, blank_pdf_bytes())
+
+    result = extract_document(path, name="扫描件.pdf")
+
+    assert result.status == "failed"
+    assert "未提取到文本" in result.error
+    assert "扫描件" in result.error
+
+
+def test_new_formats_are_deterministic(tmp_path):
+    cases = [
+        ("汇报.pptx", pptx_bytes()),
+        ("台账.xlsx", xlsx_bytes()),
+        ("说明.pdf", pdf_bytes()),
+    ]
+    for name, blob in cases:
+        path = str(tmp_path / name)
+        write_bytes(path, blob)
+        first = extract_document(path, name=name)
+        second = extract_document(path, name=name)
+        assert first.status == "ok", first.error
+        assert first.text == second.text, name
+        assert first.meta == second.meta, name
+
+
+# ── 新格式的异常与边界 ─────────────────────────────────────────────────────
+
+
+def test_corrupt_pptx_xlsx_pdf_fail_cleanly(tmp_path):
+    for name in ("坏.pptx", "坏.xlsx", "坏.pdf"):
+        path = str(tmp_path / name)
+        write_bytes(path, b"not a real document")
+        result = extract_document(path, name=name)
+        assert result.status == "failed", name
+        assert result.error, name
+        assert result.text == "", name
+
+
+def test_new_formats_oversized_source_fails(tmp_path, monkeypatch):
+    path = str(tmp_path / "大.pdf")
+    write_bytes(path, pdf_bytes())
+    monkeypatch.setattr(dt, "MAX_SOURCE_BYTES", os.path.getsize(path) - 1)
+    result = extract_document(path, name="大.pdf")
+    assert result.status == "failed"
+    assert "过大" in result.error
+
+
+def test_xlsx_empty_cells_do_not_render_none(tmp_path):
+    path = str(tmp_path / "空单元格.xlsx")
+    write_bytes(path, xlsx_rows_bytes("表", [["名称", None], [None, "只有这格"]]))
+
+    result = extract_document(path, name="空单元格.xlsx")
+
+    assert result.status == "ok"
+    assert "None" not in result.text
+    assert "| 名称 |  |" in result.text
+    assert "|  | 只有这格 |" in result.text
+
+
+def test_xlsx_blank_sheet_is_labelled_empty(tmp_path):
+    path = str(tmp_path / "空表.xlsx")
+    write_bytes(path, xlsx_rows_bytes("空", []))
+
+    result = extract_document(path, name="空表.xlsx")
+
+    assert result.status == "ok"
+    assert "## 工作表：空" in result.text
+    assert "（空工作表）" in result.text

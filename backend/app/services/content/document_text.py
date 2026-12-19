@@ -29,12 +29,18 @@ from app.utils.multimodal import is_file_attachment
 logger = logging.getLogger(__name__)
 
 # 抽取器版本：改了抽取规则就让这个数加一，旧缓存自动失效并重抽
-EXTRACTOR_VERSION = 1
+EXTRACTOR_VERSION = 2
 
 MAX_SOURCE_BYTES = 20 * 1024 * 1024        # 原文件大小上限
 MAX_TEXT_CHARS = 2_000_000                  # 抽取文本上限（超限拒绝，不截断）
 MAX_ZIP_ENTRIES = 2000                      # Office 包成员数上限（防 zip 炸弹）
 MAX_ZIP_UNCOMPRESSED_BYTES = 200 * 1024 * 1024
+MAX_XLSX_ROWS_PER_SHEET = 500               # 每张工作表最多输出的行数（超出注明总数）
+MAX_XLSX_COLS_PER_SHEET = 50                # 每张工作表最多输出的列数
+
+
+class DocumentExtractError(ValueError):
+    """抽取器主动报出的可读失败原因（加密、无文本等），不走「损坏」兜底。"""
 
 # 扩展名 → 内部格式键
 _FORMATS_BY_EXT = {".docx": "docx", ".pptx": "pptx", ".xlsx": "xlsx", ".pdf": "pdf"}
@@ -106,6 +112,38 @@ def register_extractor(fmt: str, fn: Callable[[str], tuple[str, dict]]) -> None:
     _EXTRACTORS[fmt] = fn
 
 
+def _clean_cell(value) -> str:
+    """单元格文本：空值留空，压掉换行与多余空白，转义 Markdown 表格的竖线。"""
+    if value is None:
+        return ""
+    return " ".join(str(value).split()).replace("|", "\\|")
+
+
+def _markdown_table(rows: list[list[str]]) -> str:
+    """二维单元格 → Markdown 表格（首行当表头，空表返回空串）。"""
+    if not rows:
+        return ""
+    width = max((len(row) for row in rows), default=0)
+    if width == 0:
+        return ""
+    norm = [row + [""] * (width - len(row)) for row in rows]
+    lines = [
+        "| " + " | ".join(norm[0]) + " |",
+        "| " + " | ".join(["---"] * width) + " |",
+    ]
+    lines.extend("| " + " | ".join(row) + " |" for row in norm[1:])
+    return "\n".join(lines)
+
+
+def _iter_shapes(shapes):
+    """递归遍历形状（组合形状里的子形状也要读）。"""
+    for shape in shapes:
+        yield shape
+        children = getattr(shape, "shapes", None)
+        if children is not None:
+            yield from _iter_shapes(children)
+
+
 def _extract_docx(physical_path: str) -> tuple[str, dict]:
     """docx：标题、段落、表格按文档顺序转 Markdown 风格文本。"""
     from docx import Document
@@ -133,22 +171,125 @@ def _extract_docx(physical_path: str) -> tuple[str, dict]:
             else:
                 blocks.append(text)
         elif isinstance(block, Table):
-            rows: list[str] = []
-            col_count = 0
-            for row in block.rows:
-                cells = [
-                    " ".join(cell.text.split()).replace("|", "\\|")
-                    for cell in row.cells
-                ]
-                col_count = max(col_count, len(cells))
-                rows.append("| " + " | ".join(cells) + " |")
-            if rows:
-                sep = "| " + " | ".join(["---"] * max(col_count, 1)) + " |"
-                blocks.append("\n".join([rows[0], sep, *rows[1:]]))
+            rows = [[_clean_cell(cell.text) for cell in row.cells] for row in block.rows]
+            table = _markdown_table(rows)
+            if table:
+                blocks.append(table)
     return "\n\n".join(blocks).strip(), {}
 
 
+def _extract_pptx(physical_path: str) -> tuple[str, dict]:
+    """pptx：按幻灯片输出形状文本、表格与讲者备注。"""
+    from pptx import Presentation
+
+    prs = Presentation(physical_path)
+    slides = list(prs.slides)
+    blocks: list[str] = []
+    for idx, slide in enumerate(slides, 1):
+        lines: list[str] = []
+        for shape in _iter_shapes(slide.shapes):
+            if getattr(shape, "has_text_frame", False):
+                for para in shape.text_frame.paragraphs:
+                    text = (para.text or "").strip()
+                    if text:
+                        lines.append(text)
+            if getattr(shape, "has_table", False):
+                rows = [[_clean_cell(cell.text) for cell in row.cells] for row in shape.table.rows]
+                table = _markdown_table(rows)
+                if table:
+                    lines.append(table)
+        notes = ""
+        if slide.has_notes_slide:
+            try:
+                notes = " ".join((slide.notes_slide.notes_text_frame.text or "").split())
+            except Exception:  # noqa: BLE001 —— 备注缺失不影响本页正文
+                notes = ""
+        if notes:
+            lines.append("备注：" + notes)
+        body = "\n".join(lines) if lines else "（本页无文字内容）"
+        blocks.append(f"## 第 {idx} 张幻灯片\n{body}")
+    return "\n\n".join(blocks).strip(), {"slides": len(slides)}
+
+
+def _extract_xlsx(physical_path: str) -> tuple[str, dict]:
+    """xlsx：按工作表输出单元格内容（Markdown 表格），限制行列数并注明总数。"""
+    from openpyxl import load_workbook
+
+    wb = load_workbook(physical_path, data_only=False)
+    try:
+        names = list(wb.sheetnames)
+        blocks: list[str] = []
+        for name in names:
+            ws = wb[name]
+            total_rows = int(ws.max_row or 0)
+            total_cols = int(ws.max_column or 0)
+            limit_rows = min(total_rows, MAX_XLSX_ROWS_PER_SHEET)
+            limit_cols = min(total_cols, MAX_XLSX_COLS_PER_SHEET)
+            rows_out: list[list[str]] = []
+            any_value = False
+            if limit_rows > 0 and limit_cols > 0:
+                for row in ws.iter_rows(
+                    min_row=1, max_row=limit_rows, max_col=limit_cols, values_only=True,
+                ):
+                    cells = [_clean_cell(v) for v in row]
+                    if any(cells):
+                        any_value = True
+                    rows_out.append(cells)
+            while rows_out and not any(rows_out[-1]):
+                rows_out.pop()
+            header = f"## 工作表：{name}"
+            if not any_value:
+                blocks.append(header + "\n（空工作表）")
+                continue
+            meta_line = f"共 {total_rows} 行 × {total_cols} 列"
+            notes: list[str] = []
+            if total_rows > MAX_XLSX_ROWS_PER_SHEET:
+                notes.append(f"仅显示前 {MAX_XLSX_ROWS_PER_SHEET} 行")
+            if total_cols > MAX_XLSX_COLS_PER_SHEET:
+                notes.append(f"仅显示前 {MAX_XLSX_COLS_PER_SHEET} 列")
+            if notes:
+                meta_line += "（" + "，".join(notes) + "）"
+            table = _markdown_table(rows_out)
+            blocks.append(f"{header}\n{meta_line}\n{table}")
+        return "\n\n".join(blocks).strip(), {"sheets": len(names)}
+    finally:
+        wb.close()
+
+
+def _extract_pdf(physical_path: str) -> tuple[str, dict]:
+    """pdf：按页输出文本；加密或整份无文本给出明确原因。"""
+    from pypdf import PdfReader
+
+    reader = PdfReader(physical_path)
+    if reader.is_encrypted:
+        try:
+            unlocked = reader.decrypt("")
+        except Exception:  # noqa: BLE001 —— 解不开是正常失败路径
+            unlocked = 0
+        if not unlocked:
+            raise DocumentExtractError("PDF 已加密，无法读取")
+    pages = list(reader.pages)
+    blocks: list[str] = []
+    any_text = False
+    for idx, page in enumerate(pages, 1):
+        try:
+            text = (page.extract_text() or "").strip()
+        except Exception:  # noqa: BLE001 —— 单页解析失败按无文字处理
+            text = ""
+        if text:
+            any_text = True
+            blocks.append(f"## 第 {idx} 页\n{text}")
+        else:
+            blocks.append(f"## 第 {idx} 页\n（本页无文字）")
+    if not any_text:
+        raise DocumentExtractError("未提取到文本（可能是扫描件）")
+    return "\n\n".join(blocks), {"pages": len(pages)}
+
+
 register_extractor("docx", _extract_docx)
+register_extractor("pptx", _extract_pptx)
+register_extractor("xlsx", _extract_xlsx)
+register_extractor("pdf", _extract_pdf)
 
 
 def _failed(error: str, fmt: str | None = None) -> DocumentText:
@@ -218,6 +359,8 @@ def extract_document(
 
     try:
         text, extra = extractor(physical_path)
+    except DocumentExtractError as e:
+        return _failed(str(e), fmt)
     except Exception as e:  # noqa: BLE001 —— 第三方解析库的失败一律降级为可读原因
         logger.warning("文档抽取失败 %s (%s): %s", name, fmt, e, exc_info=True)
         return _failed(f"文档损坏或无法解析（{type(e).__name__}）", fmt)
