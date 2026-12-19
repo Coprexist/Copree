@@ -1,7 +1,5 @@
 // src/index.ts
-import os from "node:os";
-import { mkdir as mkdir4, readFile as readFile3, writeFile as writeFile3 } from "node:fs/promises";
-import { join as join4 } from "node:path";
+import os2 from "node:os";
 
 // src/config.ts
 import z from "@deepseek-ai/schemastery";
@@ -47,9 +45,223 @@ var Config = z.object({
   toolRefreshMs: z.natural().min(5e3).default(6e4)
 });
 
-// src/core/store.ts
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+// src/platform/profile.ts
+var REQUEST_TIMEOUT_MS = 5e3;
+var UPLOAD_TIMEOUT_MS = 6e4;
+var DIRECT_MAX_BYTES = 8 * 1024 * 1024;
+async function readJson(response) {
+  try {
+    const body = await response.json();
+    return body !== null && typeof body === "object" ? body : {};
+  } catch {
+    return {};
+  }
+}
+function detailOf(body) {
+  const detail = body.detail ?? body.reason;
+  return typeof detail === "string" && detail !== "" ? detail : void 0;
+}
+function absoluteUrl(baseUrl, path) {
+  if (/^https?:\/\//.test(path)) return path;
+  const normalized = path.replace(/^\/api\//, "/");
+  const base = baseUrl.replace(/\/+$/, "");
+  return base + (normalized.startsWith("/") ? normalized : "/" + normalized);
+}
+var ProfileClient = class {
+  constructor(options) {
+    this.options = options;
+  }
+  /** 取一次资料。网络/HTTP 失败抛错，由调用方决定要不要再试。 */
+  async fetch() {
+    const fields = "identity,avatar,groups,endpoint,persona";
+    const response = await fetch(`${this.options.baseUrl}/agent-endpoint/profile?fields=${fields}`, {
+      headers: {
+        accept: "application/json",
+        Authorization: `Bearer ${this.options.token}`
+      },
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+    });
+    if (!response.ok) {
+      throw new Error(`\u53D6 AI \u8D44\u6599\u5931\u8D25\uFF1AHTTP ${response.status}`);
+    }
+    const profile = await response.json();
+    return {
+      ...profile,
+      avatar: {
+        ...profile.avatar,
+        url: profile.avatar.url === null ? null : absoluteUrl(this.options.baseUrl, profile.avatar.url),
+        thumb_url: profile.avatar.thumb_url === null ? null : absoluteUrl(this.options.baseUrl, profile.avatar.thumb_url)
+      }
+    };
+  }
+  /** 取头像字节（代理端点用：落盘缓存失败时直接回源）。 */
+  async fetchAvatarBytes(url) {
+    const response = await fetch(absoluteUrl(this.options.baseUrl, url), {
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+    });
+    if (!response.ok) throw new Error(`\u53D6\u5934\u50CF\u5931\u8D25\uFF1AHTTP ${response.status}`);
+    return {
+      bytes: new Uint8Array(await response.arrayBuffer()),
+      type: response.headers.get("content-type") ?? "image/jpeg"
+    };
+  }
+  /**
+   * 换头像：走平台给外驻开的分片上传通道，传完再认领成头像。
+   *
+   * 为什么不直接 PUT 字节：平台那条 `PUT /agent-endpoint/profile/avatar` 只认 upload_id ——
+   * 头像与其它文件共用同一条落盘/校验/重编码实现（utils/avatar_upload），上传通道只负责把
+   * 字节安全送到，认领那一步才判断「这是不是一张能用的头像」。
+   *
+   * 小图（≤8MB）走 direct 一次到齐；更大的走 init → 逐片 → complete。
+   */
+  async uploadAvatar(data, contentType) {
+    const auth = { Authorization: "Bearer " + this.options.token };
+    const base = this.options.baseUrl;
+    const uploadId = data.byteLength <= DIRECT_MAX_BYTES ? await this.directUpload(data, contentType, auth) : await this.chunkedUpload(data, auth);
+    const claim = await fetch(base + "/agent-endpoint/profile/avatar", {
+      method: "PUT",
+      headers: { ...auth, "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify({ upload_id: uploadId }),
+      signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS)
+    });
+    const body = await readJson(claim);
+    if (!claim.ok) {
+      throw new Error(detailOf(body) ?? "\u8BA4\u9886\u5934\u50CF\u5931\u8D25\uFF1AHTTP " + claim.status);
+    }
+    const avatarUrl = typeof body.avatar_url === "string" ? body.avatar_url : "";
+    if (avatarUrl === "") throw new Error("\u5E73\u53F0\u6CA1\u6709\u56DE\u5934\u50CF\u5730\u5740");
+    return { avatarUrl };
+  }
+  async directUpload(data, contentType, auth) {
+    const query = new URLSearchParams({ filename: "avatar", purpose: "avatar" });
+    const response = await fetch(
+      this.options.baseUrl + "/agent-endpoint/uploads/direct?" + query.toString(),
+      {
+        method: "POST",
+        headers: { ...auth, "content-type": contentType, accept: "application/json" },
+        body: data,
+        signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS)
+      }
+    );
+    const body = await readJson(response);
+    if (!response.ok) throw new Error(detailOf(body) ?? "\u4E0A\u4F20\u5934\u50CF\u5931\u8D25\uFF1AHTTP " + response.status);
+    return String(body.upload_id ?? "");
+  }
+  async chunkedUpload(data, auth) {
+    const base = this.options.baseUrl;
+    const created = await fetch(base + "/agent-endpoint/uploads", {
+      method: "POST",
+      headers: { ...auth, "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify({ filename: "avatar", size: data.byteLength, purpose: "avatar" }),
+      signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS)
+    });
+    const createBody = await readJson(created);
+    if (!created.ok) throw new Error(detailOf(createBody) ?? "\u5F00\u4E0A\u4F20\u4F1A\u8BDD\u5931\u8D25\uFF1AHTTP " + created.status);
+    const uploadId = String(createBody.upload_id ?? "");
+    if (uploadId === "") throw new Error("\u5E73\u53F0\u6CA1\u6709\u56DE upload_id");
+    const size = Number(createBody.chunk_size ?? data.byteLength) || data.byteLength;
+    for (let index = 0; index * size < data.byteLength; index++) {
+      const start = index * size;
+      const slice = data.subarray(start, Math.min(start + size, data.byteLength));
+      const response = await fetch(
+        base + "/agent-endpoint/uploads/" + uploadId + "/chunks/" + String(index),
+        {
+          method: "PUT",
+          headers: { ...auth, "content-type": "application/octet-stream", accept: "application/json" },
+          body: slice,
+          signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS)
+        }
+      );
+      if (!response.ok) {
+        const body = await readJson(response);
+        throw new Error(detailOf(body) ?? "\u4E0A\u4F20\u7B2C " + index + " \u7247\u5931\u8D25\uFF1AHTTP " + response.status);
+      }
+    }
+    const completed = await fetch(
+      base + "/agent-endpoint/uploads/" + uploadId + "/complete",
+      {
+        method: "POST",
+        headers: { ...auth, accept: "application/json" },
+        signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS)
+      }
+    );
+    const completeBody = await readJson(completed);
+    if (!completed.ok) throw new Error(detailOf(completeBody) ?? "\u5408\u5E76\u4E0A\u4F20\u5931\u8D25\uFF1AHTTP " + completed.status);
+    return uploadId;
+  }
+};
+
+// src/instances.ts
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import { join } from "node:path";
+function registryDir(home = homedir()) {
+  return join(home, ".dsh", "copree-perch-instances");
+}
+async function recordInstance(record) {
+  const dir = registryDir();
+  await mkdir(dir, { recursive: true });
+  const file = join(dir, `${safeKey(record.key)}.json`);
+  await writeFile(file, JSON.stringify(record, null, 2) + "\n", "utf8");
+}
+async function removeInstanceRecord(key) {
+  const file = join(registryDir(), `${safeKey(key)}.json`);
+  try {
+    await rm(file, { force: true });
+  } catch {
+  }
+}
+async function listInstances() {
+  const dir = registryDir();
+  let names;
+  try {
+    names = await readdir(dir);
+  } catch {
+    return [];
+  }
+  const out = [];
+  for (const name2 of names) {
+    if (!name2.endsWith(".json")) continue;
+    try {
+      const raw = JSON.parse(await readFile(join(dir, name2), "utf8"));
+      if (typeof raw.key === "string" && typeof raw.statusPath === "string") out.push(raw);
+    } catch {
+      continue;
+    }
+  }
+  return out.sort((left, right) => left.key.localeCompare(right.key));
+}
+function safeKey(key) {
+  return key.replace(/[^A-Za-z0-9._-]+/g, "-");
+}
+
+// src/sessions.ts
+function summaryOfSession(item) {
+  if (item === null || typeof item !== "object") return void 0;
+  const record = item;
+  const sessionId = typeof record.sessionId === "string" ? record.sessionId.trim() : "";
+  if (sessionId === "") return void 0;
+  const projections = record.projections;
+  const projected = projections !== null && typeof projections === "object" ? projections.values?.title : void 0;
+  const title = typeof projected === "string" && projected.trim() !== "" ? projected : typeof record.title === "string" ? record.title : "";
+  return {
+    sessionId,
+    title,
+    cwd: typeof record.cwd === "string" ? record.cwd : "",
+    updatedAt: typeof record.updatedAt === "number" && Number.isFinite(record.updatedAt) ? record.updatedAt : 0,
+    running: record.running === true
+  };
+}
+
+// src/copy.ts
+var SESSION_LIST_UNAVAILABLE = "\u4F1A\u8BDD\u5217\u8868\u6682\u4E0D\u53EF\u7528\uFF08\u5BBF\u4E3B\u7248\u672C\u8F83\u65E7\uFF09\uFF1A\u91CD\u542F dsh-web \u540E\u91CD\u8BD5\uFF0C\u6216\u76F4\u63A5\u586B\u4F1A\u8BDD id\u3002";
+
+// src/runtime.ts
+import os from "node:os";
+
+// src/core/store.ts
+import { mkdir as mkdir2, readFile as readFile2, rename, writeFile as writeFile2 } from "node:fs/promises";
+import { join as join2 } from "node:path";
 
 // src/types.ts
 function isFrameRef(value) {
@@ -71,8 +283,8 @@ function groupChips(value) {
 var StateStore = class {
   constructor(dir) {
     this.dir = dir;
-    this.agentPath = join(dir, "agent.json");
-    this.framesPath = join(dir, "frames.json");
+    this.agentPath = join2(dir, "agent.json");
+    this.framesPath = join2(dir, "frames.json");
   }
   agentPath;
   framesPath;
@@ -106,7 +318,7 @@ var StateStore = class {
   /** 是否已有 AI 级状态——没有就是这只 AI 的第一次启动（决定要不要跳过历史事件）。 */
   async agentExists() {
     try {
-      await readFile(this.agentPath, "utf8");
+      await readFile2(this.agentPath, "utf8");
       return true;
     } catch {
       return false;
@@ -131,7 +343,7 @@ var StateStore = class {
   async readJson(file, log) {
     let raw;
     try {
-      raw = await readFile(file, "utf8");
+      raw = await readFile2(file, "utf8");
     } catch (error) {
       if (error.code !== "ENOENT") {
         log?.(`\u8BFB\u53D6 ${file} \u5931\u8D25\uFF08\u6309\u7A7A\u72B6\u6001\u5904\u7406\uFF09\uFF1A${String(error)}`);
@@ -147,9 +359,9 @@ var StateStore = class {
     }
   }
   async writeJson(file, value) {
-    await mkdir(this.dir, { recursive: true });
+    await mkdir2(this.dir, { recursive: true });
     const temp = `${file}.${process.pid}.${Date.now()}.tmp`;
-    await writeFile(temp, `${JSON.stringify(value, null, 2)}
+    await writeFile2(temp, `${JSON.stringify(value, null, 2)}
 `, "utf8");
     await rename(temp, file);
   }
@@ -183,8 +395,8 @@ function sanitizeFrame(value) {
 }
 
 // src/core/landing.ts
-import { mkdir as mkdir2 } from "node:fs/promises";
-import { join as join2 } from "node:path";
+import { mkdir as mkdir3 } from "node:fs/promises";
+import { join as join3 } from "node:path";
 var Landings = class {
   constructor(options) {
     this.options = options;
@@ -201,21 +413,37 @@ var Landings = class {
     return this.firstRun;
   }
   /**
-   * 换落点：改「之后怎么分帧」，不动已有帧的会话映射（`single` 指定会话时，
-   * 下一次 ensure 会直接用新会话覆盖那一条记录）。
-   *
-   * 落点是本进程的运行时状态，改完立即生效——不需要重启，也不需要动
-   * cordis.patch.yml（那份清单只决定装哪几只 AI）。
+   * 换落点：更新落点模式与单会话目标，并同步写回状态文件与管理器配置。
+   * `single` 切换会话（包括清空为新会话）时删除 `*` 帧映射，下一次 ensure 按新设置
+   * 重建映射；落点与记忆模式立即生效，无需重启，不修改 cordis.patch.yml。
+   * 写盘失败时恢复内存、帧表、状态文件与管理器配置的旧值后抛错。
    */
-  async reconfigure(change) {
-    if (change.mode !== void 0) this.options.mode = change.mode;
-    if (change.sessionId !== void 0) this.options.sessionId = change.sessionId;
-    this.state = {
-      ...this.state,
-      landing: this.options.mode,
-      sessionId: this.options.sessionId
-    };
-    await this.options.store.saveAgent(this.state);
+  async reconfigure(change, workspace) {
+    const previous = this.captureBinding();
+    const mode = change.mode ?? this.options.mode;
+    const sessionId = change.sessionId ?? this.options.sessionId;
+    const clearSingleFrame = mode === "single" && this.frames.frames[SINGLE_FRAME_KEY] !== void 0 && (sessionId !== this.options.sessionId || sessionId === "");
+    try {
+      this.options.mode = mode;
+      this.options.sessionId = sessionId;
+      this.state = {
+        ...this.state,
+        landing: mode,
+        sessionId,
+        ...workspace === void 0 ? {} : { workspace: { id: workspace.id, path: workspace.path } }
+      };
+      if (workspace !== void 0) this.workspace = workspace;
+      if (clearSingleFrame) {
+        const frames = { ...this.frames, frames: { ...this.frames.frames } };
+        delete frames.frames[SINGLE_FRAME_KEY];
+        this.frames = frames;
+      }
+      await this.persistBinding(this.frames, this.state, mode, sessionId);
+    } catch (error) {
+      this.restoreBinding(previous);
+      await this.persistBinding(previous.frames, previous.state, previous.mode, previous.sessionId, false).catch(() => void 0);
+      throw error;
+    }
   }
   async load() {
     this.firstRun = !await this.options.store.agentExists();
@@ -226,6 +454,62 @@ var Landings = class {
     );
     this.frames = await this.options.store.loadFrames(this.options.log);
     if (this.state.sessionId !== void 0) this.options.sessionId = this.state.sessionId;
+    if (this.options.mode === "single" && this.state.sessionId === void 0 && this.options.sessionId.trim() !== "") {
+      this.state = { ...this.state, landing: "single", sessionId: this.options.sessionId.trim() };
+      await this.options.store.saveAgent(this.state);
+      await this.persistConfig({ landing: "single", sessionId: this.options.sessionId.trim() }, false);
+    }
+    if (this.options.mode === "single") {
+      await this.reconcileSingleFrame();
+      const sessionId = this.options.sessionId.trim();
+      if (sessionId !== "") await this.adoptSessionWorkspace(sessionId);
+    }
+  }
+  /**
+   * 单会话工作区对齐：当前会话已绑定已有会话时，按该会话的工作目录解析所属工作区，
+   * 并覆盖状态中的旧记录。接入已有会话、启动恢复与切换提交后，后续新建会话均以该工作区
+   * 为默认工作区；解析失败时保留已有记录并写入日志，不阻断当前会话处理事件。
+   */
+  async adoptSessionWorkspace(sessionId) {
+    const resolve = this.options.resolveWorkspace;
+    if (resolve === void 0) return;
+    try {
+      const workspace = await resolve(sessionId);
+      this.workspace = workspace;
+      const current = this.state.workspace;
+      if (current?.id === workspace.id && current.path === workspace.path) return;
+      this.state = { ...this.state, workspace: { id: workspace.id, path: workspace.path } };
+      await this.options.store.saveAgent(this.state);
+      this.options.log(`\u5355\u4F1A\u8BDD\u843D\u70B9\u5DE5\u4F5C\u533A\u5DF2\u5BF9\u9F50\uFF1A${workspace.title || workspace.path}`);
+    } catch (error) {
+      this.options.log(
+        `\u65E0\u6CD5\u786E\u8BA4\u5355\u4F1A\u8BDD\u6240\u5C5E\u5DE5\u4F5C\u533A\uFF08\u4FDD\u7559\u5DF2\u6709\u5DE5\u4F5C\u533A\u8BB0\u5F55\uFF09\uFF1A${error instanceof Error ? error.message : String(error)}`
+      );
+    }
+  }
+  /**
+   * 启动时对齐单会话落点与 `*` 帧映射。
+   *
+   * 旧版本在新建会话后未将实际会话写回状态，可能出现「sessionId 为空、映射中有会话」：
+   * 这时采用映射里的会话，避免升级后无故新建会话。反过来，状态里明确指定了会话而映射
+   * 指向另一条时，以状态为准清掉旧映射（旧版本切换会话时未清映射的遗留）。
+   */
+  async reconcileSingleFrame() {
+    const record = this.frames.frames[SINGLE_FRAME_KEY];
+    if (record === void 0) return;
+    if (this.options.sessionId === "") {
+      this.options.sessionId = record.sessionId;
+      this.state = { ...this.state, landing: "single", sessionId: record.sessionId };
+      await this.options.store.saveAgent(this.state);
+      await this.persistConfig({ landing: "single", sessionId: record.sessionId }, false);
+      return;
+    }
+    if (record.sessionId !== this.options.sessionId) {
+      const frames = { ...this.frames, frames: { ...this.frames.frames } };
+      delete frames.frames[SINGLE_FRAME_KEY];
+      this.frames = frames;
+      await this.options.store.saveFrames(frames);
+    }
   }
   /** 当前生效的单会话落点会话（空 = 新建）；面板与台账都读它。 */
   get sessionId() {
@@ -239,42 +523,34 @@ var Landings = class {
   /** 取或建会话。已存在的记录直接返回，不碰宿主。 */
   async ensure(key, frameType) {
     const existing = this.frames.frames[key];
-    if (existing !== void 0) return existing;
+    if (existing !== void 0) {
+      const wanted = this.options.sessionId.trim();
+      if (this.options.mode === "single" && wanted !== "" && existing.sessionId !== wanted) {
+        const frames = { ...this.frames, frames: { ...this.frames.frames } };
+        delete frames.frames[key];
+        this.frames = frames;
+        await this.options.store.saveFrames(frames);
+      } else {
+        return existing;
+      }
+    }
     if (this.options.mode === "single" && this.options.sessionId.trim() !== "") {
-      const now2 = (/* @__PURE__ */ new Date()).toISOString();
-      const record2 = {
-        sessionId: this.options.sessionId.trim(),
-        frameType: "ai",
-        status: "idle",
-        createdAt: now2,
-        updatedAt: now2
-      };
-      this.frames.frames[key] = record2;
+      const sessionId = this.options.sessionId.trim();
+      if (this.state.workspace === void 0) await this.adoptSessionWorkspace(sessionId);
+      const record2 = this.frameRecord(sessionId, "ai", (/* @__PURE__ */ new Date()).toISOString());
+      this.frames = { ...this.frames, frames: { ...this.frames.frames, [key]: record2 } };
       await this.options.store.saveFrames(this.frames);
       this.options.log(`single \u843D\u70B9\u4F7F\u7528\u5DF2\u6709\u4F1A\u8BDD ${record2.sessionId}`);
       return record2;
     }
-    const workspace = await this.ensureWorkspace();
-    const presetId = this.options.presetId.trim();
-    const created = await this.options.sessions.create({
-      cwd: workspace.path,
-      ...presetId === "" ? {} : { agentPreset: presetId }
-    });
-    try {
-      await workspace.attachSession(created.sessionId);
-    } catch (error) {
-      this.options.log(`\u4F1A\u8BDD ${created.sessionId} \u672A\u80FD\u6302\u8FDB\u5DE5\u4F5C\u533A\uFF1A${String(error)}`);
+    const created = await this.createSessionForSwitch(this.options.presetId);
+    const record = this.frameRecord(created.sessionId, frameType, (/* @__PURE__ */ new Date()).toISOString());
+    if (this.options.mode === "single") {
+      await this.bindEnsuredSingle(key, record);
+    } else {
+      this.frames = { ...this.frames, frames: { ...this.frames.frames, [key]: record } };
+      await this.options.store.saveFrames(this.frames);
     }
-    const now = (/* @__PURE__ */ new Date()).toISOString();
-    const record = {
-      sessionId: created.sessionId,
-      frameType,
-      status: "idle",
-      createdAt: now,
-      updatedAt: now
-    };
-    this.frames.frames[key] = record;
-    await this.options.store.saveFrames(this.frames);
     this.options.log(
       `\u65B0\u5EFA\u4F1A\u8BDD ${created.sessionId}\uFF08\u843D\u70B9 ${key}\uFF0Cpreset=${created.agentPreset ?? (this.options.presetId.trim() || "\u9ED8\u8BA4\u6A21\u5F0F")}\uFF09`
     );
@@ -284,9 +560,147 @@ var Landings = class {
   async invalidate(key, reason) {
     const record = this.frames.frames[key];
     if (record === void 0) return;
-    delete this.frames.frames[key];
-    await this.options.store.saveFrames(this.frames);
+    const previous = this.captureBinding();
+    const frames = { ...this.frames, frames: { ...this.frames.frames } };
+    delete frames.frames[key];
+    this.frames = frames;
+    if (this.options.mode === "single" && key === SINGLE_FRAME_KEY) {
+      this.options.sessionId = "";
+      this.state = { ...this.state, sessionId: "" };
+      try {
+        await this.persistBinding(frames, this.state, "single", "");
+      } catch (error) {
+        this.restoreBinding(previous);
+        throw error;
+      }
+    } else {
+      await this.options.store.saveFrames(frames);
+    }
     this.options.log(`\u843D\u70B9 ${key} \u7684\u4F1A\u8BDD ${record.sessionId} \u5DF2\u5931\u6548\uFF08${reason}\uFF09\uFF0C\u5C06\u91CD\u5EFA`);
+  }
+  /**
+   * 新建会话（不写落点映射）：供 ensure 与切换事务共用。
+   *
+   * 传空字符串或不传表示沿用 DSH 的默认模式；空字符串不是合法模式名，因此不写这个键。
+   * 传入 `workspace` 时在该工作区创建会话：切换事务使用旧会话所属的工作区；无法挂入
+   * 工作区时视为失败（错误携带新会话 id），不保留未挂入工作区的会话。
+   */
+  async createSessionForSwitch(agentPreset, workspace) {
+    const target = workspace ?? await this.ensureWorkspace();
+    const preset = (agentPreset ?? "").trim();
+    const created = await this.options.sessions.create({
+      cwd: target.path,
+      ...preset === "" ? {} : { agentPreset: preset }
+    });
+    try {
+      await target.attachSession(created.sessionId);
+    } catch (error) {
+      if (workspace !== void 0) {
+        throw Object.assign(
+          new Error(`\u65B0\u4F1A\u8BDD ${created.sessionId} \u6302\u5165\u5DE5\u4F5C\u533A\u300C${target.title || target.path}\u300D\u5931\u8D25\uFF1A${String(error)}`),
+          { sessionId: created.sessionId }
+        );
+      }
+      this.options.log(`\u4F1A\u8BDD ${created.sessionId} \u6302\u5165\u5DE5\u4F5C\u533A\u5931\u8D25\uFF1A${String(error)}`);
+    }
+    return created;
+  }
+  /**
+   * 提交单会话落点切换：将 `*` 帧映射、AI 级状态、状态文件与管理器配置一并切换到目标会话。
+   *
+   * 任一步写盘失败时恢复内存与已写文件（尽力回写旧值）后抛错，调用方据此保持旧落点。
+   */
+  async commitSingle(sessionId, workspace, frame) {
+    const previous = this.captureBinding();
+    const record = frame ?? this.frameRecord(sessionId, "ai", (/* @__PURE__ */ new Date()).toISOString());
+    const frames = {
+      ...this.frames,
+      frames: { ...this.frames.frames, [SINGLE_FRAME_KEY]: record }
+    };
+    const state = {
+      ...this.state,
+      landing: "single",
+      sessionId,
+      ...workspace === void 0 ? {} : { workspace: { id: workspace.id, path: workspace.path } }
+    };
+    this.options.mode = "single";
+    this.options.sessionId = sessionId;
+    this.frames = frames;
+    this.state = state;
+    if (workspace !== void 0) this.workspace = workspace;
+    try {
+      await this.persistBinding(frames, state, "single", sessionId);
+    } catch (error) {
+      this.restoreBinding(previous);
+      await this.persistBinding(
+        previous.frames,
+        previous.state,
+        previous.mode,
+        previous.sessionId,
+        false
+      ).catch(() => void 0);
+      throw error;
+    }
+    return record;
+  }
+  frameRecord(sessionId, frameType, now) {
+    return {
+      sessionId,
+      frameType,
+      status: "idle",
+      createdAt: now,
+      updatedAt: now
+    };
+  }
+  /** 单会话首次新建：将实际会话写入状态与管理器配置，使重启与面板读取到真实会话。 */
+  async bindEnsuredSingle(key, record) {
+    const previous = this.captureBinding();
+    const frames = { ...this.frames, frames: { ...this.frames.frames, [key]: record } };
+    const state = { ...this.state, landing: "single", sessionId: record.sessionId };
+    this.options.sessionId = record.sessionId;
+    this.frames = frames;
+    this.state = state;
+    try {
+      await this.persistBinding(frames, state, "single", record.sessionId, false);
+    } catch (error) {
+      this.restoreBinding(previous);
+      await this.options.store.saveFrames(previous.frames).catch(() => void 0);
+      await this.options.store.saveAgent(previous.state).catch(() => void 0);
+      throw error;
+    }
+  }
+  captureBinding() {
+    return {
+      mode: this.options.mode,
+      sessionId: this.options.sessionId,
+      state: this.state,
+      frames: this.frames,
+      workspace: this.workspace
+    };
+  }
+  restoreBinding(binding) {
+    this.options.mode = binding.mode;
+    this.options.sessionId = binding.sessionId;
+    this.state = binding.state;
+    this.frames = binding.frames;
+    this.workspace = binding.workspace;
+  }
+  /** 落点写盘：先帧表与状态文件，再回写管理器配置；strict=false 时配置回写失败只记日志。 */
+  async persistBinding(frames, state, mode, sessionId, strict = true) {
+    await this.options.store.saveFrames(frames);
+    await this.options.store.saveAgent(state);
+    await this.persistConfig({ landing: mode, sessionId }, strict);
+  }
+  async persistConfig(change, strict) {
+    if (this.options.persistConfig === void 0) return;
+    try {
+      await this.options.persistConfig(change);
+    } catch (error) {
+      if (strict) throw error;
+      this.options.log(
+        `\u56DE\u5199\u7BA1\u7406\u5668\u914D\u7F6E\u5931\u8D25\uFF08\u4E0B\u6B21\u542F\u52A8\u4ECD\u4EE5\u72B6\u6001\u6587\u4EF6\u4E3A\u51C6\uFF09\uFF1A${error instanceof Error ? error.message : String(error)}`
+      );
+    }
   }
   /** 记一条已投递的事件（诊断用，不参与路由）。 */
   async touch(key, seq, status) {
@@ -333,7 +747,7 @@ var Landings = class {
         this.options.log(`\u590D\u7528\u5DF2\u6709\u5DE5\u4F5C\u533A\uFF1A${existing.title}\uFF08${existing.path}\uFF09`);
         return existing;
       }
-      await mkdir2(cwd, { recursive: true }).catch(() => void 0);
+      await mkdir3(cwd, { recursive: true }).catch(() => void 0);
       const created = await this.options.registry.create(
         cwd,
         this.options.workspaceTitle.trim() || void 0
@@ -343,15 +757,15 @@ var Landings = class {
       return created;
     }
     if (this.state.workspace !== void 0) {
-      await mkdir2(this.state.workspace.path, { recursive: true }).catch(() => void 0);
+      await mkdir3(this.state.workspace.path, { recursive: true }).catch(() => void 0);
       this.workspace = await this.options.registry.create(
         this.state.workspace.path,
         this.options.workspaceTitle
       );
       return this.workspace;
     }
-    const dir = join2(this.options.workspaceRoot, this.workspaceDirName());
-    await mkdir2(dir, { recursive: true });
+    const dir = join3(this.options.workspaceRoot, this.workspaceDirName());
+    await mkdir3(dir, { recursive: true });
     const workspace = await this.options.registry.create(dir, this.options.workspaceTitle);
     this.workspace = workspace;
     this.state.workspace = { id: workspace.id, path: workspace.path };
@@ -620,6 +1034,95 @@ function buildCopreeEventMessage(event, text2, options = {}) {
   };
 }
 
+// src/prompt/persona.ts
+var PERSONA_SECTION_NAME = "copree:persona";
+var PERSONA_SECTION_ORDER = 1;
+var PERSONA_VARIABLE_NAME = "copree_persona";
+var PersonaSections = class {
+  constructor(log = () => void 0) {
+    this.log = log;
+  }
+  sections = /* @__PURE__ */ new Map();
+  /**
+   * 同步一个会话的人设段。
+   *
+   * 返回 true 表示人设由系统提示承载。人设为空时同样返回 true，系统提示不输出该段。
+   * 返回 false 表示宿主没有 systemPrompt 注册面，调用方应在事件正文中携带人设。
+   */
+  sync(sessionId, ctx, persona) {
+    const text2 = persona.trim();
+    const current = this.sections.get(sessionId);
+    if (current !== void 0) {
+      if (text2 === "") {
+        this.disposeOne(current, sessionId);
+        return true;
+      }
+      current.value.text = text2;
+      return true;
+    }
+    if (text2 === "") return true;
+    const host = ctx?.systemPrompt;
+    const registerSection = host?.section;
+    const registerVariable = host?.variable;
+    if (registerSection === void 0 || registerVariable === void 0) {
+      this.log("\u5BBF\u4E3B\u4E0A\u4E0B\u6587\u6CA1\u6709 systemPrompt \u6CE8\u518C\u9762\uFF0C\u4EBA\u8BBE\u5728\u4E8B\u4EF6\u6B63\u6587\u4E2D\u643A\u5E26");
+      return false;
+    }
+    const value = { text: text2 };
+    let disposeVariable;
+    try {
+      disposeVariable = registerVariable.call(host, PERSONA_VARIABLE_NAME, () => value.text);
+      const disposeSection = registerSection.call(host, {
+        name: PERSONA_SECTION_NAME,
+        order: PERSONA_SECTION_ORDER,
+        text: `{{${PERSONA_VARIABLE_NAME}}}`
+      });
+      this.sections.set(sessionId, {
+        value,
+        dispose: () => {
+          try {
+            disposeSection();
+          } catch (error) {
+            this.log(`\u91CA\u653E\u4EBA\u8BBE\u6BB5\u5931\u8D25\uFF1A${String(error)}`);
+          }
+          try {
+            disposeVariable?.();
+          } catch (error) {
+            this.log(`\u91CA\u653E\u4EBA\u8BBE\u53D8\u91CF\u5931\u8D25\uFF1A${String(error)}`);
+          }
+        }
+      });
+      return true;
+    } catch (error) {
+      if (disposeVariable !== void 0) {
+        try {
+          disposeVariable();
+        } catch {
+        }
+      }
+      this.log(`\u6CE8\u518C\u4EBA\u8BBE\u6BB5\u5931\u8D25\uFF1A${String(error)}`);
+      return false;
+    }
+  }
+  /** 会话失效时移除注册。 */
+  forget(sessionId) {
+    const current = this.sections.get(sessionId);
+    if (current !== void 0) this.disposeOne(current, sessionId);
+  }
+  /** 停止时释放全部人设段。 */
+  clear() {
+    for (const [sessionId, current] of [...this.sections]) this.disposeOne(current, sessionId);
+  }
+  disposeOne(current, sessionId) {
+    this.sections.delete(sessionId);
+    try {
+      current.dispose();
+    } catch (error) {
+      this.log(`\u91CA\u653E\u4EBA\u8BBE\u6BB5\u5931\u8D25\uFF1A${String(error)}`);
+    }
+  }
+};
+
 // src/prompt/render.ts
 function text(value) {
   return typeof value === "string" && value.length > 0 ? value : void 0;
@@ -763,6 +1266,7 @@ function renderEventPrompt(event, options = {}) {
     }
     case "world_event": {
       lines.push(
+        field("\u4E16\u754C ID", num(event.world_id)) ?? "",
         field("\u4E8B\u4EF6\u540D", text(event.name)) ?? "",
         field("\u6807\u9898", text(event.title)) ?? "",
         text(event.note) === void 0 ? "" : `\u8BF4\u660E\uFF1A
@@ -774,12 +1278,19 @@ ${JSON.stringify(event.payload, null, 2)}`
     }
     case "friend_request": {
       const requester = event.requester;
-      const who = typeof requester === "object" && requester !== null ? senderLine({ ...requester, type: "human" }) : void 0;
+      const who = typeof requester === "object" && requester !== null ? senderLine({ type: "human", ...requester }) : void 0;
+      const requestId = num(event.request_id);
       lines.push(
         who ?? "\u6709\u4EBA\u7533\u8BF7\u52A0\u4F60\u4E3A\u597D\u53CB",
+        field("\u7533\u8BF7 ID", requestId) ?? "",
         "\u7559\u8A00\uFF1A",
         text(event.message) ?? "\uFF08\u65E0\u7559\u8A00\uFF09"
       );
+      if (requestId !== void 0) {
+        lines.push(
+          `\u82E5\u8981\u5904\u7406\uFF0C\u8C03\u7528 copree_handle_friend_request(action=accept \u6216 reject, request_id=${requestId})\uFF1B\u6682\u4E0D\u5904\u7406\u5C31\u4E0D\u8C03\u7528\u3002`
+        );
+      }
       break;
     }
     default: {
@@ -991,6 +1502,7 @@ var ToolInstaller = class {
 };
 
 // src/core/loop.ts
+var RECENT_EVENTS_LIMIT = 5;
 var RING_SAFE_POLL_MS = 3e4;
 var START_RETRY_INITIAL_MS = 1e3;
 var START_RETRY_MAX_MS = 6e4;
@@ -1001,9 +1513,13 @@ var PROFILE_REFRESH_MS = 5 * 6e4;
 var EventLoop = class {
   constructor(options) {
     this.options = options;
+    this.personas = new PersonaSections((message) => this.options.log.warn(message));
   }
   running = false;
   busy = false;
+  /** 暂停取数：切换会话期间不再取新批次，已取批次在边界停下，恢复后从游标重取。 */
+  paused = false;
+  currentDrain;
   starting = true;
   startError;
   abort = new AbortController();
@@ -1014,6 +1530,7 @@ var EventLoop = class {
   catalogAt = 0;
   catalogDirty = true;
   installers = /* @__PURE__ */ new Map();
+  personas;
   sessionKeys = /* @__PURE__ */ new Map();
   /**
    * 会话 → 这一轮碰过的帧。轮结束要按会话收状态，而 single 落点下一轮可能处理好几帧
@@ -1025,6 +1542,7 @@ var EventLoop = class {
   lastEvent;
   lastError;
   eventsProcessed = 0;
+  recent = [];
   // ── 生命周期 ──
   /**
    * 启动：初始化 MCP、落点、工具清单与资料，成功后进入轮询。
@@ -1082,6 +1600,47 @@ var EventLoop = class {
     this.starting = false;
     return false;
   }
+  /** 暂停取数并等待当前事件投递完成；返回的 Promise 供切换事务在开始前等待。 */
+  async pause() {
+    this.paused = true;
+    this.wake();
+    if (this.busy) await this.currentDrain?.catch(() => void 0);
+  }
+  /** 恢复取数并立即唤醒一次；无论切换成功或失败，事务的 finally 都会调用。 */
+  resume() {
+    if (!this.paused) return;
+    this.paused = false;
+    this.wake();
+  }
+  get isPaused() {
+    return this.paused;
+  }
+  /** 已处理事件的最近几条摘要；进程重启后为空，交接说明改用状态中的 lastEvent。 */
+  recentEvents() {
+    return [...this.recent];
+  }
+  /**
+   * 从栖木运行态摘除旧会话：卸载其 Copree 工具并清除会话映射。
+   * 旧会话及其历史保留；用户继续在旧会话聊天时不再携带栖木工具。
+   */
+  detachSession(sessionId) {
+    const installer = this.installers.get(sessionId);
+    if (installer !== void 0) {
+      installer.dispose();
+      this.installers.delete(sessionId);
+    }
+    this.endRefs(sessionId);
+    this.personas.forget(sessionId);
+    this.sessionKeys.delete(sessionId);
+    this.sessionRefs.delete(sessionId);
+    this.options.deliverer.forget(sessionId);
+    this.options.log.info(`\u65E7\u4F1A\u8BDD ${sessionId} \u5DF2\u4ECE\u6816\u6728\u843D\u70B9\u6458\u9664\uFF08\u5386\u53F2\u4E0E\u6587\u4EF6\u4FDD\u7559\uFF09`);
+  }
+  recordRecent(event) {
+    const summary = summarizeEvent(event);
+    this.recent.push({ seq: event.seq, summary });
+    while (this.recent.length > RECENT_EVENTS_LIMIT) this.recent.shift();
+  }
   async stop() {
     this.running = false;
     this.abort.abort();
@@ -1090,6 +1649,7 @@ var EventLoop = class {
     this.options.presence.stop();
     for (const installer of this.installers.values()) installer.dispose();
     this.installers.clear();
+    this.personas.clear();
     this.options.deliverer.clear();
     await this.loopPromise?.catch(() => void 0);
     this.options.log.info(
@@ -1189,16 +1749,27 @@ var EventLoop = class {
   }
   async loop() {
     while (this.running) {
+      if (this.paused) {
+        await this.waitForWake(1e3);
+        continue;
+      }
       const untilBackoff = Math.max(0, this.nextAllowedAt - Date.now());
       await this.waitForWake(Math.max(this.pollDelay(), untilBackoff));
       if (!this.running) return;
+      if (this.paused) continue;
       if (Date.now() < this.nextAllowedAt) continue;
-      await this.drain();
+      const drain = this.drain();
+      this.currentDrain = drain;
+      try {
+        await drain;
+      } finally {
+        if (this.currentDrain === drain) this.currentDrain = void 0;
+      }
     }
   }
   /** 一次取数 + 逐条处理。同一时刻只有一个 drain（事件串行）。 */
   async drain() {
-    if (this.busy || !this.running) return;
+    if (this.busy || !this.running || this.paused) return;
     this.busy = true;
     try {
       await this.ensureCatalog();
@@ -1218,7 +1789,7 @@ var EventLoop = class {
         });
       }
       for (const raw of batch.events) {
-        if (!this.running) return;
+        if (!this.running || this.paused) return;
         await this.processEvent(raw);
       }
       const latest = this.options.landings.agentState.cursor;
@@ -1251,37 +1822,44 @@ var EventLoop = class {
     const frame = eventFrame(event);
     const key = this.options.landings.keyFor(frame?.ref);
     const frameType = frame === void 0 ? "ai" : frame.type;
-    const persona = this.options.landings.agentState.personaSystemPrompt;
-    const text2 = renderEventPrompt(event, {
-      presetId: this.options.presetId,
-      memory: this.options.memory,
-      ...persona === void 0 || persona.trim() === "" ? {} : { persona }
-    });
-    this.options.log.info(
-      `\u4E8B\u4EF6 ${summarizeEvent(event)} \u2192 \u843D\u70B9 ${key}\uFF1A${text2.split("\n")[0]}`
-    );
     const attempts = this.options.maxRetries + 1;
+    let logged = false;
     for (let attempt = 1; attempt <= attempts; attempt += 1) {
       if (!this.running) return;
       try {
         const agent = await this.agentFor(key, frameType);
         this.lastError = void 0;
+        await this.syncTools(agent);
+        const persona = (this.options.landings.agentState.personaSystemPrompt ?? "").trim();
+        const personaInSystem = this.personas.sync(agent.id, agent.ctx, persona);
+        const text2 = renderEventPrompt(event, {
+          presetId: this.options.presetId,
+          memory: this.options.memory,
+          ...persona !== "" && !personaInSystem ? { persona } : {}
+        });
+        if (!logged) {
+          this.options.log.info(
+            `\u4E8B\u4EF6 ${summarizeEvent(event)} \u2192 \u843D\u70B9 ${key}\uFF1A${text2.split("\n")[0]}`
+          );
+          logged = true;
+        }
         const message = buildCopreeEventMessage(event, text2, {
           ...this.options.landings.agentState.endpointId === void 0 ? {} : { endpointId: this.options.landings.agentState.endpointId },
           ...this.options.landings.agentState.agentId === void 0 ? {} : { agentId: this.options.landings.agentState.agentId },
           presetId: this.options.presetId,
           ...frame === void 0 ? {} : { frameRef: frame.ref }
         });
-        await this.syncTools(agent);
         if (frame !== void 0) this.beginRef(agent.id, frame.ref);
         this.options.deliverer.deliver(agent, message);
         await this.options.landings.touch(key, event.seq, "running");
         this.eventsProcessed += 1;
         await this.advance(event.seq);
+        this.recordRecent(event);
         return;
       } catch (error) {
         if (error instanceof SessionGone) {
           await this.options.landings.invalidate(key, error.message);
+          this.personas.forget(error.sessionId);
           this.options.deliverer.forget(error.sessionId);
           continue;
         }
@@ -1294,6 +1872,7 @@ var EventLoop = class {
     }
     this.options.log.error(`\u4E8B\u4EF6 #${event.seq} \u91CD\u8BD5 ${this.options.maxRetries} \u6B21\u4ECD\u5931\u8D25\uFF0C\u524D\u8FDB\u6E38\u6807\uFF08\u4E0D\u5361\u6B7B\uFF09`);
     await this.advance(event.seq);
+    this.recordRecent(event);
   }
   /** 取会话引用并保证工具面就绪。会话失效时重建落点。 */
   async agentFor(key, frameType) {
@@ -1432,7 +2011,10 @@ var EventLoop = class {
     const type = args.target.startsWith("group:") ? "group" : "dm";
     const agent = await this.agentFor(key, type);
     await this.syncTools(agent);
+    const persona = (this.options.landings.agentState.personaSystemPrompt ?? "").trim();
+    const personaInSystem = this.personas.sync(agent.id, agent.ctx, persona);
     const text2 = [
+      ...persona !== "" && !personaInSystem ? [persona, ""] : [],
       `\u3010\u8DE8\u5E27\u5524\u9192 \xB7 \u6765\u81EA ${this.endpointLabel()}\u3011`,
       args.message,
       "",
@@ -1483,7 +2065,7 @@ var EventLoop = class {
 
 // src/core/presence.ts
 var HEARTBEAT_MS = 1e4;
-var REQUEST_TIMEOUT_MS = 5e3;
+var REQUEST_TIMEOUT_MS2 = 5e3;
 var Presence = class {
   constructor(options) {
     this.options = options;
@@ -1538,7 +2120,7 @@ var Presence = class {
           Authorization: `Bearer ${this.options.token}`
         },
         body: JSON.stringify({ frame_ref: frameRef, state }),
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS2)
       });
       if (!response.ok) {
         this.options.log.warn(`\u72B6\u6001\u56DE\u4F20\u672A\u6210\u529F\uFF08${state} ${frameRef}\uFF09\uFF1AHTTP ${response.status}`);
@@ -1546,152 +2128,6 @@ var Presence = class {
     } catch (error) {
       this.options.log.warn(`\u72B6\u6001\u56DE\u4F20\u5931\u8D25\uFF08${state} ${frameRef}\uFF09\uFF1A${String(error)}`);
     }
-  }
-};
-
-// src/platform/profile.ts
-var REQUEST_TIMEOUT_MS2 = 5e3;
-var UPLOAD_TIMEOUT_MS = 6e4;
-var DIRECT_MAX_BYTES = 8 * 1024 * 1024;
-async function readJson(response) {
-  try {
-    const body = await response.json();
-    return body !== null && typeof body === "object" ? body : {};
-  } catch {
-    return {};
-  }
-}
-function detailOf(body) {
-  const detail = body.detail ?? body.reason;
-  return typeof detail === "string" && detail !== "" ? detail : void 0;
-}
-function absoluteUrl(baseUrl, path) {
-  if (/^https?:\/\//.test(path)) return path;
-  const normalized = path.replace(/^\/api\//, "/");
-  const base = baseUrl.replace(/\/+$/, "");
-  return base + (normalized.startsWith("/") ? normalized : "/" + normalized);
-}
-var ProfileClient = class {
-  constructor(options) {
-    this.options = options;
-  }
-  /** 取一次资料。网络/HTTP 失败抛错，由调用方决定要不要再试。 */
-  async fetch() {
-    const fields = "identity,avatar,groups,endpoint,persona";
-    const response = await fetch(`${this.options.baseUrl}/agent-endpoint/profile?fields=${fields}`, {
-      headers: {
-        accept: "application/json",
-        Authorization: `Bearer ${this.options.token}`
-      },
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS2)
-    });
-    if (!response.ok) {
-      throw new Error(`\u53D6 AI \u8D44\u6599\u5931\u8D25\uFF1AHTTP ${response.status}`);
-    }
-    const profile = await response.json();
-    return {
-      ...profile,
-      avatar: {
-        ...profile.avatar,
-        url: profile.avatar.url === null ? null : absoluteUrl(this.options.baseUrl, profile.avatar.url),
-        thumb_url: profile.avatar.thumb_url === null ? null : absoluteUrl(this.options.baseUrl, profile.avatar.thumb_url)
-      }
-    };
-  }
-  /** 取头像字节（代理端点用：落盘缓存失败时直接回源）。 */
-  async fetchAvatarBytes(url) {
-    const response = await fetch(absoluteUrl(this.options.baseUrl, url), {
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS2)
-    });
-    if (!response.ok) throw new Error(`\u53D6\u5934\u50CF\u5931\u8D25\uFF1AHTTP ${response.status}`);
-    return {
-      bytes: new Uint8Array(await response.arrayBuffer()),
-      type: response.headers.get("content-type") ?? "image/jpeg"
-    };
-  }
-  /**
-   * 换头像：走平台给外驻开的分片上传通道，传完再认领成头像。
-   *
-   * 为什么不直接 PUT 字节：平台那条 `PUT /agent-endpoint/profile/avatar` 只认 upload_id ——
-   * 头像与其它文件共用同一条落盘/校验/重编码实现（utils/avatar_upload），上传通道只负责把
-   * 字节安全送到，认领那一步才判断「这是不是一张能用的头像」。
-   *
-   * 小图（≤8MB）走 direct 一次到齐；更大的走 init → 逐片 → complete。
-   */
-  async uploadAvatar(data, contentType) {
-    const auth = { Authorization: "Bearer " + this.options.token };
-    const base = this.options.baseUrl;
-    const uploadId = data.byteLength <= DIRECT_MAX_BYTES ? await this.directUpload(data, contentType, auth) : await this.chunkedUpload(data, auth);
-    const claim = await fetch(base + "/agent-endpoint/profile/avatar", {
-      method: "PUT",
-      headers: { ...auth, "content-type": "application/json", accept: "application/json" },
-      body: JSON.stringify({ upload_id: uploadId }),
-      signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS)
-    });
-    const body = await readJson(claim);
-    if (!claim.ok) {
-      throw new Error(detailOf(body) ?? "\u8BA4\u9886\u5934\u50CF\u5931\u8D25\uFF1AHTTP " + claim.status);
-    }
-    const avatarUrl = typeof body.avatar_url === "string" ? body.avatar_url : "";
-    if (avatarUrl === "") throw new Error("\u5E73\u53F0\u6CA1\u6709\u56DE\u5934\u50CF\u5730\u5740");
-    return { avatarUrl };
-  }
-  async directUpload(data, contentType, auth) {
-    const query = new URLSearchParams({ filename: "avatar", purpose: "avatar" });
-    const response = await fetch(
-      this.options.baseUrl + "/agent-endpoint/uploads/direct?" + query.toString(),
-      {
-        method: "POST",
-        headers: { ...auth, "content-type": contentType, accept: "application/json" },
-        body: data,
-        signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS)
-      }
-    );
-    const body = await readJson(response);
-    if (!response.ok) throw new Error(detailOf(body) ?? "\u4E0A\u4F20\u5934\u50CF\u5931\u8D25\uFF1AHTTP " + response.status);
-    return String(body.upload_id ?? "");
-  }
-  async chunkedUpload(data, auth) {
-    const base = this.options.baseUrl;
-    const created = await fetch(base + "/agent-endpoint/uploads", {
-      method: "POST",
-      headers: { ...auth, "content-type": "application/json", accept: "application/json" },
-      body: JSON.stringify({ filename: "avatar", size: data.byteLength, purpose: "avatar" }),
-      signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS)
-    });
-    const createBody = await readJson(created);
-    if (!created.ok) throw new Error(detailOf(createBody) ?? "\u5F00\u4E0A\u4F20\u4F1A\u8BDD\u5931\u8D25\uFF1AHTTP " + created.status);
-    const uploadId = String(createBody.upload_id ?? "");
-    if (uploadId === "") throw new Error("\u5E73\u53F0\u6CA1\u6709\u56DE upload_id");
-    const size = Number(createBody.chunk_size ?? data.byteLength) || data.byteLength;
-    for (let index = 0; index * size < data.byteLength; index++) {
-      const start = index * size;
-      const slice = data.subarray(start, Math.min(start + size, data.byteLength));
-      const response = await fetch(
-        base + "/agent-endpoint/uploads/" + uploadId + "/chunks/" + String(index),
-        {
-          method: "PUT",
-          headers: { ...auth, "content-type": "application/octet-stream", accept: "application/json" },
-          body: slice,
-          signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS)
-        }
-      );
-      if (!response.ok) {
-        const body = await readJson(response);
-        throw new Error(detailOf(body) ?? "\u4E0A\u4F20\u7B2C " + index + " \u7247\u5931\u8D25\uFF1AHTTP " + response.status);
-      }
-    }
-    const completed = await fetch(
-      base + "/agent-endpoint/uploads/" + uploadId + "/complete",
-      {
-        method: "POST",
-        headers: { ...auth, accept: "application/json" },
-        signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS)
-      }
-    );
-    const completeBody = await readJson(completed);
-    if (!completed.ok) throw new Error(detailOf(completeBody) ?? "\u5408\u5E76\u4E0A\u4F20\u5931\u8D25\uFF1AHTTP " + completed.status);
-    return uploadId;
   }
 };
 
@@ -1871,14 +2307,15 @@ var RingTicketError = class extends Error {
 };
 
 // src/panel.ts
-function statusPayload(plugin, snapshot, extras) {
+function statusPayload(plugin, snapshot, extras, warnings = []) {
   return {
     plugin,
     tokenConfigured: extras.tokenConfigured,
     presetId: extras.presetId,
     landing: snapshot.landing,
     memory: snapshot.memory,
-    snapshot
+    snapshot,
+    ...warnings.length === 0 ? {} : { warnings: [...warnings] }
   };
 }
 function escapeHtml(value) {
@@ -1969,101 +2406,13 @@ function parseLandingPatch(body) {
   return { ok: true, patch: { mode, sessionId } };
 }
 
-// src/instances.ts
-import { mkdir as mkdir3, readdir, readFile as readFile2, writeFile as writeFile2 } from "node:fs/promises";
-import { homedir } from "node:os";
-import { join as join3 } from "node:path";
-function registryDir(home = homedir()) {
-  return join3(home, ".dsh", "copree-perch-instances");
-}
-async function recordInstance(record) {
-  const dir = registryDir();
-  await mkdir3(dir, { recursive: true });
-  const file = join3(dir, `${safeKey(record.key)}.json`);
-  await writeFile2(file, JSON.stringify(record, null, 2) + "\n", "utf8");
-}
-async function listInstances() {
-  const dir = registryDir();
-  let names;
-  try {
-    names = await readdir(dir);
-  } catch {
-    return [];
-  }
-  const out = [];
-  for (const name2 of names) {
-    if (!name2.endsWith(".json")) continue;
-    try {
-      const raw = JSON.parse(await readFile2(join3(dir, name2), "utf8"));
-      if (typeof raw.key === "string" && typeof raw.statusPath === "string") out.push(raw);
-    } catch {
-      continue;
-    }
-  }
-  return out.sort((left, right) => left.key.localeCompare(right.key));
-}
-function safeKey(key) {
-  return key.replace(/[^A-Za-z0-9._-]+/g, "-");
-}
-
-// src/sessions.ts
-function summaryOfSession(item) {
-  if (item === null || typeof item !== "object") return void 0;
-  const record = item;
-  const sessionId = typeof record.sessionId === "string" ? record.sessionId.trim() : "";
-  if (sessionId === "") return void 0;
-  const projections = record.projections;
-  const projected = projections !== null && typeof projections === "object" ? projections.values?.title : void 0;
-  const title = typeof projected === "string" && projected.trim() !== "" ? projected : typeof record.title === "string" ? record.title : "";
-  return {
-    sessionId,
-    title,
-    cwd: typeof record.cwd === "string" ? record.cwd : "",
-    updatedAt: typeof record.updatedAt === "number" && Number.isFinite(record.updatedAt) ? record.updatedAt : 0,
-    running: record.running === true
-  };
-}
-
-// src/copy.ts
-var SESSION_LIST_UNAVAILABLE = "\u4F1A\u8BDD\u5217\u8868\u6682\u4E0D\u53EF\u7528\uFF08\u5BBF\u4E3B\u7248\u672C\u8F83\u65E7\uFF09\uFF1A\u91CD\u542F dsh-web \u540E\u91CD\u8BD5\uFF0C\u6216\u76F4\u63A5\u586B\u4F1A\u8BDD id\u3002";
-
-// src/index.ts
-var name = "dsh-copree-perch";
-var SESSION_ROUTE = "/copree-perch/sessions";
-var inject = ["sessionController", "agents", "webServer", "workspaceRegistry"];
-var MAX_EVENTS_PER_FETCH = 50;
-var MAX_RETRIES = 2;
+// src/http.ts
 function writeJson(res, status, body) {
   res.writeHead(status, {
     "Content-Type": "application/json; charset=utf-8",
     "Cache-Control": "no-store"
   });
   res.end(JSON.stringify(body, null, 2));
-}
-var AVATAR_MAX_BYTES = 10 * 1024 * 1024;
-async function readRawBody(req, limit) {
-  const request = req;
-  if (typeof request.on !== "function") throw new Error("\u8BF7\u6C42\u4F53\u4E0D\u53EF\u8BFB");
-  const chunks = [];
-  let size = 0;
-  return await new Promise((resolve, reject) => {
-    request.on?.("data", (chunk) => {
-      const buffer = Buffer.from(chunk);
-      size += buffer.byteLength;
-      if (size > limit) {
-        request.destroy?.();
-        reject(new Error("\u6587\u4EF6\u592A\u5927"));
-        return;
-      }
-      chunks.push(buffer);
-    });
-    request.on?.("error", (error) => {
-      reject(error instanceof Error ? error : new Error(String(error)));
-    });
-    request.on?.("end", () => {
-      resolve(Buffer.concat(chunks));
-    });
-  });
 }
 async function readJsonBody(req) {
   const request = req;
@@ -2090,6 +2439,530 @@ async function readJsonBody(req) {
     });
   });
 }
+async function readRawBody(req, limit) {
+  const request = req;
+  if (typeof request.on !== "function") throw new Error("\u8BF7\u6C42\u4F53\u4E0D\u53EF\u8BFB");
+  const chunks = [];
+  let size = 0;
+  await new Promise((resolve, reject) => {
+    request.on?.("data", (chunk) => {
+      const buffer = Buffer.from(chunk);
+      size += buffer.byteLength;
+      if (size > limit) {
+        request.destroy?.();
+        reject(new Error("\u6587\u4EF6\u8D85\u8FC7\u5927\u5C0F\u4E0A\u9650"));
+        return;
+      }
+      chunks.push(buffer);
+    });
+    request.on?.("error", (error) => {
+      reject(error instanceof Error ? error : new Error(String(error)));
+    });
+    request.on?.("end", () => {
+      resolve();
+    });
+  });
+  return Buffer.concat(chunks);
+}
+
+// src/avatar.ts
+import { mkdir as mkdir4, readFile as readFile3, writeFile as writeFile3 } from "node:fs/promises";
+import { join as join4 } from "node:path";
+var AVATAR_MAX_BYTES = 10 * 1024 * 1024;
+function typeOfFilename(filename) {
+  const ext = filename.slice(filename.lastIndexOf(".") + 1).toLowerCase();
+  if (ext === "png") return "image/png";
+  if (ext === "webp") return "image/webp";
+  if (ext === "gif") return "image/gif";
+  return "image/jpeg";
+}
+var AvatarProxy = class {
+  client;
+  cacheDir;
+  log;
+  constructor(options) {
+    this.client = new ProfileClient({ baseUrl: options.baseUrl, token: options.token });
+    this.cacheDir = join4(options.dataDir, "avatars");
+    this.log = options.log;
+  }
+  /** 同一个端点同时处理 GET（代理取图）与 POST（上传头像并认领）。 */
+  async handle(req, res, refreshProfile) {
+    const request = req;
+    if (request.method === "GET") {
+      await this.handleGet(request, res);
+      return;
+    }
+    await this.handlePost(request, res, refreshProfile);
+  }
+  async handleGet(request, res) {
+    let filename = "";
+    try {
+      filename = new URL(request.url ?? "", "http://localhost").searchParams.get("file") ?? "";
+    } catch {
+      filename = "";
+    }
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(filename)) {
+      writeJson(res, 400, { ok: false, reason: "\u6587\u4EF6\u540D\u4E0D\u5408\u6CD5" });
+      return;
+    }
+    const cachePath = join4(this.cacheDir, filename);
+    try {
+      const cached = await readFile3(cachePath);
+      res.writeHead(200, {
+        "content-type": typeOfFilename(filename),
+        "cache-control": "public, max-age=604800, immutable"
+      });
+      res.end(cached);
+      return;
+    } catch {
+    }
+    try {
+      const fetched = await this.client.fetchAvatarBytes(`/api/fs/download-avatar/${filename}`);
+      const bytes = Buffer.from(fetched.bytes);
+      await mkdir4(this.cacheDir, { recursive: true });
+      await writeFile3(cachePath, bytes);
+      res.writeHead(200, {
+        "content-type": fetched.type,
+        "cache-control": "public, max-age=604800, immutable"
+      });
+      res.end(bytes);
+    } catch (error) {
+      writeJson(res, 502, {
+        ok: false,
+        reason: error instanceof Error ? error.message : String(error)
+      });
+    }
+  }
+  async handlePost(request, res, refreshProfile) {
+    const rawType = request.headers?.["content-type"];
+    const contentType = String(rawType ?? "").split(";")[0]?.trim() ?? "";
+    if (!contentType.startsWith("image/")) {
+      writeJson(res, 415, { ok: false, reason: "\u53EA\u63A5\u53D7\u56FE\u7247\uFF08PNG / JPEG / WebP / GIF\uFF09" });
+      return;
+    }
+    let bytes;
+    try {
+      bytes = await readRawBody(request, AVATAR_MAX_BYTES);
+    } catch {
+      writeJson(res, 413, { ok: false, reason: "\u56FE\u7247\u592A\u5927\uFF08\u4E0A\u9650 10MB\uFF09" });
+      return;
+    }
+    if (bytes.byteLength === 0) {
+      writeJson(res, 400, { ok: false, reason: "\u7A7A\u6587\u4EF6" });
+      return;
+    }
+    try {
+      await this.client.uploadAvatar(bytes, contentType);
+      await refreshProfile().catch((error) => {
+        this.log.warn("\u6362\u5934\u50CF\u540E\u5237\u65B0\u8D44\u6599\u5931\u8D25\uFF1A" + String(error));
+      });
+      writeJson(res, 200, { ok: true });
+    } catch (error) {
+      writeJson(res, 400, {
+        ok: false,
+        reason: error instanceof Error ? error.message : String(error)
+      });
+    }
+  }
+};
+
+// src/core/switch.ts
+var SessionSwitchError = class extends Error {
+  status;
+  createdSessionId;
+  constructor(status, message, createdSessionId) {
+    super(message);
+    this.name = "SessionSwitchError";
+    this.status = status;
+    this.createdSessionId = createdSessionId;
+  }
+};
+var DEFAULT_IDLE_TIMEOUT_MS = 6e4;
+function reasonOf(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+function modelText(selection) {
+  if (selection === void 0) return "\u9ED8\u8BA4\u6A21\u578B";
+  const effort = selection.reasoningEffort === void 0 ? "" : `\uFF08\u63A8\u7406\u5F3A\u5EA6\uFF1A${selection.reasoningEffort}\uFF09`;
+  return `${selection.provider}/${selection.model}${effort}`;
+}
+function presetText(preset) {
+  return preset === void 0 || preset === "" ? "\u9ED8\u8BA4\u6A21\u5F0F" : preset;
+}
+function permissionText(permission) {
+  return permission === void 0 || permission === "" ? "\u672A\u77E5" : permission;
+}
+function sameModelSelection(left, right) {
+  if (left === void 0 || right === void 0) return left === right;
+  return left.provider === right.provider && left.model === right.model && left.reasoningEffort === right.reasoningEffort;
+}
+function diffSessionSettings(current, target) {
+  const diffs = [];
+  if ((current.agentPreset ?? "") !== (target.agentPreset ?? "")) {
+    diffs.push(`\u6A21\u5F0F\u4E0D\u4E00\u81F4\uFF08\u5F53\u524D ${presetText(current.agentPreset)}\uFF0C\u76EE\u6807 ${presetText(target.agentPreset)}\uFF09`);
+  }
+  if (current.permission !== target.permission) {
+    diffs.push(`\u6743\u9650\u4E0D\u4E00\u81F4\uFF08\u5F53\u524D ${permissionText(current.permission)}\uFF0C\u76EE\u6807 ${permissionText(target.permission)}\uFF09`);
+  }
+  if (!sameModelSelection(current.model, target.model)) {
+    diffs.push(`\u6A21\u578B\u4E0D\u4E00\u81F4\uFF08\u5F53\u524D ${modelText(current.model)}\uFF0C\u76EE\u6807 ${modelText(target.model)}\uFF09`);
+  }
+  return diffs;
+}
+function buildHandoffText(input) {
+  const identity = input.agentId === void 0 ? "" : `\u5E73\u53F0 AI #${input.agentId}${input.agentName === void 0 || input.agentName === "" ? "" : `\uFF08${input.agentName}\uFF09`}` + (input.endpointId === void 0 ? "" : `\uFF0C\u5916\u9A7B #${input.endpointId}`);
+  const workspace = input.workspace === void 0 ? "" : `\uFF0C\u6CBF\u7528\u539F\u4F1A\u8BDD\u6240\u5C5E\u5DE5\u4F5C\u533A\u300C${input.workspace.title || input.workspace.path}\u300D\uFF08${input.workspace.path}\uFF09`;
+  const lines = [
+    "\u3010\u6816\u6728\u4F1A\u8BDD\u4EA4\u63A5\u3011",
+    `\u672C\u4F1A\u8BDD\u63A5\u66FF\u539F DSH \u4F1A\u8BDD ${input.fromSessionId}${workspace}\uFF0C\u7EE7\u7EED\u5904\u7406 Copree \u5916\u9A7B\u4E8B\u4EF6\u3002\u8FD9\u662F\u4E00\u6761\u4EA4\u63A5\u8BF4\u660E\uFF0C\u4EC5\u4F5C\u4E3A\u540E\u7EED\u4E8B\u4EF6\u7684\u80CC\u666F\uFF0C\u4E0D\u9700\u8981\u5355\u72EC\u56DE\u5E94\u3002`,
+    `\u5207\u6362\u65F6\u5E73\u53F0\u4E8B\u4EF6\u6E38\u6807\uFF1A${input.cursor}${identity === "" ? "" : `\uFF1B\u8EAB\u4EFD\uFF1A${identity}`}`,
+    "\u6700\u8FD1\u5904\u7406\u7684\u4E8B\u4EF6\uFF1A"
+  ];
+  const recent = input.recentEvents.slice(-5);
+  if (recent.length > 0) {
+    for (const item of recent) lines.push(`- #${item.seq} ${item.summary}`);
+  } else if (input.lastEvent !== void 0 && input.lastEvent !== "") {
+    lines.push(`- ${input.lastEvent}`);
+  } else {
+    lines.push("- \u6682\u65E0\u5DF2\u5904\u7406\u4E8B\u4EF6\u8BB0\u5F55\u3002");
+  }
+  lines.push(
+    "\u672C\u4F1A\u8BDD\u7684\u6A21\u5F0F\u3001\u6743\u9650\u4E0E\u6A21\u578B\u5DF2\u6309\u539F\u4F1A\u8BDD\u8BBE\u7F6E\u590D\u5236\uFF1B\u540E\u7EED\u4E8B\u4EF6\u4F1A\u7EE7\u7EED\u6295\u9012\u5230\u672C\u4F1A\u8BDD\u3002",
+    "\u5355\u4F1A\u8BDD\u8BB0\u5FC6\u63D2\u4EF6\u6309\u4F1A\u8BDD\u4FDD\u5B58\u72B6\u6001\uFF0C\u4E0D\u968F\u672C\u6B21\u4EA4\u63A5\u8FC1\u79FB\uFF1B\u5982\u9700\u4FDD\u7559\u8FD9\u4E9B\u72B6\u6001\uFF0C\u5728\u539F\u4F1A\u8BDD\u4E2D\u5355\u72EC\u5904\u7406\uFF0C\u6216\u5728\u672C\u4F1A\u8BDD\u91CD\u65B0\u914D\u7F6E\u3002"
+  );
+  return lines.join("\n");
+}
+function resolveResult(result) {
+  if (result === null || typeof result !== "object") return void 0;
+  const record = result;
+  if (record.agent !== void 0 && record.agent !== null) {
+    return { agent: record.agent };
+  }
+  const error = record.error;
+  if (error !== null && typeof error === "object") {
+    const detail = error;
+    return {
+      error: {
+        ...typeof detail.code === "string" ? { code: detail.code } : {},
+        ...typeof detail.message === "string" ? { message: detail.message } : {}
+      }
+    };
+  }
+  return void 0;
+}
+async function resolveAgentOrThrow(services, sessionId, label) {
+  let result;
+  try {
+    result = await services.resolveAgent(sessionId);
+  } catch (error) {
+    throw new SessionSwitchError(409, `\u65E0\u6CD5\u8BFB\u53D6${label} ${sessionId}\uFF1A${reasonOf(error)}`);
+  }
+  const resolved = resolveResult(result);
+  if (resolved !== void 0 && resolved.agent !== void 0) return resolved.agent;
+  const detail = resolved?.error;
+  const code = detail?.code === void 0 ? "" : `${detail.code}\uFF1A`;
+  const message = detail?.message ?? "\u5BBF\u4E3B\u8FD4\u56DE\u7684\u6570\u636E\u7F3A\u5C11\u4F1A\u8BDD\u5BF9\u8C61";
+  throw new SessionSwitchError(409, `${label} ${sessionId} \u4E0D\u53EF\u7528\uFF08${code}${message}\uFF09`);
+}
+function sessionHeaderPreset(agent) {
+  const session = agent.session;
+  const preset = session?.header?.agentPreset;
+  return typeof preset === "string" && preset !== "" ? preset : void 0;
+}
+function sessionCwd(agent) {
+  const session = agent.session;
+  const cwd = session?.header?.cwd;
+  return typeof cwd === "string" && cwd.trim() !== "" ? cwd : void 0;
+}
+function workspaceTitle(workspace) {
+  return workspace.title === "" ? workspace.path : workspace.title;
+}
+function workspaceHas(workspace, sessionId) {
+  return Array.isArray(workspace.sessionIds) && workspace.sessionIds.includes(sessionId);
+}
+async function lookupSessionCwd(services, sessionId) {
+  if (typeof services.listSessions !== "function") return void 0;
+  const items = await services.listSessions();
+  const cwd = items.find((item) => item.sessionId === sessionId)?.cwd?.trim();
+  return cwd === void 0 || cwd === "" ? void 0 : cwd;
+}
+async function resolveWorkspaceFromCwd(workspaces, cwd, sessionId, action) {
+  if (typeof workspaces?.resolveByPath !== "function") {
+    throw new SessionSwitchError(500, "\u5BBF\u4E3B\u672A\u63D0\u4F9B\u6309\u8DEF\u5F84\u67E5\u8BE2\u5DE5\u4F5C\u533A\u7684\u63A5\u53E3\uFF0C\u65E0\u6CD5\u786E\u8BA4\u4F1A\u8BDD\u6240\u5C5E\u5DE5\u4F5C\u533A");
+  }
+  let workspace;
+  try {
+    workspace = await workspaces.resolveByPath(cwd);
+  } catch (error) {
+    throw new SessionSwitchError(500, `\u67E5\u8BE2\u4F1A\u8BDD\u6240\u5C5E\u5DE5\u4F5C\u533A\u5931\u8D25\uFF1A${reasonOf(error)}`);
+  }
+  if (workspace === void 0) {
+    throw new SessionSwitchError(
+      409,
+      `\u4F1A\u8BDD ${sessionId} \u7684\u5DE5\u4F5C\u76EE\u5F55\uFF08${cwd}\uFF09\u4E0D\u5728\u4EFB\u4F55\u5DF2\u6CE8\u518C\u5DE5\u4F5C\u533A\u4E2D\u3002\u9700\u5148\u5C06\u8BE5\u4F1A\u8BDD\u6302\u5165\u5DE5\u4F5C\u533A\uFF0C\u518D\u6267\u884C${action}\u3002`
+    );
+  }
+  if (!workspaceHas(workspace, sessionId)) {
+    throw new SessionSwitchError(
+      409,
+      `\u4F1A\u8BDD ${sessionId} \u4E0D\u5C5E\u4E8E\u5DE5\u4F5C\u533A\u300C${workspaceTitle(workspace)}\u300D\u3002\u65B0\u4F1A\u8BDD\u5FC5\u987B\u4E0E\u8BE5\u4F1A\u8BDD\u5C5E\u4E8E\u540C\u4E00\u5DE5\u4F5C\u533A\uFF0C\u5BBF\u4E3B\u5DF2\u62D2\u7EDD${action}\u3002`
+    );
+  }
+  return workspace;
+}
+async function resolveOldWorkspace(deps, oldAgent, fromSessionId) {
+  let cwd = sessionCwd(oldAgent);
+  if (cwd === void 0) {
+    try {
+      cwd = await lookupSessionCwd(deps.services, fromSessionId);
+    } catch (error) {
+      throw new SessionSwitchError(500, `\u8BFB\u53D6\u4F1A\u8BDD\u5217\u8868\u5931\u8D25\uFF1A${reasonOf(error)}`);
+    }
+  }
+  if (cwd === void 0) {
+    throw new SessionSwitchError(
+      409,
+      `\u4F1A\u8BDD ${fromSessionId} \u6CA1\u6709\u8BB0\u5F55\u5DE5\u4F5C\u76EE\u5F55\uFF0C\u65E0\u6CD5\u786E\u8BA4\u6240\u5C5E\u5DE5\u4F5C\u533A\u3002\u9700\u5148\u5C06\u8BE5\u4F1A\u8BDD\u6302\u5165\u5DE5\u4F5C\u533A\uFF0C\u518D\u5207\u6362\u4F1A\u8BDD\u3002`
+    );
+  }
+  return resolveWorkspaceFromCwd(deps.workspaces, cwd, fromSessionId, "\u5207\u6362\u4F1A\u8BDD");
+}
+async function resolveExistingSessionWorkspace(deps, sessionId) {
+  if (typeof deps.services.listSessions !== "function") {
+    throw new SessionSwitchError(500, "\u5BBF\u4E3B\u672A\u63D0\u4F9B\u4F1A\u8BDD\u5217\u8868\u63A5\u53E3\uFF0C\u65E0\u6CD5\u786E\u8BA4\u5DF2\u6709\u4F1A\u8BDD\u6240\u5C5E\u7684\u5DE5\u4F5C\u533A");
+  }
+  let cwd;
+  try {
+    cwd = await lookupSessionCwd(deps.services, sessionId);
+  } catch (error) {
+    throw new SessionSwitchError(500, `\u8BFB\u53D6\u4F1A\u8BDD\u5217\u8868\u5931\u8D25\uFF1A${reasonOf(error)}`);
+  }
+  if (cwd === void 0) {
+    throw new SessionSwitchError(
+      409,
+      `\u4F1A\u8BDD ${sessionId} \u6CA1\u6709\u8BB0\u5F55\u5DE5\u4F5C\u76EE\u5F55\uFF0C\u6216\u4E0D\u5728\u4F1A\u8BDD\u5217\u8868\u4E2D\uFF0C\u65E0\u6CD5\u786E\u8BA4\u6240\u5C5E\u5DE5\u4F5C\u533A\uFF1B\u5BBF\u4E3B\u5DF2\u62D2\u7EDD\u63A5\u5165\u3002`
+    );
+  }
+  return resolveWorkspaceFromCwd(deps.workspaces, cwd, sessionId, "\u63A5\u5165\u5355\u4F1A\u8BDD\u843D\u70B9");
+}
+function readSessionSettings(agent, services) {
+  const servicePreset = services.agentPresets?.presetForSession(agent.session);
+  const agentPreset = typeof servicePreset === "string" && servicePreset !== "" ? servicePreset : sessionHeaderPreset(agent);
+  if (services.permissionPresets === void 0) {
+    throw new SessionSwitchError(500, "\u5BBF\u4E3B\u672A\u63D0\u4F9B\u6743\u9650\u9884\u8BBE\u670D\u52A1\uFF0C\u65E0\u6CD5\u8BFB\u53D6\u4E0E\u590D\u5236\u4F1A\u8BDD\u6743\u9650");
+  }
+  const permission = services.permissionPresets.current(agent.session);
+  const current = agent.model?.current?.();
+  const model = current === void 0 ? void 0 : {
+    provider: current.provider,
+    model: current.model,
+    ...current.reasoningEffort === void 0 ? {} : { reasoningEffort: current.reasoningEffort }
+  };
+  return {
+    ...agentPreset === void 0 ? {} : { agentPreset },
+    permission,
+    ...model === void 0 ? {} : { model }
+  };
+}
+async function waitIdle(agent, timeoutMs, label) {
+  if (typeof agent.whenIdle !== "function") return;
+  let timer;
+  const timeout = new Promise((_resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(new SessionSwitchError(
+        409,
+        `${label}\u4ECD\u5728\u8FD0\u884C\uFF0C\u672A\u80FD\u5728 ${Math.round(timeoutMs / 1e3)} \u79D2\u5185\u7A7A\u95F2\uFF1B\u9700\u7B49\u5F85\u5F53\u524D\u56DE\u5408\u7ED3\u675F\u540E\u518D\u5207\u6362\u3002`
+      ));
+    }, timeoutMs);
+  });
+  try {
+    await Promise.race([agent.whenIdle(), timeout]);
+  } finally {
+    if (timer !== void 0) clearTimeout(timer);
+  }
+}
+async function copyPermission(deps, targetAgent, fromPermission) {
+  const service = deps.services.permissionPresets;
+  if (service === void 0) {
+    throw new SessionSwitchError(500, "\u5BBF\u4E3B\u672A\u63D0\u4F9B\u6743\u9650\u9884\u8BBE\u670D\u52A1\uFF0C\u65E0\u6CD5\u590D\u5236\u4F1A\u8BDD\u6743\u9650");
+  }
+  if (fromPermission === "custom") {
+    throw new SessionSwitchError(
+      409,
+      "\u5F53\u524D\u4F1A\u8BDD\u7684\u6743\u9650\u4E3A\u81EA\u5B9A\u4E49\u7EC4\u5408\uFF0C\u5BBF\u4E3B\u4E0D\u63D0\u4F9B\u81EA\u5B9A\u4E49\u6743\u9650\u7EC4\u5408\u7684\u590D\u5236\u63A5\u53E3\u3002\u9700\u5148\u5728\u539F\u4F1A\u8BDD\u9009\u62E9\u5177\u540D\u6743\u9650\u9884\u8BBE\uFF0C\u518D\u6267\u884C\u5207\u6362\u3002"
+    );
+  }
+  if (fromPermission === "" || fromPermission === void 0) {
+    throw new SessionSwitchError(409, "\u5F53\u524D\u4F1A\u8BDD\u6CA1\u6709\u53EF\u8BFB\u53D6\u7684\u6743\u9650\u9884\u8BBE\uFF0C\u65E0\u6CD5\u590D\u5236\u6743\u9650");
+  }
+  try {
+    service.set(targetAgent.session, fromPermission);
+  } catch (error) {
+    throw new SessionSwitchError(500, `\u590D\u5236\u6743\u9650\u9884\u8BBE\u300C${fromPermission}\u300D\u5931\u8D25\uFF1A${reasonOf(error)}`);
+  }
+  const applied = service.current(targetAgent.session);
+  if (applied !== fromPermission) {
+    throw new SessionSwitchError(
+      500,
+      `\u590D\u5236\u6743\u9650\u9884\u8BBE\u5931\u8D25\uFF1A\u539F\u4F1A\u8BDD\u4E3A\u300C${fromPermission}\u300D\uFF0C\u65B0\u4F1A\u8BDD\u5B9E\u9645\u4E3A\u300C${applied}\u300D`
+    );
+  }
+}
+async function copyModel(deps, sessionId, fromModel, warnings) {
+  if (fromModel === void 0) {
+    warnings.push("\u539F\u4F1A\u8BDD\u6CA1\u6709\u6A21\u578B\u8BB0\u5F55\uFF0C\u65B0\u4F1A\u8BDD\u6CBF\u7528 DSH \u7684\u9ED8\u8BA4\u6A21\u578B\u3002");
+    return;
+  }
+  const selectModel = deps.services.selectModel;
+  if (typeof selectModel !== "function") {
+    throw new SessionSwitchError(500, "\u5BBF\u4E3B\u672A\u63D0\u4F9B\u6A21\u578B\u9009\u62E9\u63A5\u53E3\uFF0C\u65E0\u6CD5\u590D\u5236\u4F1A\u8BDD\u6A21\u578B");
+  }
+  try {
+    await selectModel({ sessionId, ...fromModel });
+  } catch (error) {
+    throw new SessionSwitchError(500, `\u590D\u5236\u6A21\u578B ${modelText(fromModel)} \u5931\u8D25\uFF1A${reasonOf(error)}`);
+  }
+}
+function handoffMessage(text2, state) {
+  return buildCopreeEventMessage(
+    { seq: state.cursor, kind: "session_handoff" },
+    text2,
+    {
+      ...state.endpointId === void 0 ? {} : { endpointId: state.endpointId },
+      ...state.agentId === void 0 ? {} : { agentId: state.agentId }
+    }
+  );
+}
+async function runSessionSwitch(deps, targetSessionId) {
+  const fromSessionId = deps.landings.sessionId.trim();
+  if (fromSessionId === "") {
+    throw new SessionSwitchError(409, "\u5F53\u524D\u843D\u70B9\u672A\u7ED1\u5B9A\u5DF2\u6709\u5355\u4F1A\u8BDD\uFF1B\u4FDD\u5B58\u843D\u70B9\u540E\u6309\u914D\u7F6E\u65B0\u5EFA\u4F1A\u8BDD\u3002");
+  }
+  const target = targetSessionId.trim();
+  const warnings = [];
+  let createdSessionId;
+  let committed = false;
+  try {
+    await deps.loop.pause();
+    const oldAgent = await resolveAgentOrThrow(deps.services, fromSessionId, "\u5F53\u524D\u4F1A\u8BDD");
+    await waitIdle(oldAgent, deps.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS, "\u5F53\u524D\u4F1A\u8BDD");
+    const current = readSessionSettings(oldAgent, deps.services);
+    const workspace = await resolveOldWorkspace(deps, oldAgent, fromSessionId);
+    let nextSessionId;
+    let targetAgent;
+    if (target === "") {
+      let created;
+      try {
+        created = await deps.landings.createSessionForSwitch(current.agentPreset, workspace);
+      } catch (error) {
+        const failedId = error.sessionId;
+        if (typeof failedId === "string" && failedId !== "") createdSessionId = failedId;
+        throw new SessionSwitchError(500, `\u65B0\u5EFA\u4F1A\u8BDD\u5931\u8D25\uFF1A${reasonOf(error)}`);
+      }
+      createdSessionId = created.sessionId;
+      nextSessionId = created.sessionId;
+      if (!workspaceHas(workspace, nextSessionId)) {
+        throw new SessionSwitchError(
+          500,
+          `\u65B0\u4F1A\u8BDD ${nextSessionId} \u672A\u6302\u5165\u539F\u4F1A\u8BDD\u6240\u5C5E\u5DE5\u4F5C\u533A\u300C${workspaceTitle(workspace)}\u300D\uFF08${workspace.path}\uFF09`
+        );
+      }
+      targetAgent = await resolveAgentOrThrow(deps.services, nextSessionId, "\u65B0\u4F1A\u8BDD");
+      const createdSettings = readSessionSettings(targetAgent, deps.services);
+      if ((createdSettings.agentPreset ?? "") !== (current.agentPreset ?? "")) {
+        throw new SessionSwitchError(
+          500,
+          `\u65B0\u4F1A\u8BDD\u7684\u6A21\u5F0F\u4E0E\u5F53\u524D\u4F1A\u8BDD\u4E0D\u4E00\u81F4\uFF1A\u5F53\u524D\u4E3A ${presetText(current.agentPreset)}\uFF0C\u65B0\u4F1A\u8BDD\u4E3A ${presetText(createdSettings.agentPreset)}`
+        );
+      }
+      await copyPermission(deps, targetAgent, current.permission ?? "");
+      await copyModel(deps, nextSessionId, current.model, warnings);
+      targetAgent = await resolveAgentOrThrow(deps.services, nextSessionId, "\u65B0\u4F1A\u8BDD");
+      const finalSettings = readSessionSettings(targetAgent, deps.services);
+      const diffs = diffSessionSettings(current, finalSettings);
+      if (diffs.length > 0) {
+        throw new SessionSwitchError(500, `\u65B0\u4F1A\u8BDD\u8BBE\u7F6E\u6838\u5BF9\u5931\u8D25\uFF1A${diffs.join("\uFF1B")}`);
+      }
+      if (typeof targetAgent.inject !== "function") {
+        throw new SessionSwitchError(500, "\u5BBF\u4E3B\u672A\u63D0\u4F9B\u4E0D\u5524\u9192\u7684\u4F1A\u8BDD\u6CE8\u5165\u63A5\u53E3\uFF0C\u65E0\u6CD5\u5199\u5165\u4EA4\u63A5\u6458\u8981");
+      }
+      const text2 = buildHandoffText({
+        fromSessionId,
+        cursor: deps.state.cursor,
+        recentEvents: deps.loop.recentEvents(),
+        workspace: { title: workspace.title, path: workspace.path },
+        ...deps.state.agentId === void 0 ? {} : { agentId: deps.state.agentId },
+        ...deps.state.endpointId === void 0 ? {} : { endpointId: deps.state.endpointId },
+        ...deps.state.agentName === void 0 ? {} : { agentName: deps.state.agentName }
+      });
+      try {
+        targetAgent.inject(handoffMessage(text2, deps.state));
+      } catch (error) {
+        throw new SessionSwitchError(500, `\u5199\u5165\u4EA4\u63A5\u6458\u8981\u5931\u8D25\uFF1A${reasonOf(error)}`);
+      }
+    } else {
+      nextSessionId = target;
+      if (nextSessionId === fromSessionId) {
+        return { sessionId: nextSessionId, created: false, warnings };
+      }
+      if (!workspaceHas(workspace, nextSessionId)) {
+        throw new SessionSwitchError(
+          409,
+          `\u76EE\u6807\u4F1A\u8BDD\u4E0D\u5C5E\u4E8E\u5F53\u524D\u5DE5\u4F5C\u533A\u300C${workspaceTitle(workspace)}\u300D\uFF08${workspace.path}\uFF09\u3002\u540C\u4E00\u53EA AI \u7684\u4F1A\u8BDD\u5FC5\u987B\u5C5E\u4E8E\u540C\u4E00\u5DE5\u4F5C\u533A\uFF0C\u5BBF\u4E3B\u5DF2\u505C\u6B62\u5207\u6362\u3002`
+        );
+      }
+      targetAgent = await resolveAgentOrThrow(deps.services, nextSessionId, "\u76EE\u6807\u4F1A\u8BDD");
+      const targetSettings = readSessionSettings(targetAgent, deps.services);
+      const diffs = diffSessionSettings(current, targetSettings);
+      if (diffs.length > 0) {
+        throw new SessionSwitchError(
+          409,
+          `\u76EE\u6807\u4F1A\u8BDD\u4E0E\u5F53\u524D\u4F1A\u8BDD\u7684\u8BBE\u7F6E\u4E0D\u4E00\u81F4\uFF1A${diffs.join("\uFF1B")}\u3002\u9700\u5148\u5728\u76EE\u6807\u4F1A\u8BDD\u4E2D\u8C03\u6574\u4E3A\u76F8\u540C\u8BBE\u7F6E\uFF0C\u6216\u9009\u62E9\u65B0\u5EFA\u4F1A\u8BDD\u4EE5\u81EA\u52A8\u7EE7\u627F\u5F53\u524D\u8BBE\u7F6E\u3002`
+        );
+      }
+    }
+    try {
+      await deps.landings.commitSingle(nextSessionId, workspace);
+    } catch (error) {
+      throw new SessionSwitchError(500, `\u4FDD\u5B58\u843D\u70B9\u5931\u8D25\uFF1A${reasonOf(error)}`);
+    }
+    committed = true;
+    try {
+      deps.loop.detachSession?.(fromSessionId);
+    } catch {
+    }
+    warnings.push("\u5355\u4F1A\u8BDD\u8BB0\u5FC6\u63D2\u4EF6\u6309\u4F1A\u8BDD\u4FDD\u5B58\u72B6\u6001\uFF0C\u4E0D\u968F\u672C\u6B21\u5207\u6362\u8FC1\u79FB\uFF1B\u5728\u65B0\u4F1A\u8BDD\u4E2D\u91CD\u65B0\u914D\u7F6E\uFF0C\u6216\u5728\u539F\u4F1A\u8BDD\u4E2D\u5355\u72EC\u5904\u7406\u3002");
+    deps.log(`\u4F1A\u8BDD\u5207\u6362\uFF1A${fromSessionId} \u2192 ${nextSessionId}\uFF08${createdSessionId === void 0 ? "\u5DF2\u6709\u4F1A\u8BDD" : "\u65B0\u5EFA\u4F1A\u8BDD"}\uFF09`);
+    return { sessionId: nextSessionId, created: createdSessionId !== void 0, warnings };
+  } catch (error) {
+    if (error instanceof SessionSwitchError) {
+      if (createdSessionId !== void 0 && !committed && error.createdSessionId === void 0) {
+        throw new SessionSwitchError(
+          error.status,
+          `${error.message}\uFF08\u65B0\u4F1A\u8BDD ${createdSessionId} \u5DF2\u521B\u5EFA\u4F46\u672A\u542F\u7528\uFF1B\u843D\u70B9\u4FDD\u6301\u539F\u4F1A\u8BDD\uFF09`,
+          createdSessionId
+        );
+      }
+      throw error;
+    }
+    const message = reasonOf(error);
+    if (createdSessionId !== void 0 && !committed) {
+      throw new SessionSwitchError(
+        500,
+        `${message}\uFF08\u65B0\u4F1A\u8BDD ${createdSessionId} \u5DF2\u521B\u5EFA\u4F46\u672A\u542F\u7528\uFF1B\u843D\u70B9\u4FDD\u6301\u539F\u4F1A\u8BDD\uFF09`,
+        createdSessionId
+      );
+    }
+    throw new SessionSwitchError(500, message);
+  } finally {
+    deps.loop.resume();
+  }
+}
+
+// src/runtime.ts
+var PLUGIN_NAME = "dsh-copree-perch";
+var MAX_EVENTS_PER_FETCH = 50;
+var MAX_RETRIES = 2;
 function withProxyAvatar(snapshot, key) {
   const url = snapshot.agentAvatarUrl;
   const marker = "/download-avatar/";
@@ -2105,23 +2978,13 @@ function withProxyAvatar(snapshot, key) {
     agentAvatarUrl: `/${key}/avatar?${query}`
   };
 }
-function typeOfFilename(filename) {
-  const ext = filename.slice(filename.lastIndexOf(".") + 1).toLowerCase();
-  if (ext === "png") return "image/png";
-  if (ext === "webp") return "image/webp";
-  if (ext === "gif") return "image/gif";
-  return "image/jpeg";
-}
 function emptySnapshot(config, statePath) {
   return {
     enabled: config.token.length > 0,
     starting: config.token.length > 0,
-    // 浏览器用不到平台地址：头像走同源代理（见 withProxyAvatar）。
-    // 留空还能让旧版客户端的「baseUrl + url」拼出来仍是同源相对路径。
     baseUrl: "",
     landing: config.landing,
     memory: config.memory,
-    // 还没起来：显示配置里那条（空 = 新建），面板据此画出「新建会话」被选中
     sessionId: config.sessionId,
     cursor: 0,
     presetId: config.presetId,
@@ -2132,325 +2995,842 @@ function emptySnapshot(config, statePath) {
     statePath
   };
 }
-function apply(ctx, config) {
-  const resolved = resolveConfig(config, os.homedir());
-  const key = resolved.pluginKey;
-  const log = ctx.logger(key);
-  const statusPath = `/${key}/status`;
-  const panelPath = `/${key}/panel`;
-  const configPath = `/${key}/config`;
-  const avatarPath = `/${key}/avatar`;
-  const store = new StateStore(resolved.dataDir);
-  const avatarClient = new ProfileClient({ baseUrl: resolved.baseUrl, token: resolved.token });
-  let landingsRef;
-  ctx.effect(() => ctx.logger.exporter({
-    levels: { default: 2 },
-    export: (message) => {
-      if (message.name !== key) return;
-      const text2 = message.args.map((arg) => typeof arg === "string" ? arg : JSON.stringify(arg)).join(" ");
-      process.stdout.write(`[${key}] ${text2}
-`);
-    }
-  }), `${key}: console log`);
-  let loop;
-  let ring;
-  const snapshot = () => {
-    const fallback = emptySnapshot(resolved, store.agentPath);
-    if (loop === void 0) return withProxyAvatar(fallback, key);
-    return withProxyAvatar({
-      enabled: resolved.token.length > 0,
-      baseUrl: "",
-      presetId: resolved.presetId,
-      ring: ring?.status ?? (resolved.ringEnabled ? "off" : "disabled"),
-      ...ring?.lastFrameAtIso === void 0 ? {} : { ringLastFrameAt: ring.lastFrameAtIso },
-      ...ring?.lastErrorText === void 0 ? {} : { ringLastError: ring.lastErrorText },
-      statePath: store.agentPath,
-      ...loop.snapshot()
-    }, key);
-  };
-  ctx.effect(() => {
-    if (resolved.token.length === 0) {
-      log.warn("\u672A\u914D\u7F6E\u5916\u9A7B\u4EE4\u724C\uFF08token\uFF09\uFF0C\u63D2\u4EF6\u4E0D\u542F\u52A8\uFF1A\u4E8B\u4EF6\u5FAA\u73AF\u4E0E\u54CD\u94C3\u90FD\u4E0D\u4F1A\u8D77\u6765\u3002");
-      return () => void 0;
+var PerchRuntime = class {
+  key;
+  resolved;
+  ctx;
+  log;
+  meta;
+  hooks;
+  configTail = Promise.resolve();
+  store;
+  avatar;
+  disposers = [];
+  loop;
+  ring;
+  landings;
+  started = false;
+  disposed = false;
+  constructor(ctx, config, log, meta = {}, hooks = {}) {
+    this.ctx = ctx;
+    this.log = log;
+    this.meta = meta;
+    this.hooks = hooks;
+    this.key = config.pluginKey;
+    this.resolved = resolveConfig(config, os.homedir());
+    this.store = new StateStore(this.resolved.dataDir);
+    this.avatar = new AvatarProxy({
+      baseUrl: this.resolved.baseUrl,
+      token: this.resolved.token,
+      dataDir: this.resolved.dataDir,
+      log: this.log
+    });
+  }
+  /** 启动：先登记台账，再建循环；首次启动的「跳过历史事件」不阻塞端点响应。 */
+  async start() {
+    if (this.started || this.disposed) return;
+    this.started = true;
+    this.registerRoutes();
+    await recordInstance(this.record());
+    if (this.resolved.token.length === 0) {
+      this.log.warn("\u672A\u914D\u7F6E\u5916\u9A7B\u4EE4\u724C\uFF08token\uFF09\uFF0C\u63D2\u4EF6\u4E0D\u542F\u52A8\uFF1A\u4E8B\u4EF6\u5FAA\u73AF\u4E0E\u54CD\u94C3\u5747\u4E0D\u542F\u52A8\u3002");
+      return;
     }
     const mcp = new McpClient({
-      baseUrl: resolved.baseUrl,
-      token: resolved.token,
-      log: (message) => log.info(message)
+      baseUrl: this.resolved.baseUrl,
+      token: this.resolved.token,
+      log: (message) => this.log.info(message)
     });
     const deliverer = new Deliverer({
-      agents: ctx.agents,
-      sessionController: ctx.sessionController
-    }, (message) => log.info(message));
-    const profile = new ProfileClient({ baseUrl: resolved.baseUrl, token: resolved.token });
+      agents: this.ctx.agents,
+      sessionController: this.ctx.sessionController
+    }, (message) => this.log.info(message));
+    const profile = new ProfileClient({ baseUrl: this.resolved.baseUrl, token: this.resolved.token });
     const presence = new Presence({
-      baseUrl: resolved.baseUrl,
-      token: resolved.token,
-      log: { warn: (message) => log.warn(message) }
+      baseUrl: this.resolved.baseUrl,
+      token: this.resolved.token,
+      log: { warn: (message) => this.log.warn(message) }
     });
     const landings = new Landings({
-      registry: ctx.workspaceRegistry,
-      sessions: ctx.sessionController,
-      store,
-      mode: resolved.landing,
-      memory: resolved.memory,
-      presetId: resolved.presetId,
-      sessionId: resolved.sessionId,
-      workspaceMode: resolved.workspaceMode,
-      workspaceRoot: resolved.workspaceRoot,
-      defaultCwd: resolved.defaultCwd,
-      workspaceTitle: resolved.workspaceTitle,
-      log: (message) => log.info(message)
+      registry: this.ctx.workspaceRegistry,
+      sessions: this.ctx.sessionController,
+      store: this.store,
+      mode: this.resolved.landing,
+      memory: this.resolved.memory,
+      presetId: this.resolved.presetId,
+      sessionId: this.resolved.sessionId,
+      workspaceMode: this.resolved.workspaceMode,
+      workspaceRoot: this.resolved.workspaceRoot,
+      defaultCwd: this.resolved.defaultCwd,
+      workspaceTitle: this.resolved.workspaceTitle,
+      log: (message) => this.log.info(message),
+      ...this.hooks.persistConfig === void 0 ? {} : { persistConfig: this.hooks.persistConfig },
+      // 单会话工作区对齐：按会话列表里的 cwd 解析工作区，不激活会话、不加载事件日志。
+      resolveWorkspace: async (sessionId) => {
+        const current = this.landings;
+        if (current === void 0) throw new Error("\u4E8B\u4EF6\u5FAA\u73AF\u5C1A\u672A\u5C31\u7EEA");
+        return await resolveExistingSessionWorkspace(this.switchDeps(current), sessionId);
+      }
     });
-    landingsRef = landings;
-    ring = resolved.ringEnabled ? new RingClient({
-      baseUrl: resolved.baseUrl,
-      token: resolved.token,
-      log: (message) => log.info(message),
-      onRing: (frame) => loop?.handleRing(frame)
+    this.landings = landings;
+    this.ring = this.resolved.ringEnabled ? new RingClient({
+      baseUrl: this.resolved.baseUrl,
+      token: this.resolved.token,
+      log: (message) => this.log.info(message),
+      onRing: (frame) => this.loop?.handleRing(frame)
     }) : void 0;
-    loop = new EventLoop({
-      ctx,
+    this.loop = new EventLoop({
+      ctx: this.ctx,
       mcp,
       profile,
-      ring,
-      store,
+      ring: this.ring,
+      store: this.store,
       landings,
       deliverer,
       presence,
-      log,
-      presetId: resolved.presetId,
-      memory: resolved.memory,
-      pollIntervalMs: resolved.pollIntervalMs,
-      toolRefreshMs: resolved.toolRefreshMs,
+      log: this.log,
+      presetId: this.resolved.presetId,
+      memory: this.resolved.memory,
+      pollIntervalMs: this.resolved.pollIntervalMs,
+      toolRefreshMs: this.resolved.toolRefreshMs,
       maxEventsPerFetch: MAX_EVENTS_PER_FETCH,
       maxRetries: MAX_RETRIES,
-      allowWakeFrame: resolved.landing === "per-frame"
+      allowWakeFrame: this.resolved.landing === "per-frame"
     });
-    log.info(
-      `\u6816\u6728\u63D2\u4EF6\u52A0\u8F7D\uFF1AdataDir=${resolved.dataDir} workspaceRoot=${resolved.workspaceRoot} preset=${resolved.presetId} landing=${resolved.landing} workspace=${resolved.workspaceMode} memory=${resolved.memory}`
+    this.log.info(
+      `\u6816\u6728\u5B9E\u4F8B\u52A0\u8F7D\uFF1Akey=${this.key} dataDir=${this.resolved.dataDir} workspaceRoot=${this.resolved.workspaceRoot} landing=${this.resolved.landing} workspace=${this.resolved.workspaceMode} memory=${this.resolved.memory}`
     );
-    void loop.start().then((started) => {
-      if (!started) return;
-      ring?.start();
-      return recordInstance({
-        key,
-        dataDir: resolved.dataDir,
-        statusPath,
-        configPath,
-        landing: landings.agentState.landing,
-        memory: landings.agentState.memory,
-        // 台账写生效值：启动后 load() 可能已用状态里的会话覆盖配置默认值
-        sessionId: landings.sessionId,
-        ...landings.agentState.agentId === void 0 ? {} : { agentId: landings.agentState.agentId },
-        ...landings.agentState.endpointId === void 0 ? {} : { endpointId: landings.agentState.endpointId },
-        ...landings.agentState.agentName === void 0 ? {} : { agentName: landings.agentState.agentName },
-        updatedAt: (/* @__PURE__ */ new Date()).toISOString()
-      });
+    void this.loop.start().then((started) => {
+      if (!started || this.disposed) return;
+      this.ring?.start();
+      return recordInstance(this.record());
     }).catch((error) => {
-      log.error(`\u6816\u6728\u542F\u52A8\u5F02\u5E38\uFF1A${error instanceof Error ? error.stack ?? error.message : String(error)}`);
+      this.log.error(`\u6816\u6728\u542F\u52A8\u5F02\u5E38\uFF1A${error instanceof Error ? error.stack ?? error.message : String(error)}`);
     });
-    return () => {
-      const current = loop;
-      loop = void 0;
-      landingsRef = void 0;
-      void current?.stop();
-      ring = void 0;
-    };
-  }, `${key}: event loop`);
-  ctx.effect(() => ctx.webServer.register({
-    kind: "exact",
-    path: statusPath,
-    handler: (_req, res) => {
-      const body = JSON.stringify(
-        statusPayload(name, snapshot(), {
-          tokenConfigured: resolved.token.length > 0,
-          presetId: resolved.presetId
-        }),
-        null,
-        2
-      );
-      res.writeHead(200, {
-        "Content-Type": "application/json; charset=utf-8",
-        "Cache-Control": "no-store"
-      });
-      res.end(body);
+  }
+  /** 停止：先摘端点，再停循环，最后移除台账；数据目录保留，重新接入可复用历史。 */
+  async stop() {
+    this.disposed = true;
+    for (const dispose of this.disposers.splice(0)) {
+      try {
+        dispose();
+      } catch {
+      }
     }
-  }), `${key}: status route`);
-  ctx.effect(() => ctx.webServer.register({
-    kind: "exact",
-    path: panelPath,
-    handler: (_req, res) => {
+    const current = this.loop;
+    this.loop = void 0;
+    this.ring = void 0;
+    this.landings = void 0;
+    try {
+      await current?.stop();
+    } catch (error) {
+      this.log.warn(`\u505C\u6B62\u5B9E\u4F8B\u5931\u8D25\uFF1A${error instanceof Error ? error.message : String(error)}`);
+    }
+    await removeInstanceRecord(this.key);
+  }
+  record() {
+    const state = this.landings?.agentState;
+    const agentId = state?.agentId ?? this.meta.agentId;
+    const endpointId = state?.endpointId ?? this.meta.endpointId;
+    const agentName = state?.agentName ?? this.meta.agentName;
+    return {
+      key: this.key,
+      dataDir: this.resolved.dataDir,
+      statusPath: `/${this.key}/status`,
+      configPath: `/${this.key}/config`,
+      landing: state?.landing ?? this.resolved.landing,
+      memory: state?.memory ?? this.resolved.memory,
+      sessionId: this.landings?.sessionId ?? this.resolved.sessionId,
+      ...agentId === void 0 ? {} : { agentId },
+      ...endpointId === void 0 ? {} : { endpointId },
+      ...agentName === void 0 || agentName === "" ? {} : { agentName },
+      updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+    };
+  }
+  snapshot() {
+    const fallback = emptySnapshot(this.resolved, this.store.agentPath);
+    if (this.loop === void 0) return withProxyAvatar(fallback, this.key);
+    return withProxyAvatar({
+      enabled: this.resolved.token.length > 0,
+      baseUrl: "",
+      presetId: this.resolved.presetId,
+      ring: this.ring?.status ?? (this.resolved.ringEnabled ? "off" : "disabled"),
+      ...this.ring?.lastFrameAtIso === void 0 ? {} : { ringLastFrameAt: this.ring.lastFrameAtIso },
+      ...this.ring?.lastErrorText === void 0 ? {} : { ringLastError: this.ring.lastErrorText },
+      statePath: this.store.agentPath,
+      ...this.loop.snapshot()
+    }, this.key);
+  }
+  statusPayload(warnings = []) {
+    return statusPayload(PLUGIN_NAME, this.snapshot(), {
+      tokenConfigured: this.resolved.token.length > 0,
+      presetId: this.resolved.presetId
+    }, warnings);
+  }
+  registerRoutes() {
+    const register = (path, handler, label) => {
+      this.disposers.push(this.ctx.webServer.register({ kind: "exact", path, handler }));
+      this.log.info(`${label}\uFF1A${path}`);
+    };
+    register(`/${this.key}/status`, (_req, res) => {
+      writeJson(res, 200, this.statusPayload());
+    }, "\u72B6\u6001\u7AEF\u70B9");
+    register(`/${this.key}/panel`, (_req, res) => {
       res.writeHead(200, {
         "Content-Type": "text/html; charset=utf-8",
         "Cache-Control": "no-store"
       });
-      res.end(renderPanelHtml(snapshot()));
-    }
-  }), `${key}: panel route`);
-  ctx.effect(() => ctx.webServer.register({
-    kind: "exact",
-    path: configPath,
-    handler: async (req, res) => {
-      let body;
-      try {
-        body = await readJsonBody(req);
-      } catch {
-        writeJson(res, 400, { ok: false, reason: "\u8BF7\u6C42\u4F53\u4E0D\u662F\u5408\u6CD5 JSON" });
+      res.end(renderPanelHtml(this.snapshot()));
+    }, "\u9762\u677F");
+    register(`/${this.key}/config`, (req, res) => {
+      void this.handleConfig(req, res);
+    }, "\u843D\u70B9\u5199\u5165");
+    register(`/${this.key}/avatar`, (req, res) => {
+      if (this.loop === void 0) {
+        writeJson(res, 503, { ok: false, reason: "\u4E8B\u4EF6\u5FAA\u73AF\u5C1A\u672A\u542F\u52A8" });
         return;
       }
-      const parsed = parseLandingPatch(body);
-      if (!parsed.ok) {
-        writeJson(res, 400, { ok: false, reason: parsed.reason });
-        return;
-      }
-      const landings = landingsRef;
-      if (landings === void 0) {
-        writeJson(res, 503, { ok: false, reason: "\u4E8B\u4EF6\u5FAA\u73AF\u8FD8\u6CA1\u8D77\u6765" });
-        return;
-      }
-      try {
-        await landings.reconfigure(parsed.patch);
-      } catch (error) {
+      void this.avatar.handle(req, res, async () => {
+        await this.loop?.refreshProfile();
+      });
+    }, "\u5934\u50CF\u4EE3\u7406");
+  }
+  /** 写接口串行执行：同一实例上的两次保存与切换不会交错修改落点与会话设置。 */
+  handleConfig(req, res) {
+    const run = this.configTail.then(
+      () => this.applyConfig(req, res),
+      () => this.applyConfig(req, res)
+    );
+    this.configTail = run.then(() => void 0, () => void 0);
+    return run.catch((error) => {
+      if (!res.headersSent) {
         writeJson(res, 500, { ok: false, reason: error instanceof Error ? error.message : String(error) });
+      }
+    });
+  }
+  async applyConfig(req, res) {
+    if (this.disposed) {
+      writeJson(res, 503, { ok: false, reason: "\u5B9E\u4F8B\u5DF2\u505C\u6B62" });
+      return;
+    }
+    let body;
+    try {
+      body = await readJsonBody(req);
+    } catch {
+      writeJson(res, 400, { ok: false, reason: "\u8BF7\u6C42\u4F53\u4E0D\u662F\u5408\u6CD5 JSON" });
+      return;
+    }
+    const parsed = parseLandingPatch(body);
+    if (!parsed.ok) {
+      writeJson(res, 400, { ok: false, reason: parsed.reason });
+      return;
+    }
+    const landings = this.landings;
+    if (landings === void 0) {
+      writeJson(res, 503, { ok: false, reason: "\u4E8B\u4EF6\u5FAA\u73AF\u5C1A\u672A\u542F\u52A8" });
+      return;
+    }
+    const patch = parsed.patch;
+    const currentMode = landings.agentState.landing;
+    const currentSession = landings.sessionId.trim();
+    const switchSession = currentMode === "single" && currentSession !== "" && patch.mode === "single" && patch.sessionId.trim() !== currentSession;
+    let warnings = [];
+    try {
+      if (switchSession) {
+        const outcome = await runSessionSwitch(this.switchDeps(landings), patch.sessionId);
+        warnings = outcome.warnings;
+      } else {
+        let workspace;
+        if (patch.mode === "single" && patch.sessionId.trim() !== "") {
+          workspace = await resolveExistingSessionWorkspace(
+            this.switchDeps(landings),
+            patch.sessionId.trim()
+          );
+        }
+        await landings.reconfigure({ mode: patch.mode, sessionId: patch.sessionId }, workspace);
+      }
+    } catch (error) {
+      if (error instanceof SessionSwitchError) {
+        this.log.warn(`\u5207\u6362\u4F1A\u8BDD\u5931\u8D25\uFF1A${error.message}`);
+        writeJson(res, error.status, {
+          ok: false,
+          reason: error.message,
+          ...error.createdSessionId === void 0 ? {} : { createdSessionId: error.createdSessionId }
+        });
         return;
       }
-      log.info(
-        "\u843D\u70B9\u5207\u6362\uFF1Alanding=" + parsed.patch.mode + (parsed.patch.sessionId === "" ? "" : " sessionId=" + parsed.patch.sessionId)
-      );
-      writeJson(res, 200, statusPayload(name, snapshot(), {
-        tokenConfigured: resolved.token.length > 0,
-        presetId: resolved.presetId
-      }));
+      this.log.warn(`\u843D\u70B9\u5199\u5165\u5931\u8D25\uFF1A${error instanceof Error ? error.message : String(error)}`);
+      writeJson(res, 500, { ok: false, reason: error instanceof Error ? error.message : String(error) });
+      return;
     }
-  }), `${key}: config route`);
+    this.resolved.landing = landings.agentState.landing;
+    this.resolved.sessionId = landings.sessionId;
+    this.log.info(
+      "\u843D\u70B9\u5207\u6362\uFF1Alanding=" + landings.agentState.landing + (landings.sessionId === "" ? "" : " sessionId=" + landings.sessionId) + (switchSession ? "\uFF08\u4F1A\u8BDD\u5207\u6362\u4E8B\u52A1\uFF09" : "")
+    );
+    try {
+      await recordInstance(this.record());
+    } catch {
+    }
+    writeJson(res, 200, this.statusPayload(warnings));
+  }
+  /** 装配切换事务需要的宿主服务；缺失权限预设或模型接口时由事务明确拒绝。 */
+  switchDeps(landings) {
+    const loop = this.loop;
+    if (loop === void 0) throw new SessionSwitchError(503, "\u4E8B\u4EF6\u5FAA\u73AF\u5C1A\u672A\u542F\u52A8");
+    const getService = (name2) => {
+      const ctx = this.ctx;
+      try {
+        if (typeof ctx.get === "function") {
+          const value = ctx.get(name2);
+          if (value !== void 0) return value;
+        }
+      } catch {
+      }
+      return ctx[name2];
+    };
+    const permissionPresets = getService("permissionPresets");
+    const agentPresets = getService("agentPresets");
+    const controller = this.ctx.sessionController;
+    const selectModel = controller.selectModel;
+    return {
+      landings,
+      loop: {
+        pause: async () => {
+          await loop.pause();
+          if (this.disposed) throw new SessionSwitchError(503, "\u5B9E\u4F8B\u5DF2\u505C\u6B62");
+        },
+        resume: () => loop.resume(),
+        recentEvents: () => loop.recentEvents(),
+        detachSession: (sessionId) => {
+          loop.detachSession(sessionId);
+        }
+      },
+      workspaces: {
+        resolveByPath: async (path) => {
+          const registry = this.ctx.workspaceRegistry;
+          if (typeof registry.resolveByPath !== "function") {
+            throw new SessionSwitchError(500, "\u5BBF\u4E3B\u672A\u63D0\u4F9B\u6309\u8DEF\u5F84\u67E5\u8BE2\u5DE5\u4F5C\u533A\u7684\u63A5\u53E3\uFF0C\u65E0\u6CD5\u786E\u8BA4\u65B0\u4F1A\u8BDD\u5C5E\u4E8E\u540C\u4E00\u5DE5\u4F5C\u533A");
+          }
+          return await registry.resolveByPath(path);
+        }
+      },
+      services: {
+        resolveAgent: (sessionId) => controller.resolveAgent(sessionId),
+        ...typeof selectModel === "function" ? { selectModel: (request) => selectModel.call(controller, request) } : {},
+        ...typeof controller.list === "function" ? {
+          listSessions: async () => {
+            const result = await controller.list({});
+            return result.items.map((item) => {
+              const record = item;
+              return {
+                sessionId: typeof record.sessionId === "string" ? record.sessionId : "",
+                ...typeof record.cwd === "string" ? { cwd: record.cwd } : {}
+              };
+            }).filter((item) => item.sessionId !== "");
+          }
+        } : {},
+        ...permissionPresets === void 0 ? {} : { permissionPresets },
+        ...agentPresets === void 0 ? {} : { agentPresets }
+      },
+      log: (message) => this.log.info(message),
+      state: {
+        get cursor() {
+          return landings.agentState.cursor;
+        },
+        get agentId() {
+          return landings.agentState.agentId;
+        },
+        get endpointId() {
+          return landings.agentState.endpointId;
+        },
+        get agentName() {
+          return landings.agentState.agentName;
+        }
+      }
+    };
+  }
+};
+
+// src/managed.ts
+import { chmod, mkdir as mkdir5, readFile as readFile4, rename as rename2, writeFile as writeFile4 } from "node:fs/promises";
+import { homedir as homedir2 } from "node:os";
+import { dirname, join as join5 } from "node:path";
+var MANAGED_STORE_VERSION = 1;
+var KEY_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
+function managerStorePath(home = homedir2(), dshHome) {
+  const root = (dshHome ?? process.env.DSH_HOME ?? "").trim() || join5(home, ".dsh");
+  return join5(root, "copree-perch", "instances.json");
+}
+function instanceKeyForAgent(agentId) {
+  return `copree-perch-${agentId}`;
+}
+function defaultManagedInstance(key, baseUrl, token) {
+  return {
+    key,
+    baseUrl: normalizeBaseUrl(baseUrl.trim()),
+    token: token.trim(),
+    landing: "per-frame",
+    memory: "platform",
+    ringEnabled: true,
+    presetId: "",
+    sessionId: "",
+    workspaceMode: "dedicated",
+    workspaceRoot: "",
+    defaultCwd: "",
+    workspaceTitle: "",
+    pollIntervalMs: 2e3,
+    toolRefreshMs: 6e4
+  };
+}
+function toRuntimeConfig(instance) {
+  return {
+    pluginKey: instance.key,
+    baseUrl: instance.baseUrl,
+    token: instance.token,
+    dataDir: instance.dataDir ?? "",
+    pollIntervalMs: instance.pollIntervalMs,
+    ringEnabled: instance.ringEnabled,
+    presetId: instance.presetId,
+    landing: instance.landing,
+    sessionId: instance.sessionId,
+    memory: instance.memory,
+    workspaceMode: instance.workspaceMode,
+    workspaceRoot: instance.workspaceRoot,
+    defaultCwd: instance.defaultCwd,
+    workspaceTitle: instance.workspaceTitle,
+    toolRefreshMs: instance.toolRefreshMs
+  };
+}
+function instanceFromLegacyConfig(config, home) {
+  const key = (config.pluginKey ?? "").trim() || "copree-perch";
+  const resolved = resolveConfig({ ...config, pluginKey: key }, home);
+  return {
+    key,
+    baseUrl: resolved.baseUrl,
+    token: resolved.token,
+    landing: resolved.landing,
+    memory: resolved.memory,
+    ringEnabled: resolved.ringEnabled,
+    presetId: resolved.presetId,
+    sessionId: resolved.sessionId,
+    workspaceMode: resolved.workspaceMode,
+    workspaceRoot: config.workspaceRoot.trim(),
+    defaultCwd: config.defaultCwd.trim(),
+    workspaceTitle: resolved.workspaceTitle,
+    pollIntervalMs: resolved.pollIntervalMs,
+    toolRefreshMs: resolved.toolRefreshMs,
+    ...config.dataDir.trim() === "" ? {} : { dataDir: resolved.dataDir }
+  };
+}
+function isRecord(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function optionalString(value) {
+  if (value === void 0) return void 0;
+  if (typeof value !== "string") return null;
+  return value;
+}
+function optionalNumber(value) {
+  if (value === void 0) return void 0;
+  if (typeof value !== "number" || !Number.isFinite(value)) return null;
+  return value;
+}
+function parseManagedInstance(raw) {
+  if (!isRecord(raw)) return null;
+  if (typeof raw.key !== "string" || !KEY_PATTERN.test(raw.key)) return null;
+  if (typeof raw.token !== "string" || raw.token.trim() === "") return null;
+  if (typeof raw.baseUrl !== "string" || raw.baseUrl.trim() === "") return null;
+  if (raw.landing !== "per-frame" && raw.landing !== "single") return null;
+  if (raw.memory !== "platform" && raw.memory !== "local") return null;
+  if (raw.workspaceMode !== "dedicated" && raw.workspaceMode !== "default") return null;
+  if (typeof raw.ringEnabled !== "boolean") return null;
+  const { presetId, sessionId, workspaceRoot, defaultCwd, workspaceTitle: workspaceTitle2 } = raw;
+  if (typeof presetId !== "string" || typeof sessionId !== "string" || typeof workspaceRoot !== "string" || typeof defaultCwd !== "string" || typeof workspaceTitle2 !== "string") {
+    return null;
+  }
+  const { pollIntervalMs, toolRefreshMs } = raw;
+  if (typeof pollIntervalMs !== "number" || !Number.isFinite(pollIntervalMs) || typeof toolRefreshMs !== "number" || !Number.isFinite(toolRefreshMs)) {
+    return null;
+  }
+  const dataDir = optionalString(raw.dataDir);
+  const agentId = optionalNumber(raw.agentId);
+  const endpointId = optionalNumber(raw.endpointId);
+  const agentName = optionalString(raw.agentName);
+  if (dataDir === null || agentId === null || endpointId === null || agentName === null) return null;
+  const baseUrl = normalizeBaseUrl(raw.baseUrl.trim());
+  try {
+    const parsed = new URL(baseUrl);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+  } catch {
+    return null;
+  }
+  return {
+    key: raw.key,
+    baseUrl,
+    token: raw.token.trim(),
+    landing: raw.landing,
+    memory: raw.memory,
+    ringEnabled: raw.ringEnabled,
+    presetId,
+    sessionId,
+    workspaceMode: raw.workspaceMode,
+    workspaceRoot,
+    defaultCwd,
+    workspaceTitle: workspaceTitle2,
+    pollIntervalMs,
+    toolRefreshMs,
+    ...dataDir === void 0 || dataDir === "" ? {} : { dataDir },
+    ...agentId === void 0 ? {} : { agentId },
+    ...endpointId === void 0 ? {} : { endpointId },
+    ...agentName === void 0 || agentName === "" ? {} : { agentName }
+  };
+}
+function parseManagedStore(raw) {
+  if (!isRecord(raw) || raw.version !== MANAGED_STORE_VERSION || !Array.isArray(raw.instances)) return null;
+  const instances = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const item of raw.instances) {
+    const parsed = parseManagedInstance(item);
+    if (parsed === null || seen.has(parsed.key)) return null;
+    seen.add(parsed.key);
+    instances.push(parsed);
+  }
+  return { version: MANAGED_STORE_VERSION, instances };
+}
+function serializeManagedStore(instances) {
+  const store = { version: MANAGED_STORE_VERSION, instances };
+  return JSON.stringify(store, null, 2) + "\n";
+}
+async function readManagedStore(path) {
+  let text2;
+  try {
+    text2 = await readFile4(path, "utf8");
+  } catch (error) {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  }
+  let raw = null;
+  try {
+    raw = JSON.parse(text2);
+  } catch {
+    raw = null;
+  }
+  const parsed = parseManagedStore(raw);
+  if (parsed !== null) return parsed.instances;
+  const backup = `${path}.corrupt-${Date.now()}`;
+  try {
+    await rename2(path, backup);
+  } catch {
+  }
+  return [];
+}
+async function writeManagedStore(path, instances) {
+  await mkdir5(dirname(path), { recursive: true, mode: 448 });
+  const temp = `${path}.${process.pid}.tmp`;
+  await writeFile4(temp, serializeManagedStore(instances), { encoding: "utf8", mode: 384 });
+  await chmod(temp, 384);
+  await rename2(temp, path);
+}
+function parseAddInstanceRequest(body, defaultBaseUrl) {
+  if (!isRecord(body)) return { ok: false, reason: "\u8BF7\u6C42\u4F53\u5FC5\u987B\u662F\u4E00\u4E2A\u5BF9\u8C61" };
+  const token = typeof body.token === "string" ? body.token.trim() : "";
+  if (token === "") return { ok: false, reason: "\u7F3A\u5C11\u5916\u9A7B\u4EE4\u724C" };
+  if (token.length > 256) return { ok: false, reason: "\u5916\u9A7B\u4EE4\u724C\u8FC7\u957F" };
+  const rawBase = typeof body.baseUrl === "string" ? body.baseUrl.trim() : "";
+  const baseUrl = normalizeBaseUrl(rawBase === "" ? defaultBaseUrl.trim() : rawBase);
+  try {
+    const parsed = new URL(baseUrl);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return { ok: false, reason: "Copree \u5730\u5740\u5FC5\u987B\u4F7F\u7528 http \u6216 https" };
+    }
+    if (parsed.username !== "" || parsed.password !== "") {
+      return { ok: false, reason: "Copree \u5730\u5740\u4E0D\u80FD\u5305\u542B\u7528\u6237\u540D\u6216\u5BC6\u7801" };
+    }
+  } catch {
+    return { ok: false, reason: "Copree \u5730\u5740\u683C\u5F0F\u4E0D\u6B63\u786E" };
+  }
+  return { ok: true, baseUrl, token };
+}
+function findDuplicateInstance(instances, candidate) {
+  const token = candidate.token.trim();
+  return instances.find((item) => item.token === token || candidate.agentId !== void 0 && item.agentId === candidate.agentId || candidate.endpointId !== void 0 && item.endpointId === candidate.endpointId);
+}
+function withInstanceLanding(instance, change) {
+  return { ...instance, landing: change.landing, sessionId: change.sessionId };
+}
+async function persistInstanceLanding(path, key, change) {
+  const instances = await readManagedStore(path);
+  const index = instances.findIndex((item) => item.key === key);
+  if (index < 0) throw new Error(`\u5B9E\u4F8B ${key} \u4E0D\u5728\u7BA1\u7406\u5668\u914D\u7F6E\u4E2D`);
+  const next = instances.map((item, at) => at === index ? withInstanceLanding(item, change) : item);
+  await writeManagedStore(path, next);
+}
+function parseRemoveInstanceRequest(body) {
+  if (!isRecord(body) || typeof body.key !== "string") return null;
+  const key = body.key.trim();
+  if (!KEY_PATTERN.test(key)) return null;
+  return { key };
+}
+
+// src/index.ts
+var name = "dsh-copree-perch";
+var inject = ["sessionController", "agents", "webServer", "workspaceRegistry"];
+var DEFAULT_BASE_URL = "http://127.0.0.1:5228";
+var SESSION_ROUTE = "/copree-perch/sessions";
+var INSTANCES_ROUTE = "/copree-perch/instances";
+function reasonOf2(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+function isJsonRequest(req) {
+  const headers = req.headers;
+  const raw = headers?.["content-type"];
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  return (String(value ?? "").split(";").at(0) ?? "").trim().toLowerCase() === "application/json";
+}
+function apply(ctx, config) {
+  const log = ctx.logger("copree-perch-manager");
+  const entry = resolveConfig(config, os2.homedir());
+  const entryKey = (config.pluginKey ?? "").trim() || "copree-perch";
+  if (entryKey !== "copree-perch") {
+    log.info(`\u6761\u76EE ${entryKey} \u7531\u7BA1\u7406\u5668\u63A5\u7BA1\uFF0C\u4E0D\u518D\u5355\u72EC\u542F\u52A8\u3002`);
+    return;
+  }
+  const baseUrl = normalizeBaseUrl(config.baseUrl.trim() || DEFAULT_BASE_URL);
+  const storePath = managerStorePath(os2.homedir());
+  const runtimes = /* @__PURE__ */ new Map();
+  let disposed = false;
+  let mutationTail = Promise.resolve();
+  const withMutation = (task) => {
+    const run = mutationTail.then(task, task);
+    mutationTail = run.then(() => void 0, () => void 0);
+    return run;
+  };
+  ctx.effect(() => ctx.logger.exporter({
+    levels: { default: 2 },
+    export: (message) => {
+      if (!message.name.startsWith("copree-perch")) return;
+      const text2 = message.args.map((arg) => typeof arg === "string" ? arg : JSON.stringify(arg)).join(" ");
+      process.stdout.write(`[${message.name}] ${text2}
+`);
+    }
+  }), "copree-perch: console log");
+  const createRuntime = (instance) => new PerchRuntime(
+    ctx,
+    toRuntimeConfig(instance),
+    ctx.logger(instance.key),
+    {
+      agentId: instance.agentId,
+      endpointId: instance.endpointId,
+      agentName: instance.agentName
+    },
+    {
+      // 与增删实例共用一条串行队列：落点回写不会覆盖同时进行的实例增删。
+      persistConfig: (change) => withMutation(
+        () => persistInstanceLanding(storePath, instance.key, change)
+      )
+    }
+  );
+  const startInstance = async (instance) => {
+    const runtime = createRuntime(instance);
+    runtimes.set(instance.key, runtime);
+    try {
+      await runtime.start();
+    } catch (error) {
+      runtimes.delete(instance.key);
+      await runtime.stop().catch(() => void 0);
+      throw error;
+    }
+    return runtime;
+  };
+  const ready = (async () => {
+    let instances = await readManagedStore(storePath);
+    if (instances.length === 0 && entry.token.length > 0) {
+      const migrated = instanceFromLegacyConfig(config, os2.homedir());
+      const record = (await listInstances()).find((item) => item.key === migrated.key);
+      if (record !== void 0) {
+        if (record.agentId !== void 0) migrated.agentId = record.agentId;
+        if (record.endpointId !== void 0) migrated.endpointId = record.endpointId;
+        if (record.agentName !== void 0) migrated.agentName = record.agentName;
+      }
+      instances = [migrated];
+      await writeManagedStore(storePath, instances);
+      log.info(`\u65E7\u6761\u76EE\u914D\u7F6E\u5DF2\u8FC1\u5165\u7BA1\u7406\u5668\uFF1A${migrated.key}`);
+    } else if (instances.length > 0 && entry.token.length > 0) {
+      log.info("\u7BA1\u7406\u5668\u914D\u7F6E\u5DF2\u5B58\u5728\uFF0C\u5FFD\u7565 Cordis \u914D\u7F6E\u4E2D\u7684\u65E7 token \u5B57\u6BB5\u3002");
+    }
+    for (const instance of instances) {
+      if (disposed) return;
+      try {
+        await startInstance(instance);
+      } catch (error) {
+        log.error(`\u6062\u590D\u5B9E\u4F8B ${instance.key} \u5931\u8D25\uFF1A${reasonOf2(error)}`);
+      }
+    }
+    const active = new Set(instances.map((item) => item.key));
+    const stale = (await listInstances()).filter((item) => !active.has(item.key));
+    await Promise.all(stale.map((item) => removeInstanceRecord(item.key)));
+  })().catch((error) => {
+    log.error(`\u7BA1\u7406\u5668\u521D\u59CB\u5316\u5931\u8D25\uFF1A${reasonOf2(error)}`);
+  });
+  const handleAdd = (req, res) => withMutation(async () => {
+    await ready;
+    if (!isJsonRequest(req)) {
+      writeJson(res, 415, { ok: false, reason: "\u8BF7\u6C42\u4F53\u5FC5\u987B\u4F7F\u7528 application/json" });
+      return;
+    }
+    let body;
+    try {
+      body = await readJsonBody(req);
+    } catch {
+      writeJson(res, 400, { ok: false, reason: "\u8BF7\u6C42\u4F53\u4E0D\u662F\u5408\u6CD5 JSON" });
+      return;
+    }
+    const parsed = parseAddInstanceRequest(body, baseUrl);
+    if (!parsed.ok) {
+      writeJson(res, 400, { ok: false, reason: parsed.reason });
+      return;
+    }
+    const instances = await readManagedStore(storePath);
+    let profile;
+    try {
+      profile = await new ProfileClient({ baseUrl: parsed.baseUrl, token: parsed.token }).fetch();
+    } catch (error) {
+      const message = reasonOf2(error);
+      const rejected = /HTTP (401|403)\b/.test(message);
+      writeJson(res, rejected ? 401 : 502, {
+        ok: false,
+        reason: rejected ? "\u5916\u9A7B\u4EE4\u724C\u65E0\u6548\u6216\u5DF2\u64A4\u9500" : `\u65E0\u6CD5\u8FDE\u63A5 Copree \u670D\u52A1\uFF1A${message}`
+      });
+      return;
+    }
+    const duplicate = findDuplicateInstance(instances, {
+      token: parsed.token,
+      agentId: profile.identity.id,
+      endpointId: profile.endpoint.id
+    });
+    if (duplicate !== void 0) {
+      writeJson(res, 409, {
+        ok: false,
+        reason: `\u8FD9\u53EA AI \u5DF2\u63A5\u5165\u6816\u6728\uFF08${duplicate.agentName ?? duplicate.key}\uFF09\u3002\u9700\u8981\u66F4\u6362\u4EE4\u724C\u65F6\uFF0C\u5148\u79FB\u9664\u8BE5\u5B9E\u4F8B\u518D\u91CD\u65B0\u6DFB\u52A0\u3002`
+      });
+      return;
+    }
+    const key = instanceKeyForAgent(profile.identity.id);
+    const instance = {
+      ...defaultManagedInstance(key, parsed.baseUrl, parsed.token),
+      agentId: profile.identity.id,
+      endpointId: profile.endpoint.id,
+      agentName: profile.identity.name
+    };
+    const next = [...instances, instance];
+    try {
+      await writeManagedStore(storePath, next);
+      await startInstance(instance);
+    } catch (error) {
+      try {
+        await writeManagedStore(storePath, instances);
+      } catch {
+      }
+      const failed = runtimes.get(key);
+      if (failed !== void 0) {
+        runtimes.delete(key);
+        await failed.stop().catch(() => void 0);
+      }
+      writeJson(res, 500, { ok: false, reason: `\u4FDD\u5B58\u5B9E\u4F8B\u5931\u8D25\uFF1A${reasonOf2(error)}` });
+      return;
+    }
+    log.info(`\u5B9E\u4F8B\u5DF2\u6DFB\u52A0\uFF1Akey=${key} agent=${profile.identity.id} endpoint=${profile.endpoint.id}`);
+    writeJson(res, 201, { ok: true, key });
+  });
+  const handleRemove = (req, res) => withMutation(async () => {
+    await ready;
+    if (!isJsonRequest(req)) {
+      writeJson(res, 415, { ok: false, reason: "\u8BF7\u6C42\u4F53\u5FC5\u987B\u4F7F\u7528 application/json" });
+      return;
+    }
+    let body;
+    try {
+      body = await readJsonBody(req);
+    } catch {
+      writeJson(res, 400, { ok: false, reason: "\u8BF7\u6C42\u4F53\u4E0D\u662F\u5408\u6CD5 JSON" });
+      return;
+    }
+    const parsed = parseRemoveInstanceRequest(body);
+    if (parsed === null) {
+      writeJson(res, 400, { ok: false, reason: "\u7F3A\u5C11\u6709\u6548\u7684\u5B9E\u4F8B\u6807\u8BC6" });
+      return;
+    }
+    const instances = await readManagedStore(storePath);
+    if (!instances.some((item) => item.key === parsed.key)) {
+      writeJson(res, 404, { ok: false, reason: "\u5B9E\u4F8B\u4E0D\u5B58\u5728" });
+      return;
+    }
+    const next = instances.filter((item) => item.key !== parsed.key);
+    try {
+      await writeManagedStore(storePath, next);
+    } catch (error) {
+      writeJson(res, 500, { ok: false, reason: `\u4FDD\u5B58\u5B9E\u4F8B\u914D\u7F6E\u5931\u8D25\uFF1A${reasonOf2(error)}` });
+      return;
+    }
+    const runtime = runtimes.get(parsed.key);
+    if (runtime !== void 0) {
+      runtimes.delete(parsed.key);
+      await runtime.stop().catch((error) => {
+        log.warn(`\u505C\u6B62\u5B9E\u4F8B ${parsed.key} \u5931\u8D25\uFF1A${reasonOf2(error)}`);
+      });
+    } else {
+      await removeInstanceRecord(parsed.key);
+    }
+    log.info(`\u5B9E\u4F8B\u5DF2\u79FB\u9664\uFF1Akey=${parsed.key}\uFF08\u6570\u636E\u76EE\u5F55\u4FDD\u7559\uFF09`);
+    writeJson(res, 200, { ok: true });
+  });
   ctx.effect(() => ctx.webServer.register({
     kind: "exact",
-    path: avatarPath,
-    handler: async (req, res) => {
-      const current = loop;
-      if (current === void 0) {
-        writeJson(res, 503, { ok: false, reason: "\u4E8B\u4EF6\u5FAA\u73AF\u8FD8\u6CA1\u8D77\u6765" });
-        return;
-      }
-      const request = req;
-      if (request.method === "GET") {
-        let filename = "";
-        try {
-          filename = new URL(request.url ?? "", "http://localhost").searchParams.get("file") ?? "";
-        } catch {
-          filename = "";
-        }
-        if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(filename)) {
-          writeJson(res, 400, { ok: false, reason: "\u6587\u4EF6\u540D\u4E0D\u5408\u6CD5" });
-          return;
-        }
-        const cacheDir = join4(resolved.dataDir, "avatars");
-        const cachePath = join4(cacheDir, filename);
-        try {
-          const cached = await readFile3(cachePath);
-          log.info(`\u5934\u50CF\uFF1A\u547D\u4E2D\u672C\u5730\u7F13\u5B58 ${filename}\uFF08${cached.byteLength} \u5B57\u8282\uFF09`);
-          res.writeHead(200, {
-            "content-type": typeOfFilename(filename),
-            // 文件名不变内容就不变：可以长缓存，换头像时 URL 会变
-            "cache-control": "public, max-age=604800, immutable"
-          });
-          res.end(cached);
-          return;
-        } catch {
-        }
-        try {
-          const fetched = await avatarClient.fetchAvatarBytes(`/api/fs/download-avatar/${filename}`);
-          const bytes2 = Buffer.from(fetched.bytes);
-          await mkdir4(cacheDir, { recursive: true });
-          await writeFile3(cachePath, bytes2);
-          log.info(`\u5934\u50CF\uFF1A\u56DE\u6E90\u5E76\u843D\u76D8 ${filename}\uFF08${bytes2.byteLength} \u5B57\u8282\uFF09`);
-          res.writeHead(200, {
-            "content-type": fetched.type,
-            "cache-control": "public, max-age=604800, immutable"
-          });
-          res.end(bytes2);
-        } catch (error) {
-          writeJson(res, 502, {
-            ok: false,
-            reason: error instanceof Error ? error.message : String(error)
-          });
-        }
-        return;
-      }
-      const rawType = request.headers?.["content-type"];
-      const contentType = String(rawType ?? "").split(";")[0]?.trim() ?? "";
-      if (!contentType.startsWith("image/")) {
-        writeJson(res, 415, { ok: false, reason: "\u53EA\u63A5\u53D7\u56FE\u7247\uFF08PNG / JPEG / WebP / GIF\uFF09" });
-        return;
-      }
-      let bytes;
-      try {
-        bytes = await readRawBody(req, AVATAR_MAX_BYTES);
-      } catch {
-        writeJson(res, 413, { ok: false, reason: "\u56FE\u7247\u592A\u5927\uFF08\u4E0A\u9650 10MB\uFF09" });
-        return;
-      }
-      if (bytes.byteLength === 0) {
-        writeJson(res, 400, { ok: false, reason: "\u7A7A\u6587\u4EF6" });
-        return;
-      }
-      try {
-        await avatarClient.uploadAvatar(bytes, contentType);
-        await current.refreshProfile().catch((error) => {
-          log.warn("\u6362\u5934\u50CF\u540E\u5237\u65B0\u8D44\u6599\u5931\u8D25\uFF1A" + String(error));
-        });
-        writeJson(res, 200, { ok: true });
-      } catch (error) {
-        writeJson(res, 400, {
-          ok: false,
-          reason: error instanceof Error ? error.message : String(error)
-        });
-      }
-    }
-  }), key + ": avatar route");
-  ctx.effect(() => {
-    try {
-      return ctx.webServer.register({
-        kind: "exact",
-        path: "/copree-perch/instances",
-        handler: async (_req, res) => {
+    path: INSTANCES_ROUTE,
+    handler: (req, res) => {
+      const method = req.method ?? "GET";
+      if (method === "GET") {
+        void (async () => {
+          await ready;
           writeJson(res, 200, { instances: await listInstances() });
-        }
-      });
-    } catch (error) {
-      log.info("\u5B9E\u4F8B\u805A\u5408\u5165\u53E3\u672A\u6CE8\u518C\uFF08\u53EF\u80FD\u5DF2\u7531\u53E6\u4E00\u5B9E\u4F8B\u5360\u7528\uFF09\uFF1A" + String(error));
-      return () => void 0;
+        })();
+        return;
+      }
+      if (method === "POST") {
+        void handleAdd(req, res);
+        return;
+      }
+      if (method === "DELETE") {
+        void handleRemove(req, res);
+        return;
+      }
+      writeJson(res, 405, { ok: false, reason: "\u53EA\u652F\u6301 GET\u3001POST \u4E0E DELETE" });
     }
-  }, `${key}: instances route`);
-  ctx.effect(() => {
-    try {
-      return ctx.webServer.register({
-        kind: "exact",
-        path: SESSION_ROUTE,
-        handler: async (_req, res) => {
-          const controller = ctx.sessionController;
-          if (controller === void 0 || typeof controller.list !== "function") {
-            writeJson(res, 501, { ok: false, reason: SESSION_LIST_UNAVAILABLE });
-            return;
-          }
-          try {
-            const items = (await controller.list({})).items.map(summaryOfSession).filter((item) => item !== void 0);
-            writeJson(res, 200, { sessions: items });
-          } catch (error) {
-            writeJson(res, 500, {
-              ok: false,
-              reason: error instanceof Error ? error.message : String(error)
-            });
-          }
-        }
-      });
-    } catch (error) {
-      log.info("\u4F1A\u8BDD\u5217\u8868\u5165\u53E3\u672A\u6CE8\u518C\uFF08\u53EF\u80FD\u5DF2\u7531\u53E6\u4E00\u5B9E\u4F8B\u5360\u7528\uFF09\uFF1A" + String(error));
-      return () => void 0;
+  }), "copree-perch: instances route");
+  ctx.effect(() => ctx.webServer.register({
+    kind: "exact",
+    path: SESSION_ROUTE,
+    handler: async (_req, res) => {
+      const controller = ctx.sessionController;
+      if (controller === void 0 || typeof controller.list !== "function") {
+        writeJson(res, 501, { ok: false, reason: SESSION_LIST_UNAVAILABLE });
+        return;
+      }
+      try {
+        const items = (await controller.list({})).items.map(summaryOfSession).filter((item) => item !== void 0);
+        writeJson(res, 200, { sessions: items });
+      } catch (error) {
+        writeJson(res, 500, { ok: false, reason: reasonOf2(error) });
+      }
     }
-  }, `${key}: sessions route`);
-  log.info(`\u72B6\u6001\u7AEF\u70B9\uFF1A${statusPath}\uFF1B\u843D\u70B9\u5199\u5165\uFF1A${configPath}\uFF1B\u9762\u677F\uFF1A${panelPath}\uFF08\u6570\u636E\u76EE\u5F55 ${resolved.dataDir}\uFF09`);
+  }), "copree-perch: sessions route");
+  ctx.effect(() => () => {
+    disposed = true;
+    for (const runtime of runtimes.values()) void runtime.stop();
+    runtimes.clear();
+  }, "copree-perch: runtimes");
+  log.info(`\u7BA1\u7406\u5668\u542F\u52A8\uFF1A\u914D\u7F6E ${storePath}`);
 }
 export {
   Config,

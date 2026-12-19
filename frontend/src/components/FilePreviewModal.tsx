@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
-import { Download, X, ArrowLeft, FileIcon, Loader2, AlertTriangle, ZoomIn, ZoomOut, RotateCcw, Share2, Maximize2, Minimize2, Eye, Code2, ChevronDown, BookmarkPlus, Check } from 'lucide-react'
+import { Download, X, ArrowLeft, FileIcon, Loader2, AlertTriangle, ZoomIn, ZoomOut, RotateCw, RotateCcw, Share2, Maximize2, Minimize2, Eye, Code2, ChevronDown, BookmarkPlus, Check } from 'lucide-react'
 import { useT } from '../i18n/I18nContext'
 import { api, fileDownloadUrl } from '../api/client'
 import { formatFileSize } from '../utils/format'
@@ -17,6 +17,12 @@ import {
 } from '../utils/svgRaster'
 import { isSvgAttachment } from '../hooks/useAttachmentUpload'
 import { useImageZoom, ZOOM_MIN, ZOOM_MAX } from '../hooks/useImageZoom'
+
+// 文件头部动作按钮：桌面端显示胶囊与文字，sm 以下只显示图标。
+// 手机端移除胶囊边框、底色与横向内距，宽高与 .icon-btn-sm 一致（28×32px）。
+const HEADER_ACTION_MOBILE = 'max-sm:w-7 max-sm:h-8 max-sm:p-0 max-sm:border-0 max-sm:bg-transparent max-sm:rounded-[var(--r-control)]'
+// 下载按钮在手机端保留主色图标，移除主色背景与悬停背景。
+const HEADER_ACTION_PRIMARY_MOBILE = 'max-sm:bg-transparent max-sm:text-primary-400 max-sm:hover:bg-elevated max-sm:hover:text-primary-400'
 
 // FileCodeRenderer ——已迁移到 components/shared/CodeRenderer.tsx
 
@@ -325,15 +331,15 @@ export default function FilePreviewModal({ fileId, fileName, fileSize, mimeType,
       {isRichText && content !== null && (
         <button
           onClick={() => setShowSource((v) => !v)}
-          className="btn btn-xs btn-outline shrink-0"
+          className={`btn btn-xs btn-outline shrink-0 ${HEADER_ACTION_MOBILE}`}
           title={showSource ? t('filePreview:viewRenderedHint') : t('filePreview:viewSourceHint')}
         >
           {showSource ? <Eye size={14} /> : <Code2 size={14} />}
-          {showSource ? t('filePreview:viewRendered') : t('filePreview:viewSource')}
+          <span className="hidden sm:inline">{showSource ? t('filePreview:viewRendered') : t('filePreview:viewSource')}</span>
         </button>
       )}
 
-      {/* 图片缩放 — 滑块 + 按钮，倍率、滑块位置、百分比都从同一个 state 推出 */}
+      {/* 图片缩放与旋转 — 滑块、按钮与手势共用 useImageZoom 的倍率与旋转角 */}
       {isImage && (
         <div className="flex items-center gap-1.5 sm:gap-2">
           <button onClick={zoom.zoomOut} disabled={zoom.scale <= ZOOM_MIN}
@@ -341,8 +347,7 @@ export default function FilePreviewModal({ fileId, fileName, fileSize, mimeType,
             <ZoomOut size={14} />
           </button>
 
-          {/* h-10 + -my-2：命中区撑到 40px 而布局仍占 24px，手机上手指按得准；
-              touch-none 把手指拖动交给指针捕获，不然浏览器会当成滚动 */}
+          {/* h-10 与 -my-2 把命中区扩到 40px，布局高度仍为 24px；touch-none 让指针事件接管拖动，避免浏览器按滚动处理 */}
           <div
             ref={zoom.sliderRef}
             onPointerDown={zoom.onSliderDown}
@@ -376,9 +381,13 @@ export default function FilePreviewModal({ fileId, fileName, fileSize, mimeType,
             className="icon-btn-sm text-textSecondary" title={t('common:zoomIn')}>
             <ZoomIn size={14} />
           </button>
+          <button onClick={() => zoom.rotateBy(90)}
+            className="icon-btn-sm shrink-0 text-textSecondary" title={t('common:rotate')}>
+            <RotateCw size={14} />
+          </button>
           <span className="hidden sm:inline-flex">
             <button onClick={zoom.reset}
-              className="icon-btn-sm text-textSecondary" title={t('common:resetZoom')}>
+              className="icon-btn-sm text-textSecondary" title={t('common:resetView')}>
               <RotateCcw size={14} />
             </button>
           </span>
@@ -403,7 +412,7 @@ export default function FilePreviewModal({ fileId, fileName, fileSize, mimeType,
         <button
           onClick={() => void handleKeep()}
           disabled={keeping || kept}
-          className="btn btn-xs btn-outline shrink-0"
+          className={`btn btn-xs btn-outline shrink-0 ${HEADER_ACTION_MOBILE}`}
           title={kept ? t('filePreview:kept') : t('filePreview:keep')}
         >
           {keeping ? (
@@ -419,7 +428,7 @@ export default function FilePreviewModal({ fileId, fileName, fileSize, mimeType,
 
       <button
         onClick={() => setForwardFile({ file_id: fileId ?? 0, name: fileName, size: fileSize, mime_type: mimeType })}
-        className="btn btn-xs btn-outline shrink-0"
+        className={`btn btn-xs btn-outline shrink-0 ${HEADER_ACTION_MOBILE}`}
         title={t('forward:send')}
       >
         <Share2 size={14} />
@@ -430,12 +439,12 @@ export default function FilePreviewModal({ fileId, fileName, fileSize, mimeType,
         <div className="relative shrink-0">
           <button
             onClick={() => setDlMenu((v) => !v)}
-            className="btn btn-xs btn-primary"
+            className={`btn btn-xs btn-primary ${HEADER_ACTION_MOBILE} ${HEADER_ACTION_PRIMARY_MOBILE}`}
             title={t('filePreview:downloadFormat')}
           >
             <Download size={14} />
             <span className="hidden sm:inline">{t('common:download')}</span>
-            <ChevronDown size={12} />
+            <ChevronDown size={12} className="hidden sm:inline" />
           </button>
           {dlMenu && (
             <>
@@ -455,7 +464,7 @@ export default function FilePreviewModal({ fileId, fileName, fileSize, mimeType,
       ) : (
         <button
           onClick={handleDownload}
-          className="btn btn-xs btn-primary shrink-0"
+          className={`btn btn-xs btn-primary shrink-0 ${HEADER_ACTION_MOBILE} ${HEADER_ACTION_PRIMARY_MOBILE}`}
           title={t('common:download')}
         >
           <Download size={14} />
@@ -514,28 +523,32 @@ export default function FilePreviewModal({ fileId, fileName, fileSize, mimeType,
                 </button>
               </div>
             ) : isImage ? (
-              /* 缩放是真实布局尺寸，溢出交给这一层的滚动条；m-auto 让图片「放得下居中、
-                 放不下贴左上」，否则溢出到左上角的那部分永远滚不回来。
-                 拖拽平移只认鼠标，手指留给容器自己的惯性滚动 */
+              /* 图片按真实布局尺寸渲染，溢出由这一层容器滚动承载。m-auto 使图片在容器内居中，
+                 溢出时贴靠左上角。指针手势由 useImageZoom 处理：单指拖动平移，双指捏合缩放与旋转；
+                 touch-none 阻止浏览器接管触摸滚动与页面缩放。 */
               <div
                 ref={zoom.containerRef}
                 onPointerDown={zoom.onPanDown}
                 onPointerMove={zoom.onPanMove}
                 onPointerUp={zoom.onPanUp}
                 onPointerCancel={zoom.onPanUp}
-                className={`w-full h-full flex overflow-auto ${isSvg ? 'bg-checker' : ''} ${zoom.panning ? 'cursor-grabbing' : zoom.scale > 1 ? 'cursor-grab' : ''}`}
+                onLostPointerCapture={zoom.onPanUp}
+                className={`w-full h-full flex overflow-auto touch-none overscroll-contain select-none ${isSvg ? 'bg-checker' : ''} ${zoom.panning ? 'cursor-grabbing' : zoom.scale > 1 || zoom.rotation % 180 !== 0 ? 'cursor-grab' : ''}`}
               >
-                <img
-                  ref={zoom.imgRef}
-                  src={dlUrl + `&_=${retry}`}
-                  alt={fileName}
-                  /* SVG 可能没有固有尺寸（只有 viewBox），给个下限免得预览塌成一条线 */
-                  className={`m-auto shrink-0 select-none ${isSvg ? 'min-w-[120px] min-h-[120px]' : ''}`}
-                  style={zoom.imgStyle}
-                  draggable={false}
-                  onLoad={zoom.onImgLoad}
-                  onError={() => { if (retry < RETRY_MAX) setTimeout(() => setRetry(r => r + 1), 1000) }}
-                />
+                {/* 旋转后的占位容器按外接矩形定尺寸，滚动范围与视觉范围一致 */}
+                <div style={zoom.frameStyle} className="relative m-auto shrink-0">
+                  <img
+                    ref={zoom.imgRef}
+                    src={dlUrl + `&_=${retry}`}
+                    alt={fileName}
+                    /* SVG 可能没有固有尺寸（只有 viewBox），设置尺寸下限避免预览区域过小 */
+                    className={`select-none ${isSvg ? 'min-w-[120px] min-h-[120px]' : ''}`}
+                    style={zoom.imgStyle}
+                    draggable={false}
+                    onLoad={zoom.onImgLoad}
+                    onError={() => { if (retry < RETRY_MAX) setTimeout(() => setRetry(r => r + 1), 1000) }}
+                  />
+                </div>
               </div>
             ) : isAudio ? (
               /* 语音就用平台上唯一那套波形条（VoiceMessage）——控件全站只该有一种长相，

@@ -9,8 +9,8 @@
  * 附件是可选的独立一面：发表情、甩文件时 content 是空的，只靠 attachments 才看得出来。
  *   alarm          alarm_id / task
  *   trigger        trigger_id / task
- *   world_event    frame? / name / title / payload / note
- *   friend_request requester / message
+ *   world_event    frame? / world_id / name / title / payload / note
+ *   friend_request requester(type/id/name) / message / request_id?
  *
  * 路由与渲染都只认 `frame.ref`：帧的拼法只有契约那一份，这里不重新拼。
  * 未知 kind 不丢：把整条载荷原样贴出来，保证前向兼容；但绝不替平台发明字段。
@@ -132,10 +132,10 @@ export interface RenderOptions {
   /** 记忆归属：local 时不引导模型去用平台记忆工具。 */
   memory?: 'platform' | 'local'
   /**
-   * 平台持有的现役人设（`agents.current_system_prompt`），置于事件提示最前，每轮携带。
+   * 平台持有的现役人设（`agents.current_system_prompt`），仅用于回退路径。
    *
-   * 它说明「我是谁」。宿主会话中的模型没有这份信息，缺少时只能从名字与群名推断身份。
-   * 该段每轮字节相同，不影响前缀缓存：它位于本轮新增消息内部，该消息本身每轮都不同。
+   * 正常情况下人设注册为 DSH 会话的系统提示段（见 `prompt/persona.ts`），事件正文不携带。
+   * 宿主没有 systemPrompt 注册面时，调用方把这段放在事件提示最前。
    */
   persona?: string
 }
@@ -174,7 +174,7 @@ function replyHint(event: CopreeEvent): string | undefined {
 /** 把一条事件渲染成投给 DSH 会话的一轮 prompt。 */
 export function renderEventPrompt(event: CopreeEvent, options: RenderOptions = {}): string {
   const lines: string[] = []
-  // 人设置于最前：先给身份，再给事件。为空时不输出该段。
+  // 回退路径：宿主没有 systemPrompt 注册面时，人设置于最前。为空时不输出该段。
   const persona = (options.persona ?? '').trim()
   if (persona !== '') lines.push(persona, '')
   lines.push(eventTitle(event))
@@ -213,6 +213,7 @@ export function renderEventPrompt(event: CopreeEvent, options: RenderOptions = {
     }
     case 'world_event': {
       lines.push(
+        field('世界 ID', num(event.world_id)) ?? '',
         field('事件名', text(event.name)) ?? '',
         field('标题', text(event.title)) ?? '',
         text(event.note) === undefined ? '' : `说明：\n${text(event.note)}`,
@@ -223,13 +224,20 @@ export function renderEventPrompt(event: CopreeEvent, options: RenderOptions = {
     case 'friend_request': {
       const requester = event.requester
       const who = typeof requester === 'object' && requester !== null
-        ? senderLine({ ...(requester as Record<string, unknown>), type: 'human' })
+        ? senderLine({ type: 'human', ...(requester as Record<string, unknown>) })
         : undefined
+      const requestId = num(event.request_id)
       lines.push(
         who ?? '有人申请加你为好友',
+        field('申请 ID', requestId) ?? '',
         '留言：',
         text(event.message) ?? '（无留言）',
       )
+      if (requestId !== undefined) {
+        lines.push(
+          `若要处理，调用 copree_handle_friend_request(action=accept 或 reject, request_id=${requestId})；暂不处理就不调用。`,
+        )
+      }
       break
     }
     default: {

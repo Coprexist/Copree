@@ -2,8 +2,9 @@
 /**
  * 面板的写接口：只接受「落点」这一件事。
  *
- * 落点是本进程的运行时状态，改完立刻生效；`cordis.patch.yml` 那份加载清单只决定
- * 装哪几只 AI，与落点无关——所以这里不碰配置文件，也不需要重启。
+ * 落点改动立即生效，不修改 `cordis.patch.yml`（该加载清单只决定加载哪些 AI）。
+ * 运行时把 `landing` 与 `sessionId` 同步写入状态文件与管理器配置（instances.json），
+ * 重启后仍是最后保存的值；切换单会话的事务由运行时按这里的落点结果执行。
  */
 import type { LandingMode } from './types.ts'
 

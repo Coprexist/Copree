@@ -13,10 +13,22 @@ import {
   Deliverer,
   EventLoop,
   Landings,
+  PERSONA_SECTION_NAME,
+  PERSONA_SECTION_ORDER,
+  PERSONA_VARIABLE_NAME,
+  PersonaSections,
   Presence,
   SINGLE_FRAME_KEY,
+  SessionSwitchError,
   StateStore,
   buildCopreeEventMessage,
+  buildHandoffText,
+  diffSessionSettings,
+  persistInstanceLanding,
+  resolveExistingSessionWorkspace,
+  runSessionSwitch,
+  sameModelSelection,
+  withInstanceLanding,
   catalogSignature,
   dshToolName,
   eventFrame,
@@ -84,11 +96,21 @@ test('私信/闹钟/触发器/世界事件/好友申请都渲染成可读文本'
   }), /私信[\s\S]*私聊 7[\s\S]*hi/)
   assert.match(renderEventPrompt({ seq: 2, kind: 'alarm', alarm_id: 3, task: '喝水' }), /闹钟 ID：3[\s\S]*任务：喝水/)
   assert.match(renderEventPrompt({ seq: 3, kind: 'trigger', trigger_id: 4, task: '日报' }), /触发器 ID：4[\s\S]*任务：日报/)
-  assert.match(renderEventPrompt({ seq: 4, kind: 'world_event', name: 'rain', title: '下雨了', payload: { mm: 5 } }), /世界事件[\s\S]*标题：下雨了[\s\S]*"mm": 5/)
-  const friend = renderEventPrompt({ seq: 5, kind: 'friend_request', requester: { id: 5, name: '小王' }, message: '想加你' })
+  assert.match(renderEventPrompt({ seq: 4, kind: 'world_event', world_id: 2, name: 'rain', title: '下雨了', payload: { mm: 5 } }), /世界事件[\s\S]*世界 ID：2[\s\S]*标题：下雨了[\s\S]*"mm": 5/)
+  const friend = renderEventPrompt({
+    seq: 5, kind: 'friend_request', requester: { type: 'ai', id: 5, name: '小王' },
+    message: '想加你', request_id: 58,
+  })
   assert.match(friend, /好友申请/)
-  assert.match(friend, /小王/)
+  assert.match(friend, /发送者：小王（id=5）/)
+  assert.match(friend, /申请 ID：58/)
   assert.match(friend, /想加你/)
+  assert.match(friend, /copree_handle_friend_request\(action=accept 或 reject, request_id=58\)/)
+
+  // 旧平台事件没有 request_id：不显示处理提示，避免模型编造一个 ID
+  const legacy = renderEventPrompt({ seq: 6, kind: 'friend_request', requester: { id: 5, name: '小王' }, message: '想加你' })
+  assert.doesNotMatch(legacy, /申请 ID：/)
+  assert.doesNotMatch(legacy, /copree_handle_friend_request/)
 })
 
 test('消息类事件点名回复工具：只输出正文对方看不到', () => {
@@ -110,7 +132,7 @@ test('消息类事件点名回复工具：只输出正文对方看不到', () =>
   assert.doesNotMatch(renderEventPrompt({ seq: 3, kind: 'alarm', alarm_id: 3, task: '喝水' }), /copree_send_/)
 })
 
-test('平台人设放在事件提示最前：先给身份再给事件', () => {
+test('回退路径：平台人设放在事件提示最前：先给身份再给事件', () => {
   const withPersona = renderEventPrompt(
     { seq: 1, kind: 'dm', frame: { ref: 'dm:7', type: 'dm', session_id: '7' }, message_id: 8, content: '在？', sender: { id: 9 } },
     { persona: '你是大肥鱼，住在 Copree 上。' },
@@ -131,6 +153,55 @@ test('没有人设时不占位置：首行仍是事件标题', () => {
     const text = renderEventPrompt({ seq: 2, kind: 'dm', message_id: 9, content: 'hi', sender: { id: 1 } }, { persona })
     assert.ok(text.startsWith('【Copree 事件 #2'), `persona=${JSON.stringify(persona)} 时首行应是标题`)
   }
+})
+
+test('人设注册为系统提示段：新会话注册一次，更新只改变量值', () => {
+  const sections = new Map()
+  const variables = new Map()
+  const disposed = []
+  const ctx = {
+    systemPrompt: {
+      section(section) {
+        sections.set(section.name, section)
+        return () => { disposed.push('section'); sections.delete(section.name) }
+      },
+      variable(name, provider) {
+        variables.set(name, provider)
+        return () => { disposed.push('variable'); variables.delete(name) }
+      },
+    },
+  }
+  const logs = []
+  const personas = new PersonaSections((message) => logs.push(message))
+  assert.equal(personas.sync('s1', ctx, '你是大肥鱼。'), true)
+  assert.equal(sections.size, 1)
+  assert.equal(variables.size, 1)
+  const section = sections.get(PERSONA_SECTION_NAME)
+  assert.equal(section.order, PERSONA_SECTION_ORDER)
+  assert.equal(section.text, `{{${PERSONA_VARIABLE_NAME}}}`)
+  const provider = variables.get(PERSONA_VARIABLE_NAME)
+  assert.equal(provider(), '你是大肥鱼。')
+
+  // 人设更新不重复注册。人设里的花括号交给变量替换，避免被系统提示模板解析
+  assert.equal(personas.sync('s1', ctx, '你是大肥鱼 {{不是变量}}。'), true)
+  assert.equal(sections.size, 1)
+  assert.equal(variables.size, 1)
+  assert.equal(provider(), '你是大肥鱼 {{不是变量}}。')
+
+  // 清空人设释放注册；再次设置会重新注册
+  assert.equal(personas.sync('s1', ctx, '   '), true)
+  assert.equal(sections.size, 0)
+  assert.equal(variables.size, 0)
+  assert.equal(personas.sync('s1', ctx, '你是大肥鱼。'), true)
+  assert.equal(sections.size, 1)
+  assert.deepEqual(disposed, ['section', 'variable'])
+  personas.clear()
+  assert.equal(sections.size, 0)
+  assert.equal(variables.size, 0)
+
+  // 宿主没有 systemPrompt 时返回 false，由事件正文回退携带
+  assert.equal(personas.sync('s2', {}, '你是大肥鱼。'), false)
+  assert.match(logs.at(-1), /systemPrompt/)
 })
 
 test('未知 kind 不丢信息：原样贴出载荷', () => {
@@ -687,4 +758,654 @@ test('启动重试间隔逐次翻倍并封顶', async () => {
   } finally {
     await loop.stop()
   }
+})// ── 管理器实例配置：增删、校验与重复接入判定 ─────────────────────────
+
+test('管理器配置：默认实例可往返序列化，令牌不被改写', async () => {
+  const { defaultManagedInstance, serializeManagedStore, parseManagedStore } = await import('../lib/internal.js')
+  const one = defaultManagedInstance('copree-perch-73', 'http://127.0.0.1:5228/', ' cpe_test ')
+  assert.equal(one.baseUrl, 'http://127.0.0.1:5228')
+  assert.equal(one.token, 'cpe_test')
+  one.agentId = 73
+  one.endpointId = 3
+  one.agentName = '大肥鱼'
+  const parsed = parseManagedStore(JSON.parse(serializeManagedStore([one])))
+  assert.equal(parsed?.instances.length, 1)
+  assert.equal(parsed?.instances[0].key, 'copree-perch-73')
+  assert.equal(parsed?.instances[0].token, 'cpe_test')
+  assert.equal(parsed?.instances[0].agentName, '大肥鱼')
+})
+
+test('管理器配置：坏版本、重复键与非法字段整份拒绝', async () => {
+  const { defaultManagedInstance, parseManagedStore } = await import('../lib/internal.js')
+  const one = defaultManagedInstance('copree-perch-73', 'http://127.0.0.1:5228', 'cpe_test')
+  assert.equal(parseManagedStore({ version: 2, instances: [one] }), null)
+  assert.equal(parseManagedStore({ version: 1, instances: [one, one] }), null)
+  assert.equal(parseManagedStore({ version: 1, instances: [{ ...one, key: 'Bad Key' }] }), null)
+  assert.equal(parseManagedStore({ version: 1, instances: [{ ...one, baseUrl: 'ftp://x' }] }), null)
+  assert.equal(parseManagedStore({ version: 1, instances: [{ ...one, token: '  ' }] }), null)
+})
+
+test('新增接入请求：只接受 http(s) 地址与令牌，拒绝带凭据的地址', async () => {
+  const { parseAddInstanceRequest } = await import('../lib/internal.js')
+  const ok = parseAddInstanceRequest({ baseUrl: 'http://127.0.0.1:5228/', token: ' cpe_abc ' }, 'http://127.0.0.1:5228')
+  assert.deepEqual(ok, { ok: true, baseUrl: 'http://127.0.0.1:5228', token: 'cpe_abc' })
+  assert.equal(parseAddInstanceRequest({ token: '' }, 'http://127.0.0.1:5228').ok, false)
+  assert.equal(parseAddInstanceRequest({ baseUrl: 'ftp://x', token: 'cpe_abc' }, 'http://127.0.0.1:5228').ok, false)
+  assert.equal(parseAddInstanceRequest({ baseUrl: 'http://u:p@x', token: 'cpe_abc' }, 'http://127.0.0.1:5228').ok, false)
+  assert.equal(parseAddInstanceRequest({ baseUrl: 'http://x:5228', token: 'cpe_abc' }, 'http://127.0.0.1:5228').ok, true)
+})
+
+test('重复接入判定：同令牌、同 AI 或同外驻都拒绝；按 AI 编号生成实例键', async () => {
+  const { defaultManagedInstance, findDuplicateInstance, instanceKeyForAgent } = await import('../lib/internal.js')
+  const one = { ...defaultManagedInstance('copree-perch-73', 'http://127.0.0.1:5228', 'cpe_a'), agentId: 73, endpointId: 3 }
+  assert.equal(findDuplicateInstance([one], { token: 'cpe_a' })?.key, 'copree-perch-73')
+  assert.equal(findDuplicateInstance([one], { token: 'cpe_b', agentId: 73 })?.key, 'copree-perch-73')
+  assert.equal(findDuplicateInstance([one], { token: 'cpe_b', endpointId: 3 })?.key, 'copree-perch-73')
+  assert.equal(findDuplicateInstance([one], { token: 'cpe_b', agentId: 74, endpointId: 4 }), undefined)
+  assert.equal(instanceKeyForAgent(73), 'copree-perch-73')
+})
+
+test('旧单实例配置迁移：保留地址、落点、会话与数据目录', async () => {
+  const { instanceFromLegacyConfig, managerStorePath, resolveConfig, toRuntimeConfig } = await import('../lib/internal.js')
+  const legacy = instanceFromLegacyConfig({
+    pluginKey: 'copree-perch',
+    baseUrl: 'http://127.0.0.1:5228/',
+    token: 'cpe_old',
+    dataDir: '',
+    pollIntervalMs: 2000,
+    ringEnabled: true,
+    presetId: '',
+    landing: 'single',
+    sessionId: 'session-1',
+    memory: 'platform',
+    workspaceMode: 'dedicated',
+    workspaceRoot: '~/Copree',
+    defaultCwd: '',
+    workspaceTitle: '',
+    toolRefreshMs: 60000,
+  }, '/home/test')
+  assert.equal(legacy.key, 'copree-perch')
+  assert.equal(legacy.baseUrl, 'http://127.0.0.1:5228')
+  assert.equal(legacy.landing, 'single')
+  assert.equal(legacy.sessionId, 'session-1')
+  assert.equal(legacy.dataDir, undefined)
+  const resolved = resolveConfig(toRuntimeConfig(legacy), '/home/test')
+  assert.equal(resolved.dataDir, '/home/test/.dsh/copree-perch')
+  assert.equal(resolved.workspaceRoot, '/home/test/Copree')
+  assert.equal(managerStorePath('/home/test', '/home/test/.dsh'), '/home/test/.dsh/copree-perch/instances.json')
+})
+
+test('删除请求只接受安全实例键', async () => {
+  const { parseRemoveInstanceRequest } = await import('../lib/internal.js')
+  assert.deepEqual(parseRemoveInstanceRequest({ key: 'copree-perch-73' }), { key: 'copree-perch-73' })
+  assert.equal(parseRemoveInstanceRequest({ key: '../x' }), null)
+  assert.equal(parseRemoveInstanceRequest({}), null)
+})
+
+
+// ── 落点持久化与会话切换 ─────────────────────────────────────────────
+
+async function persistentLandings(options = {}) {
+  const dir = await mkdtemp(join(tmpdir(), 'perch-switch-'))
+  const host = fakeHost()
+  const store = new StateStore(dir)
+  const changes = []
+  const landings = new Landings({
+    registry: host.registry,
+    sessions: host.sessions,
+    store,
+    mode: 'single',
+    memory: 'platform',
+    presetId: 'copree-perch',
+    sessionId: 'session-old',
+    workspaceMode: 'default',
+    workspaceRoot: join(dir, 'Copree'),
+    defaultCwd: dir,
+    workspaceTitle: '',
+    log: () => undefined,
+    persistConfig: async (change) => {
+      changes.push(change)
+      if (options.failConfig === true) throw new Error('配置写入失败')
+    },
+  })
+  await landings.load()
+  return { landings, host, store, changes, dir }
+}
+
+test('单会话换会话：清掉旧的 * 映射，保存配置与状态；新建后写回实际会话 id', async () => {
+  const { landings, host, store, changes } = await persistentLandings()
+  const first = await landings.ensure(SINGLE_FRAME_KEY, 'ai')
+  assert.equal(first.sessionId, 'session-old')
+  assert.equal(host.created.length, 0)
+
+  await landings.reconfigure({ mode: 'single', sessionId: 'session-new' })
+  assert.equal(landings.get(SINGLE_FRAME_KEY), undefined, '* 映射必须清掉，否则事件仍进旧会话')
+  assert.equal(landings.sessionId, 'session-new')
+  assert.equal(changes.at(-1).sessionId, 'session-new')
+  const second = await landings.ensure(SINGLE_FRAME_KEY, 'ai')
+  assert.equal(second.sessionId, 'session-new')
+  assert.equal(host.created.length, 0)
+
+  // 选择新建：清映射后由 ensure 建会话，并把实际会话写回状态、帧表与配置
+  await landings.reconfigure({ mode: 'single', sessionId: '' })
+  assert.equal(landings.get(SINGLE_FRAME_KEY), undefined)
+  const created = await landings.ensure(SINGLE_FRAME_KEY, 'ai')
+  assert.equal(created.sessionId, 's1')
+  assert.equal(host.created.length, 1)
+  assert.equal(landings.sessionId, 's1')
+  assert.equal(landings.agentState.sessionId, 's1')
+  assert.equal(changes.at(-1).sessionId, 's1')
+  assert.equal((await store.loadAgent('single', 'platform')).sessionId, 's1')
+})
+
+test('单会话失效：清掉落点会话并重建新会话；失效不清会一直接回已删会话', async () => {
+  const { landings, host, store } = await persistentLandings()
+  await landings.ensure(SINGLE_FRAME_KEY, 'ai')
+  await landings.invalidate(SINGLE_FRAME_KEY, '测试')
+  assert.equal(landings.get(SINGLE_FRAME_KEY), undefined)
+  assert.equal(landings.sessionId, '')
+  assert.equal((await store.loadAgent('single', 'platform')).sessionId, '')
+  const rebuilt = await landings.ensure(SINGLE_FRAME_KEY, 'ai')
+  assert.equal(rebuilt.sessionId, 's1')
+  assert.equal(host.created.length, 1)
+})
+
+test('启动对齐：映射有会话而状态为空时沿用映射，不无故新建会话', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'perch-reconcile-'))
+  const host = fakeHost()
+  const store = new StateStore(dir)
+  await store.saveAgent({
+    version: 2, cursor: 0, landing: 'single', memory: 'platform', sessionId: '',
+  })
+  await store.saveFrames({
+    version: 2,
+    frames: {
+      '*': {
+        sessionId: 'session-from-frame', frameType: 'ai', status: 'idle',
+        createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+      },
+    },
+  })
+  const changes = []
+  const landings = new Landings({
+    registry: host.registry,
+    sessions: host.sessions,
+    store,
+    mode: 'single',
+    memory: 'platform',
+    presetId: 'copree-perch',
+    sessionId: '',
+    workspaceMode: 'default',
+    workspaceRoot: join(dir, 'Copree'),
+    defaultCwd: dir,
+    workspaceTitle: '',
+    log: () => undefined,
+    persistConfig: async (change) => { changes.push(change) },
+  })
+  await landings.load()
+  assert.equal(landings.sessionId, 'session-from-frame')
+  assert.equal(changes.at(-1).sessionId, 'session-from-frame')
+  const record = await landings.ensure(SINGLE_FRAME_KEY, 'ai')
+  assert.equal(record.sessionId, 'session-from-frame')
+  assert.equal(host.created.length, 0)
+})
+
+test('切换提交：写盘失败时恢复落点映射与内存状态', async () => {
+  const { landings, store } = await persistentLandings({ failConfig: true })
+  const before = await landings.ensure(SINGLE_FRAME_KEY, 'ai')
+  await assert.rejects(
+    () => landings.commitSingle('session-new'),
+    /配置写入失败/,
+  )
+  assert.equal(landings.sessionId, 'session-old')
+  assert.equal(landings.agentState.sessionId, 'session-old')
+  assert.equal(landings.get(SINGLE_FRAME_KEY)?.sessionId, before.sessionId)
+  assert.equal((await store.loadAgent('single', 'platform')).sessionId, 'session-old')
+  assert.equal((await store.loadFrames()).frames['*']?.sessionId, 'session-old')
+})
+
+test('管理器落点回写：更新目标实例并保留其他字段与其他实例', async () => {
+  const { readFile, writeFile } = await import('node:fs/promises')
+  const dir = await mkdtemp(join(tmpdir(), 'perch-managed-'))
+  const path = join(dir, 'instances.json')
+  const { defaultManagedInstance, serializeManagedStore } = await import('../lib/internal.js')
+  const one = { ...defaultManagedInstance('copree-perch-73', 'http://127.0.0.1:5228', 'cpe_a'), agentId: 73, endpointId: 3, landing: 'single', sessionId: 'session-old' }
+  const two = defaultManagedInstance('copree-perch-74', 'http://127.0.0.1:5228', 'cpe_b')
+  await writeFile(path, serializeManagedStore([one, two]))
+  const updated = withInstanceLanding(one, { landing: 'single', sessionId: 'session-new' })
+  assert.equal(updated.sessionId, 'session-new')
+  assert.equal(updated.token, 'cpe_a')
+  assert.equal(one.sessionId, 'session-old', '不修改入参')
+  await persistInstanceLanding(path, 'copree-perch-73', { landing: 'single', sessionId: 'session-new' })
+  const parsed = JSON.parse(await readFile(path, 'utf8'))
+  assert.equal(parsed.instances[0].sessionId, 'session-new')
+  assert.equal(parsed.instances[0].agentId, 73)
+  assert.equal(parsed.instances[1].sessionId, '')
+  await assert.rejects(
+    () => persistInstanceLanding(path, 'copree-perch-99', { landing: 'single', sessionId: '' }),
+    /不在管理器配置中/,
+  )
+})
+
+test('设置对照：模式、权限、模型三项逐项比较，模型含推理强度', () => {
+  const base = {
+    agentPreset: 'ptc',
+    permission: 'workspace-write',
+    model: { provider: 'deepseek', model: 'deepseek-chat', reasoningEffort: 'high' },
+  }
+  assert.deepEqual(diffSessionSettings(base, { ...base, model: { ...base.model } }), [])
+  assert.equal(diffSessionSettings(base, { ...base, agentPreset: 'create' }).length, 1)
+  assert.equal(diffSessionSettings(base, { ...base, permission: 'danger-full-access' }).length, 1)
+  assert.equal(diffSessionSettings(base, { ...base, model: { ...base.model, reasoningEffort: 'low' } }).length, 1)
+  assert.equal(diffSessionSettings(base, { ...base, model: undefined }).length, 1)
+  assert.equal(sameModelSelection(undefined, undefined), true)
+  assert.equal(sameModelSelection(undefined, base.model), false)
+  assert.equal(sameModelSelection({ provider: 'p', model: 'm' }, { provider: 'p', model: 'm' }), true)
+})
+
+test('交接摘要：带上原会话、游标、最近事件与记忆插件限制', () => {
+  const text = buildHandoffText({
+    fromSessionId: 'session-old',
+    cursor: 42,
+    recentEvents: [
+      { seq: 40, summary: '群消息：先看看文档' },
+      { seq: 41, summary: '私聊：再说一下' },
+    ],
+    agentId: 73,
+    endpointId: 3,
+    agentName: '大肥鱼',
+  })
+  assert.match(text, /session-old/)
+  assert.match(text, /游标：42/)
+  assert.match(text, /AI #73（大肥鱼）/)
+  assert.match(text, /#41 私聊：再说一下/)
+  assert.match(text, /单会话记忆插件按会话保存状态/)
+  assert.match(text, /不需要单独回应/)
+  assert.match(
+    buildHandoffText({ fromSessionId: 'x', cursor: 0, recentEvents: [] }),
+    /暂无已处理事件记录/,
+  )
+})
+
+function switchHarness(overrides = {}) {
+  const order = []
+  const createdPresets = []
+  const createdWorkspaces = []
+  const committedWorkspaces = []
+  const commits = []
+  const detached = []
+  const injected = []
+  const selectedModels = []
+  let currentSession = 'old'
+  const workspace = {
+    id: 'w1',
+    path: '/work/copree',
+    title: 'Copree',
+    sessionIds: ['old'],
+    attachSession: async (sessionId) => {
+      order.push('attach:' + sessionId)
+      workspace.sessionIds.push(sessionId)
+    },
+  }
+  const oldSession = { id: 'old-session', header: { cwd: workspace.path } }
+  const newSession = { id: 'new-session', header: { cwd: workspace.path } }
+  const permissionState = new Map([[oldSession, 'workspace-write'], [newSession, 'default']])
+  let oldModel = { provider: 'deepseek', model: 'deepseek-chat', reasoningEffort: 'high' }
+  let newModel = { provider: 'deepseek', model: 'deepseek-mini' }
+  const oldAgent = {
+    id: 'old',
+    session: oldSession,
+    model: { current: () => oldModel },
+    whenIdle: async () => { order.push('idle') },
+  }
+  const newAgent = {
+    id: 'new',
+    session: newSession,
+    model: { current: () => newModel },
+    inject: (message) => { injected.push(message) },
+    whenIdle: async () => {},
+  }
+  const agents = new Map([['old', oldAgent], ['new', newAgent]])
+  const deps = {
+    landings: {
+      get sessionId() { return currentSession },
+      createSessionForSwitch: async (preset, targetWorkspace) => {
+        createdPresets.push(preset)
+        createdWorkspaces.push(targetWorkspace?.id)
+        order.push('create')
+        if (targetWorkspace !== undefined) await targetWorkspace.attachSession('new')
+        return { sessionId: 'new', agentPreset: preset }
+      },
+      commitSingle: async (sessionId, targetWorkspace) => {
+        commits.push(sessionId)
+        committedWorkspaces.push(targetWorkspace?.id)
+        order.push('commit')
+        currentSession = sessionId
+        return {}
+      },
+    },
+    workspaces: {
+      resolveByPath: async (path) => (path === workspace.path ? workspace : undefined),
+    },
+    loop: {
+      pause: async () => { order.push('pause') },
+      resume: () => { order.push('resume') },
+      recentEvents: () => [{ seq: 41, summary: '群消息：继续' }],
+      detachSession: (sessionId) => { detached.push(sessionId) },
+    },
+    services: {
+      resolveAgent: async (sessionId) => {
+        const agent = agents.get(sessionId)
+        return agent === undefined ? { error: { code: 'session/not-found', message: '没有这条会话' } } : { agent }
+      },
+      selectModel: async (request) => {
+        selectedModels.push(request)
+        newModel = { provider: request.provider, model: request.model, ...(request.reasoningEffort === undefined ? {} : { reasoningEffort: request.reasoningEffort }) }
+        return { selected: newModel }
+      },
+      permissionPresets: {
+        current: (session) => permissionState.get(session) ?? 'custom',
+        set: (session, name) => { permissionState.set(session, name) },
+      },
+      agentPresets: {
+        presetForSession: (session) => (session === oldSession || session === newSession ? 'ptc' : null),
+      },
+    },
+    log: () => undefined,
+    state: { cursor: 42, agentId: 73, endpointId: 3, agentName: '大肥鱼' },
+    idleTimeoutMs: 20,
+    ...overrides,
+  }
+  return {
+    deps, order, createdPresets, createdWorkspaces, committedWorkspaces, commits, detached, injected, selectedModels,
+    oldSession, newSession, oldAgent, newAgent, workspace,
+    get currentSession() { return currentSession },
+    setCurrentSession: (id) => { currentSession = id },
+    setOldPermission: (name) => { permissionState.set(oldSession, name) },
+    setOldModel: (model) => { oldModel = model },
+    setOldPreset: () => {},
+    agents,
+  }
+}
+
+test('切换到新会话：暂停取得旧设置 → 新建并复制权限/模型 → 校验 → 注入交接 → 提交 → 恢复', async () => {
+  const h = switchHarness()
+  const outcome = await runSessionSwitch(h.deps, '')
+  assert.equal(outcome.sessionId, 'new')
+  assert.equal(outcome.created, true)
+  assert.equal(h.currentSession, 'new')
+  assert.deepEqual(h.createdPresets, ['ptc'])
+  assert.deepEqual(h.createdWorkspaces, ['w1'], '新会话必须创建在旧会话所属的工作区')
+  assert.deepEqual(h.committedWorkspaces, ['w1'])
+  assert.ok(h.workspace.sessionIds.includes('new'), '新会话必须挂入同一个工作区')
+  assert.deepEqual(h.selectedModels, [
+    { sessionId: 'new', provider: 'deepseek', model: 'deepseek-chat', reasoningEffort: 'high' },
+  ])
+  assert.deepEqual(h.commits, ['new'])
+  assert.deepEqual(h.detached, ['old'])
+  assert.equal(h.injected.length, 1)
+  const text = h.injected[0].content[0].text
+  assert.match(text, /原 DSH 会话 old/)
+  assert.match(text, /工作区「Copree」/)
+  assert.match(text, /游标：42/)
+  assert.match(text, /#41 群消息：继续/)
+  assert.match(text, /单会话记忆插件按会话保存状态/)
+  assert.equal(h.order[0], 'pause')
+  assert.equal(h.order[h.order.length - 1], 'resume')
+  assert.ok(h.order.indexOf('idle') < h.order.indexOf('create'), '先等旧会话空闲再建新会话')
+  assert.ok(outcome.warnings.some((line) => line.includes('单会话记忆插件')))
+})
+
+test('切换失败：目标已有会话设置不一致时拒绝，落点不变且恢复取数', async () => {
+  const h = switchHarness()
+  const otherSession = { id: 'other-session', header: { cwd: h.workspace.path } }
+  h.workspace.sessionIds.push('other')
+  h.agents.set('other', {
+    id: 'other', session: otherSession, model: { current: () => ({ provider: 'deepseek', model: 'deepseek-chat', reasoningEffort: 'high' }) },
+  })
+  // 目标权限与模式跟当前不同：当前 workspace-write，目标只能是 custom
+  const failure = await assert.rejects(() => runSessionSwitch(h.deps, 'other'), (error) => {
+    assert.ok(error instanceof SessionSwitchError)
+    assert.equal(error.status, 409)
+    assert.match(error.message, /设置不一致/)
+    return true
+  })
+  assert.equal(h.currentSession, 'old')
+  assert.deepEqual(h.commits, [])
+  assert.deepEqual(h.injected, [])
+  assert.equal(h.order[h.order.length - 1], 'resume')
+})
+
+test('切换失败：自定义权限不能复制，新会话已创建时在错误中报告且不提交', async () => {
+  const h = switchHarness()
+  h.setOldPermission('custom')
+  await assert.rejects(() => runSessionSwitch(h.deps, ''), (error) => {
+    assert.ok(error instanceof SessionSwitchError)
+    assert.match(error.message, /自定义组合/)
+    assert.match(error.message, /新会话 new 已创建但未启用/)
+    assert.equal(error.createdSessionId, 'new')
+    return true
+  })
+  assert.equal(h.currentSession, 'old')
+  assert.deepEqual(h.commits, [])
+  assert.deepEqual(h.detached, [])
+  assert.deepEqual(h.injected, [])
+  assert.equal(h.order[h.order.length - 1], 'resume')
+})
+
+test('切换失败：旧会话未在超时内空闲时拒绝，不建新会话', async () => {
+  const h = switchHarness()
+  h.oldAgent.whenIdle = () => new Promise(() => {})
+  await assert.rejects(() => runSessionSwitch(h.deps, ''), (error) => {
+    assert.ok(error instanceof SessionSwitchError)
+    assert.equal(error.status, 409)
+    assert.match(error.message, /未能在/)
+    return true
+  })
+  assert.deepEqual(h.createdPresets, [])
+  assert.deepEqual(h.commits, [])
+  assert.equal(h.currentSession, 'old')
+  assert.equal(h.order[h.order.length - 1], 'resume')
+})
+
+test('切换失败：旧会话不属于任何工作区时拒绝，不创建新会话', async () => {
+  const h = switchHarness()
+  h.workspace.sessionIds.splice(0)
+  await assert.rejects(() => runSessionSwitch(h.deps, ''), (error) => {
+    assert.ok(error instanceof SessionSwitchError)
+    assert.equal(error.status, 409)
+    assert.match(error.message, /不属于工作区/)
+    return true
+  })
+  assert.deepEqual(h.createdPresets, [])
+  assert.deepEqual(h.commits, [])
+  assert.equal(h.currentSession, 'old')
+  assert.equal(h.order[h.order.length - 1], 'resume')
+})
+
+test('切换失败：旧会话没有记录工作目录时拒绝，不创建新会话', async () => {
+  const h = switchHarness()
+  h.oldAgent.session = { id: 'old-session', header: {} }
+  await assert.rejects(() => runSessionSwitch(h.deps, ''), (error) => {
+    assert.ok(error instanceof SessionSwitchError)
+    assert.equal(error.status, 409)
+    assert.match(error.message, /没有记录工作目录/)
+    return true
+  })
+  assert.deepEqual(h.createdPresets, [])
+  assert.deepEqual(h.commits, [])
+  assert.equal(h.order[h.order.length - 1], 'resume')
+})
+
+test('切换失败：新会话未挂入原工作区时拒绝并报告新会话 id', async () => {
+  const h = switchHarness()
+  // 模拟 createSessionForSwitch 返回了会话却没有挂入工作区（绕过 attach）
+  h.deps.landings.createSessionForSwitch = async (preset) => {
+    h.createdPresets.push(preset)
+    return { sessionId: 'new', agentPreset: preset }
+  }
+  await assert.rejects(() => runSessionSwitch(h.deps, ''), (error) => {
+    assert.ok(error instanceof SessionSwitchError)
+    assert.equal(error.status, 500)
+    assert.match(error.message, /未挂入原会话所属工作区/)
+    assert.match(error.message, /新会话 new 已创建但未启用/)
+    assert.equal(error.createdSessionId, 'new')
+    return true
+  })
+  assert.deepEqual(h.commits, [])
+  assert.equal(h.currentSession, 'old')
+  assert.equal(h.order[h.order.length - 1], 'resume')
+})
+
+test('切换失败：已有目标会话不在同一工作区时拒绝，不加载其设置', async () => {
+  const h = switchHarness()
+  const otherSession = { id: 'other-session', header: { cwd: h.workspace.path } }
+  h.agents.set('other', {
+    id: 'other', session: otherSession,
+    model: { current: () => ({ provider: 'deepseek', model: 'deepseek-chat', reasoningEffort: 'high' }) },
+  })
+  await assert.rejects(() => runSessionSwitch(h.deps, 'other'), (error) => {
+    assert.ok(error instanceof SessionSwitchError)
+    assert.equal(error.status, 409)
+    assert.match(error.message, /目标会话不属于当前工作区「Copree」/)
+    return true
+  })
+  assert.deepEqual(h.commits, [])
+  assert.deepEqual(h.injected, [])
+  assert.equal(h.currentSession, 'old')
+  assert.equal(h.order[h.order.length - 1], 'resume')
+})
+
+test('交接摘要：包含工作区名称与路径', () => {
+  const text = buildHandoffText({
+    fromSessionId: 'old',
+    cursor: 1,
+    recentEvents: [],
+    workspace: { title: 'Copree', path: '/work/copree' },
+  })
+  assert.match(text, /工作区「Copree」（\/work\/copree）/)
+})
+
+test('接入已有会话：启动时固化会话所属工作区，单会话新建沿用该工作区', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'perch-adopt-'))
+  const host = fakeHost()
+  const store = new StateStore(dir)
+  const targetWorkspace = {
+    id: 'w-copree',
+    path: '/work/copree',
+    title: 'Copree',
+    attachSession: async (sessionId) => { host.attached.push(sessionId) },
+  }
+  const changes = []
+  const landings = new Landings({
+    registry: host.registry,
+    sessions: host.sessions,
+    store,
+    mode: 'single',
+    memory: 'platform',
+    presetId: 'copree-perch',
+    sessionId: 'session-old',
+    workspaceMode: 'dedicated',
+    workspaceRoot: join(dir, 'Copree'),
+    defaultCwd: dir,
+    workspaceTitle: '小A',
+    log: () => undefined,
+    persistConfig: async (change) => { changes.push(change) },
+    resolveWorkspace: async (sessionId) => {
+      assert.equal(sessionId, 'session-old')
+      return targetWorkspace
+    },
+  })
+  await landings.load()
+  assert.deepEqual(landings.agentState.workspace, { id: 'w-copree', path: '/work/copree' })
+
+  const existing = await landings.ensure(SINGLE_FRAME_KEY, 'ai')
+  assert.equal(existing.sessionId, 'session-old')
+  await landings.invalidate(SINGLE_FRAME_KEY, '测试')
+  assert.equal(landings.sessionId, '')
+  const rebuilt = await landings.ensure(SINGLE_FRAME_KEY, 'ai')
+  assert.equal(rebuilt.sessionId, 's1')
+  assert.equal(host.created.length, 1)
+  assert.equal(host.created[0].cwd, '/work/copree', '单会话新建必须沿用接入会话所属工作区')
+  assert.equal(host.created[0].agentPreset, 'copree-perch')
+  assert.deepEqual(landings.agentState.workspace, { id: 'w-copree', path: '/work/copree' })
+  assert.equal(changes.at(-1).sessionId, 's1')
+})
+
+test('接入已有会话：reconfigure 传入工作区时写入状态并立即生效', async () => {
+  const { landings, store } = await persistentLandings()
+  const workspace = {
+    id: 'w-copree',
+    path: '/work/copree',
+    title: 'Copree',
+    attachSession: async () => {},
+  }
+  await landings.reconfigure({ mode: 'single', sessionId: 'session-new' }, workspace)
+  assert.deepEqual(landings.agentState.workspace, { id: 'w-copree', path: '/work/copree' })
+  assert.deepEqual((await store.loadAgent('single', 'platform')).workspace, { id: 'w-copree', path: '/work/copree' })
+  assert.equal(landings.get(SINGLE_FRAME_KEY), undefined)
+})
+
+test('接入已有会话的工作区解析：会话必须在工作区成员中，cwd 必须对应已注册工作区', async () => {
+  const workspace = {
+    id: 'w1',
+    path: '/work/copree',
+    title: 'Copree',
+    sessionIds: ['session-ok'],
+    attachSession: async () => {},
+  }
+  const workspaces = { resolveByPath: async (path) => (path === workspace.path ? workspace : undefined) }
+  const listed = [{ sessionId: 'session-ok', cwd: '/work/copree' }, { sessionId: 'session-other', cwd: '/work/other' }, { sessionId: 'session-nocwd' }]
+  const services = { listSessions: async () => listed }
+
+  const resolved = await resolveExistingSessionWorkspace({ services, workspaces }, 'session-ok')
+  assert.equal(resolved.id, 'w1')
+
+  await assert.rejects(
+    () => resolveExistingSessionWorkspace({ services, workspaces }, 'session-other'),
+    (error) => {
+      assert.ok(error instanceof SessionSwitchError)
+      assert.equal(error.status, 409)
+      assert.match(error.message, /不在任何已注册工作区中/)
+      return true
+    },
+  )
+  // cwd 匹配工作区但会话不在成员列表中：拒绝，防止后续新建落到错误的工作区
+  listed.push({ sessionId: 'session-unattached', cwd: '/work/copree' })
+  await assert.rejects(
+    () => resolveExistingSessionWorkspace({ services, workspaces }, 'session-unattached'),
+    (error) => {
+      assert.ok(error instanceof SessionSwitchError)
+      assert.equal(error.status, 409)
+      assert.match(error.message, /不属于工作区「Copree」/)
+      return true
+    },
+  )
+  await assert.rejects(
+    () => resolveExistingSessionWorkspace({ services, workspaces }, 'session-nocwd'),
+    (error) => {
+      assert.ok(error instanceof SessionSwitchError)
+      assert.equal(error.status, 409)
+      assert.match(error.message, /没有记录工作目录/)
+      return true
+    },
+  )
+  await assert.rejects(
+    () => resolveExistingSessionWorkspace({ services: { listSessions: async () => listed }, workspaces: {} }, 'session-ok'),
+    (error) => {
+      assert.ok(error instanceof SessionSwitchError)
+      assert.equal(error.status, 500)
+      assert.match(error.message, /按路径查询工作区/)
+      return true
+    },
+  )
+  await assert.rejects(
+    () => resolveExistingSessionWorkspace({ services: {}, workspaces }, 'session-ok'),
+    (error) => {
+      assert.ok(error instanceof SessionSwitchError)
+      assert.equal(error.status, 500)
+      assert.match(error.message, /会话列表/)
+      return true
+    },
+  )
 })

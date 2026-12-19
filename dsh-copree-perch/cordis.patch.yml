@@ -7,8 +7,9 @@
 # 现在建会话时不指定模式（`presetId` 留空 → DSH 落到用户自己的默认模式）；想指定，
 # 就在 `presetId` 里填一个**已经存在**的模式 id，插件本身不自带任何模式。
 #
-# 身份（「我是谁」）也不再靠 persona 插件：平台持有现役人设，栖木取回来放进每条事件
-# 提示的最前面，见 `src/prompt/render.ts` 的 `RenderOptions.persona`。
+# 身份（「我是谁」）也不再靠 persona 插件：平台持有现役人设，栖木把它注册为会话的
+# 系统提示段，见 `src/prompt/persona.ts`。宿主没有 systemPrompt 注册面时，回退到
+# 事件提示的最前面（`src/prompt/render.ts` 的 `RenderOptions.persona`）。
 - insert:
     - id: dsh-copree-perch
       name: dsh-copree-perch

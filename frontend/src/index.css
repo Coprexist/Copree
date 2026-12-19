@@ -1038,6 +1038,23 @@
 /* 补档 xs=24px —— 工具条/列表行里的小按钮（此前的 px-2 py-0.5 一族） */
 .btn-xs { --ctl-h: var(--ctl-xs); height: var(--ctl-xs); padding: 0 0.625rem; font-size: 0.6875rem; gap: 0.25rem; }
 
+/* 分段按钮：一个胶囊内包含两个可点击区域（例如发送方式与发送）。
+   外层容器负责胶囊圆角与溢出裁切；两段沿用 .btn / .btn-sm / .btn-primary 的配色与字级，
+   子按钮圆角为 0；中间分割线使用当前文字色 22% 透明度。 */
+.btn-split {
+  display: inline-flex;
+  align-items: stretch;
+  height: var(--ctl-sm);
+  border-radius: calc(var(--ctl-sm) / 2);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+.btn-split > .btn { height: 100%; border-radius: 0; }
+.btn-split > .btn:first-child { padding: 0 0.625rem 0 0.875rem; }
+.btn-split > .btn:last-child { padding: 0 0.625rem; }
+.btn-split > .btn + .btn { border-left: 1px solid color-mix(in srgb, currentColor 22%, transparent); }
+.btn-split > .btn:focus-visible { outline-offset: -2px; }
+
 /* ── 卡片/面板内的按钮统一 32px（2026-11-22）──────────────────────────────
    尺寸由「容器等级」决定，不由页面写 size：
      48 lg  页面级最高主操作（登录、首屏 CTA），少而醒目

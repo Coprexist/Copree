@@ -7,7 +7,7 @@
  *   - 定义了没引用的 → 只警告（留着下一版用，但也该被看见）
  * 注释里出现的 .card 这类说明文字不算定义（与 css-modules.mjs 同一套挖空办法）。
  */
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import { join } from "node:path"
 
 const CLASS_RE = /\.([a-zA-Z][\w-]*)/g
@@ -23,12 +23,23 @@ function definedClasses(css) {
   return names
 }
 
+function tsxSources(dir) {
+  const out = []
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name)
+    if (entry.isDirectory()) out.push(...tsxSources(full))
+    else if (entry.name.endsWith('.tsx')) out.push(readFileSync(full, 'utf8'))
+  }
+  return out
+}
+
 export function checkStyles(root) {
   const css = readFileSync(join(root, 'src/panel.module.css'), 'utf8')
-  const tsx = readFileSync(join(root, 'src/client.tsx'), 'utf8')
   const defined = definedClasses(css)
   const refs = new Set()
-  for (const match of tsx.matchAll(/styles\.([a-zA-Z][\w]*)/g)) refs.add(match[1])
+  for (const tsx of tsxSources(join(root, 'src'))) {
+    for (const match of tsx.matchAll(/styles\.([a-zA-Z][\w]*)/g)) refs.add(match[1])
+  }
   const missing = [...refs].filter((name) => !defined.has(name))
   if (missing.length > 0) {
     throw new Error('样式类名缺失（会渲染成 class="undefined"）：' + missing.join(', '))

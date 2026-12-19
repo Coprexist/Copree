@@ -24,6 +24,7 @@ import type { McpClient, McpToolInfo } from '../platform/mcp.ts'
 import type { ProfileClient } from '../platform/profile.ts'
 import type { RingClient } from '../platform/ring.ts'
 import { buildCopreeEventMessage } from '../prompt/message.ts'
+import { PersonaSections } from '../prompt/persona.ts'
 import { eventFrame, renderEventPrompt, summarizeEvent } from '../prompt/render.ts'
 import { catalogSignature } from '../tools/catalog.ts'
 import type { InstallOptions } from '../tools/catalog.ts'
@@ -77,6 +78,8 @@ export interface LoopOptions {
   allowWakeFrame: boolean
 }
 
+/** 交接摘要引用的最近事件条数：足以让模型恢复上下文，且不迁移旧日志。 */
+const RECENT_EVENTS_LIMIT = 5
 const RING_SAFE_POLL_MS = 30_000
 /** 启动失败重试的退避：首次间隔与封顶。DSH 与 aischat 同时重启时，initialize 会先失败一次。 */
 const START_RETRY_INITIAL_MS = 1_000
@@ -92,6 +95,9 @@ const PROFILE_REFRESH_MS = 5 * 60_000
 export class EventLoop {
   private running = false
   private busy = false
+  /** 暂停取数：切换会话期间不再取新批次，已取批次在边界停下，恢复后从游标重取。 */
+  private paused = false
+  private currentDrain: Promise<void> | undefined
   private starting = true
   private startError: string | undefined
   private abort = new AbortController()
@@ -103,6 +109,7 @@ export class EventLoop {
   private catalogAt = 0
   private catalogDirty = true
   private readonly installers = new Map<string, ToolInstaller>()
+  private readonly personas: PersonaSections
   private readonly sessionKeys = new Map<string, string>()
   /**
    * 会话 → 这一轮碰过的帧。轮结束要按会话收状态，而 single 落点下一轮可能处理好几帧
@@ -115,8 +122,11 @@ export class EventLoop {
   private lastEvent: string | undefined
   private lastError: string | undefined
   private eventsProcessed = 0
+  private readonly recent: { seq: number; summary: string }[] = []
 
-  constructor(private readonly options: LoopOptions) {}
+  constructor(private readonly options: LoopOptions) {
+    this.personas = new PersonaSections((message) => this.options.log.warn(message))
+  }
 
   // ── 生命周期 ──
 
@@ -180,6 +190,53 @@ export class EventLoop {
     return false
   }
 
+  /** 暂停取数并等待当前事件投递完成；返回的 Promise 供切换事务在开始前等待。 */
+  async pause(): Promise<void> {
+    this.paused = true
+    this.wake()
+    if (this.busy) await this.currentDrain?.catch(() => undefined)
+  }
+
+  /** 恢复取数并立即唤醒一次；无论切换成功或失败，事务的 finally 都会调用。 */
+  resume(): void {
+    if (!this.paused) return
+    this.paused = false
+    this.wake()
+  }
+
+  get isPaused(): boolean {
+    return this.paused
+  }
+
+  /** 已处理事件的最近几条摘要；进程重启后为空，交接说明改用状态中的 lastEvent。 */
+  recentEvents(): readonly { seq: number; summary: string }[] {
+    return [...this.recent]
+  }
+
+  /**
+   * 从栖木运行态摘除旧会话：卸载其 Copree 工具并清除会话映射。
+   * 旧会话及其历史保留；用户继续在旧会话聊天时不再携带栖木工具。
+   */
+  detachSession(sessionId: string): void {
+    const installer = this.installers.get(sessionId)
+    if (installer !== undefined) {
+      installer.dispose()
+      this.installers.delete(sessionId)
+    }
+    this.endRefs(sessionId)
+    this.personas.forget(sessionId)
+    this.sessionKeys.delete(sessionId)
+    this.sessionRefs.delete(sessionId)
+    this.options.deliverer.forget(sessionId)
+    this.options.log.info(`旧会话 ${sessionId} 已从栖木落点摘除（历史与文件保留）`)
+  }
+
+  private recordRecent(event: CopreeEvent): void {
+    const summary = summarizeEvent(event)
+    this.recent.push({ seq: event.seq, summary })
+    while (this.recent.length > RECENT_EVENTS_LIMIT) this.recent.shift()
+  }
+
   async stop(): Promise<void> {
     this.running = false
     this.abort.abort()
@@ -188,6 +245,7 @@ export class EventLoop {
     this.options.presence.stop()
     for (const installer of this.installers.values()) installer.dispose()
     this.installers.clear()
+    this.personas.clear()
     this.options.deliverer.clear()
     await this.loopPromise?.catch(() => undefined)
     this.options.log.info(
@@ -298,17 +356,28 @@ export class EventLoop {
 
   private async loop(): Promise<void> {
     while (this.running) {
+      if (this.paused) {
+        await this.waitForWake(1_000)
+        continue
+      }
       const untilBackoff = Math.max(0, this.nextAllowedAt - Date.now())
       await this.waitForWake(Math.max(this.pollDelay(), untilBackoff))
       if (!this.running) return
+      if (this.paused) continue
       if (Date.now() < this.nextAllowedAt) continue
-      await this.drain()
+      const drain = this.drain()
+      this.currentDrain = drain
+      try {
+        await drain
+      } finally {
+        if (this.currentDrain === drain) this.currentDrain = undefined
+      }
     }
   }
 
   /** 一次取数 + 逐条处理。同一时刻只有一个 drain（事件串行）。 */
   private async drain(): Promise<void> {
-    if (this.busy || !this.running) return
+    if (this.busy || !this.running || this.paused) return
     this.busy = true
     try {
       await this.ensureCatalog()
@@ -333,7 +402,8 @@ export class EventLoop {
         })
       }
       for (const raw of batch.events) {
-        if (!this.running) return
+        // 暂停发生在批次中途：不推进批次游标，恢复后从已提交的事件之后重取剩余事件。
+        if (!this.running || this.paused) return
         await this.processEvent(raw as CopreeEvent)
       }
       const latest = this.options.landings.agentState.cursor
@@ -370,22 +440,28 @@ export class EventLoop {
     const frame = eventFrame(event)
     const key = this.options.landings.keyFor(frame?.ref)
     const frameType: FrameRecord['frameType'] = frame === undefined ? 'ai' : frame.type
-    const persona = this.options.landings.agentState.personaSystemPrompt
-    const text = renderEventPrompt(event, {
-      presetId: this.options.presetId,
-      memory: this.options.memory,
-      ...(persona === undefined || persona.trim() === '' ? {} : { persona }),
-    })
-    this.options.log.info(
-      `事件 ${summarizeEvent(event)} → 落点 ${key}：${text.split('\n')[0]}`,
-    )
-
     const attempts = this.options.maxRetries + 1
+    let logged = false
     for (let attempt = 1; attempt <= attempts; attempt += 1) {
       if (!this.running) return
       try {
         const agent = await this.agentFor(key, frameType)
         this.lastError = undefined
+        await this.syncTools(agent)
+        // 人设由会话的系统提示承载；宿主没有 systemPrompt 注册面时才回退到事件正文。
+        const persona = (this.options.landings.agentState.personaSystemPrompt ?? '').trim()
+        const personaInSystem = this.personas.sync(agent.id, agent.ctx, persona)
+        const text = renderEventPrompt(event, {
+          presetId: this.options.presetId,
+          memory: this.options.memory,
+          ...(persona !== '' && !personaInSystem ? { persona } : {}),
+        })
+        if (!logged) {
+          this.options.log.info(
+            `事件 ${summarizeEvent(event)} → 落点 ${key}：${text.split('\n')[0]}`,
+          )
+          logged = true
+        }
         const message = buildCopreeEventMessage(event, text, {
           ...(this.options.landings.agentState.endpointId === undefined
             ? {} : { endpointId: this.options.landings.agentState.endpointId }),
@@ -394,17 +470,18 @@ export class EventLoop {
           presetId: this.options.presetId,
           ...(frame === undefined ? {} : { frameRef: frame.ref }),
         })
-        await this.syncTools(agent)
         // 先报「在思考」，再投递：顺序反过来的话，模型特别快时会出现「先结束再开始」。
         if (frame !== undefined) this.beginRef(agent.id, frame.ref)
         this.options.deliverer.deliver(agent, message)
         await this.options.landings.touch(key, event.seq, 'running')
         this.eventsProcessed += 1
         await this.advance(event.seq)
+        this.recordRecent(event)
         return
       } catch (error) {
         if (error instanceof SessionGone) {
           await this.options.landings.invalidate(key, error.message)
+          this.personas.forget(error.sessionId)
           this.options.deliverer.forget(error.sessionId)
           continue
         }
@@ -417,6 +494,7 @@ export class EventLoop {
     }
     this.options.log.error(`事件 #${event.seq} 重试 ${this.options.maxRetries} 次仍失败，前进游标（不卡死）`)
     await this.advance(event.seq)
+    this.recordRecent(event)
   }
 
   /** 取会话引用并保证工具面就绪。会话失效时重建落点。 */
@@ -578,7 +656,10 @@ export class EventLoop {
     const type = args.target.startsWith('group:') ? 'group' : 'dm'
     const agent = await this.agentFor(key, type)
     await this.syncTools(agent)
+    const persona = (this.options.landings.agentState.personaSystemPrompt ?? '').trim()
+    const personaInSystem = this.personas.sync(agent.id, agent.ctx, persona)
     const text = [
+      ...(persona !== '' && !personaInSystem ? [persona, ''] : []),
       `【跨帧唤醒 · 来自 ${this.endpointLabel()}】`,
       args.message,
       '',

@@ -54,6 +54,25 @@ export interface LandingOptions {
   defaultCwd: string
   workspaceTitle: string
   log: (message: string) => void
+  /**
+   * 把落点写回管理器配置。状态文件供运行时读取，管理器配置供下次启动与面板展示；
+   * 落点改动后需同时更新两份存储，否则重启后回到旧值。
+   */
+  persistConfig?: (change: { landing: LandingMode; sessionId: string }) => Promise<void>
+  /**
+   * 按会话 id 解析其所属工作区（只读会话列表与工作区注册表，不激活会话）。
+   * 单会话落点接入已有会话或启动对齐时用它固化工作区；返回的工作区必须包含该会话。
+   */
+  resolveWorkspace?: (sessionId: string) => Promise<WorkspaceHandle>
+}
+
+/** 一次落点写盘前的完整内存快照，用于失败回滚。 */
+interface SingleBinding {
+  mode: LandingMode
+  sessionId: string
+  state: AgentState
+  frames: FrameState
+  workspace: WorkspaceHandle | undefined
 }
 
 /** 落点表：AI 级状态里的工作区 + 帧级状态里的会话。 */
@@ -75,23 +94,48 @@ export class Landings {
   }
 
   /**
-   * 换落点：改「之后怎么分帧」，不动已有帧的会话映射（`single` 指定会话时，
-   * 下一次 ensure 会直接用新会话覆盖那一条记录）。
-   *
-   * 落点是本进程的运行时状态，改完立即生效——不需要重启，也不需要动
-   * cordis.patch.yml（那份清单只决定装哪几只 AI）。
+   * 换落点：更新落点模式与单会话目标，并同步写回状态文件与管理器配置。
+   * `single` 切换会话（包括清空为新会话）时删除 `*` 帧映射，下一次 ensure 按新设置
+   * 重建映射；落点与记忆模式立即生效，无需重启，不修改 cordis.patch.yml。
+   * 写盘失败时恢复内存、帧表、状态文件与管理器配置的旧值后抛错。
    */
-  async reconfigure(change: { mode?: LandingMode; sessionId?: string }): Promise<void> {
-    if (change.mode !== undefined) this.options.mode = change.mode
-    if (change.sessionId !== undefined) this.options.sessionId = change.sessionId
-    // sessionId 落盘：落点是运行时状态，但「接的是哪条会话」必须在重启后还能读回来，
-    // 否则面板保存完、重开又显示成新建，用户会以为没存上。
-    this.state = {
-      ...this.state,
-      landing: this.options.mode,
-      sessionId: this.options.sessionId,
+  async reconfigure(
+    change: { mode?: LandingMode; sessionId?: string },
+    workspace?: WorkspaceHandle,
+  ): Promise<void> {
+    const previous = this.captureBinding()
+    const mode = change.mode ?? this.options.mode
+    const sessionId = change.sessionId ?? this.options.sessionId
+    /**
+     * 单会话落点更换会话（包括换成空串表示新建）时，旧的 `*` 帧映射必须一并清除。
+     * ensure 先返回已有的帧记录；只修改 options.sessionId 而不清映射时，下一条事件仍会
+     * 投递到旧会话。清空映射后，下一条事件按新设置重建映射。
+     */
+    const clearSingleFrame = mode === 'single'
+      && this.frames.frames[SINGLE_FRAME_KEY] !== undefined
+      && (sessionId !== this.options.sessionId || sessionId === '')
+    try {
+      this.options.mode = mode
+      this.options.sessionId = sessionId
+      this.state = {
+        ...this.state,
+        landing: mode,
+        sessionId,
+        ...(workspace === undefined ? {} : { workspace: { id: workspace.id, path: workspace.path } }),
+      }
+      if (workspace !== undefined) this.workspace = workspace
+      if (clearSingleFrame) {
+        const frames: FrameState = { ...this.frames, frames: { ...this.frames.frames } }
+        delete frames.frames[SINGLE_FRAME_KEY]
+        this.frames = frames
+      }
+      await this.persistBinding(this.frames, this.state, mode, sessionId)
+    } catch (error) {
+      this.restoreBinding(previous)
+      await this.persistBinding(previous.frames, previous.state, previous.mode, previous.sessionId, false)
+        .catch(() => undefined)
+      throw error
     }
-    await this.options.store.saveAgent(this.state)
   }
 
   async load(): Promise<void> {
@@ -102,6 +146,66 @@ export class Landings {
     this.frames = await this.options.store.loadFrames(this.options.log)
     // 状态里的会话优先于配置：配置只是启动默认值，面板改过的以状态为准。
     if (this.state.sessionId !== undefined) this.options.sessionId = this.state.sessionId
+    if (this.options.mode === 'single' && this.state.sessionId === undefined && this.options.sessionId.trim() !== '') {
+      // 状态文件没有会话、配置已指定会话（首次接入或从旧版升级）：将配置值写入状态，
+      // 使两份存储保持一致；后续切换失败回滚时有完整的旧值可恢复。
+      this.state = { ...this.state, landing: 'single', sessionId: this.options.sessionId.trim() }
+      await this.options.store.saveAgent(this.state)
+      await this.persistConfig({ landing: 'single', sessionId: this.options.sessionId.trim() }, false)
+    }
+    if (this.options.mode === 'single') {
+      await this.reconcileSingleFrame()
+      const sessionId = this.options.sessionId.trim()
+      if (sessionId !== '') await this.adoptSessionWorkspace(sessionId)
+    }
+  }
+
+  /**
+   * 单会话工作区对齐：当前会话已绑定已有会话时，按该会话的工作目录解析所属工作区，
+   * 并覆盖状态中的旧记录。接入已有会话、启动恢复与切换提交后，后续新建会话均以该工作区
+   * 为默认工作区；解析失败时保留已有记录并写入日志，不阻断当前会话处理事件。
+   */
+  private async adoptSessionWorkspace(sessionId: string): Promise<void> {
+    const resolve = this.options.resolveWorkspace
+    if (resolve === undefined) return
+    try {
+      const workspace = await resolve(sessionId)
+      this.workspace = workspace
+      const current = this.state.workspace
+      if (current?.id === workspace.id && current.path === workspace.path) return
+      this.state = { ...this.state, workspace: { id: workspace.id, path: workspace.path } }
+      await this.options.store.saveAgent(this.state)
+      this.options.log(`单会话落点工作区已对齐：${workspace.title || workspace.path}`)
+    } catch (error) {
+      this.options.log(
+        `无法确认单会话所属工作区（保留已有工作区记录）：${error instanceof Error ? error.message : String(error)}`,
+      )
+    }
+  }
+
+  /**
+   * 启动时对齐单会话落点与 `*` 帧映射。
+   *
+   * 旧版本在新建会话后未将实际会话写回状态，可能出现「sessionId 为空、映射中有会话」：
+   * 这时采用映射里的会话，避免升级后无故新建会话。反过来，状态里明确指定了会话而映射
+   * 指向另一条时，以状态为准清掉旧映射（旧版本切换会话时未清映射的遗留）。
+   */
+  private async reconcileSingleFrame(): Promise<void> {
+    const record = this.frames.frames[SINGLE_FRAME_KEY]
+    if (record === undefined) return
+    if (this.options.sessionId === '') {
+      this.options.sessionId = record.sessionId
+      this.state = { ...this.state, landing: 'single', sessionId: record.sessionId }
+      await this.options.store.saveAgent(this.state)
+      await this.persistConfig({ landing: 'single', sessionId: record.sessionId }, false)
+      return
+    }
+    if (record.sessionId !== this.options.sessionId) {
+      const frames: FrameState = { ...this.frames, frames: { ...this.frames.frames } }
+      delete frames.frames[SINGLE_FRAME_KEY]
+      this.frames = frames
+      await this.options.store.saveFrames(frames)
+    }
   }
 
   /** 当前生效的单会话落点会话（空 = 新建）；面板与台账都读它。 */
@@ -118,49 +222,39 @@ export class Landings {
   /** 取或建会话。已存在的记录直接返回，不碰宿主。 */
   async ensure(key: string, frameType: FrameRecord['frameType']): Promise<FrameRecord> {
     const existing = this.frames.frames[key]
-    if (existing !== undefined) return existing
+    if (existing !== undefined) {
+      // 单会话落点已指向另一条会话时，删除旧映射；否则设置已改，事件仍投递到旧会话。
+      const wanted = this.options.sessionId.trim()
+      if (this.options.mode === 'single' && wanted !== '' && existing.sessionId !== wanted) {
+        const frames: FrameState = { ...this.frames, frames: { ...this.frames.frames } }
+        delete frames.frames[key]
+        this.frames = frames
+        await this.options.store.saveFrames(frames)
+      } else {
+        return existing
+      }
+    }
 
     // single + 指定了已有会话：直接用，不建会话、不碰工作区。
     // 这是「把这只 AI 接到某条已有对话上」的那条路。
     if (this.options.mode === 'single' && this.options.sessionId.trim() !== '') {
-      const now = new Date().toISOString()
-      const record: FrameRecord = {
-        sessionId: this.options.sessionId.trim(),
-        frameType: 'ai',
-        status: 'idle',
-        createdAt: now,
-        updatedAt: now,
-      }
-      this.frames.frames[key] = record
+      const sessionId = this.options.sessionId.trim()
+      if (this.state.workspace === undefined) await this.adoptSessionWorkspace(sessionId)
+      const record = this.frameRecord(sessionId, 'ai', new Date().toISOString())
+      this.frames = { ...this.frames, frames: { ...this.frames.frames, [key]: record } }
       await this.options.store.saveFrames(this.frames)
       this.options.log(`single 落点使用已有会话 ${record.sessionId}`)
       return record
     }
 
-    const workspace = await this.ensureWorkspace()
-    // 留空 = 不指定：DSH 会 resolve 到用户自己的默认模式（composeAgent(undefined)）。
-    // 传空字符串不是"没有模式"，而是一个合法的空名——所以这里必须是"不传这个键"。
-    const presetId = this.options.presetId.trim()
-    const created = await this.options.sessions.create({
-      cwd: workspace.path,
-      ...(presetId === '' ? {} : { agentPreset: presetId }),
-    })
-    try {
-      await workspace.attachSession(created.sessionId)
-    } catch (error) {
-      // 挂不进工作区只是侧边栏看不到，会话本身可用：记一笔，不阻断投递。
-      this.options.log(`会话 ${created.sessionId} 未能挂进工作区：${String(error)}`)
+    const created = await this.createSessionForSwitch(this.options.presetId)
+    const record = this.frameRecord(created.sessionId, frameType, new Date().toISOString())
+    if (this.options.mode === 'single') {
+      await this.bindEnsuredSingle(key, record)
+    } else {
+      this.frames = { ...this.frames, frames: { ...this.frames.frames, [key]: record } }
+      await this.options.store.saveFrames(this.frames)
     }
-    const now = new Date().toISOString()
-    const record: FrameRecord = {
-      sessionId: created.sessionId,
-      frameType,
-      status: 'idle',
-      createdAt: now,
-      updatedAt: now,
-    }
-    this.frames.frames[key] = record
-    await this.options.store.saveFrames(this.frames)
     this.options.log(
       `新建会话 ${created.sessionId}（落点 ${key}，`
       + `preset=${created.agentPreset ?? (this.options.presetId.trim() || '默认模式')}）`,
@@ -172,9 +266,173 @@ export class Landings {
   async invalidate(key: string, reason: string): Promise<void> {
     const record = this.frames.frames[key]
     if (record === undefined) return
-    delete this.frames.frames[key]
-    await this.options.store.saveFrames(this.frames)
+    const previous = this.captureBinding()
+    const frames: FrameState = { ...this.frames, frames: { ...this.frames.frames } }
+    delete frames.frames[key]
+    this.frames = frames
+    if (this.options.mode === 'single' && key === SINGLE_FRAME_KEY) {
+      // 单会话失效后必须同时清空落点会话；否则下一次 ensure 会重新使用已删除的会话。
+      this.options.sessionId = ''
+      this.state = { ...this.state, sessionId: '' }
+      try {
+        await this.persistBinding(frames, this.state, 'single', '')
+      } catch (error) {
+        this.restoreBinding(previous)
+        throw error
+      }
+    } else {
+      await this.options.store.saveFrames(frames)
+    }
     this.options.log(`落点 ${key} 的会话 ${record.sessionId} 已失效（${reason}），将重建`)
+  }
+
+  /**
+   * 新建会话（不写落点映射）：供 ensure 与切换事务共用。
+   *
+   * 传空字符串或不传表示沿用 DSH 的默认模式；空字符串不是合法模式名，因此不写这个键。
+   * 传入 `workspace` 时在该工作区创建会话：切换事务使用旧会话所属的工作区；无法挂入
+   * 工作区时视为失败（错误携带新会话 id），不保留未挂入工作区的会话。
+   */
+  async createSessionForSwitch(
+    agentPreset: string | undefined,
+    workspace?: WorkspaceHandle,
+  ): Promise<CreatedSession> {
+    const target = workspace ?? await this.ensureWorkspace()
+    const preset = (agentPreset ?? '').trim()
+    const created = await this.options.sessions.create({
+      cwd: target.path,
+      ...(preset === '' ? {} : { agentPreset: preset }),
+    })
+    try {
+      await target.attachSession(created.sessionId)
+    } catch (error) {
+      if (workspace !== undefined) {
+        throw Object.assign(
+          new Error(`新会话 ${created.sessionId} 挂入工作区「${target.title || target.path}」失败：${String(error)}`),
+          { sessionId: created.sessionId },
+        )
+      }
+      // ensure 路径下挂入工作区失败只影响侧边栏显示，会话本身可用；记录日志，不阻断投递。
+      this.options.log(`会话 ${created.sessionId} 挂入工作区失败：${String(error)}`)
+    }
+    return created
+  }
+
+  /**
+   * 提交单会话落点切换：将 `*` 帧映射、AI 级状态、状态文件与管理器配置一并切换到目标会话。
+   *
+   * 任一步写盘失败时恢复内存与已写文件（尽力回写旧值）后抛错，调用方据此保持旧落点。
+   */
+  async commitSingle(
+    sessionId: string,
+    workspace?: WorkspaceHandle,
+    frame?: FrameRecord,
+  ): Promise<FrameRecord> {
+    const previous = this.captureBinding()
+    const record = frame ?? this.frameRecord(sessionId, 'ai', new Date().toISOString())
+    const frames: FrameState = {
+      ...this.frames,
+      frames: { ...this.frames.frames, [SINGLE_FRAME_KEY]: record },
+    }
+    const state: AgentState = {
+      ...this.state,
+      landing: 'single',
+      sessionId,
+      ...(workspace === undefined ? {} : { workspace: { id: workspace.id, path: workspace.path } }),
+    }
+    this.options.mode = 'single'
+    this.options.sessionId = sessionId
+    this.frames = frames
+    this.state = state
+    if (workspace !== undefined) this.workspace = workspace
+    try {
+      await this.persistBinding(frames, state, 'single', sessionId)
+    } catch (error) {
+      this.restoreBinding(previous)
+      await this.persistBinding(
+        previous.frames, previous.state, previous.mode, previous.sessionId, false,
+      ).catch(() => undefined)
+      throw error
+    }
+    return record
+  }
+
+  private frameRecord(
+    sessionId: string,
+    frameType: FrameRecord['frameType'],
+    now: string,
+  ): FrameRecord {
+    return {
+      sessionId,
+      frameType,
+      status: 'idle',
+      createdAt: now,
+      updatedAt: now,
+    }
+  }
+
+  /** 单会话首次新建：将实际会话写入状态与管理器配置，使重启与面板读取到真实会话。 */
+  private async bindEnsuredSingle(key: string, record: FrameRecord): Promise<void> {
+    const previous = this.captureBinding()
+    const frames: FrameState = { ...this.frames, frames: { ...this.frames.frames, [key]: record } }
+    const state: AgentState = { ...this.state, landing: 'single', sessionId: record.sessionId }
+    this.options.sessionId = record.sessionId
+    this.frames = frames
+    this.state = state
+    try {
+      await this.persistBinding(frames, state, 'single', record.sessionId, false)
+    } catch (error) {
+      this.restoreBinding(previous)
+      await this.options.store.saveFrames(previous.frames).catch(() => undefined)
+      await this.options.store.saveAgent(previous.state).catch(() => undefined)
+      throw error
+    }
+  }
+
+  private captureBinding(): SingleBinding {
+    return {
+      mode: this.options.mode,
+      sessionId: this.options.sessionId,
+      state: this.state,
+      frames: this.frames,
+      workspace: this.workspace,
+    }
+  }
+
+  private restoreBinding(binding: SingleBinding): void {
+    this.options.mode = binding.mode
+    this.options.sessionId = binding.sessionId
+    this.state = binding.state
+    this.frames = binding.frames
+    this.workspace = binding.workspace
+  }
+
+  /** 落点写盘：先帧表与状态文件，再回写管理器配置；strict=false 时配置回写失败只记日志。 */
+  private async persistBinding(
+    frames: FrameState,
+    state: AgentState,
+    mode: LandingMode,
+    sessionId: string,
+    strict = true,
+  ): Promise<void> {
+    await this.options.store.saveFrames(frames)
+    await this.options.store.saveAgent(state)
+    await this.persistConfig({ landing: mode, sessionId }, strict)
+  }
+
+  private async persistConfig(
+    change: { landing: LandingMode; sessionId: string },
+    strict: boolean,
+  ): Promise<void> {
+    if (this.options.persistConfig === undefined) return
+    try {
+      await this.options.persistConfig(change)
+    } catch (error) {
+      if (strict) throw error
+      this.options.log(
+        `回写管理器配置失败（下次启动仍以状态文件为准）：${error instanceof Error ? error.message : String(error)}`,
+      )
+    }
   }
 
   /** 记一条已投递的事件（诊断用，不参与路由）。 */

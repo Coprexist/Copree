@@ -77,6 +77,12 @@
   box-shadow: none;
 }
 .btnPrimary:hover:not(:disabled) { background: rgb(var(--pp-primary-600)); color: #fff; }
+.btnDanger {
+  border-color: rgb(var(--pp-rose-500) / .45); color: rgb(var(--pp-rose-500));
+}
+.btnDanger:hover:not(:disabled) {
+  background: rgb(var(--pp-rose-500) / .1); color: rgb(var(--pp-rose-500));
+}
 
 /* 高级卡：与平台 TintedCard(deep) 同构。顶线 4px + 线下方同一条渐变铺满卡面
    （wash 盖在内容之上，线不会被叠深）。渐变取 .card-tinted.tint-deep 原值。 */
@@ -291,6 +297,7 @@
   border: 1px solid rgb(var(--pp-border) / .55);
 }
 .hint { margin: 4px 0 0; font-size: 11px; line-height: 16px; color: rgb(var(--pp-text-muted)); }
+.panelLead { margin-top: 0; }
 
 /* 分段卡：平台 SettingsPage 的「整卡可选」形态 ——
    选中 border-primary-500 + bg-primary-500/10 + text-primary-400，

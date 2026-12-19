@@ -8,7 +8,7 @@
  * 台账只记「怎么找到这个实例」，状态仍由各自的状态端点现取——台账里的数字可能
  * 落后一个轮次，面板不该拿它当实时值。
  */
-import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
@@ -37,6 +37,12 @@ export async function recordInstance(record: InstanceRecord): Promise<void> {
   await mkdir(dir, { recursive: true })
   const file = join(dir, `${safeKey(record.key)}.json`)
   await writeFile(file, JSON.stringify(record, null, 2) + '\n', 'utf8')
+}
+
+/** 移除一条台账记录：实例从管理器里删除后，面板不应再列出它。 */
+export async function removeInstanceRecord(key: string): Promise<void> {
+  const file = join(registryDir(), `${safeKey(key)}.json`)
+  try { await rm(file, { force: true }) } catch { /* 文件不存在或删不掉：面板刷新失败比报错更可接受 */ }
 }
 
 /** 读台账；坏文件跳过（半截写入比整个面板不可用更可接受）。 */

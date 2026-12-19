@@ -14,6 +14,8 @@ export interface StatusPayload {
   landing: string
   memory: string
   snapshot: PerchSnapshot
+  /** 本次写操作需要用户知道的事项（例如单会话记忆插件不随会话迁移）。 */
+  warnings?: string[]
 }
 
 /** 诊断端点的 JSON。令牌永不回显：只报「有没有配」。 */
@@ -21,6 +23,7 @@ export function statusPayload(
   plugin: string,
   snapshot: PerchSnapshot,
   extras: { tokenConfigured: boolean; presetId: string },
+  warnings: readonly string[] = [],
 ): StatusPayload {
   return {
     plugin,
@@ -29,6 +32,7 @@ export function statusPayload(
     landing: snapshot.landing,
     memory: snapshot.memory,
     snapshot,
+    ...(warnings.length === 0 ? {} : { warnings: [...warnings] }),
   }
 }
 

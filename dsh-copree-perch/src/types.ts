@@ -106,8 +106,9 @@ export interface AgentState {
   /**
    * 单会话落点使用的已有会话；空串或没有 = 新建。
    *
-   * 与 landing 相反，这一项以状态文件为准：配置里只有启动默认值，
-   * 面板改过之后重启仍要用用户最后选的那条，所以落盘、由快照回传。
+   * 运行期以状态文件为准，管理器配置与它同步写入：面板保存、切换事务与单会话新建
+   * 都将实际会话 id 写回两份存储。加载时状态优先于配置；旧版本遗留的不一致由
+   * Landings.load 对齐（详见 docs/spec/perch.md §3.3）。
    */
   sessionId?: string
   updatedAt?: string

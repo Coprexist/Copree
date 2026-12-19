@@ -494,6 +494,8 @@ export default function DshChatPage() {
   /** DSH 侧注册的斜杠命令：命令在 DSH 本体执行、不进模型（见后端 /admin/dsh/command） */
   const [commands, setCommands] = useState<DshCommand[]>([])
   const [cmdOpen, setCmdOpen] = useState(false)
+  /** 发送方式菜单：忙时点击左侧按钮选择排队或插队发送，选中后写入本地设置并收起菜单 */
+  const [sendMenuOpen, setSendMenuOpen] = useState(false)
   /**
    * 取不到命令的原因（桥接/插件原话）：菜单里要如实说。
    * 501 才是"DSH 没提供命令服务"（插件旧 / 未重启），404 是"这条会话不在活动列表"——
@@ -501,6 +503,7 @@ export default function DshChatPage() {
    */
   const [cmdProblem, setCmdProblem] = useState('')
   const cmdMenuRef = useRef<HTMLDivElement | null>(null)
+  const sendMenuRef = useRef<HTMLDivElement | null>(null)
   const inputRef = useRef<HTMLTextAreaElement | null>(null)
   const outboxSeq = useRef(1)
   const receiptSeq = useRef(1)
@@ -590,6 +593,24 @@ export default function DshChatPage() {
       document.removeEventListener('keydown', onKey)
     }
   }, [cmdOpen])
+
+  // 发送方式菜单：点击菜单外部或按 Esc 收起；不忙时同样收起，避免下次进入忙碌状态时保留展开状态
+  useEffect(() => {
+    if (!sendMenuOpen) return
+    const onDown = (event: MouseEvent) => {
+      if (sendMenuRef.current && !sendMenuRef.current.contains(event.target as Node)) setSendMenuOpen(false)
+    }
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setSendMenuOpen(false) }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [sendMenuOpen])
+  useEffect(() => {
+    if (!busy) setSendMenuOpen(false)
+  }, [busy])
 
   // 选中会话即开流：先补快照（reducer 会清空重建），再逐帧跟随。
   useEffect(() => {
@@ -730,6 +751,7 @@ export default function DshChatPage() {
     const text = input.trim()
     const ready = attachments.ready
     if (!text && ready.length === 0) return
+    setSendMenuOpen(false)
     // 命令写法 → 交给 DSH 的命令链。当消息发出去等于没执行：模型只会读到这行字，命令本身不会跑
     if (ready.length === 0 && COMMAND_LINE.test(text)) {
       setInput('')
@@ -786,12 +808,12 @@ export default function DshChatPage() {
 
   const chooseBusySend = (next: BusySend) => {
     setBusySend(next)
-    try { localStorage.setItem(BUSY_SEND_KEY, next) } catch { /* 隐私模式下记不住就只本次生效 */ }
+    try { localStorage.setItem(BUSY_SEND_KEY, next) } catch { /* 隐私模式下无法写入 localStorage，此时仅本次生效 */ }
   }
 
   /**
-   * 这一次交出去该用哪个时机：忙时按选的那种，另一个手势取反（与 DSH 的 Cmd/Ctrl+Enter 同为反选）；
-   * 空闲时 undefined = 普通 prompt，就是开新一轮。
+   * 本次发送使用的时机：忙时使用当前选择的时机，另一个手势使用相反时机（与 DSH 的 Cmd/Ctrl+Enter 反选一致）；
+   * 空闲时返回 undefined，按普通 prompt 开始新一轮。
    */
   const modeFor = (gesture: 'enter' | 'other'): 'steer' | undefined => {
     if (!busy) return undefined
@@ -1080,33 +1102,78 @@ export default function DshChatPage() {
               </div>
               {busy && <span className="min-w-0 truncate text-3xs text-textMuted">{t('tool:dsh.input.busyHint')}</span>}
               <div className="flex-1" />
-              {busy && <button onClick={stop} className="btn btn-sm btn-outline shrink-0"><Square size={12} /> {t('tool:dsh.stop')}</button>}
-              {/* 忙时的两种时机：选中的那种给 Enter 和发送按钮，Ctrl/Cmd+Enter 走另一种 */}
+              {/* 停止按钮只显示图标：忙时按钮区留给发送与方式选择，可访问名称由 label 与 title 提供 */}
               {busy && (
-                <div role="group" aria-label={t('tool:dsh.busySend.title')} className="shrink-0 inline-flex items-center gap-1">
-                  {(['queue', 'steer'] as const).map((mode) => (
-                    <button
-                      key={mode}
-                      type="button"
-                      onClick={() => chooseBusySend(mode)}
-                      aria-pressed={busySend === mode}
-                      title={t(mode === 'queue' ? 'tool:dsh.busySend.queueHint' : 'tool:dsh.busySend.steerHint')}
-                      className={'btn btn-sm btn-outline ' + (busySend === mode ? 'is-active' : '')}
-                    >
-                      {t(mode === 'queue' ? 'tool:dsh.busySend.queue' : 'tool:dsh.busySend.steer')}
-                    </button>
-                  ))}
-                </div>
+                <IconButton
+                  size="sm"
+                  icon={<Square size={12} />}
+                  label={t('tool:dsh.stop')}
+                  onClick={stop}
+                />
               )}
-              <Button
-                variant="primary"
-                size="sm"
-                className="shrink-0"
-                onClick={() => submit(modeFor('enter'))}
-                disabled={!input.trim() && attachments.ready.length === 0}
-              >
-                {busy ? t(busySend === 'steer' ? 'tool:dsh.steer' : 'tool:dsh.send.queue') : t('tool:dsh.send')} <Send size={12} />
-              </Button>
+              {/* 忙时把「排队 / 插队」合并到发送胶囊：左段选择发送时机，右段发送，中间为分割线。
+                  Enter 使用左段当前时机，Ctrl/Cmd+Enter 使用另一种时机（见 modeFor）。 */}
+              {busy ? (
+                <div className="relative shrink-0" ref={sendMenuRef}>
+                  <div className="btn-split" role="group" aria-label={t('tool:dsh.busySend.title')}>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-primary"
+                      onClick={() => setSendMenuOpen((open) => !open)}
+                      aria-haspopup="menu"
+                      aria-expanded={sendMenuOpen}
+                      title={t(busySend === 'queue' ? 'tool:dsh.busySend.queueHint' : 'tool:dsh.busySend.steerHint')}
+                    >
+                      {t(busySend === 'steer' ? 'tool:dsh.steer' : 'tool:dsh.send.queue')}
+                      <ChevronDown size={12} />
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-primary"
+                      onClick={() => submit(modeFor('enter'))}
+                      disabled={!input.trim() && attachments.ready.length === 0}
+                      title={t('tool:dsh.send')}
+                      aria-label={t('tool:dsh.send')}
+                    >
+                      <Send size={12} />
+                    </button>
+                  </div>
+                  {sendMenuOpen && (
+                    <MenuPanel role="menu" aria-label={t('tool:dsh.busySend.title')} className="absolute bottom-full right-0 mb-1 w-60 z-modal">
+                      {(['queue', 'steer'] as const).map((mode) => (
+                        <MenuItem
+                          key={mode}
+                          role="menuitemradio"
+                          aria-checked={busySend === mode}
+                          active={busySend === mode}
+                          onClick={() => {
+                            chooseBusySend(mode)
+                            setSendMenuOpen(false)
+                          }}
+                          className="flex flex-col items-start gap-0.5"
+                        >
+                          <span className="font-medium">
+                            {t(mode === 'queue' ? 'tool:dsh.send.queue' : 'tool:dsh.steer')}
+                          </span>
+                          <span className="text-3xs text-textMuted">
+                            {t(mode === 'queue' ? 'tool:dsh.busySend.queueHint' : 'tool:dsh.busySend.steerHint')}
+                          </span>
+                        </MenuItem>
+                      ))}
+                    </MenuPanel>
+                  )}
+                </div>
+              ) : (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  className="shrink-0"
+                  onClick={() => submit(modeFor('enter'))}
+                  disabled={!input.trim() && attachments.ready.length === 0}
+                >
+                  {t('tool:dsh.send')} <Send size={12} />
+                </Button>
+              )}
             </div>
           </div>
         </div>

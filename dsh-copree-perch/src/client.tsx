@@ -19,6 +19,8 @@ import type { ReactNode } from 'react'
 // 样式是 CSS modules：类名在构建期加上内容 hash，注入由模块自己完成
 // （scripts/css-modules.mjs + src/css-inject.ts，与官方客户端插件同一套约定）
 import styles from './panel.module.css'
+import { apiJson } from './client-http.ts'
+import AddInstanceForm from './client-add-instance.tsx'
 import { useElementWidth } from './use-element-width.ts'
 import { SESSION_LIST_UNAVAILABLE } from './copy.ts'
 
@@ -27,7 +29,7 @@ const CARD_TWO_COLUMN_MIN = 648
 
 const TITLE = '栖木'
 /** 构建标记：面板上直接看得到，用来确认浏览器加载的是不是刚部署的那份代码。 */
-const BUILD_TAG = 'v2'
+const BUILD_TAG = 'v3'
 const ENTRY_KEY = 'copree-perch:entry'
 const TAB_ID = 'copree-perch-tab'
 const TAB_KIND = 'copree-perch'
@@ -89,25 +91,6 @@ interface Snapshot {
   sessionId?: string
   lastError?: string
   lastEvent?: string
-}
-
-async function apiJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(path, {
-    headers: {
-      accept: 'application/json',
-      ...(init?.body === undefined ? {} : { 'content-type': 'application/json' }),
-    },
-    ...init,
-  })
-  if (!res.ok) {
-    let detail = res.statusText
-    try {
-      const body = await res.json() as { reason?: string }
-      detail = body.reason ?? detail
-    } catch { /* 非 JSON 错误体：保留状态码 */ }
-    throw new Error(detail || ('HTTP ' + res.status))
-  }
-  return await res.json() as T
 }
 
 // ── 本地记忆：上次看到的快照 ──
@@ -489,7 +472,13 @@ function readBadAvatars(): Set<string> {
   try {
     const raw = globalThis.localStorage?.getItem(BAD_AVATAR_KEY)
     const parsed = raw === null || raw === undefined ? [] : JSON.parse(raw) as unknown
-    badAvatars = new Set(Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === 'string') : [])
+    // 同源代理地址在宿主重启期间可能短暂失败；这类地址不进入持久黑名单，
+    // 否则宿主恢复后同一地址会被永久跳过，头像始终显示为占位图标。
+    badAvatars = new Set(
+      Array.isArray(parsed)
+        ? parsed.filter((item): item is string => typeof item === 'string' && !item.startsWith('/'))
+        : [],
+    )
   } catch {
     badAvatars = new Set()
   }
@@ -513,6 +502,8 @@ function isBadAvatar(url: string | undefined): boolean {
 
 function markBadAvatar(url: string | undefined): void {
   if (url === undefined || url === '') return
+  // 只持久化外站头像的失败；同源头像失败在下次加载时重新请求。
+  if (url.startsWith('/')) return
   readBadAvatars().add(url)
   saveBadAvatars()
 }
@@ -646,8 +637,11 @@ function IconWrench() {
   )
 }
 function InstanceCard({
-  inst, snapshot, busy, onSaved,
-}: { inst: InstanceRecord; snapshot?: Snapshot; busy: boolean; onSaved: () => void }) {
+  inst, snapshot, busy, onSaved, onRemoved,
+}: {
+  inst: InstanceRecord; snapshot?: Snapshot; busy: boolean
+  onSaved: () => void; onRemoved: () => void
+}) {
   // 两栏/竖排与平台同一条判据：量卡片自己的宽度，≥648 才并排。
   // 不用 container query —— 它在浮层里会反复触发布局测量，真机上掉帧。
   const [cardRef, cardWidth] = useElementWidth()
@@ -662,6 +656,7 @@ function InstanceCard({
   const [sessionId, setSessionId] = useState(currentSessionId)
   const [source, setSource] = useState<'new' | 'existing'>(currentSessionId === '' ? 'new' : 'existing')
   const [message, setMessage] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [savedFlash, setSavedFlash] = useState(false)
   const [query, setQuery] = useState('')
@@ -672,6 +667,9 @@ function InstanceCard({
   const [avatarBusy, setAvatarBusy] = useState(false)
   const [avatarError, setAvatarError] = useState<string | null>(null)
   const avatarInput = useRef<HTMLInputElement | null>(null)
+  const [removeConfirm, setRemoveConfirm] = useState(false)
+  const [removeBusy, setRemoveBusy] = useState(false)
+  const [removeError, setRemoveError] = useState<string | null>(null)
 
   // 只在「使用已有会话」展开时去拉列表：别的状态不需要它，也不该多发一次请求
   const { sessions, loading, loaded, error } = useSessionList(landing === 'single' && source === 'existing')
@@ -707,6 +705,24 @@ function InstanceCard({
   useEffect(() => () => {
     if (avatarPreview !== null) URL.revokeObjectURL(avatarPreview)
   }, [avatarPreview])
+
+  // 移除接入：先确认，再由宿主停止循环并移除台账；本地游标、帧表与会话保留
+  const removeInstance = async () => {
+    if (removeBusy) return
+    setRemoveBusy(true)
+    setRemoveError(null)
+    try {
+      await apiJson<{ ok: boolean }>('/copree-perch/instances', {
+        method: 'DELETE',
+        body: JSON.stringify({ key: inst.key }),
+      })
+      onRemoved()
+    } catch (reason) {
+      setRemoveError(reason instanceof Error ? reason.message : String(reason))
+    } finally {
+      setRemoveBusy(false)
+    }
+  }
 
   // 上传：字节交给宿主，宿主带令牌走平台的分片通道并认领成头像；失败把平台原因原样显示
   const uploadAvatar = async () => {
@@ -757,13 +773,19 @@ function InstanceCard({
     if (!canSave) return
     setSaving(true)
     setMessage(null)
+    setNotice(null)
     try {
-      await apiJson(inst.configPath, {
+      const result = await apiJson<{ snapshot?: Snapshot; warnings?: string[] }>(inst.configPath, {
         method: 'POST',
         body: JSON.stringify({ landing, sessionId: wantedSessionId }),
       })
-      writeSessionCache(inst.key, wantedSessionId)
+      // 切换到新会话后，宿主返回实际新建的会话 id；不能用请求中的空串覆盖缓存。
+      const actual = result.snapshot?.sessionId ?? wantedSessionId
+      writeSessionCache(inst.key, actual)
       setSavedFlash(true)
+      if (result.warnings !== undefined && result.warnings.length > 0) {
+        setNotice(result.warnings.join(' '))
+      }
       onSaved()
     } catch (reason) {
       setMessage(reason instanceof Error ? reason.message : String(reason))
@@ -879,7 +901,7 @@ function InstanceCard({
                   onClick={() => { setSource('new') }}
                 >
                   <span className={styles.optTitle}>新建会话</span>
-                  <span className={styles.optDesc}>保存后新建一条会话，并挂到这只 AI 的工作区。</span>
+                  <span className={styles.optDesc}>保存后新建一条会话，并挂入当前会话所属的工作区；当前无会话时按配置创建工作区。沿用当前会话的模式、权限与模型，并写入最近事件摘要。</span>
                 </button>
                 <button
                   type="button"
@@ -887,7 +909,7 @@ function InstanceCard({
                   onClick={() => { setSource('existing') }}
                 >
                   <span className={styles.optTitle}>使用已有会话</span>
-                  <span className={styles.optDesc}>接入一条已有会话，其内容保持不变。</span>
+                  <span className={styles.optDesc}>接入一条已有会话，其内容保持不变。会话须属于已注册工作区，后续新建会话沿用该工作区。模式、权限或模型与当前会话不一致时拒绝切换。</span>
                 </button>
               </div>
               {source === 'existing'
@@ -958,9 +980,14 @@ function InstanceCard({
             {saving ? '保存中…' : (savedFlash ? '已保存' : '保存')}
           </button>
           {message === null
-            ? <span className={styles.note}>{invalid ?? '保存即生效'}</span>
+            ? <span className={styles.note}>{invalid ?? notice ?? '保存后立即生效'}</span>
             : <span className={styles.err}>{message}</span>}
         </div>
+        {landing === 'single' ? (
+          <p className={styles.hint}>
+            切换会话与新建会话沿用当前会话所属的工作区，并迁移模式、权限与模型。DSH 单会话记忆插件按会话保存状态，不随会话迁移；需在原会话单独处理，或在新会话中重新配置。
+          </p>
+        ) : null}
       </section>
 
       <section className={styles.panel}>
@@ -1035,6 +1062,45 @@ function InstanceCard({
         body={<>{identity}{overview}</>}
         foot={foot}
       />
+      <section className={styles.panel}>
+        <div className={styles.label}>移除接入</div>
+        <p className={styles.hint}>
+          移除后 DSH 不再驱动这只 AI；本地游标、帧表与会话保留在数据目录。
+        </p>
+        {removeConfirm
+          ? (
+            <div className={styles.actions}>
+              <button
+                type="button"
+                className={styles.btn}
+                disabled={removeBusy}
+                onClick={() => { setRemoveConfirm(false); setRemoveError(null) }}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                className={styles.btn + ' ' + styles.btnDanger}
+                disabled={removeBusy}
+                onClick={() => { void removeInstance() }}
+              >
+                {removeBusy ? '移除中…' : '确认移除'}
+              </button>
+              {removeError === null ? null : <span className={styles.err}>{removeError}</span>}
+            </div>
+          )
+          : (
+            <div className={styles.actions}>
+              <button
+                type="button"
+                className={styles.btn}
+                onClick={() => { setRemoveConfirm(true); setRemoveError(null) }}
+              >
+                移除接入
+              </button>
+            </div>
+          )}
+      </section>
       {avatarDialog}
     </>
   )
@@ -1137,6 +1203,7 @@ function writeSelected(key: string | null): void {
 function PerchBody({ compact = false }: { compact?: boolean }) {
   const { instances, snapshots, error, busy, loaded, reload } = useInstances()
   const [selected, setSelected] = useState<string | null>(readSelected)
+  const [adding, setAdding] = useState(false)
   useEffect(() => { writeSelected(selected) }, [selected])
 
   const current = selected === null ? undefined : instances.find((inst) => inst.key === selected)
@@ -1144,6 +1211,22 @@ function PerchBody({ compact = false }: { compact?: boolean }) {
   useEffect(() => {
     if (selected !== null && !busy && instances.length > 0 && current === undefined) setSelected(null)
   }, [selected, busy, instances.length, current])
+
+  if (adding) {
+    return (
+      <AddInstanceForm
+        onCancel={() => { setAdding(false) }}
+        onSaved={async (key) => {
+          await reload()
+          setAdding(false)
+          if (key !== '') {
+            setSelected(key)
+            writeSelected(key)
+          }
+        }}
+      />
+    )
+  }
 
   if (current !== undefined) {
     return (
@@ -1153,10 +1236,16 @@ function PerchBody({ compact = false }: { compact?: boolean }) {
           {TITLE}
         </button>
         <InstanceCard
+          key={current.key}
           inst={current}
           snapshot={snapshots[current.key]}
           busy={busy}
           onSaved={() => { void reload() }}
+          onRemoved={() => {
+            writeSelected(null)
+            setSelected(null)
+            void reload()
+          }}
         />
       </div>
     )
@@ -1168,6 +1257,9 @@ function PerchBody({ compact = false }: { compact?: boolean }) {
         <span className={styles.title} style={compact ? { fontSize: 14 } : undefined}>{TITLE}</span>
         <span className={styles.sub}>{BUILD_TAG} · {loaded || instances.length > 0 ? instances.length + ' 只 AI' : '读取中…'}</span>
         <span className={styles.spacer} />
+        <button type="button" className={styles.btn + ' ' + styles.btnPrimary} onClick={() => { setAdding(true) }}>
+          添加 AI
+        </button>
         <button type="button" className={styles.btn} disabled={busy} onClick={() => { void reload() }}>
           {busy && loaded ? '刷新中…' : '刷新'}
         </button>
@@ -1177,7 +1269,7 @@ function PerchBody({ compact = false }: { compact?: boolean }) {
         ? (
           <div className={styles.empty}>
             {loaded
-              ? <>还没有已接入的 AI。<br />安装一只栖木实例后，在此列出。</>
+              ? <>还没有已接入的 AI。<br />点击「添加 AI」，填入 Copree 外驻令牌后接入。</>
               : '正在读取实例…'}
           </div>
         )

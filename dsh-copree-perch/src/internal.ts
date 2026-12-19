@@ -18,6 +18,9 @@ export {
   eventFrame, eventLabel, frameLabel, renderEventPrompt, summarizeEvent,
 } from './prompt/render.ts'
 export {
+  PERSONA_SECTION_NAME, PERSONA_SECTION_ORDER, PERSONA_VARIABLE_NAME, PersonaSections,
+} from './prompt/persona.ts'
+export {
   LOCAL_MEMORY_TOOLS, TOOL_PREFIX, ToolInstaller, catalogSignature, dshToolName,
   toToolDefinition, toolVisible, wakeFrameDefinition,
 } from './tools/catalog.ts'
@@ -29,6 +32,23 @@ export { RingClient, RingTicketError, parseRingFrame } from './platform/ring.ts'
 export { renderPanelHtml, statusPayload } from './panel.ts'
 export { summaryOfSession } from './sessions.ts'
 export {
+  buildHandoffText,
+  diffSessionSettings,
+  readSessionSettings,
+  resolveExistingSessionWorkspace,
+  runSessionSwitch,
+  sameModelSelection,
+  SessionSwitchError,
+} from './core/switch.ts'
+export type {
+  AgentModelSelection,
+  SessionAgentLike,
+  SessionServicesLike,
+  SessionSettings,
+  SwitchOutcome,
+  SwitchWorkspaceLike,
+} from './core/switch.ts'
+export {
   AI_FRAME_KEY, SINGLE_FRAME_KEY, emptyAgentState, emptyFrameState,
 } from './types.ts'
 export type {
@@ -36,3 +56,20 @@ export type {
   MemoryMode, PerchSnapshot, RingFrame,
 } from './types.ts'
 export type { SessionSummary } from './sessions.ts'
+export {
+  MANAGED_STORE_VERSION,
+  KEY_PATTERN,
+  defaultManagedInstance,
+  findDuplicateInstance,
+  instanceFromLegacyConfig,
+  instanceKeyForAgent,
+  managerStorePath,
+  parseAddInstanceRequest,
+  parseManagedInstance,
+  parseManagedStore,
+  parseRemoveInstanceRequest,
+  persistInstanceLanding,
+  serializeManagedStore,
+  toRuntimeConfig,
+  withInstanceLanding,
+} from './managed.ts'
