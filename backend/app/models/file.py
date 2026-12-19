@@ -28,6 +28,12 @@ class FileMetadata(Base):
     # 存这里而不是塞进消息的 attachments 快照——它是**会变**的文件属性（先没有、转写完才有、
     # 重转还会改），进了 N 份快照就有 N 份不一致。消息侧只留 file_id，读时按 id 取。
     transcript = Column(Text)
+    # 文档正文（Word / PPT / Excel / PDF 抽取文本；**唯一来源**，见 services/content/document_text.py）。
+    # 懒解析：首次内联或工具读取时写入；失败与不支持也存在 document_meta 里。
+    # 文件字节被覆盖写入时清空（与 transcript 同一原则：进快照就处处不一致）。
+    document_text = Column(Text)
+    # 文档抽取元信息：{status, format, chars, truncated, error, extractor_version, extracted_at}
+    document_meta = Column(json_column())
     # 音频时长（毫秒，不可变属性）：会话列表要写「[语音 0'42"]」。文件内容定了就不会变，
     # 所以存一次、随消息快照走（与 transcript 不同——那个会变，只存这一处）。
     # 写入方：file_service.upload_file 上传音频时探测一次（utils/audio_probe，不引解码器）。

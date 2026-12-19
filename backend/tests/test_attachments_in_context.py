@@ -4,6 +4,7 @@
 而群聊的渲染（gm_message_entry）只读 content —— AI 那一轮收到的条目里连文件名都没有。
 私信侧一直有这一步，群聊漏了。
 """
+import base64
 import json
 import os
 import tempfile
@@ -173,3 +174,185 @@ async def test_picture_followed_by_a_text_message_still_reaches_the_ai():
     assert found2 == [(3, rows[100]), (4, rows[100])], found2
     # 扫过整轮 slots：100 有图留下，101 没图被跳过
     assert db2.asked == [100, 101], db2.asked
+
+
+# ── 文档附件：内联正文、截断提示、降级原因与触发范围 ─────────────────────────
+
+DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+DOCX = {
+    "file_id": 77, "name": "报告.docx", "path": "attachments/报告.docx",
+    "size": 1234, "mime_type": DOCX_MIME,
+}
+PNG_1PX = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+)
+
+
+def _write_docx_file(data_dir: str, rel: str, paragraphs) -> None:
+    from docx import Document
+
+    path = os.path.join(data_dir, rel)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    doc = Document()
+    for p in paragraphs:
+        doc.add_paragraph(p)
+    doc.save(path)
+
+
+def _write_bytes(data_dir: str, rel: str, blob: bytes) -> None:
+    path = os.path.join(data_dir, rel)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb") as f:
+        f.write(blob)
+
+
+async def test_document_attachment_is_inlined_with_read_hint():
+    from app.ai.llm import _attach_attachments_to_message
+
+    with tempfile.TemporaryDirectory() as data_dir:
+        _write_docx_file(data_dir, DOCX["path"], ["文档正文第一行。", "字" * 4000])
+        messages = [{"role": "user", "content": "- 文件 报告.docx（1.2 KB）〔file_id=77〕 帮我看"}]
+        injected = await _attach_attachments_to_message(
+            None, messages, 0, _Msg("帮我看", [DOCX]), data_dir)
+
+    content = messages[0]["content"]
+    assert injected == 0, "文档不占图片注入数"
+    assert "[文件内容] 报告.docx" in content
+    assert "Word" in content
+    assert "文档正文第一行。" in content
+    assert "attachment_read(file_id=77" in content
+    assert len(content) < 5000, "只内联前 3000 字，不整份塞进上下文"
+
+
+async def test_short_document_also_names_the_full_text_reader():
+    from app.ai.llm import _attach_attachments_to_message
+
+    with tempfile.TemporaryDirectory() as data_dir:
+        _write_docx_file(data_dir, DOCX["path"], ["短文档正文"])
+        messages = [{"role": "user", "content": "- 文件 报告.docx（1.2 KB）〔file_id=77〕"}]
+        await _attach_attachments_to_message(
+            None, messages, 0, _Msg("", [DOCX]), data_dir)
+
+    content = messages[0]["content"]
+    assert "短文档正文" in content
+    assert "完整正文可用 attachment_read(file_id=77" in content
+
+
+async def test_legacy_document_gets_actionable_reason():
+    from app.ai.llm import _attach_attachments_to_message
+
+    legacy = {**DOCX, "file_id": 78, "name": "旧报告.doc", "path": "attachments/旧报告.doc"}
+    with tempfile.TemporaryDirectory() as data_dir:
+        _write_bytes(data_dir, legacy["path"], b"\xd0\xcf\x11\xe0legacy")
+        messages = [{"role": "user", "content": "- 文件 旧报告.doc（1.2 KB）〔file_id=78〕"}]
+        await _attach_attachments_to_message(
+            None, messages, 0, _Msg("", [legacy]), data_dir)
+
+    content = messages[0]["content"]
+    assert "[文件] 旧报告.doc：无法读取正文" in content
+    assert ".docx" in content
+
+
+async def test_corrupt_document_reason_is_inlined():
+    from app.ai.llm import _attach_attachments_to_message
+
+    with tempfile.TemporaryDirectory() as data_dir:
+        _write_bytes(data_dir, DOCX["path"], b"not a docx")
+        messages = [{"role": "user", "content": "- 文件 报告.docx（1.2 KB）〔file_id=77〕"}]
+        await _attach_attachments_to_message(
+            None, messages, 0, _Msg("", [DOCX]), data_dir)
+
+    content = messages[0]["content"]
+    assert "[文件] 报告.docx：无法读取正文" in content
+    assert "损坏" in content or "不是有效" in content
+
+
+async def test_allow_images_false_still_inlines_text_and_document():
+    from app.ai.llm import _attach_attachments_to_message
+
+    png = {"file_id": 301, "name": "图.png", "path": "attachments/图.png",
+           "size": len(PNG_1PX), "mime_type": "image/png"}
+    txt = {**TXT, "file_id": 302}
+    with tempfile.TemporaryDirectory() as data_dir:
+        _write_bytes(data_dir, png["path"], PNG_1PX)
+        _write(data_dir, txt["path"], "文本附件也要内联")
+        _write_docx_file(data_dir, DOCX["path"], ["关闭视觉也要内联的正文"])
+        messages = [{"role": "user", "content": "图、文本与文档"}]
+        injected = await _attach_attachments_to_message(
+            None, messages, 0, _Msg("图、文本与文档", [png, txt, DOCX]), data_dir,
+            allow_images=False)
+
+    content = messages[0]["content"]
+    assert injected == 0
+    assert isinstance(content, str), "关闭图片注入：不转多模态 parts"
+    assert "文本附件也要内联" in content
+    assert "关闭视觉也要内联的正文" in content
+
+
+async def test_only_latest_attachment_message_gets_inline_text():
+    from app.ai.llm import (
+        _attach_attachments_to_message, _latest_readable_index,
+    )
+
+    first = _Msg("先发文档", [DOCX], mid=501)
+    second = _Msg("再补一句", [], mid=502)
+    msgs = [(1, first), (2, second)]
+
+    assert _latest_readable_index(msgs) == 1, "先文档后文字：仍取带文档的那条"
+
+    with tempfile.TemporaryDirectory() as data_dir:
+        _write_docx_file(data_dir, DOCX["path"], ["只出现一次"])
+        messages = [{"role": "user", "content": "先发文档"}, {"role": "user", "content": "再补一句"}]
+        await _attach_attachments_to_message(
+            None, messages, 0, first, data_dir, allow_text=False)
+    assert "[文件内容]" not in messages[0]["content"], "非最新附件消息不内联正文"
+
+
+async def test_history_ledger_keeps_only_the_file_mark():
+    """历史账本条目（落库字节）只记文件名与大小，不含正文——文档正文只进本轮尾部。"""
+    from app.chat.gm import gm_message_entry
+
+    class _WithCache:
+        id = 9001
+        content = "看看这个"
+        attachments = [DOCX]
+        revoked_at = None
+        sender_type = "user"
+        sender_id = 1
+        sender_name = "ShuAICFR"
+        created_at = datetime(2026, 12, 19, 10, 0)
+        document_text = "这段正文不应出现在账本里"
+
+    entry = gm_message_entry(_WithCache(), agent_name="鲸鱼娘", agent_user_id=120)
+    assert "报告.docx" in entry["content"]
+    assert "这段正文不应出现在账本里" not in entry["content"]
+
+
+async def test_turn_attachment_messages_includes_non_image_attachments():
+    from app.ai.llm import _turn_attachment_messages
+
+    class _Row:
+        def __init__(self, attachments):
+            self.attachments = attachments
+
+    card = {"type": "group_invitation", "invitation_id": 7, "group_name": "书友会"}
+    rows = {
+        200: _Row([DOCX]),
+        201: _Row(None),
+        202: _Row([card]),
+        203: _Row([TXT]),
+    }
+    slots = [
+        (1, {"actor": "user", "ref": "200"}),
+        (2, {"actor": "user", "ref": "201"}),
+        (3, {"actor": "user", "ref": "202"}),
+        (4, {"actor": "user", "ref": "203"}),
+    ]
+
+    class _Db:
+        async def get(self, model, pk):
+            return rows.get(pk)
+
+    found = await _turn_attachment_messages(_Db(), slots, object, 4, rows[203])
+
+    assert found == [(1, rows[200]), (4, rows[203])], found

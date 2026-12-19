@@ -103,11 +103,17 @@ async def _claim_bytes(db: AsyncSession, metadata: FileMetadata) -> None:
 
     不变式：`physical_key` 非空 ⟺ 这一行的字节现在确实躺在它的 path 上。
     """
-    await db.execute(
-        update(FileMetadata)
-        .where(FileMetadata.path == metadata.path, FileMetadata.id != metadata.id)
-        .values(physical_key=None)
-    )
+    # 同 path 的旧行不再拥有字节；它们的文档正文缓存也一并作废（旧正文已不对应新字节）
+    from app.services.content.document_text import clear_document_cache
+
+    others = (await db.execute(
+        select(FileMetadata).where(
+            FileMetadata.path == metadata.path, FileMetadata.id != metadata.id,
+        )
+    )).scalars().all()
+    for row in others:
+        row.physical_key = None
+        clear_document_cache(row)
     metadata.physical_key = physical_key_of(metadata.path)
     await db.flush()   # 立刻落库：调用方常紧跟着 refresh()，未 flush 的改动会被它冲掉
 
@@ -1516,6 +1522,9 @@ async def _adopt_into(
         # 在目标空间里点开就没有文字。原件仍是一份，这边只是当时的拷贝。
         transcript=src.transcript,
         duration_ms=src.duration_ms,
+        # 文档抽取结果是这份字节的派生缓存，同样随字节走（硬链接/复制后不重复解析）
+        document_text=src.document_text,
+        document_meta=dict(src.document_meta) if isinstance(src.document_meta, dict) else None,
         collaboration_mode="solo",
         reclaim_after=None,      # 进了目标空间就没有回收时刻（§3.1：我的文件平台不自动删）
         permissions={
@@ -1737,6 +1746,10 @@ async def ai_write_file(db: AsyncSession, agent_id: int, file_path: str,
         # 覆盖写入顺便纠正类型：存量行都是 text/plain，不改的话 svg/png 一直是文件卡片
         if is_generic(metadata.mime_type):
             metadata.mime_type = guess_mime(file_path)
+        # 字节变了：旧文档正文缓存立即作废，下次读取重新抽取
+        from app.services.content.document_text import clear_document_cache
+
+        clear_document_cache(metadata)
         metadata.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
         await _claim_bytes(db, metadata)   # 原地截断覆盖：这条路径的字节现在归这一行
         await track_file_reference(db, metadata.id, "ai", agent_id, "write")

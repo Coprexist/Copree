@@ -41,7 +41,11 @@ from app.utils.multimodal import (
     IMAGE_CHAR_HEADROOM, IMAGE_PLACEHOLDER,
     build_content, image_attachments, image_note, injected_image_count,
     messages_have_images, strip_image_parts, is_vision_unsupported_error,
-    select_images_for_budget, text_attachment_blocks,
+    select_images_for_budget,
+)
+from app.services.content.attachment_content import (
+    attachment_content_blocks,
+    has_readable_attachment,
 )
 
 logger = logging.getLogger(__name__)
@@ -1286,13 +1290,18 @@ async def _attach_attachments_to_message(
     api_key: str | None = None,
     model: str | None = None,
     max_len: int | None = None,
+    allow_images: bool = True,
+    allow_text: bool = True,
 ) -> int:
-    """把 messages[index] 的附件升级成模型能读的内容（图片 parts / 文本正文块）。
+    """把 messages[index] 的附件升级成模型能读的内容（图片 parts / 文本与文档正文块）。
 
     只让"本轮"的带图消息携带真实图片，历史消息保持纯文本。这不是为了护 prompt cache：
     历史那段的图早在进账本时就已经定成图片段（`- 图片 1`），尾巴上的"真图 → 段"变化本来就不在前缀里
     （见 docs/dev/conversation_history.md §7）。这里只负责省钱——历史每轮重带图要多花
-    vision token。文本文件同理，只在最新一条消息里内联正文。
+    vision token。文本与文档正文同理，只在本轮消息里内联。
+
+    ``allow_images=False`` 时仍内联文本与文档（群聊的视觉注入开关只管图片）；
+    ``allow_text=False`` 时不内联正文（本轮较早的附件消息只保留文件段）。
 
     图片有两条路（2026-11-25）：
     - DeepSeek 官方端点 + `deepseek-flash` → 上传一次拿 `file_id`，请求里用
@@ -1312,7 +1321,7 @@ async def _attach_attachments_to_message(
         return 0
 
     injected = 0
-    images = image_attachments(attachments)
+    images = image_attachments(attachments) if allow_images else []
     if images:
         # 字数预算：文字先占，剩下的给图，另加一点余量。
         # **不按张数限制**——图片折算是官方视觉 token × 1.5 字/token（一张 276~1536 字），
@@ -1371,7 +1380,7 @@ async def _attach_attachments_to_message(
                 messages[index]["content"] = content
                 injected = injected_image_count(content)
 
-    block = text_attachment_blocks(attachments, data_dir)
+    block = await attachment_content_blocks(db, attachments, data_dir) if allow_text else ""
     if block:
         content = messages[index].get("content")
         if isinstance(content, list):
@@ -1379,6 +1388,51 @@ async def _attach_attachments_to_message(
         else:
             messages[index]["content"] = f"{content}\n\n{block}" if content else block
     return injected
+
+
+async def _turn_matching_messages(db, slots: list, orm_model, fallback_idx, fallback_orm, has):
+    """本轮用户消息里满足 ``has(attachments)`` 的消息 → [(下标, ORM)]（按时间正序）。
+
+    ``fallback_orm`` 是调用方认为的最新一条用户消息：账本条目没带 ref 时也靠它兜住。
+    """
+    found: dict[int, object] = {}
+    if fallback_orm is not None and has(getattr(fallback_orm, "attachments", None)):
+        found[fallback_idx] = fallback_orm
+    for index, entry in slots or []:
+        ref = entry.get("ref")
+        if not ref:
+            continue
+        orm = await db.get(orm_model, int(ref))
+        if orm is not None and has(getattr(orm, "attachments", None)):
+            found[index] = orm
+    return sorted(found.items())
+
+
+async def _turn_attachment_messages(db, slots: list, orm_model, fallback_idx, fallback_orm):
+    """本轮用户消息里**所有**带附件的消息 → [(下标, ORM)]（按时间正序）。
+
+    与 ``_turn_image_messages`` 同一套本轮范围：图片、文本、文档附件都算。
+    纯文本/文档消息没有图片时也必须被选中，否则它们永远不会内联正文。
+    """
+    from app.utils.message_serializer import normalize_attachments
+    from app.utils.multimodal import is_file_attachment
+
+    def _has_file(attachments) -> bool:
+        items = normalize_attachments(attachments) or []
+        return any(is_file_attachment(att) for att in items)
+
+    return await _turn_matching_messages(
+        db, slots, orm_model, fallback_idx, fallback_orm, _has_file,
+    )
+
+
+def _latest_readable_index(attachment_msgs) -> int | None:
+    """本轮消息里最新一条带文本/文档附件的消息下标：只有它内联正文，其余只留段。"""
+    latest = None
+    for index, orm in attachment_msgs:
+        if has_readable_attachment(getattr(orm, "attachments", None)):
+            latest = index
+    return latest
 
 
 async def _turn_image_messages(db, slots: list, orm_model, fallback_idx, fallback_orm):
@@ -1394,17 +1448,10 @@ async def _turn_image_messages(db, slots: list, orm_model, fallback_idx, fallbac
     """
     from app.utils.multimodal import image_attachments
 
-    found: dict[int, object] = {}
-    if fallback_orm is not None and image_attachments(getattr(fallback_orm, "attachments", None)):
-        found[fallback_idx] = fallback_orm
-    for index, entry in slots or []:
-        ref = entry.get("ref")
-        if not ref:
-            continue
-        orm = await db.get(orm_model, int(ref))
-        if orm is not None and image_attachments(getattr(orm, "attachments", None)):
-            found[index] = orm
-    return sorted(found.items())
+    return await _turn_matching_messages(
+        db, slots, orm_model, fallback_idx, fallback_orm,
+        lambda atts: bool(image_attachments(atts)),
+    )
 
 # _format_time ——已迁移到 utils/pure/prompting.py，导入为 format_time_shanghai
 # format_message ——已迁移到 utils/pure/prompting.py
@@ -1824,23 +1871,26 @@ async def build_messages(
         if pending_delivery is not None:
             pending_delivery.extend(undelivered(ledger))
 
-        if context_config_parser.should_inject_image(context_config):
-            image_msgs = await _turn_image_messages(
-                db, turn_user_slots, MessageModel, last_user_idx, last_user_orm,
+        # 附件处理的本轮范围与视觉开关解耦：图片受群设置控制，文本/文档内联始终进行；
+        # 正文只内联最新一条带可读附件的消息，本轮较早的附件消息只留段（与历史一致）
+        image_enabled = context_config_parser.should_inject_image(context_config)
+        attachment_msgs = await _turn_attachment_messages(
+            db, turn_user_slots, MessageModel, last_user_idx, last_user_orm,
+        )
+        text_index = _latest_readable_index(attachment_msgs)
+        _n_img = 0
+        # 最近的消息先拿额度（同一条消息内保留第一张，由 select_images_for_budget 保证）
+        for _idx, _orm in reversed(attachment_msgs):
+            _n_img += await _attach_attachments_to_message(
+                db, messages, _idx, _orm, settings.data_dir,
+                agent_id=agent.id, context_ref=session_ref,
+                api_base_url=api_base_url, api_key=api_key, model=model,
+                # 群聊消息喂给 AI 的字数上限（群设置 max_msg_display_len）：
+                # 图片折算成字数后与正文一起受它约束，0 = 不折叠 = 图片不限制
+                max_len=max_len, allow_images=image_enabled, allow_text=(_idx == text_index),
             )
-            _n_img = 0
-            # 最近的带图消息先拿额度（同一条消息内保留第一张，由 select_images_for_budget 保证）
-            for _idx, _orm in reversed(image_msgs):
-                _n_img += await _attach_attachments_to_message(
-                    db, messages, _idx, _orm, settings.data_dir,
-                    agent_id=agent.id, context_ref=session_ref,
-                    api_base_url=api_base_url, api_key=api_key, model=model,
-                    # 群聊消息喂给 AI 的字数上限（群设置 max_msg_display_len）：
-                    # 图片折算成字数后与正文一起受它约束，0 = 不折叠 = 图片不限制
-                    max_len=max_len,
-                )
-            if _n_img:
-                messages.append({"role": "system", "content": image_note(_n_img, source="本轮消息")})
+        if _n_img:
+            messages.append({"role": "system", "content": image_note(_n_img, source="本轮消息")})
 
         # 兜底（2026-09-25 漂移事故）：上下文最后一条不该落后于群内最新一条。
         # 真落后了（窗口/压缩吃掉了新消息）就至少把"还有几条没看"说清楚，
@@ -2175,17 +2225,18 @@ async def build_dm_messages(
     if pending_delivery is not None:
         pending_delivery.extend(undelivered(ledger))
 
-    # 🖼️ 本轮里最近的一条带图消息注入真图（先图后文也认）
-    image_msgs = await _turn_image_messages(
+    # 本轮带附件的消息都处理：图片注入真图；文本/文档正文只内联最新一条带可读附件的消息
+    attachment_msgs = await _turn_attachment_messages(
         db, turn_user_slots, DMMessageModel, last_user_idx, last_user_orm)
+    text_index = _latest_readable_index(attachment_msgs)
     _n_img = 0
-    for _idx, _orm in reversed(image_msgs):
+    for _idx, _orm in reversed(attachment_msgs):
         _n_img += await _attach_attachments_to_message(
             db, messages, _idx, _orm, settings.data_dir,
             agent_id=agent.id, context_ref=_context_ref(session_id=session_id),
             api_base_url=api_base_url, api_key=api_key, model=model,
             # 私信没有群设置的字数上限 → 图片不限制（用户 2026-11-25 的口径）
-            max_len=None,
+            max_len=None, allow_text=(_idx == text_index),
         )
     if _n_img:
         messages.append({"role": "system", "content": image_note(_n_img, source="本轮消息")})

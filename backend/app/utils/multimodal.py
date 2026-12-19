@@ -56,6 +56,11 @@ VISION_UNSUPPORTED_HINT = (
 VISION_MIMES = IMAGE_MIMES
 
 
+def is_file_attachment(att) -> bool:
+    """是不是有文件语义的附件（卡片类附件带 type，不进段、不占编号）。"""
+    return isinstance(att, dict) and not att.get("type")
+
+
 def is_image(att: dict) -> bool:
     """该附件是否是图片（渲染语义：image/* 都算，含 SVG）。"""
     return str(att.get("mime_type") or "").lower().startswith("image/")
@@ -401,7 +406,7 @@ def attachment_sequence(attachments) -> list[tuple[int, dict]]:
     """
     body = (
         att for att in (normalize_attachments(attachments) or [])
-        if isinstance(att, dict) and not att.get("type")
+        if is_file_attachment(att)
     )
     return list(enumerate(body, start=1))
 

@@ -20,6 +20,10 @@ pgvector==0.3.6
 aiosmtplib==3.0.2
 Pillow==11.1.0
 python-docx>=1.1.0
+# 文档正文抽取（AI 读取 Word / PowerPoint / Excel / PDF 附件，见 services/content/document_text.py）
+python-pptx==1.0.2
+openpyxl==3.1.5
+pypdf==7.4.1
 # Windows 没有系统时区库，zoneinfo 只能从 tzdata 包里读（Linux/macOS 走 /usr/share/zoneinfo）。
 # 不装它，ZoneInfo("Asia/Shanghai") 在 Windows 上直接抛 ZoneInfoNotFoundError。
 tzdata>=2024.1
