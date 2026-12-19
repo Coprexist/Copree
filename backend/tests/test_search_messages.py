@@ -65,3 +65,41 @@ async def test_search_messages_supports_sender_and_days(migrated_db):
         out = await SearchMessages().execute(
             db, AGENT_ID, GROUP_IN, {"query": "天气", "sender_id": 911}, {})
         assert out["count"] == 0, out
+
+
+async def test_search_messages_returns_attachment_ids_and_matches_filename(migrated_db):
+    from app.database import async_session
+    from app.tools.chat_social.search_messages import SearchMessages
+
+    attachments = [{
+        "file_id": 55, "path": "x/季度报告.pdf", "name": "季度报告.pdf",
+        "size": 2048, "mime_type": "application/pdf",
+    }]
+    async with async_session() as db:
+        await _seed(db)
+        await db.execute(text(
+            f"INSERT INTO messages (group_id, sender_type, sender_id, content, attachments) "
+            f"VALUES ({GROUP_IN}, 'human', 910, '看看这个', CAST(:att AS JSONB))"
+        ), {"att": __import__("json").dumps(attachments)})
+        await db.commit()
+
+        by_name = await SearchMessages().execute(
+            db, AGENT_ID, GROUP_IN, {"query": "季度报告"}, {},
+        )
+        assert by_name["success"] and by_name["count"] == 1, by_name
+        hit = by_name["results"][0]
+        assert hit["message_id"] == hit["msg_id"] and hit["message_id"] > 0
+        assert hit["conversation"] == f"group:{GROUP_IN}"
+        assert hit["snippet"] == "[附件] 季度报告.pdf"
+        item = hit["attachments"][0]
+        assert item["index"] == 1
+        assert item["file_id"] == 55
+        assert item["name"] == "季度报告.pdf"
+        assert item["size"] == 2048
+        assert item["mime_type"] == "application/pdf"
+
+        by_content = await SearchMessages().execute(
+            db, AGENT_ID, GROUP_IN, {"query": "看看这个"}, {},
+        )
+        assert by_content["count"] == 1
+        assert by_content["results"][0]["attachments"][0]["file_id"] == 55

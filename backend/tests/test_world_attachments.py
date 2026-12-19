@@ -125,7 +125,7 @@ async def test_history_keeps_file_mark_without_document_text(migrated_db, tmp_pa
         world_id = await _seed_world(db)
         att = await _add_file(db, tmp_path, fid=42, name="历史文档.docx", mime=DOCX_MIME,
                               blob=docx_bytes(["历史消息里的文档正文"]))
-        await _add_world_message(db, world_id, content="旧消息里的文档", attachments=[att])
+        mid = await _add_world_message(db, world_id, content="旧消息里的文档", attachments=[att])
         await db.commit()
         ctx = await _prepare(db, world_id, [ChatItem(text="继续聊")])
 
@@ -133,6 +133,7 @@ async def test_history_keeps_file_mark_without_document_text(migrated_db, tmp_pa
                if "旧消息里的文档" in str(m.get("content"))]
     assert history, "历史消息应进入上下文"
     content = str(history[0]["content"])
+    assert f"〔msg_id={mid}〕" in content
     assert "- 文件 历史文档.docx" in content
     assert "〔file_id=42〕" in content
     assert "索引：Word" in content and "摘要：" in content
@@ -271,3 +272,47 @@ def test_world_attachment_read_is_a_safe_tool():
     from app.services.world.world_ai_mode import action_of
 
     assert action_of("attachment_read") is None
+
+
+async def test_world_get_group_messages_include_ids_and_attachments(migrated_db):
+    from app.database import async_session
+    from app.models.world import World
+    from app.repositories.world_repo import SQLAlchemyWorldRepository
+    from app.tools.world.base import WorldToolContext
+    from app.tools.world.get_group_messages import GetGroupMessagesTool
+    from db_reset import clear
+
+    async with async_session() as db:
+        await clear(db, "messages", "groups", "group_members", "users", "worlds")
+        await db.execute(text(
+            "INSERT INTO users (id, username, password_hash, type) VALUES (9010, '群主', 'x', 'human')"
+        ))
+        await db.execute(text(
+            "INSERT INTO groups (id, name, owner_type, owner_id, avatar_mode, include_ai_in_avatar) "
+            "VALUES (77, '世界群', 'human', 9010, 'default', true)"
+        ))
+        attachments = [{
+            "file_id": 61, "path": "x/报告.docx", "name": "报告.docx",
+            "size": 123, "mime_type": DOCX_MIME,
+        }]
+        await db.execute(text(
+            "INSERT INTO messages (id, group_id, sender_type, sender_id, content, attachments) "
+            "VALUES (701, 77, 'human', 9010, '看附件', CAST(:att AS JSONB))"
+        ), {"att": json.dumps(attachments)})
+        await db.commit()
+        world = World(name="w", owner_id=9010)
+        ctx = WorldToolContext(
+            world_repo=SQLAlchemyWorldRepository(db), world=world,
+            arguments="", args={"group_id": 77, "limit": 10}, turn_state={},
+        )
+        result = await GetGroupMessagesTool().execute(ctx)
+
+    assert result["success"], result
+    message = result["messages"][0]
+    assert message["id"] == 701 and message["msg_id"] == 701
+    item = message["attachments"][0]
+    assert item["index"] == 1
+    assert item["file_id"] == 61
+    assert item["name"] == "报告.docx"
+    assert item["size"] == 123
+    assert item["mime_type"] == DOCX_MIME

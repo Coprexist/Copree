@@ -6,6 +6,7 @@ from app.tools.world.base import WorldToolPlugin, WorldToolContext
 from app.tools.world.shared import resolve_group_ids
 from app.chat.gm import get_gm_messages
 from sqlalchemy import select
+from app.utils.multimodal import attachment_refs
 from app.utils.pure.timeutil import to_iso
 
 
@@ -14,7 +15,7 @@ class GetGroupMessagesTool(WorldToolPlugin):
     label = '读群消息'
     segment = 'group'
 
-    description = '读取群聊的最近消息（含发送者名字），了解群里最近聊了什么。默认操作本世界绑定的群，不需要传群 id。'
+    description = '读取群聊的最近消息（含消息 id、发送者名字与附件清单），了解群里最近聊了什么。默认操作本世界绑定的群，不需要传群 id。'
 
     parameters = {'group_id': {'type': 'integer', 'description': '可选：指定群聊 id（默认本世界绑定的群）'},
      'limit': {'type': 'integer', 'description': '条数，默认 20，最大 50'}}
@@ -44,8 +45,10 @@ class GetGroupMessagesTool(WorldToolPlugin):
                             name_map[uid] = a[0]
             out = [{
                 "id": m.id,
+                "msg_id": m.id,
                 "sender": name_map.get(m.sender_id, f"#{m.sender_id}"),
                 "content": m.content,
+                "attachments": attachment_refs(getattr(m, "attachments", None)),
                 "created_at": to_iso(m.created_at),
             } for m in msgs]
             return {"success": True, "messages": out}

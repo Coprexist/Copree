@@ -9,10 +9,11 @@
 import logging
 from datetime import timedelta
 
-from sqlalchemy import or_, select
+from sqlalchemy import Text as SAText, cast, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.tools.base import ToolPlugin, ToolRegistry
+from app.utils.multimodal import attachment_refs
 
 logger = logging.getLogger(__name__)
 
@@ -24,12 +25,23 @@ SNIPPET_PAD = 24          # 命中词前后各留多少字
 SNIPPET_MAX = 120
 
 
-def _snippet(content: str, query: str) -> str:
+def _attachment_match_name(attachments, query: str) -> str:
+    q = str(query or "").lower()
+    for item in attachment_refs(attachments):
+        if q and q in str(item.get("name") or "").lower():
+            return str(item.get("name") or "")
+    return ""
+
+
+def _snippet(content: str, query: str, attachments=None) -> str:
     """命中词周围的一小段，别把整条长消息灌回上下文"""
     text = str(content or "").replace("\n", " ").strip()
     low, q = text.lower(), str(query or "").lower()
     pos = low.find(q)
     if pos < 0:
+        name = _attachment_match_name(attachments, query)
+        if name:
+            return f"[附件] {name}"[:SNIPPET_MAX]
         return text[:SNIPPET_MAX]
     start = max(0, pos - SNIPPET_PAD)
     end = min(len(text), pos + len(q) + SNIPPET_PAD)
@@ -42,7 +54,8 @@ class SearchMessages(ToolPlugin):
     name = "search_messages"
     description = (
         "按关键词搜**聊天原文**（你已经加入的群、你参与的私信）。"
-        "群聊与私信一起搜，结果带会话、消息 id、时间与命中片段。"
+        "群聊与私信一起搜，结果带会话、消息 id、时间、命中片段与附件清单"
+        "（附件序号 index、file_id、文件名、大小、类型）；关键词也匹配附件文件名。"
         "可只搜一个群（group_id）、只搜某个人说的（sender_id）、只看最近几天（days）。"
         "用法提示：检索式取「最有辨识度的那个词」（专名、错别字少的名词），别把整句丢进去；"
         "换两三个说法各搜一次，比一次搜长句有效。要读上下文就用返回的 message_id 调 expand_message。"
@@ -103,7 +116,10 @@ class SearchMessages(ToolPlugin):
         if group_ids:
             stmt = select(Message).where(
                 Message.group_id.in_(group_ids),
-                Message.content.ilike(pattern),
+                or_(
+                    Message.content.ilike(pattern),
+                    cast(Message.attachments, SAText).ilike(pattern),
+                ),
                 Message.revoked_at.is_(None),
                 Message.created_at >= since,
             )
@@ -117,11 +133,13 @@ class SearchMessages(ToolPlugin):
                 results.append({
                     "conversation": f"group:{row.group_id}",
                     "message_id": int(row.id),
+                    "msg_id": int(row.id),
                     "sender_type": row.sender_type,
                     "sender_id": int(row.sender_id),
                     "sender_name": names.get(int(row.sender_id), ""),
                     "created_at": row.created_at.isoformat() if row.created_at else "",
-                    "snippet": _snippet(row.content, query),
+                    "snippet": _snippet(row.content, query, row.attachments),
+                    "attachments": attachment_refs(row.attachments),
                 })
 
         # 私信：只搜自己参与的会话
@@ -133,7 +151,10 @@ class SearchMessages(ToolPlugin):
             if session_ids:
                 stmt = select(DMMessage).where(
                     DMMessage.session_id.in_(list(session_ids)),
-                    DMMessage.content.ilike(pattern),
+                    or_(
+                        DMMessage.content.ilike(pattern),
+                        cast(DMMessage.attachments, SAText).ilike(pattern),
+                    ),
                     DMMessage.created_at >= since,
                 )
                 if only_sender:
@@ -146,11 +167,13 @@ class SearchMessages(ToolPlugin):
                     results.append({
                         "conversation": f"dm:{row.session_id}",
                         "message_id": int(row.id),
+                        "msg_id": int(row.id),
                         "sender_type": row.sender_type,
                         "sender_id": int(row.sender_id),
                         "sender_name": names.get(int(row.sender_id), ""),
                         "created_at": row.created_at.isoformat() if row.created_at else "",
-                        "snippet": _snippet(row.content, query),
+                        "snippet": _snippet(row.content, query, row.attachments),
+                        "attachments": attachment_refs(row.attachments),
                     })
 
         results.sort(key=lambda item: item["created_at"], reverse=True)

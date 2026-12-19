@@ -1273,9 +1273,9 @@ async def _world_current_content(
     from app.config import settings
 
     content = build_content(it.text, it.attachments, settings.data_dir)
-    file_lines = _attachment_file_lines(it.attachments, details=details)
-    if file_lines:
-        block = "\n".join(file_lines)
+    attachment_lines = _attachment_lines(it.attachments, details=details)
+    if attachment_lines:
+        block = "\n".join(attachment_lines)
         if isinstance(content, list):
             content = [*content, {"type": "text", "text": block}]
         else:
@@ -1283,30 +1283,31 @@ async def _world_current_content(
     return content
 
 
-def _attachment_file_lines(attachments, *, details: dict[int, str] | None = None) -> list[str]:
-    """消息里的文件段（与主站文件段同口径；详情为文档索引摘要或文本附件摘要）。"""
+def _attachment_lines(attachments, *, details: dict[int, str] | None = None) -> list[str]:
+    """消息里的附件段（与主站段同口径）：图片与文件都带 file_id，文件段附索引摘要。"""
     from app.utils.multimodal import attachment_segments
-    from app.utils.pure.message_block import FILE, render_segments
+    from app.utils.pure.message_block import render_segments
 
-    segments = [
-        seg for seg in attachment_segments(attachments, details=details)
-        if seg.kind == FILE
-    ]
-    return render_segments(segments)
+    return render_segments(attachment_segments(attachments, details=details))
 
 
-def _history_text(text: str, attachments, *, details: dict[int, str] | None = None) -> str:
-    """历史消息的附件呈现：图片降级成 [图片] 占位，文件段附索引摘要。
+def _history_text(
+    text: str, attachments, *, details: dict[int, str] | None = None,
+    msg_id: int | None = None,
+) -> str:
+    """历史消息的附件呈现：消息 id、图片与文件 file_id、文档索引摘要。
 
-    返回的是附件快照与抽取元数据决定的稳定字符串（同一条消息每轮渲染一致）。
+    返回的是附件快照与抽取元数据决定的稳定字符串（同一条消息每轮渲染一致）；
+    历史图片只保留段行与 file_id，不携带图片字节。
     """
-    placeholder = image_placeholder(attachments)
-    head = f"{placeholder} {text}".strip() if placeholder else (text or "")
-    file_lines = _attachment_file_lines(attachments, details=details)
-    if not file_lines:
+    head = text or ""
+    if msg_id:
+        head = f"〔msg_id={msg_id}〕 {head}".strip()
+    attachment_lines = _attachment_lines(attachments, details=details)
+    if not attachment_lines:
         return head
-    file_block = "\n".join(file_lines)
-    return f"{head}\n{file_block}" if head else file_block
+    block = "\n".join(attachment_lines)
+    return f"{head}\n{block}" if head else block
 
 
 async def _prepare_world_chat(
@@ -1444,6 +1445,7 @@ async def _prepare_world_chat(
             "role": "assistant" if m["role"] == "ai" else m["role"],
             "content": _history_text(
                 m["content"], m.get("attachments"), details=hist_details,
+                msg_id=m.get("id"),
             ),
         }
         for m in history

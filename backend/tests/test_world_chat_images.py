@@ -6,7 +6,7 @@
 
 不变量：
 - 无附件消息不得抛异常（含历史非空的情况）；
-- 带图消息只有最后一条携带真实 data URL，其余降级为 [图片]；
+- 带图消息只有最后一条携带真实 data URL，历史图片只保留段行与 file_id；
 - 「本轮附图」便签数量等于实际注入数，无图时不得出现。
 """
 from __future__ import annotations
@@ -153,8 +153,8 @@ async def test_image_turn_persists_attachments(migrated_db):
     assert stored.attachments and stored.attachments[0]["path"] == attachment["path"]
 
 
-async def test_history_image_degrades_to_placeholder(migrated_db):
-    """历史中的图片降级为 [图片]，只有最新一条携带字节。"""
+async def test_history_image_degrades_to_segment_with_file_id(migrated_db):
+    """历史中的图片保留段行与 file_id，只有最新一条携带字节。"""
     from app.database import async_session
     from app.services.world.world_chat_items import ChatItem
 
@@ -167,7 +167,11 @@ async def test_history_image_degrades_to_placeholder(migrated_db):
         ctx = await _prepare(db, world_id, [ChatItem(text="谢谢")])
 
     messages = ctx["messages"]
-    assert any("[图片]" in str(m.get("content")) for m in messages), "历史缺少 [图片] 占位"
+    history = [m for m in messages if m.get("role") == "user" and "这是什么？" in str(m.get("content"))]
+    assert history, messages
+    content = str(history[0]["content"])
+    assert "〔msg_id=" in content
+    assert "- 图片" in content and "〔file_id=1〕" in content
     assert not messages_have_images(messages), "历史消息不得携带字节"
     assert _notes(messages) == []
 

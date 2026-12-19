@@ -420,6 +420,20 @@ def file_id_of(att: dict) -> int | None:
     return value or None
 
 
+def attachment_refs(attachments) -> list[dict]:
+    """附件快照 → 给 AI 的消息结果里的附件清单（序号与附件段编号一致）。"""
+    refs: list[dict] = []
+    for index, att in attachment_sequence(attachments):
+        refs.append({
+            "index": index,
+            "file_id": file_id_of(att),
+            "name": str(att.get("name") or att.get("path") or "文件"),
+            "size": att.get("size"),
+            "mime_type": att.get("mime_type"),
+        })
+    return refs
+
+
 def attachment_segments(
     attachments, *, transcripts: dict[int, str] | None = None,
     details: dict[int, str] | None = None,
