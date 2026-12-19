@@ -24,6 +24,7 @@ python-docx>=1.1.0
 python-pptx==1.0.2
 openpyxl==3.1.5
 pypdf==7.4.1
+PyMuPDF==1.26.7
 # Windows 没有系统时区库，zoneinfo 只能从 tzdata 包里读（Linux/macOS 走 /usr/share/zoneinfo）。
 # 不装它，ZoneInfo("Asia/Shanghai") 在 Windows 上直接抛 ZoneInfoNotFoundError。
 tzdata>=2024.1

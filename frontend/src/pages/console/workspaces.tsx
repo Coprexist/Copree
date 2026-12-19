@@ -26,6 +26,7 @@ import FileAlertsTab from './monitoring/FileAlertsTab'
 import SettingsOverviewTab from './settings/SettingsOverviewTab'
 import RuntimeSettingsTab from './settings/RuntimeSettingsTab'
 import EmbeddingSettingsTab from './settings/EmbeddingSettingsTab'
+import OfficeComponentTab from './settings/OfficeComponentTab'
 import BackupTab from './settings/BackupTab'
 import CleanupTab from './settings/CleanupTab'
 import MaintenanceAnnounceTab from './settings/MaintenanceAnnounceTab'
@@ -125,6 +126,7 @@ export const CONSOLE_WORKSPACES: ConsoleWorkspace[] = [
       { key: 'announce', labelKey: 'admin:maintenanceAnnounce', descKey: 'admin:maintenanceAnnounceDesc', icon: Megaphone, Component: MaintenanceAnnounceTab, width: 'full' },
       { key: 'runtime', labelKey: 'admin:runtimeSettings', descKey: 'admin:runtimeSettingsDesc', icon: Gauge, Component: RuntimeSettingsTab, width: 'full' },
       { key: 'embedding', labelKey: 'admin:embeddingSettings', descKey: 'admin:embeddingSettingsDesc', icon: Bot, Component: EmbeddingSettingsTab, width: 'full' },
+      { key: 'office', labelKey: 'admin:officeComponent', descKey: 'admin:officeComponentDesc', icon: FileText, Component: OfficeComponentTab, width: 'full' },
       { key: 'auth', labelKey: 'admin:auth', descKey: 'admin:authDesc', icon: Shield, Component: AuthSettingsTab, width: 'full' },
       { key: 'apipool', labelKey: 'admin:apiKeyPool', descKey: 'admin:apiKeyPoolDesc', icon: Key, Component: ApiKeyPoolTab },
       { key: 'opencli', labelKey: 'admin:opencli', descKey: 'admin:opencliDesc', icon: Terminal, Component: OpenCliTab },
