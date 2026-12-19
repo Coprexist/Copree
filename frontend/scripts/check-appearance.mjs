@@ -389,6 +389,29 @@ for (const name of [
 ]) {
   check('表面默认变量存在于 index.css：' + name, Object.prototype.hasOwnProperty.call(rootVars, name))
 }
+check('表格默认变量由主题主色推导', rootCss.includes('--tw-table-head-light: rgb(var(--tw-primary-100));') && rootCss.includes('--tw-table-zebra-dark: rgb(var(--tw-primary-800) / 0.5);') && rootCss.includes('--tw-table-hover-dark: rgb(var(--tw-primary-600) / 0.8);'))
+check('表格斑马纹规则只有一份', (css.match(/\.markdown-table-wrapper tbody tr:nth-child\(even\)/g) || []).length === 1)
+check('表格悬停使用独立高亮层', /\.markdown-table-wrapper tbody tr:hover\s*\{[\s\S]*?background-image:\s*linear-gradient\(/.test(css))
+
+// 主题未声明 surfaces.table_* 时，按该模式色阶推导；深色套取深色模式色阶，不受当前明暗影响。
+const derivedTableVars = apply.computeAppearanceVars({ ...baseInput, style: { ...style, surfaces: undefined } })
+same('表格推导：浅色表头取 primary-100', derivedTableVars['--tw-table-head-light'], 'rgb(237 233 254)')
+same('表格推导：浅色斑马纹取 primary-50', derivedTableVars['--tw-table-zebra-light'], 'rgb(245 243 255)')
+same('表格推导：深色表头取深色 primary-900', derivedTableVars['--tw-table-head-dark'], 'rgb(76 29 149)')
+same('表格推导：深色斑马纹取深色 primary-800 半透明', derivedTableVars['--tw-table-zebra-dark'], 'rgb(91 33 182 / 0.5)')
+same('表格推导：深色悬停取深色 primary-600 高亮层', derivedTableVars['--tw-table-hover-dark'], 'rgb(124 58 237 / 0.8)')
+const greenStyle = {
+  ...style,
+  colors: {
+    light: { primary_50: '#F3F9F5', primary_100: '#E3F0E7' },
+    dark: { primary_600: '#346544', primary_800: '#23432E', primary_900: '#1A3222' },
+  },
+}
+const greenTableVars = apply.computeAppearanceVars({ ...baseInput, style: greenStyle })
+same('表格推导：绿色主题浅色表头跟随主色', greenTableVars['--tw-table-head-light'], 'rgb(227 240 231)')
+same('表格推导：绿色主题深色表头取深色色阶', greenTableVars['--tw-table-head-dark'], 'rgb(26 50 34)')
+same('表格推导：绿色主题斑马纹跟随主色', greenTableVars['--tw-table-zebra-dark'], 'rgb(35 67 46 / 0.5)')
+
 const surfaceStyle = {
   ...style,
   surfaces: {

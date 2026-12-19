@@ -93,12 +93,33 @@ function artUrl(base: string, pluginId: string, path: string, hash: string): str
   return prefix + '/plugins/' + encodeURIComponent(pluginId) + '/art/' + encoded + version
 }
 
+/** 主题未声明表格表面时，按该模式的色阶推导表头、斑马纹与悬停色。 */
+function tableSurfaceDefaults(mode: ThemeMode, groups: Record<string, string>): Record<string, string> {
+  const pick = (key: string): string => hexToRgbTriplet(groups[key] || CORE_COLOR_GROUPS[mode][key] || '')
+  const light = mode === 'light'
+  const head = pick(light ? 'primary_100' : 'primary_900')
+  const zebra = pick(light ? 'primary_50' : 'primary_800')
+  const hover = pick(light ? 'primary_100' : 'primary_600')
+  return {
+    table_head: head ? 'rgb(' + head + ')' : '',
+    table_zebra: zebra ? 'rgb(' + zebra + (light ? ')' : ' / 0.5)') : '',
+    table_hover: hover ? 'rgb(' + hover + (light ? ')' : ' / 0.8)') : '',
+  }
+}
+
 /** 计算本次应写入的变量表；不访问 DOM，供应用函数与检查脚本共用。 */
 export function computeAppearanceVars(input: AppearanceInput): Record<string, string> {
   const vars: Record<string, string> = {}
   const set = (key: string, value: string) => {
     if (value) vars[cssVarName(key)] = value
   }
+  const groups = resolveColorGroups({
+    theme: input.theme,
+    colorMode: input.appearance.color_mode,
+    style: input.style,
+    palette: input.palette,
+    customColors: input.customColors,
+  })
   if (styleUsable(input.style)) {
     const tokens = input.style.tokens[input.theme] || {}
     for (const key of STRUCT_KEYS) {
@@ -135,15 +156,27 @@ export function computeAppearanceVars(input: AppearanceInput): Record<string, st
       if (typeof typography.bubble_line_height === 'number') set('bubble_line_height', String(typography.bubble_line_height))
     }
     const surfaces = input.style.surfaces
-    if (surfaces) {
-      // 表格字段始终写两套：当前主题变量由 index.css 选择，深色气泡直接取深色套。
-      for (const mode of ['light', 'dark'] as const) {
-        const values = surfaces[mode] || {}
-        for (const key of TABLE_SURFACE_KEYS) {
-          const expanded = typeof values[key] === 'string' ? expandColorRef(values[key]) : ''
-          if (expanded) set(key + '_' + mode, expanded)
-        }
+    // 表格字段始终写两套：未声明时按该模式色阶推导；当前主题变量由 index.css 选择，深色气泡直接取深色套。
+    for (const mode of ['light', 'dark'] as const) {
+      const values = surfaces?.[mode] || {}
+      const modeGroups = mode === input.theme
+        ? groups
+        : resolveColorGroups({
+          theme: mode,
+          colorMode: input.appearance.color_mode,
+          style: input.style,
+          palette: input.palette,
+          customColors: input.customColors,
+        })
+      const defaults = tableSurfaceDefaults(mode, modeGroups)
+      for (const key of TABLE_SURFACE_KEYS) {
+        const value = values[key]
+        const expanded = typeof value === 'string' ? expandColorRef(value) : ''
+        const resolved = expanded || defaults[key] || ''
+        if (resolved) set(key + '_' + mode, resolved)
       }
+    }
+    if (surfaces) {
       const current = surfaces[input.theme] || {}
       for (const key of SURFACE_CURRENT_KEYS) {
         const value = current[key]
@@ -203,13 +236,6 @@ export function computeAppearanceVars(input: AppearanceInput): Record<string, st
       }
     }
   }
-  const groups = resolveColorGroups({
-    theme: input.theme,
-    colorMode: input.appearance.color_mode,
-    style: input.style,
-    palette: input.palette,
-    customColors: input.customColors,
-  })
   for (const [key, value] of Object.entries(groups)) {
     if (!COLOR_GROUP_KEY_SET.has(key)) continue
     const hex = normalizeHex(value)

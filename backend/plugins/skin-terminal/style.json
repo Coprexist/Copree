@@ -213,7 +213,7 @@
       "list_active_ink": "$primary-300",
       "table_head": "$primary-900",
       "table_zebra": "$primary-800",
-      "table_hover": "$primary-800",
+      "table_hover": "$primary-600",
       "table_border": "$primary-700"
     }
   },

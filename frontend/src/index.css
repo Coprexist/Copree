@@ -194,14 +194,14 @@
   --tw-list-active: rgb(var(--tw-primary-500) / 0.15);
   --tw-list-active-border: rgb(var(--tw-primary-400));
   --tw-list-active-ink: rgb(var(--tw-primary-600));
-  /* 表格默认值按浅色与深色各一套；当前主题变量由 :root / .dark 选择 */
-  --tw-table-head-light: rgb(237 233 254);
-  --tw-table-zebra-light: rgb(243 240 255);
-  --tw-table-hover-light: rgb(243 240 255);
+  /* 表格默认值由主题主色推导；主题声明 surfaces.table_* 时覆盖。当前主题变量由 :root / .dark 选择 */
+  --tw-table-head-light: rgb(var(--tw-primary-100));
+  --tw-table-zebra-light: rgb(var(--tw-primary-50));
+  --tw-table-hover-light: rgb(var(--tw-primary-100));
   --tw-table-border-light: rgb(var(--tw-border));
-  --tw-table-head-dark: rgb(55 45 70);
-  --tw-table-zebra-dark: rgb(48 40 60 / 0.5);
-  --tw-table-hover-dark: rgb(55 45 70 / 0.8);
+  --tw-table-head-dark: rgb(var(--tw-primary-900));
+  --tw-table-zebra-dark: rgb(var(--tw-primary-800) / 0.5);
+  --tw-table-hover-dark: rgb(var(--tw-primary-600) / 0.8);
   --tw-table-border-dark: rgb(var(--tw-border));
   --tw-table-head: var(--tw-table-head-light);
   --tw-table-zebra: var(--tw-table-zebra-light);
@@ -775,7 +775,11 @@ html[data-ui-density="compact"] {
   background: var(--b-zebra, var(--tw-table-zebra));
 }
 .markdown-table-wrapper tbody tr:hover {
-  background: var(--b-hover, var(--tw-table-hover));
+  /* 高亮层叠在行底色上：斑马行与非斑马行都显示同一层悬停色 */
+  background-image: linear-gradient(
+    var(--b-hover, var(--tw-table-hover)),
+    var(--b-hover, var(--tw-table-hover))
+  );
 }
 
 .markdown-table-wrapper tbody td {
@@ -949,16 +953,6 @@ html[data-ui-density="compact"] {
    所以两处观感不一致）。文档级（prose）不动——那边的 pre 边框是它自己的排版语言。 */
 .md-body:not(.prose *) pre code.hljs {
   border: 0;
-}
-
-/* 表头 */
-.markdown-table-wrapper thead {
-  background: var(--b-thead, var(--tw-table-head));
-}
-
-/* 斑马纹 */
-.markdown-table-wrapper tbody tr:nth-child(even) {
-  background: var(--b-zebra, var(--tw-table-zebra));
 }
 
 .markdown-table-wrapper th[align="right"],

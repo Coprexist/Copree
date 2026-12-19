@@ -224,14 +224,15 @@
 | `list_active` | `--tw-list-active` | `rgb(var(--tw-primary-500) / 0.15)` | 选中行底色 |
 | `list_active_border` | `--tw-list-active-border` | `rgb(var(--tw-primary-400))` | 选中行左边线与收起态头像环 |
 | `list_active_ink` | `--tw-list-active-ink` | 浅色 `rgb(var(--tw-primary-600))`；深色 `rgb(var(--tw-primary-300))` | 选中行文字色 |
-| `table_head` | `--tw-table-head-light` / `--tw-table-head-dark` | 浅色 `#EDE9FE`；深色 `#372D46` | 表头底色 |
-| `table_zebra` | `--tw-table-zebra-light` / `--tw-table-zebra-dark` | 浅色 `#F3F0FF`；深色 `rgb(48 40 60 / 0.5)` | 斑马纹底色 |
-| `table_hover` | `--tw-table-hover-light` / `--tw-table-hover-dark` | 浅色 `#F3F0FF`；深色 `rgb(55 45 70 / 0.8)` | 表格行悬停底色 |
+| `table_head` | `--tw-table-head-light` / `--tw-table-head-dark` | 浅色 `rgb(var(--tw-primary-100))`；深色 `rgb(var(--tw-primary-900))` | 表头底色 |
+| `table_zebra` | `--tw-table-zebra-light` / `--tw-table-zebra-dark` | 浅色 `rgb(var(--tw-primary-50))`；深色 `rgb(var(--tw-primary-800) / 0.5)` | 斑马纹底色 |
+| `table_hover` | `--tw-table-hover-light` / `--tw-table-hover-dark` | 浅色 `rgb(var(--tw-primary-100))`；深色 `rgb(var(--tw-primary-600) / 0.8)` | 表格行悬停高亮层 |
 | `table_border` | `--tw-table-border-light` / `--tw-table-border-dark` | `rgb(var(--tw-border))` | 表格外框与行分隔线 |
 
 - 非表格字段只在当前明暗模式下生效，切换明暗模式时按新值重新取值。
 - 表格字段同时写入浅色与深色两套变量；浅色气泡与页面表格使用当前明暗模式对应的一套，深色气泡内的表格固定取深色套，避免亮色表头压在深色气泡上。
-- 默认值保留核心表格的浅紫表头与斑马纹；主题可以替换为任意符合对比度的配色。
+- 未声明时按主题主色的色阶推导：表头取 `primary_100` / `primary_900`，斑马纹取 `primary_50` / `primary_800`，悬停层取 `primary_100` / `primary_600`。主题推荐配色、自定义配色与配色插件都会改变这组默认值，不需要逐个主题声明。
+- 悬停色以背景高亮层叠在行底色上；斑马行与非斑马行都显示悬停色。主题显式声明的 `surfaces.table_hover` 是该高亮层的颜色：透明色不产生高亮，半透明色与斑马纹叠加。
 
 ```json
 {

@@ -164,11 +164,11 @@ function templateFor(category: StudioCategory): Record<string, unknown> {
       surfaces: {
         light: {
           sidebar: '$surface', list_hover: '$elevated',
-          table_head: '#EDE9FE', table_zebra: '#F3F0FF',
+          table_head: '$primary-100', table_zebra: '$primary-50', table_hover: '$primary-100',
         },
         dark: {
           sidebar: '$surface', list_hover: '$elevated',
-          table_head: '#372D46', table_zebra: '#30283C',
+          table_head: '$primary-900', table_zebra: '$primary-800', table_hover: '$primary-600',
         },
       },
       scrollbar: {
