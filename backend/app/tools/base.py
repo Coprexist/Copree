@@ -81,7 +81,9 @@ SKILL_SEGMENT_META: dict[str, dict] = {
             (200, "别人发来的图片/文件在上下文里只留一行段（- 图片 2、- 文件 名）；"
                   "要留下、转发或二次加工，先用 file_fetch 收进自己的文件空间（带编号时可一次收多个），"
                   "再用 file_share / send_file。只是看一眼不用收。"),
-            (300, "读文件用 offset/limit 分页读，别整文件全读。"),
+            (300, "读文件用 start_line/end_line 分页读，别整文件全读。"),
+            (250, "消息附件里的文本与文档（Word / PPT / Excel / PDF）正文只内联前 3000 字；"
+                  "要读更多用 attachment_read 按 file_id 分页，不用先 file_fetch。"),
             (300, "改文件用 file_edit 精确替换原文片段；整份重写用 file_write，两者别混用。"),
         ],
     },

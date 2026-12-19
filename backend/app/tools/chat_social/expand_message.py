@@ -17,7 +17,7 @@ class ExpandMessage(ToolPlugin):
         "（只看折叠后的正文很容易漏掉中间那段，而那段往往就是要紧的结论）。"
         "可一次展开多条。消息带附件时会连**附件编号**一起展开（形如 `- 图片〔file_id=617〕`）"
         "——历史里较早的图片段没有编号时，展开那条消息取编号，可直接填进 `send_file` 的 `file_ids`；"
-        "文本文件还会附上前 1500 字内容。"
+        "文本文件与 Word / PPT / Excel / PDF 文档还会附上前 1500 字正文（文档读不了会给出原因）。"
         "展开的内容不计入上下文限制，会追加在当前消息末尾。"
     )
     segment = "chat_social"
@@ -44,7 +44,8 @@ class ExpandMessage(ToolPlugin):
             return {"error": True, "message": "请指定要展开的消息 ID"}
 
         from app.config import settings
-        from app.utils.multimodal import attachment_segments, text_attachment_blocks
+        from app.services.content.attachment_content import attachment_content_blocks
+        from app.utils.multimodal import attachment_segments
         from app.utils.pure.message_block import render_segments
 
         from app.utils.pure.history import revoked_text
@@ -78,9 +79,11 @@ class ExpandMessage(ToolPlugin):
             if lines:
                 segment_block = "\n".join(lines)
                 content = f"{content}\n{segment_block}" if content else segment_block
-            # 文本附件在这里才读内容：一次最多两份，展开多条时不至于把回复撑爆
+            # 文本与文档附件在这里才读内容：一次最多两份，展开多条时不至于把回复撑爆
             if inlined < 2:
-                block = text_attachment_blocks(row[2], settings.data_dir, max_chars=1500)
+                block = await attachment_content_blocks(
+                    db, row[2], settings.data_dir, max_chars=1500,
+                )
                 if block:
                     content = f"{content}\n\n{block}" if content else block
                     inlined += 1

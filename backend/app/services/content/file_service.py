@@ -1425,14 +1425,31 @@ async def ai_read_file(db: AsyncSession, agent_id: int, file_path: str) -> str:
             raise ValueError("无权读取：文件不存在或不属于你")
     # 无元数据的文件（旧数据）允许读取
 
-    # 读取文件
-    try:
-        with open(physical_path, "r", encoding="utf-8") as f:
-            content = f.read()
-    except UnicodeDecodeError:
-        # 二进制文件尝试用 latin-1
-        with open(physical_path, "r", encoding="latin-1") as f:
-            content = f.read()
+    from app.services.content.document_text import detect_document_format, document_text_for
+
+    doc_name = (
+        os.path.basename(str(metadata.path)) if metadata is not None
+        else os.path.basename(file_path)
+    )
+    doc_mime = metadata.mime_type if metadata is not None else None
+    if detect_document_format(doc_name, doc_mime) is not None:
+        # Word / PPT / Excel / PDF：走统一抽取服务与缓存，不再按文本编码硬读二进制
+        result = await document_text_for(
+            db, metadata.id if metadata is not None else None,
+            name=doc_name, mime_type=doc_mime, path=file_path,
+        )
+        if result.status != "ok":
+            raise ValueError(result.error or "无法读取正文")
+        content = result.text
+    else:
+        # 读取文件
+        try:
+            with open(physical_path, "r", encoding="utf-8") as f:
+                content = f.read()
+        except UnicodeDecodeError:
+            # 二进制文件尝试用 latin-1
+            with open(physical_path, "r", encoding="latin-1") as f:
+                content = f.read()
 
     # 追踪引用
     if metadata:

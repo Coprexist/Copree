@@ -411,7 +411,7 @@ def attachment_sequence(attachments) -> list[tuple[int, dict]]:
     return list(enumerate(body, start=1))
 
 
-def _file_id(att: dict) -> int | None:
+def file_id_of(att: dict) -> int | None:
     """附件快照里的 file_id（老数据可能是字符串、也可能没有）。"""
     try:
         value = int(att.get("file_id") or 0)
@@ -438,7 +438,7 @@ def attachment_segments(attachments, *, transcripts: dict[int, str] | None = Non
     for idx, att in seq:
         num = idx if numbered else None
         # file_id 跟着段走：它是 AI 唯一可靠的"取哪一个"的指认，见 render_segment 的注释。
-        fid = _file_id(att)
+        fid = file_id_of(att)
         if is_image(att):
             face = emoji_name(att)
             out.append(emoji_segment(face, num, fid) if face is not None else image_segment(num, fid))

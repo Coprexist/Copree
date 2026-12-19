@@ -7,8 +7,11 @@
 """
 from __future__ import annotations
 
+import os
+
 from app.services.content.document_text import (
     FORMAT_LABELS,
+    MAX_SOURCE_BYTES,
     document_text_for,
     is_document_attachment,
 )
@@ -16,20 +19,13 @@ from app.utils.message_serializer import normalize_attachments
 from app.utils.multimodal import (
     INLINE_MAX_BYTES,
     INLINE_MAX_CHARS,
+    file_id_of,
     is_audio,
     is_file_attachment,
     is_image,
     is_text_attachment,
     text_attachment_blocks,
 )
-
-
-def _file_id(att: dict) -> int | None:
-    try:
-        value = int(att.get("file_id") or 0)
-    except (TypeError, ValueError):
-        return None
-    return value or None
 
 
 def has_readable_attachment(attachments) -> bool:
@@ -88,7 +84,9 @@ def _document_block(name: str, result, *, max_chars: int, file_id: int | None) -
     return "\n".join(lines)
 
 
-async def attachment_content_blocks(db, attachments, data_dir: str) -> str:
+async def attachment_content_blocks(
+    db, attachments, data_dir: str, *, max_chars: int = INLINE_MAX_CHARS,
+) -> str:
     """把一条消息的文本与文档附件读成上下文块（按附件顺序拼接）。
 
     图片走多模态（``build_content``），语音与表情由段层呈现，这里只处理文本与文档。
@@ -107,14 +105,14 @@ async def attachment_content_blocks(db, attachments, data_dir: str) -> str:
 
     if text_atts:
         block = text_attachment_blocks(
-            text_atts, data_dir, max_bytes=INLINE_MAX_BYTES, max_chars=INLINE_MAX_CHARS,
+            text_atts, data_dir, max_bytes=INLINE_MAX_BYTES, max_chars=max_chars,
         )
         if block:
             blocks.append(block)
 
     for att in doc_atts:
         name = str(att.get("name") or att.get("path") or "文档")
-        file_id = _file_id(att)
+        file_id = file_id_of(att)
         result = await document_text_for(
             db,
             file_id,
@@ -124,7 +122,47 @@ async def attachment_content_blocks(db, attachments, data_dir: str) -> str:
             data_dir=data_dir,
         )
         blocks.append(
-            _document_block(name, result, max_chars=INLINE_MAX_CHARS, file_id=file_id)
+            _document_block(name, result, max_chars=max_chars, file_id=file_id)
         )
 
     return "\n\n".join(blocks)
+
+
+async def attachment_body(db, att: dict, *, data_dir: str | None = None) -> str:
+    """读取一份附件的完整正文（文本类直接读文件，文档类走抽取服务与缓存）。
+
+    失败抛出带可读原因的 ValueError；权限与会话归属由调用方先确认。
+    """
+    from app.config import settings
+
+    base = data_dir if data_dir is not None else settings.data_dir
+    if is_document_attachment(att):
+        name = str(att.get("name") or att.get("path") or "文档")
+        result = await document_text_for(
+            db,
+            file_id_of(att),
+            name=name,
+            mime_type=att.get("mime_type"),
+            path=att.get("path"),
+            data_dir=base,
+        )
+        if result.status != "ok":
+            raise ValueError(result.error or "无法读取正文")
+        return result.text
+    if is_text_attachment(att):
+        rel = str(att.get("path") or "")
+        if not rel:
+            raise ValueError("附件缺少文件路径")
+        physical = rel if os.path.isabs(rel) else os.path.join(base, rel)
+        if not os.path.isfile(physical):
+            raise ValueError("文件不存在或无法访问")
+        if os.path.getsize(physical) > MAX_SOURCE_BYTES:
+            limit_mb = MAX_SOURCE_BYTES // (1024 * 1024)
+            raise ValueError(f"文件过大（上限 {limit_mb} MB）")
+        try:
+            with open(physical, "r", encoding="utf-8", errors="replace") as f:
+                return f.read()
+        except OSError as e:
+            raise ValueError(f"读取失败：{e}")
+    raise ValueError("这个附件不是可读的文本或文档")
+

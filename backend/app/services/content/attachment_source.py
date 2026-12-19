@@ -15,7 +15,7 @@ from typing import Any, Iterable, NamedTuple
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.utils.multimodal import attachment_sequence
+from app.utils.multimodal import attachment_sequence, file_id_of, is_file_attachment
 
 # 「最近一条带附件的消息」最多往回看几条，见 message_attachments 的说明
 RECENT_SCAN = 200
@@ -45,7 +45,8 @@ async def message_attachments(
     if message_id:
         sql = (
             f"SELECT attachments FROM {table} "
-            f"WHERE {column} = :{key} AND id = :mid AND attachments IS NOT NULL"
+            f"WHERE {column} = :{key} AND id = :mid AND attachments IS NOT NULL "
+            "AND revoked_at IS NULL"
         )
         row = (await db.execute(text(sql), {**params, "mid": int(message_id)})).first()
         return _attachment_list(row[0]) if row else []
@@ -56,7 +57,7 @@ async def message_attachments(
     # 的粗筛，真正的判定落在 _attachment_list 里，与存储形态无关。
     sql = (
         f"SELECT attachments FROM {table} "
-        f"WHERE {column} = :{key} AND attachments IS NOT NULL "
+        f"WHERE {column} = :{key} AND attachments IS NOT NULL AND revoked_at IS NULL "
         "ORDER BY id DESC LIMIT :scan"
     )
     rows = (await db.execute(text(sql), {**params, "scan": RECENT_SCAN})).all()
@@ -65,6 +66,74 @@ async def message_attachments(
         if attachments:
             return attachments
     return []
+
+
+def _is_postgres(db: AsyncSession) -> bool:
+    try:
+        from app.db_providers import get_provider
+
+        return getattr(get_provider(), "name", "") == "postgres"
+    except Exception:  # noqa: BLE001 —— 判不出方言时退回应用层扫描
+        return False
+
+
+def _match_file(rows, fid: int) -> dict | None:
+    for (payload,) in rows:
+        for att in _attachment_list(payload):
+            if is_file_attachment(att) and file_id_of(att) == fid:
+                return att
+    return None
+
+
+async def attachment_in_conversation(
+    db: AsyncSession, *,
+    group_id: int | None = None,
+    session_id: str | None = None,
+    file_id: int | None = None,
+) -> dict | None:
+    """在当前会话的可见消息里找 file_id 对应的附件快照；不属于该会话返回 None。
+
+    撤回的消息不算可见（SQL 里过滤 revoked_at）；历史消息不限条数：
+    - 群聊在 Postgres 上用 attachments JSONB 包含匹配直接定位（不把整段历史拉进内存）；
+    - 私信 attachments 是 TEXT 存 JSON，逐条从新到旧解析（会话消息量小）；
+    - SQLite 等非 Postgres 环境退回同样的应用层扫描。
+    """
+    if not file_id:
+        return None
+    try:
+        fid = int(file_id)
+    except (TypeError, ValueError):
+        return None
+    if session_id:
+        sql = (
+            "SELECT attachments FROM dm_messages "
+            "WHERE session_id = :sid AND attachments IS NOT NULL AND revoked_at IS NULL "
+            "ORDER BY id DESC"
+        )
+        rows = (await db.execute(text(sql), {"sid": session_id})).all()
+        return _match_file(rows, fid)
+    if not group_id:
+        return None
+    if _is_postgres(db):
+        sql = (
+            "SELECT attachments FROM messages "
+            "WHERE group_id = :gid AND attachments IS NOT NULL AND revoked_at IS NULL "
+            "AND attachments @> CAST(:pattern AS JSONB) "
+            "ORDER BY id DESC LIMIT 1"
+        )
+        row = (await db.execute(text(sql), {
+            "gid": group_id, "pattern": json.dumps([{"file_id": fid}]),
+        })).first()
+        if row:
+            return _match_file([row], fid)
+        return None
+    sql = (
+        "SELECT attachments FROM messages "
+        "WHERE group_id = :gid AND attachments IS NOT NULL AND revoked_at IS NULL "
+        "ORDER BY id DESC"
+    )
+    rows = (await db.execute(text(sql), {"gid": group_id})).all()
+    return _match_file(rows, fid)
 
 
 def _attachment_list(payload: Any) -> list[dict]:
