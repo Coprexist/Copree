@@ -44,8 +44,8 @@ from app.utils.multimodal import (
     select_images_for_budget,
 )
 from app.services.content.attachment_content import (
-    attachment_content_blocks,
-    has_readable_attachment,
+    append_attachment_text,
+    latest_readable_attachment_index,
 )
 
 logger = logging.getLogger(__name__)
@@ -1380,13 +1380,10 @@ async def _attach_attachments_to_message(
                 messages[index]["content"] = content
                 injected = injected_image_count(content)
 
-    block = await attachment_content_blocks(db, attachments, data_dir) if allow_text else ""
-    if block:
-        content = messages[index].get("content")
-        if isinstance(content, list):
-            content.append({"type": "text", "text": block})
-        else:
-            messages[index]["content"] = f"{content}\n\n{block}" if content else block
+    if allow_text:
+        messages[index]["content"] = await append_attachment_text(
+            db, messages[index].get("content"), attachments, data_dir,
+        )
     return injected
 
 
@@ -1428,11 +1425,10 @@ async def _turn_attachment_messages(db, slots: list, orm_model, fallback_idx, fa
 
 def _latest_readable_index(attachment_msgs) -> int | None:
     """本轮消息里最新一条带文本/文档附件的消息下标：只有它内联正文，其余只留段。"""
-    latest = None
-    for index, orm in attachment_msgs:
-        if has_readable_attachment(getattr(orm, "attachments", None)):
-            latest = index
-    return latest
+    position = latest_readable_attachment_index(
+        [getattr(orm, "attachments", None) for _index, orm in attachment_msgs]
+    )
+    return None if position is None else attachment_msgs[position][0]
 
 
 async def _turn_image_messages(db, slots: list, orm_model, fallback_idx, fallback_orm):

@@ -26,9 +26,9 @@ def paginate_text(
 ) -> dict:
     """按行分页读取正文。
 
-    行号 1 起；``end_line <= 0`` 表示读到末尾。设置了 ``max_chars`` 时，累计字符超过上限
-    就停在上一行（第一行即使超长也返回，不丢内容），``truncated=True`` 提示继续读；
-    ``max_chars=None`` 不限制字符数（按指定行范围全给）。
+    行号从 1 起；``end_line <= 0`` 表示读到末尾。设置 ``max_chars`` 时，累计字符超过上限
+    后在上一行停止；首行超长时仍返回该行。``truncated=True`` 表示还有后续行；
+    ``max_chars=None`` 时不限制字符数，按指定行范围全部返回。
     """
     lines = (text or "").split("\n")
     total = len(lines)

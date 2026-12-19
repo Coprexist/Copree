@@ -113,7 +113,7 @@ def register_extractor(fmt: str, fn: Callable[[str], tuple[str, dict]]) -> None:
 
 
 def _clean_cell(value) -> str:
-    """单元格文本：空值留空，压掉换行与多余空白，转义 Markdown 表格的竖线。"""
+    """单元格文本：空值返回空串，空白压缩为单个空格，转义 Markdown 表格的竖线。"""
     if value is None:
         return ""
     return " ".join(str(value).split()).replace("|", "\\|")
@@ -304,14 +304,14 @@ def _failed(error: str, fmt: str | None = None) -> DocumentText:
 
 
 def _zip_error(physical_path: str, fmt: str) -> str | None:
-    """Office 包安全检查：损坏、成员过多、解压后过大都在这里拦下。"""
+    """Office 包安全检查：在此拒绝损坏、成员过多或解压后过大的文件。"""
     try:
         with zipfile.ZipFile(physical_path) as zf:
             infos = zf.infolist()
     except zipfile.BadZipFile:
         return f"文档损坏或不是有效的 {FORMAT_LABELS.get(fmt, fmt)} 文件"
     except OSError:
-        return "文件无法读取"
+        return "无法读取文件"
     if len(infos) > MAX_ZIP_ENTRIES:
         return f"文档内部文件过多（{len(infos)} 个，上限 {MAX_ZIP_ENTRIES} 个），已拒绝解析"
     total = sum(info.file_size for info in infos)
@@ -366,7 +366,7 @@ def extract_document(
         return _failed(f"文档损坏或无法解析（{type(e).__name__}）", fmt)
 
     if not text.strip():
-        return _failed("未提取到文本内容（可能是空文档或没有文字）", fmt)
+        return _failed("未提取到文本内容（空文档或没有文字）", fmt)
     total_chars = len(text)
     if total_chars > MAX_TEXT_CHARS:
         return _failed(
@@ -438,7 +438,7 @@ async def document_text_for(
 
     唯一缓存入口。``file_id`` 查不到文件行时仍按 ``path`` + ``data_dir`` 抽取（不缓存）；
     ``data_dir`` 省略时走 ``file_service.disk_path`` 的站内路径拼法。
-    失败与不支持同样缓存，避免每次请求重复撞同一个坏文件。
+    失败与不支持结果同样缓存，避免重复解析同一份文件。
     写缓存只做 ``flush``，随调用方的事务提交。
     """
     from app.models.file import FileMetadata
@@ -485,7 +485,7 @@ async def document_text_for(
 
         physical = disk_path(effective_rel)
 
-    # 第三方解析库是同步 CPU 工作：放线程里跑，别卡住事件循环
+    # 第三方解析库是同步 CPU 工作，放在线程中执行，避免阻塞事件循环
     result = await asyncio.to_thread(
         extract_document, physical, name=effective_name, mime_type=mime_type,
     )

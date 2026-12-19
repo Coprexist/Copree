@@ -249,9 +249,8 @@ const WorldChatPanel = memo(forwardRef<WorldChatHandle, WorldChatPanelProps>(({ 
   const [localInput, setLocalInput] = useState('')
   const localInputRef = useRef('')
 
-  // ── 附件（图片可发给 AI；上传走与主站聊天共用的 hook） ──
-  // imagesOnly：非图片进不了多模态，让用户当场看见"仅支持图片"而不是发出去白费一轮
-  const attachments = useAttachmentUpload({ imagesOnly: true })
+  // ── 附件（图片走多模态，文本与 Word/PPT/Excel/PDF 文档由后端抽取正文；上传走与主站共用的 hook） ──
+  const attachments = useAttachmentUpload()
   const fileInputRef = useRef<HTMLInputElement>(null)
   const handlePickFiles = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files?.length) attachments.pick(e.target.files)
@@ -430,7 +429,10 @@ const WorldChatPanel = memo(forwardRef<WorldChatHandle, WorldChatPanelProps>(({ 
                     <img src={url} alt={att.name} className={`max-h-40 max-w-full rounded border border-border/60 ${attachmentImageSizing(att)}`} />
                   </a>
                 ) : (
-                  <span key={ai} className="text-3xs text-textMuted">{att.name}</span>
+                  <a key={ai} href={url} target="_blank" rel="noreferrer" title={att.name}
+                     className="text-3xs text-primary-400 hover:underline">
+                    {att.name}
+                  </a>
                 )
               })}
             </div>
@@ -587,7 +589,7 @@ const WorldChatPanel = memo(forwardRef<WorldChatHandle, WorldChatPanelProps>(({ 
           滚动容器铺满整列（滚动条贴列右边缘），居中靠"左右内边距 = 两侧留白"实现（DSH scrollBody/column 同一个意思）：
           这样滚轮落在两侧留白里也能滚。列宽用 ResizeObserver 量，量多少算多少 */}
       <div ref={measureRef} className="flex-1 min-h-0 relative" {...attachments.zoneProps('list')}>
-        <DropMask {...attachments.dropState('list')} label="拖动到此处上传图片" />
+        <DropMask {...attachments.dropState('list')} label={t('chat:dropToAdd')} />
         <div
           ref={chat.chatListRef}
           className="absolute inset-0 overflow-y-auto py-3 space-y-2 [scrollbar-gutter:stable]"
@@ -631,9 +633,9 @@ const WorldChatPanel = memo(forwardRef<WorldChatHandle, WorldChatPanelProps>(({ 
         />
       </div>
 
-      {/* 输入区（图片可直接拖进来放下，与点回形针等价） */}
+      {/* 输入区（文件可直接拖进来放下，与点回形针等价） */}
       <div className="p-3 border-t border-border relative" {...attachments.zoneProps('input')} {...attachments.pasteProps}>
-        <DropMask {...attachments.dropState('input')} label="拖动到此处上传图片" />
+        <DropMask {...attachments.dropState('input')} label={t('chat:dropToAdd')} />
         {/* 排队消息（AI 处理中，输入框上方弹窗展示）：面板与群视界对话共用同一份零件
             （components/shared/ChatDialogs），宽度仍按内容列宽口径对齐 */}
         <PendingQueuePanel
@@ -687,7 +689,7 @@ const WorldChatPanel = memo(forwardRef<WorldChatHandle, WorldChatPanelProps>(({ 
         />
         {/* 底部一条：左＝＋附件 / 运行模式 / 通俗模式 / 说明，右＝发送。都挤在同一行，不另占一行高度 */}
         <div className="flex items-center gap-1 px-2 pb-1.5">
-          <input ref={fileInputRef} type="file" multiple accept="image/*" className="hidden" onChange={handlePickFiles} />
+          <input ref={fileInputRef} type="file" multiple className="hidden" onChange={handlePickFiles} />
           <IconButton size="sm" icon={<Plus size={14} />} label={t('tool:world.input.attach')} onClick={() => fileInputRef.current?.click()} />
           <ModePicker mode={mode} busy={modeBusy} onChange={switchMode} />
           <ExpressionModeSwitch />

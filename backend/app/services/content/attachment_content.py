@@ -38,6 +38,19 @@ def has_readable_attachment(attachments) -> bool:
     return False
 
 
+def latest_readable_attachment_index(attachment_list) -> int | None:
+    """附件快照序列里最后一个带可读文本/文档附件的下标；没有返回 None。
+
+    最新消息内联正文的唯一判据：attach 列表与条目顺序一一对应时，用它定位
+    需要内联正文的那一条（主站消息、世界对话批次与插入消息共用）。
+    """
+    latest = None
+    for index, attachments in enumerate(attachment_list):
+        if has_readable_attachment(attachments):
+            latest = index
+    return latest
+
+
 def _describe(meta: dict) -> str:
     """文档抽取元信息 → 一行括号说明（格式 / 页数或张数或工作表数 / 全文总字数）。"""
     parts: list[str] = []
@@ -126,6 +139,18 @@ async def attachment_content_blocks(
         )
 
     return "\n\n".join(blocks)
+
+
+async def append_attachment_text(
+    db, content, attachments, data_dir: str, *, max_chars: int = INLINE_MAX_CHARS,
+) -> str | list:
+    """把附件的文本/文档正文块追加到一条消息的 content（字符串或多模态 parts 列表）。"""
+    block = await attachment_content_blocks(db, attachments, data_dir, max_chars=max_chars)
+    if not block:
+        return content
+    if isinstance(content, list):
+        return [*content, {"type": "text", "text": block}]
+    return f"{content}\n\n{block}" if content else block
 
 
 async def attachment_body(db, att: dict, *, data_dir: str | None = None) -> str:

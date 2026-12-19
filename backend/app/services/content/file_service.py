@@ -1433,7 +1433,7 @@ async def ai_read_file(db: AsyncSession, agent_id: int, file_path: str) -> str:
     )
     doc_mime = metadata.mime_type if metadata is not None else None
     if detect_document_format(doc_name, doc_mime) is not None:
-        # Word / PPT / Excel / PDF：走统一抽取服务与缓存，不再按文本编码硬读二进制
+        # Word / PPT / Excel / PDF：走统一抽取服务与缓存，不再按文本编码读取二进制
         result = await document_text_for(
             db, metadata.id if metadata is not None else None,
             name=doc_name, mime_type=doc_mime, path=file_path,

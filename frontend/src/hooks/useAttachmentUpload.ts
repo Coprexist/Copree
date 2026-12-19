@@ -102,7 +102,7 @@ function cachedMaxMB(): number {
 export interface AttachmentUploadOptions {
   /** 覆盖 /user/config/upload-limits 缓存里的上限 */
   maxFileMB?: number
-  /** 只收图片（群视界世界对话：非图片进不了多模态，后端也读不出内容） */
+  /** 只收图片（需要限制「只能发图」的入口用；主站与世界对话默认允许任意文件） */
   imagesOnly?: boolean
 }
 

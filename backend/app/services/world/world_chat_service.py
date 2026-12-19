@@ -1021,11 +1021,17 @@ async def _inject_pending_user_messages(
     await world_repo.commit()
 
     # 提交成功才算送达：推进游标（中途失败下次从断点续），并从在途清单销账
+    from app.services.content.attachment_content import latest_readable_attachment_index
+
     for _it, next_index, persisted in progressed:
         _it["cursor"] = next_index
-        # 注入 AI 上下文（真正"发送"给 AI）：带图则实时转多模态
-        for it in persisted:
-            messages.append({"role": "user", "content": build_content(it.text, it.attachments, settings.data_dir)})
+        # 注入 AI 上下文（真正"发送"给 AI）：带图则实时转多模态；最新一条带可读附件的消息内联正文
+        inline_at = latest_readable_attachment_index([it.attachments for it in persisted])
+        for i, it in enumerate(persisted):
+            content = await _world_current_content(
+                world_repo.session, it, inline_text=(i == inline_at),
+            )
+            messages.append({"role": "user", "content": content})
     worker.confirm_inserts(insert_items)
 
 
@@ -1041,6 +1047,8 @@ async def _run_one_tool_call(
     from app.models.world import WorldChatMessage
     from app.tools.world import execute_world_tool, tool_label, tool_result_detail, tool_result_summary
 
+    # 世界工具要按当前会话找附件（attachment_read）：会话 id 随本轮状态传下去
+    turn_state["session_id"] = sid_db
     tool_id = f"t_{uuid.uuid4().hex[:8]}"
     args_summary = _args_summary(acc.get("arguments") or "")
     # ① 执行前：running 状态（前端创建/更新气泡：正在执行 XX）
@@ -1201,12 +1209,48 @@ def _args_summary(arguments: str) -> str:
     return ""
 
 
+async def _world_current_content(db, it, *, inline_text: bool) -> str | list:
+    """当前世界对话消息的 content：多模态图片 + 文件段（文件名/大小/file_id）+ 可选文本/文档正文。"""
+    from app.config import settings
+    from app.services.content.attachment_content import append_attachment_text
+
+    content = build_content(it.text, it.attachments, settings.data_dir)
+    file_lines = _attachment_file_lines(it.attachments)
+    if file_lines:
+        block = "\n".join(file_lines)
+        if isinstance(content, list):
+            content = [*content, {"type": "text", "text": block}]
+        else:
+            content = f"{content}\n\n{block}" if content else block
+    if inline_text:
+        content = await append_attachment_text(
+            db, content, it.attachments, settings.data_dir,
+        )
+    return content
+
+
+def _attachment_file_lines(attachments) -> list[str]:
+    """历史消息里的文件段（与主站文件段同口径的稳定文本，不含正文）。"""
+    from app.utils.multimodal import attachment_segments
+    from app.utils.pure.message_block import FILE, render_segments
+
+    segments = [seg for seg in attachment_segments(attachments) if seg.kind == FILE]
+    return render_segments(segments)
+
+
 def _history_text(text: str, attachments) -> str:
-    """历史消息里的图片降级成 [图片] 标记：让模型知道当时有图，但不给字节（见 §7：省 token，不是护缓存）。"""
+    """历史消息的附件呈现：图片降级成 [图片] 占位，文件只留文件名段，不给正文。
+
+    返回的是附件快照决定的稳定字符串（同一条消息每轮渲染一致），不含正文——
+    正文只内联在本轮最新一条带可读附件的消息里（见 conversation_history.md §4.2/§7）。
+    """
     placeholder = image_placeholder(attachments)
-    if not placeholder:
-        return text or ""
-    return f"{placeholder} {text}".strip() if text else placeholder
+    head = f"{placeholder} {text}".strip() if placeholder else (text or "")
+    file_lines = _attachment_file_lines(attachments)
+    if not file_lines:
+        return head
+    file_block = "\n".join(file_lines)
+    return f"{head}\n{file_block}" if head else file_block
 
 
 async def _prepare_world_chat(
@@ -1356,13 +1400,24 @@ async def _prepare_world_chat(
     messages += hist_llm
     # 只有最后一条带真实图片字节（同批靠前的降级成 [图片]）——省 token：历史每轮重带图要多花
     # vision token；图在进账本前属尾部动态内容，不构成缓存断点（见 conversation_history.md §7）
+    from app.services.content.attachment_content import (
+        append_attachment_text, latest_readable_attachment_index,
+    )
+
+    inline_idx = latest_readable_attachment_index([it.attachments for it in items])
     _last_idx = len(items) - 1
     for _idx, it in enumerate(items):
-        content = (
-            build_content(it.text, it.attachments, settings.data_dir)
-            if _idx == _last_idx
-            else _history_text(it.text, it.attachments)
-        )
+        if _idx == _last_idx:
+            content = await _world_current_content(
+                world_repo.session, it, inline_text=(_idx == inline_idx),
+            )
+        else:
+            content = _history_text(it.text, it.attachments)
+            # 文本/文档正文只内联最新一条带可读附件的消息；更早的只留文件段
+            if _idx == inline_idx:
+                content = await append_attachment_text(
+                    world_repo.session, content, it.attachments, settings.data_dir,
+                )
         messages.append({"role": "user", "content": content})
     # 附图便签（真 system role，放在用户消息之后）：只给 image_url 不给这句话，
     # 模型会自称"我是文本 AI"却又能描述图里的内容（实测 mimo-v2.5）。

@@ -57,7 +57,7 @@ ACTION_ASKS = {
 # 只读 / 无副作用工具：明列，其余未登记的一律按「改动机制」（保守默认，安全优先）
 SAFE_TOOLS = frozenset({
     "view_api_doc", "view_world_block", "list_world_blocks", "list_world_skills",
-    "file_list", "file_read", "file_grep",
+    "file_list", "file_read", "file_grep", "attachment_read",
     "get_bound_groups", "get_group_messages", "get_group_types",
     "list_group_members", "send_group_message", "suggest_questions",
     "manage_records", "store_memory", "recall_memory",

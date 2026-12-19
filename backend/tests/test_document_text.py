@@ -323,6 +323,10 @@ async def test_ai_write_file_overwrite_clears_document_cache(migrated_db, tmp_pa
 
     monkeypatch.setattr(settings, "data_dir", str(tmp_path))
     async with async_session() as db:
+        from db_reset import clear
+
+        await clear(db, "file_metadata", "file_references", "file_collaborators", "agents")
+        await db.commit()
         agent_id = await _seed_user_and_agent(db)
         await db.commit()
 
