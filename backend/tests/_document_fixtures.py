@@ -138,3 +138,88 @@ def encrypted_pdf_bytes(password: str = "secret") -> bytes:
     buf = io.BytesIO()
     writer.write(buf)
     return buf.getvalue()
+
+
+def png_bytes(width: int = 4, height: int = 4, color=(220, 30, 30)) -> bytes:
+    """最小有效 PNG；用于构造含图片的文档样例。"""
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.new("RGB", (width, height), color).save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def docx_with_image_bytes() -> bytes:
+    """带标题、段落、表格与一张内嵌图片的 docx。"""
+    doc = Document()
+    doc.add_heading("概述", level=1)
+    doc.add_paragraph("这是引言段落。")
+    table = doc.add_table(rows=2, cols=2)
+    table.cell(0, 0).text = "指标"
+    table.cell(0, 1).text = "数值"
+    table.cell(1, 0).text = "收入"
+    table.cell(1, 1).text = "100"
+    doc.add_picture(io.BytesIO(png_bytes()), width=Inches(1))
+    doc.add_paragraph("图片之后的说明。")
+    doc.add_heading("结论", level=2)
+    doc.add_paragraph("结论段落。")
+    buf = io.BytesIO()
+    doc.save(buf)
+    return buf.getvalue()
+
+
+def pptx_with_image_bytes() -> bytes:
+    """两张幻灯片：第一张标题、正文、备注与图片，第二张表格。"""
+    prs = Presentation()
+    s1 = prs.slides.add_slide(prs.slide_layouts[5])
+    s1.shapes.title.text = "第一页标题"
+    box = s1.shapes.add_textbox(Inches(1), Inches(2), Inches(4), Inches(1))
+    box.text_frame.text = "第一页正文"
+    s1.notes_slide.notes_text_frame.text = "第一页备注"
+    s1.shapes.add_picture(io.BytesIO(png_bytes()), Inches(5), Inches(1), width=Inches(1))
+    s2 = prs.slides.add_slide(prs.slide_layouts[6])
+    table = s2.shapes.add_table(2, 2, Inches(1), Inches(1), Inches(4), Inches(2)).table
+    table.cell(0, 0).text = "指标"
+    table.cell(0, 1).text = "数值"
+    table.cell(1, 0).text = "收入"
+    table.cell(1, 1).text = "100"
+    buf = io.BytesIO()
+    prs.save(buf)
+    return buf.getvalue()
+
+
+def xlsx_with_image_chart_bytes() -> bytes:
+    """一张工作表：表头、数据、合并单元格、一张图片与一个图表。"""
+    from openpyxl.chart import BarChart, Reference
+    from openpyxl.drawing.image import Image as XLImage
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "收入"
+    ws.append(["月份", "金额"])
+    ws.append(["1月", 100])
+    ws.append(["2月", 200])
+    ws.merge_cells("A4:B4")
+    ws["A4"] = "合计"
+    ws.add_image(XLImage(io.BytesIO(png_bytes())), "B6")
+    chart = BarChart()
+    chart.add_data(Reference(ws, min_col=2, min_row=1, max_row=3), titles_from_data=True)
+    ws.add_chart(chart, "D2")
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def pdf_with_image_bytes() -> bytes:
+    """两页 PDF：第一页有文字与一张图片，第二页只有文字。"""
+    import fitz
+
+    doc = fitz.open()
+    page = doc.new_page(width=300, height=200)
+    page.insert_text((20, 40), "Hello Page One")
+    page.insert_image(fitz.Rect(20, 60, 120, 160), stream=png_bytes())
+    page2 = doc.new_page(width=300, height=200)
+    page2.insert_text((20, 40), "Second Page")
+    data = doc.tobytes()
+    doc.close()
+    return data

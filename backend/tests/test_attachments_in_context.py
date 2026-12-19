@@ -243,7 +243,7 @@ async def test_legacy_document_gets_actionable_reason():
 
     content = messages[0]["content"]
     assert "[文件] 旧报告.doc：无法读取正文" in content
-    assert ".docx" in content
+    assert "文档处理组件" in content
 
 
 async def test_corrupt_document_reason_is_inlined():

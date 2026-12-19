@@ -81,14 +81,19 @@ def test_docx_extraction_is_deterministic(tmp_path):
     assert first.meta == second.meta
 
 
-def test_legacy_formats_return_unsupported_hint(tmp_path):
-    for ext, target in ((".doc", ".docx"), (".ppt", ".pptx"), (".xls", ".xlsx")):
+def test_legacy_formats_without_component_return_install_hint(tmp_path):
+    from app.services.content.office_engine import OfficeEngine
+
+    for ext in (".doc", ".ppt", ".xls"):
         path = str(tmp_path / f"旧文件{ext}")
         with open(path, "wb") as f:
             f.write(b"\xd0\xcf\x11\xe0legacy")
-        result = extract_document(path, name=f"旧文件{ext}")
-        assert result.status == "unsupported", ext
-        assert target in result.error, result.error
+        result = extract_document(
+            path, name=f"旧文件{ext}",
+            engine=OfficeEngine(installed=False, source="missing"),
+        )
+        assert result.status == "needs_component", ext
+        assert "文档处理组件" in result.error, result.error
         assert result.text == ""
 
 
@@ -462,15 +467,17 @@ def test_encrypted_pdf_reports_reason(tmp_path):
     assert "加密" in result.error
 
 
-def test_pdf_without_text_reports_scanned_hint(tmp_path):
+def test_pdf_without_text_returns_scanned_page_index(tmp_path):
     path = str(tmp_path / "扫描件.pdf")
     write_bytes(path, blank_pdf_bytes())
 
     result = extract_document(path, name="扫描件.pdf")
 
-    assert result.status == "failed"
-    assert "未提取到文本" in result.error
-    assert "扫描件" in result.error
+    assert result.status == "ok"
+    assert result.text == ""
+    assert result.meta["scanned"] is True
+    assert result.meta["pages"] == 1
+    assert "扫描件" in result.meta["summary"]
 
 
 def test_new_formats_are_deterministic(tmp_path):
