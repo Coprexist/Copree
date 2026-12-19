@@ -231,6 +231,21 @@
 
 前置待决：群聊缺 `last_message_at`；磁盘警戒线读法；L6 通知措辞；撤回回收的原子性；内容寻址的引入成本。
 
+## 📝 Markdown 下载为 Word（首版未做项，2026-12-19 记）
+
+> 首版先做「预览弹窗/附件菜单选择下载为 docx」；以下事项明确不在首版，后续按需补。
+> 决策与验收边界见 `.scratch/md-docx-export/decisions.md`，实现行为见 `docs/dev/markdown_export.md`。
+
+- [ ] 世界设计页 Markdown 文件编辑器内导出 Word（当前只有编辑器内渲染与保存）
+- [ ] 世界设计页接口文档 docx 导出从 pandoc 迁移到新的纯 Python 转换器（现有 `/kb/convert` 保持）
+- [ ] 世界会话导出（md/json）增加 docx；群聊/私信聊天记录导出（json/txt/html）增加 docx
+- [ ] AI 工具写 docx（`document_write`）：复用本次 Markdown→docx 核心，不跑任意脚本
+- [ ] 自定义 docx 模板与占位符填充、封面、目录域、页眉页脚/页码
+- [ ] 批注、修订、公式、图表、多套样式主题
+- [ ] 外链图片抓取（按大厂做法不抓，保留说明文字与链接）
+- [ ] 大文档异步导出与进度通知（首版同步转换，限制内直接下载）
+- [ ] 移动端 / DSH 插件内的独立下载 UI（统一使用 Copree 前端）
+
 ## 📌 备注
 
 - 后端遗留 bug 已修复（2026-09-13）：`/chat/messages` 的 dm 分支硬编码 `user_id=0`、`/chat/message` 签名缺 `dm_session_id` —— 两项都随**删除重复入口**一并消失。群消息现在只有一个入口 `GET/POST /gm/{group_id}/messages`，与 `/dm/{session_id}/messages` 同形（带认证、游标分页、返回列表）。插件已改用它，不再需要绕开。
