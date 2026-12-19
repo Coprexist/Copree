@@ -619,13 +619,22 @@ async def _process_friend_request_event(db, event: InboundEvent):
         logger.warning(f"💌 好友申请事件: agent {agent_id} 不存在")
         return
 
+    # 未外驻：只有开启自动响应的 AI 才进入平台内置处理；关闭时申请保持待处理。
+    if not agent.auto_respond_friend_request:
+        logger.info(f"💌 好友申请事件: AI {agent.name}({agent_id}) 未开启自动响应，申请保持待处理")
+        return
+
+    # 申请 ID 优先取事件携带的值；旧事件没有时回退查询待处理申请。
+    request_id = event.request_id
+    if request_id is None:
+        request_id = await _pending_friend_request_id(db, agent.user_id, requester_id)
+
     # 决策技能优先（AI 自写规则，命中即程序处理，不唤醒本体）
     decision_note = ""
     try:
         from app.services.world.decision_skill import (
             build_friend_request_ctx, run_decision_engine, send_dm_reply,
         )
-        request_id = await _pending_friend_request_id(db, agent.user_id, requester_id)
         dec = await run_decision_engine(
             db, "agent", agent_id, None, "friend_request",
             build_friend_request_ctx(requester_id, requester_name, message, request_id),
@@ -652,9 +661,11 @@ async def _process_friend_request_event(db, event: InboundEvent):
     )
     if decision_note:
         session_block += f"\n{decision_note}"
+    request_line = f"申请 ID：{request_id}\n" if request_id is not None else ""
     user_content = (
         f"💌 **有人申请加你为好友！**\n\n"
         f"申请人：{requester_name}\n"
+        f"{request_line}"
         f"留言：{message or '（无留言）'}\n\n"
         f"你可以：\n"
         f"1. 通过 → 调 handle_friend_request（action=accept）\n"

@@ -452,6 +452,10 @@ async def _maybe_trigger_dm_ai_reply(
     if agent is None:
         return
 
+    if not sender_name:
+        from app.utils.display_name import display_name
+        sender_name = await display_name(db, sender_id)
+
     # ── 2026-08-09: AI↔AI 私信限额 ──
     from datetime import datetime
     from app.config import settings
@@ -583,7 +587,10 @@ async def _maybe_trigger_dm_ai_reply(
             "message_id": msg["id"],
             "session_id": session_id,
             "sender_id": sender_id,
+            "sender_type": "ai" if sender_is_ai else "human",
             "sender_name": sender_name,
+            "message_type": msg.get("message_type") or "normal",
+            "attachments": msg.get("attachments"),
         })
         logger.info(f"AI {agent.name}({agent.id}) 正忙，DM 中断消息已注入")
     else:
@@ -597,6 +604,8 @@ async def _maybe_trigger_dm_ai_reply(
                 content=msg["content"],
                 sender_type="ai" if sender_is_ai else "human",
                 sender_id=sender_id,
+                sender_name=sender_name or "",
+                message_type=msg.get("message_type") or "normal",
                 force_own_key=force_own_key,  # v0.1.8
                 attachments=msg.get("attachments"),
             ))

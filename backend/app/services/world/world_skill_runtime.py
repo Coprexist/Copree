@@ -37,6 +37,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from app.paths import AI_SKILLS_DIR, world_dir
+from app.utils.pure.tool_spec import ToolSpec
 
 logger = logging.getLogger(__name__)
 
@@ -296,31 +297,63 @@ def write_world_skill(world_id: int, *, name: str, description: str, code: str,
     }
 
 
+def _skill_parameters(skill: SkillDef, world_id: int | None) -> dict:
+    """技能的 JSON Schema 参数；世界侧自动追加可选 world_id 参数。"""
+    params = dict(skill.arguments or {"type": "object", "properties": {}})
+    if world_id is not None:
+        props = dict(params.get("properties") or {})
+        props["world_id"] = {
+            "type": "integer",
+            "description": "可选：指定执行该技能的世界 id（当多个世界颁布同名技能时用）。缺省 = 当前对话群绑定/关联的世界。",
+        }
+        params["properties"] = props
+    return params
+
+
+def _filter_skills(skills: list[SkillDef], type_slugs: list[str] | None) -> list[SkillDef]:
+    """按绑定类型过滤：没有类型 → 只要通用技能；有类型 → 通用技能加匹配类型的技能。"""
+    wanted = {str(t) for t in (type_slugs or []) if str(t).strip()}
+    if not wanted:
+        return [s for s in skills if s.types is None]
+    return [s for s in skills if s.types is None or wanted.intersection(s.types)]
+
+
 def _to_tools(skills: list[SkillDef], world_id: int | None = None) -> list[dict]:
     """skill → function calling 工具定义。
 
     world_id 非空（世界侧）：自动追加可选 world_id 参数——同一 AI 绑定多个世界且
     多个世界颁布同名 skill 时，AI 可用 world_id 指定执行哪个世界的版本（缺省=当前对话世界）。
     """
-    tools = []
-    for s in skills:
-        params = dict(s.arguments or {"type": "object", "properties": {}})
-        if world_id is not None:
-            props = dict(params.get("properties") or {})
-            props["world_id"] = {
-                "type": "integer",
-                "description": "可选：指定执行该技能的世界 id（当多个世界颁布同名技能时用）。缺省 = 当前对话群绑定/关联的世界。",
-            }
-            params = {"type": "object", "properties": props}
-        tools.append({
+    return [
+        {
             "type": "function",
             "function": {
                 "name": s.name,
                 "description": s.description,
-                "parameters": params,
+                "parameters": _skill_parameters(s, world_id),
             },
-        })
-    return tools
+        }
+        for s in skills
+    ]
+
+
+def world_skill_specs(
+    world_id: int, type_slugs: list[str] | None = None,
+) -> list[ToolSpec]:
+    """世界侧技能 → 语义工具规格（MCP 等对外面共用同一份定义）。
+
+    与 build_world_tools_for_type 共用类型过滤；两份出口只在最后一步编码上不同。
+    """
+    specs: list[ToolSpec] = []
+    for s in _filter_skills(list_world_skills(world_id), type_slugs):
+        params = _skill_parameters(s, world_id)
+        specs.append(ToolSpec(
+            name=s.name,
+            description=s.description,
+            parameters=dict(params.get("properties") or {}),
+            required=tuple(str(x) for x in (params.get("required") or ())),
+        ))
+    return specs
 
 
 def build_ai_tools() -> list[dict]:
@@ -339,11 +372,7 @@ def build_world_tools_for_type(world_id: int, type_slug: str | None) -> list[dic
     type_slug 为 None（未绑定类型）→ 只给通用 skill（types=None 的）；
     type_slug 有值 → 通用 skill + 声明了该类型的 skill。
     """
-    skills = list_world_skills(world_id)
-    if type_slug:
-        skills = [s for s in skills if s.types is None or type_slug in s.types]
-    else:
-        skills = [s for s in skills if s.types is None]
+    skills = _filter_skills(list_world_skills(world_id), [type_slug] if type_slug else None)
     return _to_tools(skills, world_id=world_id)
 
 

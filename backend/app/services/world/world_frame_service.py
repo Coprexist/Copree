@@ -146,6 +146,55 @@ async def world_tools_for_agent(db: AsyncSession, agent, world_id: int,
     return _skill_tools(world_id, world_role)
 
 
+async def world_skill_specs_for_agent(
+    db: AsyncSession, agent, group_id: int | None = None,
+) -> list:
+    """这个 AI 绑定世界的世界技能规格（外驻工具面使用）。
+
+    世界按「作用群绑定优先、agent 绑定其次」去重；类型按同一组绑定上的
+    group_type_slug 过滤，规则与平台内置提示一致。同名技能只给一份定义，
+    调用时通过 world_id 参数选择目标世界。
+    """
+    from app.models.world import WorldBinding
+    from app.services.world.world_service import find_worlds_by_entity
+    from app.services.world.world_skill_runtime import world_skill_specs
+
+    ordered = []
+    if group_id is not None:
+        ordered += await find_worlds_by_entity(db, "group", int(group_id))
+    if agent.user_id:
+        ordered += await find_worlds_by_entity(db, "agent", int(agent.user_id))
+    worlds = []
+    seen_worlds: set[int] = set()
+    for w in ordered:
+        if w.id in seen_worlds:
+            continue
+        seen_worlds.add(w.id)
+        worlds.append(w)
+    if not worlds:
+        return []
+
+    entity_ids = ([int(agent.user_id)] if agent.user_id else []) + (
+        [int(group_id)] if group_id is not None else []
+    )
+    rows = (await db.execute(select(WorldBinding).where(
+        WorldBinding.world_id.in_([w.id for w in worlds]),
+        WorldBinding.entity_type.in_(("agent", "group")),
+        WorldBinding.entity_id.in_(entity_ids),
+    ))).scalars().all()
+    type_slugs = sorted({str(r.group_type_slug) for r in rows if r.group_type_slug})
+
+    specs = []
+    seen_names: set[str] = set()
+    for w in worlds:
+        for spec in world_skill_specs(w.id, type_slugs or None):
+            if spec.name in seen_names:
+                continue
+            seen_names.add(spec.name)
+            specs.append(spec)
+    return specs
+
+
 async def frame_tool_gate(db: AsyncSession, agent_id: int) -> set[str] | None:
     """当前帧允许的工具名（None = 不隔离）。群聊与私信两条路径共用这一份判定。
 

@@ -61,8 +61,19 @@ async def get_gm_message_list(
                     avatar_map[uid] = a[0] or uavatar or ''
                     state_map[uid] = a[1]
 
+    # 引用摘要整批查询一次；reply_to 为空的消息在 map 中取不到，序列化为 reply=null。
+    from app.utils.message_serializer import reply_summaries
+
+    reply_map = await reply_summaries(db, messages, kind="group")
+
     return [
-        gm_message_to_dict(m, sender_name=name_map.get((m.sender_type, m.sender_id)), sender_avatar_url=avatar_map.get(m.sender_id), sender_state=state_map.get(m.sender_id))
+        gm_message_to_dict(
+            m,
+            sender_name=name_map.get((m.sender_type, m.sender_id)),
+            sender_avatar_url=avatar_map.get(m.sender_id),
+            sender_state=state_map.get(m.sender_id),
+            reply_summary=reply_map.get(m.id),
+        )
         for m in messages
     ]
 
@@ -157,6 +168,7 @@ async def send_gm(
             message_id=message.id,
             content=content,
             sender_id=current_user["user_id"],
+            sender_name=current_user.get("username") or "",
             attachments=message.attachments,
         ))
     except asyncio.QueueFull:

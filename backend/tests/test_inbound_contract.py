@@ -51,7 +51,7 @@ CONTRACT: dict[str, Contract] = {
     ev.KIND_MESSAGE: Contract(
         fields=frozenset({
             "kind", "content", "agent_id", "conversation_type", "group_id",
-            "message_id", "message_type", "sender_type", "sender_id",
+            "message_id", "message_type", "sender_type", "sender_id", "sender_name",
             "chain_depth", "source_public_id", "only_ai_ids", "attachments",
         }),
         relayed=True, frame="group", entry="dispatch",
@@ -59,8 +59,8 @@ CONTRACT: dict[str, Contract] = {
     ev.KIND_DM: Contract(
         fields=frozenset({
             "kind", "content", "agent_id", "conversation_type", "session_id",
-            "message_id", "sender_type", "sender_id", "chain_depth",
-            "force_own_key", "only_ai_ids", "attachments",
+            "message_id", "message_type", "sender_type", "sender_id", "sender_name",
+            "chain_depth", "force_own_key", "only_ai_ids", "attachments",
         }),
         relayed=True, frame="dm", entry="dispatch",
     ),
@@ -87,7 +87,10 @@ CONTRACT: dict[str, Contract] = {
         relayed=False, frame=None, entry="dispatch",
     ),
     ev.KIND_FRIEND_REQUEST: Contract(
-        fields=frozenset({"kind", "agent_id", "requester_id", "actor_name", "content"}),
+        fields=frozenset({
+            "kind", "agent_id", "requester_id", "requester_type", "actor_name",
+            "content", "request_id",
+        }),
         relayed=True, frame=None, entry="direct",
     ),
 }
@@ -105,7 +108,8 @@ _NON_DEFAULT: dict[str, Any] = {
     "agent_id": 72, "ai_user_id": 6, "conversation_type": "group", "group_id": 91,
     "session_id": "s-1", "message_id": 10, "message_type": "reply",
     "attachments": [_ATTACHMENT],
-    "sender_type": "human", "sender_id": 5, "actor_name": "小王", "requester_id": 9,
+    "sender_type": "human", "sender_id": 5, "sender_name": "小王", "actor_name": "小王",
+    "requester_id": 9, "requester_type": "ai", "request_id": 77,
     "chain_depth": 2, "force_own_key": True, "source_public_id": "pub-1",
     "only_ai_ids": (72,),
     "alarm_id": 1, "trigger_id": 2, "task": "提醒", "world_id": 3,
@@ -141,16 +145,17 @@ def _direct(kind: str) -> InboundEvent:
 
 def _sample_message() -> InboundEvent:
     return InboundEvent.message(
-        group_id=91, content="你好", message_id=10, sender_id=5, agent_id=72,
-        chain_depth=2, message_type="reply", source_public_id="pub-1",
-        only_ai_ids=(72,), attachments=[_ATTACHMENT],
+        group_id=91, content="你好", message_id=10, sender_id=5, sender_name="小王",
+        agent_id=72, chain_depth=2, message_type="reply",
+        source_public_id="pub-1", only_ai_ids=(72,), attachments=[_ATTACHMENT],
     )
 
 
 def _sample_dm() -> InboundEvent:
     return InboundEvent.dm(
-        session_id="s-1", content="你好", message_id=10, sender_id=5, agent_id=72,
-        chain_depth=2, force_own_key=True, only_ai_ids=(72,), attachments=[_ATTACHMENT],
+        session_id="s-1", content="你好", message_id=10, sender_id=5, sender_name="小王",
+        message_type="reply", agent_id=72, chain_depth=2, force_own_key=True,
+        only_ai_ids=(72,), attachments=[_ATTACHMENT],
     )
 
 
@@ -179,6 +184,7 @@ def _sample_resume() -> InboundEvent:
 def _sample_friend_request() -> InboundEvent:
     return InboundEvent.friend_request(
         agent_id=72, requester_id=9, requester_name="小王", message="你好",
+        request_id=77, requester_type="ai",
     )
 
 

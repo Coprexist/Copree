@@ -105,7 +105,8 @@ def _filter_by_only(candidates: list[int], only) -> list[int]:
 
 async def _inject_busy_group_message(agent_id: int, *, group_id: int, content: str,
                                      message_id: int | None, sender_id: int | None,
-                                     sender_name: str,
+                                     sender_name: str, sender_type: str = "human",
+                                     message_type: str = "normal",
                                      attachments: tuple | None = None) -> None:
     """AI 正忙时：把这条消息投进它**当前那一轮**（下一轮 LLM 调用前注入，见 executor）。
 
@@ -118,7 +119,9 @@ async def _inject_busy_group_message(agent_id: int, *, group_id: int, content: s
         "message_id": message_id,
         "group_id": group_id,
         "sender_id": sender_id,
+        "sender_type": sender_type,
         "sender_name": sender_name or "群成员",
+        "message_type": message_type,
         "attachments": attachments,
     })
 
@@ -144,8 +147,11 @@ async def _requeue_leftover_interrupts(agent_id: int, ai_user_id: int, group_id:
                 group_id=group_id,
                 message_id=pm.get("message_id"),
                 content=pm.get("content", ""),
+                sender_type=pm.get("sender_type") or "human",
                 sender_id=pm.get("sender_id"),
+                sender_name=pm.get("sender_name") or "",
                 chain_depth=chain_depth,
+                message_type=pm.get("message_type") or "normal",
                 only_ai_ids=[ai_user_id],
                 attachments=pm.get("attachments"),
             ))
@@ -177,7 +183,10 @@ async def _requeue_leftover_dm_interrupts(agent_id: int, session_id: str, chain_
                 session_id=session_id,
                 message_id=pm.get("message_id"),
                 content=pm.get("content") or "",
+                sender_type=pm.get("sender_type") or "human",
                 sender_id=pm.get("sender_id"),
+                sender_name=pm.get("sender_name") or "",
+                message_type=pm.get("message_type") or "normal",
                 chain_depth=chain_depth,
                 attachments=pm.get("attachments"),
             ))
@@ -741,6 +750,7 @@ async def _process_group_event(db, event: InboundEvent):
                 await _inject_busy_group_message(
                     _agent_id, group_id=group_id, content=content, message_id=message_id,
                     sender_id=sender_id, sender_name=await _busy_sender_name(),
+                    sender_type=sender_type, message_type=event.message_type,
                     attachments=event.attachments,
                 )
                 logger.info(f"⏳ AI agent={_agent_id} 正在群里跑一轮，消息 {message_id} 改为投给它当前轮")

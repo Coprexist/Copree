@@ -23,14 +23,16 @@ from app.services.inbound.render.transport import (
 
 
 def test_group_message_uses_a_group_frame():
-    event = InboundEvent.message(group_id=91, content="你好", message_id=7, sender_id=5)
+    event = InboundEvent.message(
+        group_id=91, content="你好", message_id=7, sender_id=5, sender_name="小王",
+    )
     kind, payload = event_payload(event)
 
     assert kind == "message"
     assert payload["frame"] == {"ref": "group:91", "type": "group", "group_id": 91}
     assert payload["content"] == "你好"
     assert payload["message_id"] == 7
-    assert payload["sender"] == {"type": "human", "id": 5}
+    assert payload["sender"] == {"type": "human", "id": 5, "name": "小王"}
 
 
 def test_dm_uses_a_dm_frame():
@@ -40,6 +42,7 @@ def test_dm_uses_a_dm_frame():
     assert payload["frame"]["ref"] == "dm:dm-9"
     assert payload["frame"]["type"] == "dm"
     assert payload["frame"]["session_id"] == "dm-9"
+    assert payload["message_type"] == "normal"
 
 
 def test_flat_routing_fields_are_not_duplicated():
@@ -60,14 +63,16 @@ def test_alarm_and_trigger_have_no_frame():
 
 def test_world_event_keeps_its_frame_only_when_it_lands_in_a_group():
     in_group = InboundEvent.world_event(
-        agent_id=72, name="perch", title="栖木上线", group_id=91,
+        agent_id=72, name="perch", title="栖木上线", group_id=91, world_id=3,
     )
     _, payload = event_payload(in_group)
     assert payload["frame"]["ref"] == "group:91"
+    assert payload["world_id"] == 3
 
     everywhere = InboundEvent.world_event(agent_id=72, name="perch", title="栖木上线")
     _, payload = event_payload(everywhere)
     assert "frame" not in payload
+    assert "world_id" not in payload
 
 
 def test_friend_request_carries_the_requester_not_a_frame():
@@ -79,10 +84,31 @@ def test_friend_request_carries_the_requester_not_a_frame():
     assert kind == "friend_request"
     assert payload == {
         "schema_version": SCHEMA_VERSION,
-        "requester": {"id": 5, "name": "小王"},
+        "requester": {"type": "human", "id": 5, "name": "小王"},
         "message": "想加你",
     }
     assert "frame" not in payload
+
+
+def test_friend_request_carries_request_id_and_requester_type():
+    """外驻处理申请必须拿到记录 ID 与申请人类型；缺一个就无法通过或拒绝。"""
+    event = InboundEvent.friend_request(
+        agent_id=72, requester_id=9, requester_name="另一只 AI", message="加个好友",
+        request_id=77, requester_type="ai",
+    )
+    _, payload = event_payload(event)
+
+    assert payload["request_id"] == 77
+    assert payload["requester"] == {"type": "ai", "id": 9, "name": "另一只 AI"}
+
+
+def test_dm_carries_message_type():
+    """私信里有群邀请卡片与系统通知，外驻靠 message_type 区分。"""
+    _, payload = event_payload(InboundEvent.dm(
+        session_id="dm-9", content="[群邀请]", message_type="group_invitation", sender_id=5,
+    ))
+
+    assert payload["message_type"] == "group_invitation"
 
 
 def test_resume_is_not_relayed_and_says_so():
@@ -178,9 +204,10 @@ def test_from_raw_normalizes_platform_attachments():
     ),
     (
         {"type": "friend_request", "agent_id": "5", "requester_id": "9",
-         "requester_name": "某人", "message": "加个好友"},
-        InboundEvent.friend_request(agent_id=5, requester_id=9,
-                                    requester_name="某人", message="加个好友"),
+         "requester_name": "某人", "message": "加个好友",
+         "request_id": "77", "requester_type": "ai"},
+        InboundEvent.friend_request(agent_id=5, requester_id=9, requester_name="某人",
+                                    message="加个好友", request_id=77, requester_type="ai"),
     ),
     (
         {"type": "resume", "agent_id": "5", "ai_user_id": "6", "conversation_type": "group",
@@ -200,7 +227,9 @@ def test_two_entry_points_agree(raw, built):
     ("world_event", {"type": "world_event", "agent_id": "5", "name": "n", "title": "t",
                      "world_id": "3"}, "world_id"),
     ("friend_request", {"type": "friend_request", "agent_id": "5", "requester_id": "9",
-                        "requester_name": "某人"}, "requester_id"),
+                        "requester_name": "某人", "request_id": "77"}, "requester_id"),
+    ("friend_request", {"type": "friend_request", "agent_id": "5", "requester_id": "9",
+                        "requester_name": "某人", "request_id": "77"}, "request_id"),
 ])
 def test_ids_are_int_from_the_raw_entry_too(kind, raw, field):
     """id 字段从旧形状进来也要是 int：否则外驻拿字符串比 id 会静默不匹配。"""

@@ -157,10 +157,12 @@ def _enqueue_wake(target: dict, world, event: dict, note: str = "") -> None:
 
 
 async def emit_event(db, world, event: dict) -> dict:
-    """世界发来一条事件：校验 → 解析收件人 → 过决策技能 → 没处理掉的叫醒本体。
+    """世界发来一条事件：校验 → 解析收件人 → 外驻记账 / 决策技能 → 没处理掉的叫醒本体。
 
-    返回 {ok, name, targets, handled, woke}；校验/限频失败返回 {ok: False, error}。
-    不提交事务——由调用方（世界工具 / 受控 API）决定提交时机。
+    已外驻的目标先写 world_event 事件账本，不跑平台规则、不代发回复：
+    判断权跟着执行位置走，与好友申请、群聊、私信同一条口径。
+    返回 {ok, name, targets, handled, handed_off, woke}；校验/限频失败返回
+    {ok: False, error}。不提交事务——由调用方（世界工具 / 受控 API）决定提交时机。
     """
     ok, err = validate_event(event)
     if not ok:
@@ -173,14 +175,36 @@ async def emit_event(db, world, event: dict) -> dict:
         return {"ok": True, "name": event["name"], "targets": 0, "handled": 0, "woke": 0}
 
     from app.models.agent import Agent
+    from app.services.agent_endpoint import events as event_stream
     from app.services.world.decision_skill import (
         build_world_event_ctx, load_rules_map, run_decision_engine, send_group_reply,
     )
 
     ctx = build_world_event_ctx(world.id, event)
     rules = await load_rules_map(db, "agent", [t["agent_id"] for t in targets])
-    handled = woke = 0
+    # 一次查出所有收件人的生效外驻：外驻目标只记账，不进入平台规则与内置唤醒。
+    remote_endpoints = await event_stream.active_endpoints(
+        db, (t["agent_id"] for t in targets),
+    )
+    handled = handed_off = woke = 0
     for target in targets:
+        endpoint = remote_endpoints.get(target["agent_id"])
+        if endpoint is not None:
+            await event_stream.record(
+                db,
+                InboundEvent.world_event(
+                    agent_id=target["agent_id"],
+                    group_id=target["group_id"],
+                    world_id=world.id,
+                    name=event["name"],
+                    title=event["title"],
+                    payload=event.get("payload") or {},
+                ),
+                agent_id=target["agent_id"],
+                endpoint=endpoint,
+            )
+            handed_off += 1
+            continue
         dec = await run_decision_engine(db, "agent", target["agent_id"], world, "world_event", ctx,
                                         rules=rules.get(target["agent_id"]))
         if dec.get("hit") and dec.get("handled"):
@@ -198,5 +222,8 @@ async def emit_event(db, world, event: dict) -> dict:
         woke += 1
 
     logger.info(f"🌐 世界 #{world.id} 事件「{event['name']}」：{len(targets)} 个收件人，"
-                f"程序处理 {handled}，唤醒 {woke}")
-    return {"ok": True, "name": event["name"], "targets": len(targets), "handled": handled, "woke": woke}
+                f"外驻记账 {handed_off}，程序处理 {handled}，唤醒 {woke}")
+    return {
+        "ok": True, "name": event["name"], "targets": len(targets),
+        "handled": handled, "handed_off": handed_off, "woke": woke,
+    }

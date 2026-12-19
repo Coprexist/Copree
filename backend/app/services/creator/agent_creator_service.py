@@ -108,7 +108,7 @@ FIELD_CATALOG: tuple[dict, ...] = (
     {"name": "memorySharedScope", "kind": "enum", "desc": "共享记忆范围",
      "values": ("private_only", "private_plus_shared_by_user", "private_plus_shared_all")},
     {"name": "allowFriendRequests", "kind": "bool", "desc": "允许接收好友申请"},
-    {"name": "autoRespondFriendRequest", "kind": "bool", "desc": "收到好友申请自动响应"},
+    {"name": "autoRespondFriendRequest", "kind": "bool", "desc": "收到好友申请时自动响应（仅平台托管的 AI 生效）"},
     {"name": "discoverable", "kind": "bool", "desc": "允许他人发现与查找"},
     {"name": "allowOthersChat", "kind": "bool", "desc": "允许非主人触发对话"},
     {"name": "othersChatMode", "kind": "enum", "desc": "允许时的模式", "values": ("unlimited", "quota")},

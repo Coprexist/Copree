@@ -12,12 +12,12 @@ from app.models.group import DEFAULT_CONCURRENT_AI_LIMIT, Group, GroupMember
 from app.models.message import Message
 from app.chat.unread import group_unread_map
 from app.models.agent import Agent as AgentModel
-from app.utils.message_serializer import mention_names, preview_of, revoked_preview
+from app.utils.message_serializer import mention_names, preview_of, reply_summaries, revoked_preview
 from app.utils.text import render_mention_with_names
 from app.utils.pure.message_block import MISSING_PREVIEW, ReplyTarget, speaker_label
 from app.config import settings
 from app.utils.pure.prompting import format_message_time
-from app.utils.pure.timeutil import to_iso, utc_now
+from app.utils.pure.timeutil import active_until, to_iso, utc_now
 
 logger = logging.getLogger(__name__)
 
@@ -206,7 +206,8 @@ async def list_user_groups(db: AsyncSession, user_id: int) -> list[dict]:
         select(
             Message.id.label("mid"),
             sqlfunc.row_number().over(
-                partition_by=Message.group_id, order_by=Message.created_at.desc()
+                partition_by=Message.group_id,
+                order_by=(Message.created_at.desc(), Message.id.desc()),
             ).label("rn"),
         )
         .where(Message.group_id.in_(group_ids))
@@ -314,8 +315,9 @@ async def list_user_groups(db: AsyncSession, user_id: int) -> list[dict]:
 
         # 三个字段同源，一起从纯函数拿（没有消息时三个都是 None）：
         # 形状与默认值只维护在 last_message_summary 一处，循环里不再自己初始化。
+        last_msg = last_msgs.get(group.id)
         last_message_preview, last_message_at, revoked_name = last_message_summary(
-            last_msgs.get(group.id),
+            last_msg,
             sender_names_map=last_sender_names,
             names=names,
         )
@@ -327,12 +329,13 @@ async def list_user_groups(db: AsyncSession, user_id: int) -> list[dict]:
             "my_role": m.role,
             "unread_count": unread_count,
             "first_unread_message_id": unread_info["first_unread_message_id"],
+            "last_message_id": last_msg.id if last_msg else None,
             "has_mention": group.id in has_mention,
             "last_message_preview": last_message_preview,
             # 撤回那行要把名字单独给出去：侧栏要"宽度不够先缩名字"，得能分开渲染
             "last_message_revoked_name": revoked_name,
             "last_message_at": last_message_at,
-            "dnd_until": to_iso(m.dnd_until),
+            "dnd_until": to_iso(active_until(m.dnd_until)),
             "member_avatars": avatars_by_group.get(group.id, []),
             "channel_bound": group.id in channel_labels,
             "channel_labels": channel_labels.get(group.id, []),
@@ -466,11 +469,21 @@ async def send_gm_message(
     from app.utils.text import take_trailing_msg_id
 
     content, echoed = take_trailing_msg_id(content)
-    if echoed and reply_to is None:
-        exists = (await db.execute(
-            select(Message.id).where(Message.id == echoed, Message.group_id == group_id)
+    # 引用目标必须存在、未撤回且属于本群；不满足时忽略引用，正文照常发送。
+    candidate_reply = reply_to if reply_to is not None else echoed
+    try:
+        candidate_reply = int(candidate_reply) if candidate_reply is not None else None
+    except (TypeError, ValueError):
+        candidate_reply = None
+    if candidate_reply is not None:
+        target = (await db.execute(
+            select(Message.id, Message.revoked_at).where(
+                Message.id == candidate_reply, Message.group_id == group_id
+            )
         )).first()
-        reply_to = echoed if exists else None
+        reply_to = candidate_reply if target is not None and target[1] is None else None
+    else:
+        reply_to = None
     message = Message(
         group_id=group_id,
         sender_type=sender_type,
@@ -496,6 +509,10 @@ async def send_gm_message(
     await track_attachments(db, attachments, sender_type, sender_id)
 
     await db.refresh(message)
+
+    # 发送响应与 WS 推送共用这份 reply 摘要：挂在消息对象上，序列化器直接读取。
+    summary_map = await reply_summaries(db, [message], kind="group")
+    message._reply_summary = summary_map.get(int(message.id))
 
     # 群消息出口：所有关心这条消息的消费者从这里接出去（世界感知、QQ 通道…）
     from app.chat.sinks import dispatch_group_message
@@ -596,8 +613,13 @@ async def get_gm_messages_after_watermark(db: AsyncSession, group_id: int, after
 
 def gm_message_to_dict(message: Message, sender_name: str | None = None,
                     sender_avatar_url: str | None = None,
-                    sender_state: str | None = None) -> dict:
-    """将 Message ORM 对象转为字典"""
+                    sender_state: str | None = None,
+                    reply_summary: dict | None = None) -> dict:
+    """将 Message ORM 对象转为字典。
+
+    reply_summary 供历史列表传入批量构造的 reply 摘要；不传时读取发送路径挂在
+    message 上的 _reply_summary。
+    """
     from app.utils.message_serializer import serialize_message
     return serialize_message(
         message,
@@ -606,6 +628,7 @@ def gm_message_to_dict(message: Message, sender_name: str | None = None,
         sender_state=sender_state,
         conversation_key='group_id',
         include_read_at=False,
+        reply_summary=reply_summary,
     )
 
 

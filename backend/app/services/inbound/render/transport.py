@@ -63,12 +63,17 @@ def frame_payload(event: InboundEvent) -> dict | None:
 # ── 发送者 ──
 
 def sender_payload(event: InboundEvent) -> dict | None:
-    """发送者对象；两样都没有就不写这个键（空对象比缺席更容易被误读）。"""
+    """发送者对象；各字段都为空时不写这个键（空对象比缺席更容易被误读）。
+
+    `name` 由投递点解析后随事件携带，外驻渲染直接展示，不必再为每条消息查询一次。
+    """
     sender: dict = {}
     if event.sender_type:
         sender["type"] = event.sender_type
     if event.sender_id is not None:
         sender["id"] = event.sender_id
+    if event.sender_name:
+        sender["name"] = event.sender_name
     return sender or None
 
 
@@ -111,10 +116,14 @@ def message_payload(event: InboundEvent) -> dict:
 
 
 def dm_payload(event: InboundEvent) -> dict:
-    """私信的形状（唯一出处）。"""
+    """私信的形状（唯一出处）。
+
+    `message_type` 与群消息同形：私信里有群邀请卡片与系统通知，外驻必须能分辨。
+    """
     out = {
         "frame": frame_payload(event),
         "message_id": event.message_id,
+        "message_type": event.message_type,
         "content": event.content,
         "sender": sender_payload(event),
     }
@@ -138,6 +147,7 @@ def wake_payload(event: InboundEvent) -> dict:
     elif event.kind == KIND_WORLD_EVENT:
         out.update(
             frame=frame_payload(event),
+            world_id=event.world_id,
             name=event.name, title=event.title,
             payload=event.payload or {}, note=event.note,
         )
@@ -147,17 +157,23 @@ def wake_payload(event: InboundEvent) -> dict:
 
 
 def friend_request_payload(event: InboundEvent) -> dict:
-    """好友申请的形狀（唯一出处）。
+    """好友申请的形状（唯一出处）。
 
     没有帧：申请发生时双方还不是会话，硬造一个帧会让外驻去找一段不存在的对话。
-    `requester` 与消息的 `sender` 同形——对模型来说两者都是「谁在找我」。
+    `requester` 与消息的 `sender` 同形，带类型——申请人可以是人类，也可以是另一只 AI。
+    `request_id` 是申请记录 ID，外驻用它在处理工具中通过或拒绝这条申请。
     """
     requester: dict = {}
+    if event.requester_type:
+        requester["type"] = event.requester_type
     if event.requester_id is not None:
         requester["id"] = event.requester_id
     if event.actor_name:
         requester["name"] = event.actor_name
-    return {"requester": requester or None, "message": event.content}
+    payload = {"requester": requester or None, "message": event.content}
+    if event.request_id is not None:
+        payload["request_id"] = event.request_id
+    return payload
 
 
 def event_payload(event: InboundEvent) -> tuple[str, dict]:

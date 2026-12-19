@@ -163,8 +163,12 @@ async def fanout_group_message(
         # 广播失败不阻断消息已创建的事实
 
 
-def wake_group_ai(group_id: int, message, content: str) -> bool:
-    """推给 AI 回复 worker（仅人类消息；AI 自己发的消息不再触发，避免自问自答）"""
+def wake_group_ai(group_id: int, message, content: str, sender_name: str | None = None) -> bool:
+    """推给 AI 回复 worker（仅人类消息；AI 自己发的消息不再触发，避免自问自答）
+
+    `sender_name` 由调用方传入已解析的显示名；缺省取消息行上的名字。外驻事件
+    直接展示这个名字，不再为每条消息单独查询。
+    """
     if getattr(message, "sender_type", None) != "human":
         return False
     from app.ai.response_worker import message_queue
@@ -176,6 +180,7 @@ def wake_group_ai(group_id: int, message, content: str) -> bool:
             content=content,
             sender_type=message.sender_type,
             sender_id=message.sender_id,
+            sender_name=sender_name or getattr(message, "sender_name", None) or "",
             attachments=message.attachments,
         ))
         logger.info(f"📨 消息已推入 AI 队列: group={group_id}, msg={message.id}, queue_size={message_queue.qsize()}")

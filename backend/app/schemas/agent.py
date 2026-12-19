@@ -44,7 +44,7 @@ class AgentCreateRequest(BaseModel):
     ai_type: str = Field(default="resonance", description="AI 类型: general|semi_general|resonance")
     api_credit_cost: int = Field(default=0, ge=0, le=100000)
     allow_friend_requests: bool = Field(default=True, description="是否允许接收好友申请")
-    auto_respond_friend_request: bool = Field(default=False, description="收到好友申请时是否自动触发 API 响应")
+    auto_respond_friend_request: bool = Field(default=False, description="是否在收到好友申请时自动触发 API 响应（仅对未外驻的 AI 生效；已外驻的 AI 始终接收 friend_request 事件）")
     discoverable: bool = Field(default=True, description="是否允许他人发现与查找此AI")
     allow_others_chat: bool = Field(default=True, description="是否允许非主人触发此AI对话")
     others_chat_mode: str = Field(default="unlimited", description="允许时的模式: unlimited|quota")
@@ -124,7 +124,7 @@ class AgentUpdateConfigRequest(BaseModel):
     max_alarms: int | None = Field(default=None, ge=1, le=50, description="最大闹钟数")
     reminder_grace: str | None = Field(default=None, description="系统提醒额外轮次: every_time|once|off")
     allow_friend_requests: bool | None = Field(default=None, description="是否允许接收好友申请")
-    auto_respond_friend_request: bool | None = Field(default=None, description="收到好友申请时是否自动触发 API 响应")
+    auto_respond_friend_request: bool | None = Field(default=None, description="是否在收到好友申请时自动触发 API 响应（仅对未外驻的 AI 生效；已外驻的 AI 始终接收 friend_request 事件）")
     avatar_url: str | None = None
     api_base_url: str | None = None
     api_key: str | None = None

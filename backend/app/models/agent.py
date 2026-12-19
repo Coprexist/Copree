@@ -143,7 +143,7 @@ class Agent(Base):
 
     # 好友与社交控制（v0.1.5）
     allow_friend_requests = Column(Boolean, default=True, comment="是否允许接收好友申请")
-    auto_respond_friend_request = Column(Boolean, default=False, comment="收到好友申请时是否自动触发 API 响应")
+    auto_respond_friend_request = Column(Boolean, default=False, comment="未外驻时是否在收到好友申请后自动触发 API 响应；已外驻的 AI 始终接收 friend_request 事件")
     discoverable = Column(Boolean, default=True, comment="是否允许他人发现与查找此 AI")
 
     # AI 类型 (v0.1.3): general(通用) | semi_general(半通用) | resonance(共振, 默认)

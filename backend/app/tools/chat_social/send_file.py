@@ -245,7 +245,9 @@ class SendFile(ToolPlugin):
                 content=caption,
                 sender_type="ai",
                 sender_id=envelope.sender_id,
+                sender_name=agent_name,
                 chain_depth=next_depth,
+                attachments=delivered[0].payload.get("attachments"),
             ))
         except asyncio.QueueFull:
             pass

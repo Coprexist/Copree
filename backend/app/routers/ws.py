@@ -294,7 +294,7 @@ async def websocket_endpoint(ws: WebSocket, token: str = Query(...)):
                         # 联邦通信：异步转发到共享此群的对等端
                         await forward_group_message_federated(group_id, msg_data, db)
                         # 触发 AI 自动回复 worker（仅人类消息；网页端与外部通道同一条路径）
-                        wake_group_ai(group_id, message, content)
+                        wake_group_ai(group_id, message, content, msg_data.get("sender_name"))
                         # 触发向量化 pipeline（仅向量加速群聊）
                         await maybe_vectorize_group_message(db, group_id, message)
 

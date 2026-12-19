@@ -121,7 +121,10 @@ async def test_emit_event_handles_by_rule_and_wakes_the_rest(migrated_db):
                 "payload": {"item": "面包"},
                 "targets": {"groups": {"ids": [GROUP_A]}},
             })
-            assert handled == {"ok": True, "name": "restock_done", "targets": 1, "handled": 1, "woke": 0}, handled
+            assert handled == {
+                "ok": True, "name": "restock_done", "targets": 1,
+                "handled": 1, "handed_off": 0, "woke": 0,
+            }, handled
             rows = [(r[0], r[1]) for r in (await db.execute(
                 select(Message.content, Message.sender_type).where(Message.group_id == GROUP_A))).all()]
             assert ("面包补货了", "ai") in rows, rows
@@ -131,7 +134,52 @@ async def test_emit_event_handles_by_rule_and_wakes_the_rest(migrated_db):
                 "name": "weather_changed", "title": "下雨了",
                 "targets": {"groups": {"ids": [GROUP_B]}},
             })
-            assert woken["woke"] == 1 and woken["handled"] == 0, woken
+            assert woken["woke"] == 1 and woken["handled"] == 0 and woken["handed_off"] == 0, woken
             assert woke and woke[0]["target"]["agent_id"] == AI_B, woke
     finally:
         events._enqueue_wake = orig
+
+
+async def test_emit_event_hands_off_remote_ai_without_running_rule(migrated_db):
+    """世界事件也按执行位置分流：外驻目标只记 world_event，不跑平台规则、不代发回复。"""
+    from types import SimpleNamespace
+
+    from sqlalchemy import select
+
+    from app.database import async_session
+    from app.models.agent_event import AgentEvent
+    from app.models.message import Message
+    from app.services.agent_endpoint import service
+    from app.services.world import world_ai_events as events
+    from app.services.world.decision_skill import save_decision_rule
+
+    async with async_session() as db:
+        await _seed(db)
+        await service.create_endpoint(db, agent_id=AI_A, name="我的 DSH")
+        world = SimpleNamespace(id=WORLD_ID, config={})
+        ok, err = await save_decision_rule(db, "agent", AI_A, {
+            "name": "补货就喊一声",
+            "when": {"event": "world_event", "conditions": {"name": "restock_done"}},
+            "do": {"action": "reply_template", "reply": "面包补货了"}, "notify": False,
+        })
+        assert ok, err
+
+        result = await events.emit_event(db, world, {
+            "name": "restock_done", "title": "补货完成",
+            "payload": {"item": "面包"},
+            "targets": {"groups": {"ids": [GROUP_A]}},
+        })
+        await db.commit()
+
+        messages = (await db.execute(select(Message).where(Message.group_id == GROUP_A))).scalars().all()
+        rows = (await db.execute(select(AgentEvent))).scalars().all()
+
+    assert messages == [], "外驻接管后平台不再代发规则回复"
+    assert result == {
+        "ok": True, "name": "restock_done", "targets": 1,
+        "handled": 0, "handed_off": 1, "woke": 0,
+    }, result
+    assert [row.kind for row in rows] == ["world_event"]
+    assert rows[0].agent_id == AI_A
+    assert rows[0].payload["world_id"] == WORLD_ID
+    assert rows[0].payload["name"] == "restock_done"

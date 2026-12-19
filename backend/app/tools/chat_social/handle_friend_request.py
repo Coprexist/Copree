@@ -16,7 +16,7 @@ class HandleFriendRequest(ToolPlugin):
     name = "handle_friend_request"
     description = (
         "处理好友申请（有人申请加你为好友时）：接受或拒绝。\n"
-        "账本里「【好友申请】…」那条通知带着申请 id 和对方留言。\n"
+        "好友申请事件或账本通知会给出申请 id 与对方留言。\n"
         "通过 = 成为好友（对方会收到通知）；拒绝 = 拒绝对方。\n"
         "也可以选择暂不处理（申请保持待处理，通知一直在）。"
     )
@@ -28,7 +28,7 @@ class HandleFriendRequest(ToolPlugin):
         },
         "request_id": {
             "type": "integer",
-            "description": "申请的 id（来自账本里「【好友申请】…」那条通知）",
+            "description": "申请的 id（来自好友申请事件或账本通知）",
         },
     }
     required = ["action", "request_id"]

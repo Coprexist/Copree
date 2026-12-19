@@ -18,17 +18,22 @@ from app.models.agent import Agent
 from app.models.federation import FederatedEntity
 from app.models.friendship import Friendship
 from app.utils.display_name import display_name, display_names
+from app.utils.message_serializer import reply_summaries
 from app.utils.pure.message_block import MISSING_PREVIEW, ReplyTarget, speaker_label
 from app.config import settings
 from app.utils.pure.prompting import format_message_time
-from app.utils.pure.timeutil import to_iso
+from app.utils.pure.timeutil import active_until, to_iso
 
 logger = logging.getLogger(__name__)
 
 
 def _dm_message_to_dict(m: DMMessage, sender_name: str, sender_type: str,
-                        sender_avatar_url: str | None = None) -> dict:
-    """将 DMMessage ORM 对象转为字典"""
+                        sender_avatar_url: str | None = None,
+                        reply_summary: dict | None = None) -> dict:
+    """将 DMMessage ORM 对象转为字典。
+
+    reply_summary 由调用方传入（历史列表为批量构造，发送路径为目标摘要）。
+    """
     from app.utils.message_serializer import serialize_message
     return serialize_message(
         m,
@@ -37,12 +42,17 @@ def _dm_message_to_dict(m: DMMessage, sender_name: str, sender_type: str,
         sender_avatar_url=sender_avatar_url,
         conversation_key='session_id',
         include_read_at=True,
+        reply_summary=reply_summary,
     )
 
 
-async def resolve_dm_sender_names(db, messages) -> dict[int, str]:
-    """一次把私信里「谁在说话」查成名字（同一人只查一次）。"""
-    return await display_names(db, {m.sender_id for m in messages})
+async def resolve_dm_sender_names(db, messages, *, with_channel: bool = False) -> dict[int, str]:
+    """一次把私信里「谁在说话」查成名字（同一人只查一次）。
+
+    with_channel=True 时在外部通道用户的显示名后追加通道标记（如「书爱[QQ]」），供 AI 账本使用。
+    站内界面使用默认值 False，避免在「来自 QQ」标签之外重复显示通道来源。
+    """
+    return await display_names(db, {m.sender_id for m in messages}, with_channel=with_channel)
 
 
 async def resolve_dm_ai_target(db: AsyncSession, session_id: str, sender_id: int):
@@ -97,11 +107,13 @@ def dm_message_entry(message, *, agent_name: str, agent_user_id: int | None,
 
 
 async def resolve_reply_targets(db, rows, *, agent_name: str,
-                                agent_user_id: int | None) -> dict[int, ReplyTarget]:
+                                agent_user_id: int | None,
+                                with_channel: bool = False) -> dict[int, ReplyTarget]:
     """这批私信"在回哪条" → {**这条消息**的 id: 回复段素材}（一次查完）。
 
     与群聊同一套口径（`gm.resolve_reply_targets` 那份注释讲清了为什么回复是消息层的事实）；
     差别只有模型与号段：私信没有 sender_type，名字一律走 display_names。
+    with_channel=True 时回复段中的外部通道用户带通道标记，与消息条目的说话人口径一致。
     """
     from sqlalchemy import select as sa_select
 
@@ -114,7 +126,7 @@ async def resolve_reply_targets(db, rows, *, agent_name: str,
     targets = (await db.execute(
         sa_select(DMMessage).where(DMMessage.id.in_(set(returning.values())))
     )).scalars().all()
-    names = await resolve_dm_sender_names(db, targets) if targets else {}
+    names = await resolve_dm_sender_names(db, targets, with_channel=with_channel) if targets else {}
     by_id = {t.id: t for t in targets}
     out: dict[int, ReplyTarget] = {}
     for message_id, target_id in returning.items():
@@ -314,7 +326,7 @@ async def list_dm_sessions(db: AsyncSession, user_id: int) -> list[dict]:
     dm_list = []
     for s in sessions:
         partner_id = s.user2_id if s.user1_id == user_id else s.user1_id
-        my_dnd_until = s.user1_dnd_until if s.user1_id == user_id else s.user2_dnd_until
+        my_dnd_until = active_until(s.user1_dnd_until if s.user1_id == user_id else s.user2_dnd_until)
 
         last_msg = last_msgs.get(s.last_message_id) if s.last_message_id else None
         last_message_preview = None
@@ -342,7 +354,8 @@ async def list_dm_sessions(db: AsyncSession, user_id: int) -> list[dict]:
             "last_message_at": to_iso(s.last_message_at),
             "unread_count": unread_info["unread_count"],
             "first_unread_message_id": unread_info["first_unread_message_id"],
-            "my_dnd_until": str(my_dnd_until) if my_dnd_until else None,
+            "last_message_id": last_msg.id if last_msg else None,
+            "my_dnd_until": to_iso(my_dnd_until),
             "is_federated": s.session_id in federated,
             "is_pinned": False,
         })
@@ -435,7 +448,7 @@ async def get_dm_session(db: AsyncSession, session_id: str, user_id: int,
     else:
         messages = await _get_messages(db, session_id, limit=message_limit)
 
-    my_dnd_until = session.user1_dnd_until if session.user1_id == user_id else session.user2_dnd_until
+    my_dnd_until = active_until(session.user1_dnd_until if session.user1_id == user_id else session.user2_dnd_until)
 
     fed_check = await db.execute(
         select(FederatedEntity).where(
@@ -449,7 +462,7 @@ async def get_dm_session(db: AsyncSession, session_id: str, user_id: int,
     return {
         "session_id": session.session_id,
         "partner": partner,
-        "my_dnd_until": str(my_dnd_until) if my_dnd_until else None,
+        "my_dnd_until": to_iso(my_dnd_until),
         "messages": messages,
         "is_federated": is_federated,
     }
@@ -491,11 +504,6 @@ async def send_dm_message(
     if emoji_attachments:
         attachments = [*(attachments or []), *emoji_attachments]
     content, echoed = take_trailing_msg_id(content)
-    if echoed and reply_to is None:
-        exists = (await db.execute(
-            select(DMMessage.id).where(DMMessage.id == echoed, DMMessage.session_id == session_id)
-        )).first()
-        reply_to = echoed if exists else None
     if not content.strip() and not attachments:
         raise ValueError("消息内容不能为空")
 
@@ -509,6 +517,22 @@ async def send_dm_message(
     # 提示等）；普通发言仍然只能是会话双方之一。这两件事混在一起时，系统提示必然发不出去。
     if sender_id != 0 and sender_id not in (session.user1_id, session.user2_id):
         raise ValueError("无权在此会话中发言")
+
+    # 引用目标必须存在、未撤回且属于本会话；不满足时忽略引用，正文照常发送。
+    candidate_reply = reply_to if reply_to is not None else echoed
+    try:
+        candidate_reply = int(candidate_reply) if candidate_reply is not None else None
+    except (TypeError, ValueError):
+        candidate_reply = None
+    if candidate_reply is not None:
+        target = (await db.execute(
+            select(DMMessage.id, DMMessage.revoked_at).where(
+                DMMessage.id == candidate_reply, DMMessage.session_id == session_id
+            )
+        )).first()
+        reply_to = candidate_reply if target is not None and target[1] is None else None
+    else:
+        reply_to = None
 
     receiver_id = session.user2_id if session.user1_id == sender_id else session.user1_id
     if not skip_friendship_check:
@@ -572,7 +596,12 @@ async def send_dm_message(
         if agent_avatar:
             sender_avatar_url = agent_avatar
 
-    payload = _dm_message_to_dict(msg, sender_name, sender_type, sender_avatar_url)
+    # 发送响应与 WS 推送共用这份 reply 摘要。
+    summary_map = await reply_summaries(db, [msg], kind="dm")
+    payload = _dm_message_to_dict(
+        msg, sender_name, sender_type, sender_avatar_url,
+        reply_summary=summary_map.get(int(msg.id)),
+    )
 
     # 私信出口：所有关心这条私信的通道从这里接出去（QQ 通道等）
     from app.chat.sinks import dispatch_dm_message
@@ -594,9 +623,12 @@ async def set_dm_dnd(db: AsyncSession, session_id: str, user_id: int,
     if user_id not in (session.user1_id, session.user2_id):
         raise ValueError("无权操作此会话")
 
-    dnd_until = None
-    if duration_minutes is not None:
+    # 与群聊同一套语义：None 或 0 = 永久，用远期时间落库；
+    # 不能用 NULL 表示永久——NULL 在库里与读法里都表示「没开免打扰」。
+    if duration_minutes is not None and duration_minutes > 0:
         dnd_until = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(minutes=duration_minutes)
+    else:
+        dnd_until = datetime(2099, 12, 31, 23, 59, 59)
 
     if session.user1_id == user_id:
         session.user1_dnd_until = dnd_until
@@ -606,8 +638,8 @@ async def set_dm_dnd(db: AsyncSession, session_id: str, user_id: int,
     await db.flush()
     return {
         "session_id": session_id,
-        "dnd_until": str(dnd_until) if dnd_until else None,
-        "is_permanent": duration_minutes is None,
+        "dnd_until": to_iso(dnd_until),
+        "is_permanent": duration_minutes is None or duration_minutes <= 0,
     }
 
 
@@ -640,7 +672,6 @@ async def is_user_in_dm_dnd(db: AsyncSession, session_id: str, user_id: int) -> 
     if session is None:
         return False
 
-    now = datetime.now(timezone.utc).replace(tzinfo=None)
     if session.user1_id == user_id:
         dnd = session.user1_dnd_until
     elif session.user2_id == user_id:
@@ -648,9 +679,7 @@ async def is_user_in_dm_dnd(db: AsyncSession, session_id: str, user_id: int) -> 
     else:
         return False
 
-    if dnd is None:
-        return False
-    return dnd > now
+    return active_until(dnd) is not None
 
 
 # ============================================================
@@ -767,6 +796,8 @@ async def _get_messages(db: AsyncSession, session_id: str, limit: int = 50,
                     sender_info[row[0]]["avatar_url"] = row[1]
 
     sorted_messages = sorted(messages, key=lambda m: m.id) if after_id else list(reversed(messages))
+    # 引用摘要整批查询一次；reply_to 为空的消息在 map 中取不到，序列化为 reply=null。
+    reply_map = await reply_summaries(db, sorted_messages, kind="dm")
 
     return [
         _dm_message_to_dict(
@@ -774,6 +805,7 @@ async def _get_messages(db: AsyncSession, session_id: str, limit: int = 50,
             sender_name=sender_info.get(m.sender_id, {}).get("name", f"用户{m.sender_id}"),
             sender_type=sender_info.get(m.sender_id, {}).get("type", "human"),
             sender_avatar_url=sender_info.get(m.sender_id, {}).get("avatar_url"),
+            reply_summary=reply_map.get(m.id),
         )
         for m in sorted_messages
     ]

@@ -239,6 +239,7 @@ async def test_dm_unread_uses_read_position_and_excludes_self(migrated_db):
         s = next(x for x in sessions if x["session_id"] == "1_41")
         assert s["unread_count"] == 3
         assert s["first_unread_message_id"] == ids[1]
+        assert s["last_message_id"] == ids[-1]
 
 
 async def test_dm_read_endpoint_partial_monotonic_and_validation(migrated_db):

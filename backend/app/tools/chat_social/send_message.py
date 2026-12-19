@@ -65,6 +65,7 @@ class SendGm(ToolPlugin):
                 content=content,
                 sender_type="ai",
                 sender_id=envelope.sender_id,  # v2.0.0: 统一用 user_id
+                sender_name=context.get("agent_name") or "",
                 chain_depth=next_depth,
             ))
         except asyncio.QueueFull:

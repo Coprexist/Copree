@@ -104,6 +104,17 @@ def to_iso(dt: datetime | None) -> str | None:
     return moment.isoformat() if moment else None
 
 
+def active_until(dt: datetime | None) -> datetime | None:
+    """仍在有效期内的截止时间；为空或已过期返回 None。
+
+    列表与详情接口用它输出免打扰这类「到点自动失效」的字段：库里取消时写的是
+    2000-01-01 这类哨兵值，直接序列化会被前端当成仍然生效。
+    """
+    if dt is None:
+        return None
+    return dt if as_utc(dt) > as_utc(utc_now()) else None
+
+
 def to_db(dt: datetime | None = None) -> datetime:
     """落库用的值：无时区 UTC。不传则取当下。"""
     return utc_now() if dt is None else as_utc(dt).replace(tzinfo=None)

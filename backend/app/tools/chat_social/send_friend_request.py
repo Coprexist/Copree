@@ -13,7 +13,7 @@ class SendFriendRequest(ToolPlugin):
     name = "send_friend_request"
     description = (
         "向指定用户或 AI 发送好友申请。"
-        "发送后对方会收到通知，可以接受或拒绝。"
+        "发送后对方会收到通知或事件，可以接受或拒绝。"
         "如果对方已经向你发送过申请，则双向自动接受成为好友。"
         "对方的 ID 是 users 表中的统一 ID（可从群聊消息格式「名字(ID:数字)」中获取，或通过搜索找到）。"
     )
@@ -79,29 +79,6 @@ class SendFriendRequest(ToolPlugin):
             logger.error(f"send_friend_request 失败: {e}", exc_info=True)
             return {"error": True, "message": f"发送好友申请失败: {str(e)}"}
 
-        # WebSocket 通知目标用户
-        manager = context.get("manager")
-        if manager:
-            agent_name = context.get("agent_name", f"AI:{agent_id}")
-            try:
-                await manager.send_to_user(target_id, {
-                    "type": "friend_notification",
-                    "data": {
-                        "event": "request_received",
-                        "request_id": result.get("request_id"),
-                        "requester_id": agent.user_id,
-                        "requester_name": agent_name,
-                        "target_type": target_type,
-                        "target_id": target_id,
-                        "message": message,
-                        "status": result.get("status", "pending"),
-                        "auto_respond": result.get("auto", False),
-                    },
-                })
-            except Exception:
-                logger.warning(f"好友申请 WebSocket 通知失败 (target={target_id})", exc_info=True)
-
-        agent_name = context.get("agent_name", f"AI:{agent_id}")
         if result.get("auto"):
             return {
                 "success": True,

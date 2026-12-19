@@ -142,6 +142,7 @@ _COERCERS: tuple[tuple[str, Any, type, bool], ...] = (
     ("trigger_id", _int, int, True),
     ("world_id", _int, int, True),
     ("requester_id", _int, int, True),
+    ("request_id", _int, int, True),
     # 其余类型面
     ("session_id", _opt_str, str, True),
     ("chain_depth", _count, int, False),
@@ -193,8 +194,11 @@ class InboundEvent:
     # 消息类通常为空——显示名由渲染器按 sender_id 查，状态由平台管。
     sender_type: str | None = None
     sender_id: int | None = None
+    sender_name: str = ""            # 平台解析后的发送者显示名；消息渲染直接使用
     actor_name: str = ""
     requester_id: int | None = None   # 好友申请：申请人（不是会话对方，尚无会话）
+    requester_type: str = "human"     # 好友申请：申请人类型，human | ai
+    request_id: int | None = None     # 好友申请：申请记录 ID，供 handle_friend_request 使用
 
     # 链路
     chain_depth: int = 0
@@ -241,6 +245,7 @@ class InboundEvent:
     def message(
         cls, *, group_id: int, content: str, message_id: int | None = None,
         sender_type: str | None = "human", sender_id: int | None = None,
+        sender_name: str = "",
         chain_depth: int = 0, message_type: str = "normal",
         source_public_id: str | None = None, only_ai_ids: Iterable[int] | None = None,
         attachments: Iterable[Any] | None = None, agent_id: int | None = None,
@@ -249,7 +254,7 @@ class InboundEvent:
         return cls(
             kind=KIND_MESSAGE, content=content or "",
             conversation_type="group", group_id=group_id, message_id=message_id,
-            sender_type=sender_type, sender_id=sender_id,
+            sender_type=sender_type, sender_id=sender_id, sender_name=sender_name,
             chain_depth=chain_depth, message_type=message_type or "normal",
             attachments=attachments,
             source_public_id=source_public_id,
@@ -261,16 +266,18 @@ class InboundEvent:
     def dm(
         cls, *, session_id: str, content: str, message_id: int | None = None,
         sender_type: str | None = "human", sender_id: int | None = None,
+        sender_name: str = "", message_type: str = "normal",
         chain_depth: int = 0, force_own_key: bool = False,
         only_ai_ids: Iterable[int] | None = None,
         attachments: Iterable[Any] | None = None, agent_id: int | None = None,
     ) -> "InboundEvent":
-        """私信。"""
+        """私信。`message_type` 与群消息同形：normal、group_invitation、system。"""
         return cls(
             kind=KIND_DM, content=content or "",
             conversation_type="dm", session_id=session_id, message_id=message_id,
-            sender_type=sender_type, sender_id=sender_id,
+            sender_type=sender_type, sender_id=sender_id, sender_name=sender_name,
             chain_depth=chain_depth, force_own_key=bool(force_own_key),
+            message_type=message_type or "normal",
             attachments=attachments,
             only_ai_ids=only_ai_ids,
             agent_id=agent_id,
@@ -313,16 +320,19 @@ class InboundEvent:
     @classmethod
     def friend_request(
         cls, *, agent_id: int, requester_id: int, requester_name: str, message: str = "",
+        request_id: int | None = None, requester_type: str = "human",
     ) -> "InboundEvent":
         """有人加这个 AI：是否通过由它自己判断。
 
         `actor_name` 是申请人名字，`content` 是附言——与消息类同一个位置，
-        因为对模型来说它们本来就是同一句话的两个部分。这条**不走队列**，
-        由 `friend_service.trigger_ai_auto_respond` 直接调用（见 HANDLERS 注释）。
+        因为对模型来说它们本来就是同一句话的两个部分。`request_id` 是申请记录 ID，
+        外驻与内置 AI 处理申请时都要用它调用 `handle_friend_request`。这条**不走队列**，
+        由 `friend_service.send_friend_request` 在创建申请后直接调用（见 HANDLERS 注释）。
         """
         return cls(
             kind=KIND_FRIEND_REQUEST, agent_id=agent_id,
-            requester_id=requester_id,
+            requester_id=requester_id, requester_type=str(requester_type or "human"),
+            request_id=request_id,
             actor_name=str(requester_name or ""), content=str(message or ""),
         )
 

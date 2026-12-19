@@ -45,6 +45,45 @@ def test_forced_prompt_points_at_skill_entry_points():
         assert needle in text, needle
 
 
+def test_world_skill_specs_filter_types_and_keep_required():
+    """外驻工具面与平台内置共用技能定义：类型过滤、world_id 参数、required 都保留。"""
+    from app.paths import world_dir
+    from app.services.world.world_skill_runtime import (
+        build_world_tools_for_type, world_skill_specs, write_world_skill,
+    )
+
+    root = world_dir(_TMP_WORLD)
+    try:
+        assert write_world_skill(
+            _TMP_WORLD, name="probe_knight", description="骑士入场",
+            arguments={
+                "type": "object",
+                "properties": {"place": {"type": "string"}},
+                "required": ["place"],
+            },
+            code=_OK_CODE, types=["knight"],
+        )["success"] is True
+        assert write_world_skill(
+            _TMP_WORLD, name="probe_common", description="通用技能",
+            code=_OK_CODE, types=["*"],
+        )["success"] is True
+
+        specs = world_skill_specs(_TMP_WORLD, ["knight"])
+        assert {s.name for s in specs} == {"probe_knight", "probe_common"}
+        knight = next(s for s in specs if s.name == "probe_knight")
+        assert knight.required == ("place",)
+        assert "place" in knight.parameters and "world_id" in knight.parameters
+        assert {s.name for s in world_skill_specs(_TMP_WORLD, ["study"])} == {"probe_common"}
+        assert {s.name for s in world_skill_specs(_TMP_WORLD, None)} == {"probe_common"}
+
+        tools = build_world_tools_for_type(_TMP_WORLD, "knight")
+        tool = next(t for t in tools if t["function"]["name"] == "probe_knight")
+        assert tool["function"]["parameters"]["required"] == ["place"]
+        assert "world_id" in tool["function"]["parameters"]["properties"]
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
 def test_validate_manifest_catches_silent_failures():
     """写入与加载共用的判定：这些错误以前只会让技能静默消失"""
     assert validate_manifest({"name": "duel_join", "description": "入场"})[0] is True

@@ -64,6 +64,8 @@ class GroupResponse(BaseModel):
     my_role: str | None = None
     unread_count: int = 0
     first_unread_message_id: int | None = None
+    # 会话最后一条消息的 id。前端用它固定进入会话时的未读区间上界。
+    last_message_id: int | None = None
     has_mention: bool = False
     last_message_preview: str | None = None
     last_message_at: str | None = None

@@ -16,7 +16,7 @@ from app.utils.pure.timeutil import to_iso
 logger = logging.getLogger(__name__)
 
 
-async def send_friend_request(
+async def _create_friend_request(
     *,
     friend_repo: FriendRepository,
     requester_id: int,
@@ -24,7 +24,7 @@ async def send_friend_request(
     target_id: int,
     message: str | None = None,
 ) -> dict:
-    """发送好友申请"""
+    """创建好友申请记录，返回申请结果；不发送通知，也不触发目标 AI。"""
     # 检查是否已是好友
     if await friend_repo.is_friend(requester_id, target_type, target_id):
         raise ValueError("已经是好友了")
@@ -86,6 +86,106 @@ async def send_friend_request(
     result = {"status": "pending", "request_id": req.id}
     if auto_respond is not None:
         result["auto_respond"] = auto_respond
+    return result
+
+
+async def notify_friend_request(event_type: str, data: dict, target_user_id: int) -> None:
+    """通过 WebSocket 向目标用户推送好友相关通知。"""
+    try:
+        from app.routers.ws import manager
+
+        await manager.send_to_user(target_user_id, {
+            "type": "friend_notification",
+            "data": {
+                "event": event_type,
+                **data,
+            },
+        })
+    except Exception as e:
+        logger.warning(f"推送好友通知给用户 {target_user_id} 失败: {e}")
+
+
+async def inject_friend_greeting(
+    friend_repo: FriendRepository,
+    from_user_id: int,
+    to_user_id: int,
+    greeting: str,
+    created_at=None,
+    prefix: str = "🤝 ",
+) -> None:
+    """好友通过后，将附言注入 DM 对话开头（使用申请时间戳）。"""
+    from app.chat.dm import get_or_create_dm_session, send_dm_message
+
+    try:
+        dm = await get_or_create_dm_session(friend_repo.session, from_user_id, to_user_id)
+        await send_dm_message(
+            friend_repo.session, dm["session_id"], from_user_id,
+            f"{prefix}{greeting}", created_at=created_at,
+        )
+    except Exception as e:
+        logger.warning(f"注入好友附言到 DM 失败: {e}")
+
+
+async def send_friend_request(
+    *,
+    friend_repo: FriendRepository,
+    requester_id: int,
+    target_type: str,
+    target_id: int,
+    message: str | None = None,
+) -> dict:
+    """创建好友申请，并完成目标通知、附言注入与目标 AI 的事件分发。
+
+    这是好友申请的唯一公开入口：HTTP 路由与 AI 工具都调用它，避免某个入口漏发通知
+    或漏交给外驻（2026-12-18）。外驻 AI 无论 auto_respond 取值都收到 friend_request 事件；
+    只有未外驻且开启自动响应的 AI 才由平台内置推理处理。
+    """
+    result = await _create_friend_request(
+        friend_repo=friend_repo,
+        requester_id=requester_id,
+        target_type=target_type,
+        target_id=target_id,
+        message=message,
+    )
+
+    requester_name = await display_name(friend_repo, requester_id)
+    requester_user = await friend_repo.get_user_by_id(requester_id)
+    requester_type = "ai" if requester_user is not None and requester_user.type == "ai" else "human"
+
+    await notify_friend_request("request_received", {
+        "request_id": result.get("request_id"),
+        "requester_id": requester_id,
+        "requester_name": requester_name,
+        "target_type": target_type,
+        "target_id": target_id,
+        "message": message,
+        "status": result.get("status", "pending"),
+        "auto_respond": result.get("auto_respond", False),
+    }, target_id)
+
+    if result.get("auto"):
+        if message:
+            await inject_friend_greeting(friend_repo, requester_id, target_id, message, prefix="")
+        reverse_message = result.get("reverse_message")
+        if reverse_message:
+            await inject_friend_greeting(friend_repo, target_id, requester_id, reverse_message, prefix="")
+
+    if target_type == "ai" and result.get("status") == "pending":
+        try:
+            target_agent = await friend_repo.get_agent_by_user_id(target_id)
+            if target_agent is not None:
+                await dispatch_ai_friend_request(
+                    friend_repo=friend_repo,
+                    agent=target_agent,
+                    requester_id=requester_id,
+                    requester_name=requester_name,
+                    requester_type=requester_type,
+                    message=message or "",
+                    request_id=result.get("request_id"),
+                )
+        except Exception as e:
+            logger.warning(f"AI 好友申请事件分发失败: {e}")
+
     return result
 
 
@@ -368,15 +468,21 @@ async def list_friend_requests(
     return results
 
 
-async def trigger_ai_auto_respond(
+async def dispatch_ai_friend_request(
     *,
     friend_repo: FriendRepository,
     agent: Agent,
     requester_id: int,
     requester_name: str,
     message: str,
+    requester_type: str = "human",
+    request_id: int | None = None,
 ) -> None:
-    """触发 AI 自动响应好友申请（由路由调用，封装 alarm 层的 db 访问）"""
+    """把一条待处理好友申请交给目标 AI。
+
+    统一入口：外驻 AI 由 alarm 层先写 friend_request 事件；未外驻的 AI 仅在
+    auto_respond_friend_request=true 时进入平台内置处理。
+    """
     from app.ai.alarm import _process_friend_request_event
     from app.services.inbound.event import InboundEvent
     await _process_friend_request_event(friend_repo.session, InboundEvent.friend_request(
@@ -384,4 +490,6 @@ async def trigger_ai_auto_respond(
         requester_id=requester_id,
         requester_name=requester_name,
         message=message,
+        request_id=request_id,
+        requester_type=requester_type,
     ))

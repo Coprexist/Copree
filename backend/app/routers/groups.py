@@ -43,7 +43,7 @@ from app.repositories.export_repo import ExportRepository
 from app.routers.deps import get_invitation_repo
 from app.routers.deps import get_export_repo
 from app.routers.deps import require_group_member
-from app.utils.pure.timeutil import to_iso
+from app.utils.pure.timeutil import active_until, to_iso
 
 router = APIRouter(tags=["群聊"])
 
@@ -358,7 +358,7 @@ async def list_members(
                 member_type=m.member_type,
                 channel_manage=m.member_id in managed,
             ),
-            "dnd_until": to_iso(m.dnd_until),
+            "dnd_until": to_iso(active_until(m.dnd_until)),
         })
     return result
 

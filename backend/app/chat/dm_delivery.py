@@ -127,6 +127,8 @@ def wake_dm_ai(
             content=msg.get("content") or "",
             sender_type=sender_type,
             sender_id=sender_id,
+            sender_name=msg.get("sender_name") or "",
+            message_type=msg.get("message_type") or "normal",
             attachments=msg.get("attachments"),
         ))
     except asyncio.QueueFull:

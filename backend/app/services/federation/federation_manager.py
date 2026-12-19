@@ -732,7 +732,10 @@ class FederationManager:
                             group_id=gid,
                             message_id=message.id,
                             content=msg.get("content", ""),
+                            sender_type=msg.get("sender_type") or "human",
                             sender_id=0,
+                            sender_name=msg.get("sender_name") or "远程用户",
+                            attachments=message.attachments,
                             source_public_id=source_public_id,
                         ))
                     except asyncio.QueueFull:
