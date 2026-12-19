@@ -29,6 +29,8 @@
 >
 
 ## [未发布]
+
+## [v1.0.0-preview.12] - 2026-12-19
 ### ✨ 新增
 
 - 外观插件体系：新增 `skin`（样式）、`palette`（配色）、`effect`（特效）与 `tool`（工具入口）四类插件。`/plugins` 返回解析后的 `style`、`palette`、`effect` 与 `tool_key` 字段；新增 `POST /plugins/appearance/validate` 校验接口与 `GET /plugins/store/installed/{id}/export` 导出接口。`skin` 与 `palette` 同类互斥；外观类插件的个人偏好默认关闭，管理员全局开关默认开启。
