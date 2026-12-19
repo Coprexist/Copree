@@ -61,6 +61,15 @@ async def append_events(db: AsyncSession, agent, context_ref: str, events: list[
 # 消息 → 条目（同步与 compact 重渲染的唯一装配处）
 # ═══════════════════════════════════════════════════════════════
 
+async def _details_of(db: AsyncSession, rows) -> dict[int, str]:
+    """这批消息的附件详情（文档索引摘要或文本附件全文/摘要），按 file_id 索引。"""
+    from app.services.content.attachment_detail import attachment_details
+
+    return await attachment_details(
+        db, [getattr(m, "attachments", None) for m in rows or []]
+    )
+
+
 async def _transcripts_of(db: AsyncSession, rows) -> dict[int, str]:
     """这批消息附件里出现过的文件 → 文稿（一次查完）。
 
@@ -94,35 +103,41 @@ async def group_entries(db: AsyncSession, agent, rows, *, max_len: int) -> list[
     # @ 的名字一次查全：正文里是 <@!id>，AI 侧要读成人名（见 docs/dev/mention_ids.md）
     mentioned = await resolve_mention_names(db, [m.content or "" for m in rows])
     transcripts = await _transcripts_of(db, rows)
+    details = await _details_of(db, rows)
     replies = await gm.resolve_reply_targets(
         db, rows, agent_name=agent_name, agent_user_id=agent_user_id)
     return [
         gm.gm_message_entry(
             m, agent_name=agent_name, agent_user_id=agent_user_id,
             speaker_name=names.get((m.sender_type, m.sender_id)), max_len=max_len,
-            mention_names=mentioned, transcripts=transcripts, reply=replies.get(m.id),
+            mention_names=mentioned, transcripts=transcripts, details=details,
+            reply=replies.get(m.id),
         )
         for m in rows
     ]
 
 
 async def dm_entries(db: AsyncSession, agent, rows) -> list[dict]:
-    """一批私信 → 账本条目（顺序与 rows 一致）。与 group_entries 同一套语义。"""
+    """一批私信 → 账本条目（顺序与 rows 一致）。与 group_entries 同一套语义。
+
+    AI 账本中的外部通道用户带通道标记，口径与 group_entries 一致；站内显示不受影响。
+    """
     from app.chat import dm as dm_api
 
     if not rows:
         return []
     agent_name = getattr(agent, "name", "") or ""
     agent_user_id = getattr(agent, "user_id", None)
-    names = await dm_api.resolve_dm_sender_names(db, rows)
+    names = await dm_api.resolve_dm_sender_names(db, rows, with_channel=True)
     transcripts = await _transcripts_of(db, rows)
+    details = await _details_of(db, rows)
     replies = await dm_api.resolve_reply_targets(
-        db, rows, agent_name=agent_name, agent_user_id=agent_user_id)
+        db, rows, agent_name=agent_name, agent_user_id=agent_user_id, with_channel=True)
     return [
         dm_api.dm_message_entry(
             m, agent_name=agent_name, agent_user_id=agent_user_id,
             sender_name=names.get(m.sender_id), transcripts=transcripts,
-            reply=replies.get(m.id),
+            details=details, reply=replies.get(m.id),
         )
         for m in rows
     ]
@@ -238,7 +253,9 @@ async def rewrite_context(db: AsyncSession, agent, context_ref: str, *,
     events = [e for e in entries if _survives(e)]   # 顺序天然还是 seq 顺序（保留的是后缀）
     events = await _rerender_entries(
         db, agent, events, group_id=group_id, session_id=session_id)
-    head = [make_entry("summary", summary)] if (summary or "").strip() else []
+    summary_text = await _with_session_file_index(
+        db, entries, summary, group_id=group_id, session_id=session_id)
+    head = [make_entry("summary", summary_text)] if summary_text.strip() else []
     await history_service.clear(db, agent.id, context_ref)
     rewritten = await history_service.append(db, agent.id, context_ref, head + events)
     logger.info(
@@ -246,6 +263,56 @@ async def rewrite_context(db: AsyncSession, agent, context_ref: str, *,
         f"（摘要 {len(head)} + 保留/事件 {len(events)}）"
     )
     return rewritten
+
+
+async def _message_rows_for_entries(db: AsyncSession, entries: list[dict], *,
+                                      group_id: int | None,
+                                      session_id: str | None) -> list:
+    """账本条目里 message 条目的 ref → 原始消息行（一个会话一次查完）。"""
+    from sqlalchemy import select as sa_select
+
+    ids = {
+        int(e["ref"]) for e in entries
+        if (e.get("kind") or "") == "message" and str(e.get("ref") or "").isdigit()
+    }
+    if not ids:
+        return []
+    if session_id:
+        from app.models.dm import DMMessage
+
+        rows = (await db.execute(
+            sa_select(DMMessage).where(DMMessage.id.in_(ids)))).scalars().all()
+    else:
+        from app.models.message import Message
+
+        rows = (await db.execute(
+            sa_select(Message).where(Message.id.in_(ids)))).scalars().all()
+    return sorted(rows, key=lambda m: m.id)
+
+
+async def _with_session_file_index(
+    db: AsyncSession, entries: list[dict], summary: str, *,
+    group_id: int | None, session_id: str | None,
+) -> str:
+    """compact 摘要末尾附会话文档索引：旧文档在压缩后仍可被定位与读取。"""
+    from app.services.content.attachment_detail import attachment_details, session_file_index
+
+    try:
+        rows = await _message_rows_for_entries(
+            db, entries, group_id=group_id, session_id=session_id)
+        attachments = [getattr(row, "attachments", None) for row in rows]
+        details = await attachment_details(db, attachments)
+        index_text = session_file_index(attachments, details)
+    except Exception as e:  # noqa: BLE001 —— 索引失败不阻断 compact
+        logger.warning("会话文件索引生成失败，按原摘要写入（非致命）：%s", e)
+        index_text = ""
+    text = (summary or "").strip()
+    if not index_text:
+        return text
+    marker = "【本会话文件索引】"
+    if text:
+        return f"{text}\n\n{marker}\n{index_text}"
+    return f"{marker}\n{index_text}"
 
 
 async def _rerender_entries(db: AsyncSession, agent, entries: list[dict], *,

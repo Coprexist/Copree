@@ -420,7 +420,10 @@ def file_id_of(att: dict) -> int | None:
     return value or None
 
 
-def attachment_segments(attachments, *, transcripts: dict[int, str] | None = None) -> list[Segment]:
+def attachment_segments(
+    attachments, *, transcripts: dict[int, str] | None = None,
+    details: dict[int, str] | None = None,
+) -> list[Segment]:
     """附件 → 段（形态的唯一来源，文档 §4.2/§4.3）。
 
     一条消息带多个附件时，每段都带编号（`- 图片 1` / `- 图片 2`）：AI 想收其中一个就用
@@ -448,8 +451,10 @@ def attachment_segments(attachments, *, transcripts: dict[int, str] | None = Non
                 said = said[: TRANSCRIPT_MAX - 1] + "…"
             out.append(voice_segment(att.get("duration_ms"), said, num, fid))
         else:
+            detail = (details or {}).get(fid, "") if fid is not None else ""
             out.append(file_segment(
-                str(att.get("name") or att.get("path") or "文件"), att.get("size"), num, fid))
+                str(att.get("name") or att.get("path") or "文件"), att.get("size"), num, fid,
+                detail=detail))
     return out
 
 

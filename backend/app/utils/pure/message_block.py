@@ -39,7 +39,8 @@ from dataclasses import dataclass
 # 当前渲染版本。改版时 +1：通知与 compact 重渲染都按它自动跟着走。
 # v3（2026-12-13）：消息行时间改为 `MM-DD HH:MM`，时区由环境段统一声明；
 #   附件段带 `〔file_id=N〕`（AI 取图的唯一可靠指认）。
-RENDER_VERSION = 3
+# v4（2026-12-19）：文件段可带多行详情：文档索引摘要或文本附件全文/摘要，后续轮次持续可见。
+RENDER_VERSION = 4
 
 # 段类型（渲染契约里的词表，新增段必须先改文档）
 REPLY = "reply"    # 回复：这条在回哪条（messages.reply_to）
@@ -127,6 +128,8 @@ class Segment:
     # 附件在 file_metadata 里的 id（全局唯一）。写进段行，AI 就能直接拿它去取，
     # 不必靠"最近一条带附件的消息"去猜——2026-12-12 那次发错图，猜是唯一的病根。
     file_id: int | None = None
+    # 文件段的多行详情：文档索引摘要或文本附件内容摘要；续行由块渲染统一缩进。
+    detail: str = ""
 
     def __post_init__(self):
         if self.kind == TEXT:
@@ -135,6 +138,8 @@ class Segment:
             object.__setattr__(self, "text", inline_text(self.text))
         object.__setattr__(self, "speaker", inline_text(self.speaker))
         object.__setattr__(self, "name", inline_text(self.name))
+        if self.detail:
+            object.__setattr__(self, "detail", block_text(self.detail))
         preview = inline_text(self.preview)
         for raw, safe in _PREVIEW_ESCAPES:
             preview = preview.replace(raw, safe)
@@ -159,8 +164,9 @@ def image_segment(index: int | None = None, file_id: int | None = None) -> Segme
 
 
 def file_segment(name: str, size: int | None = None, index: int | None = None,
-                 file_id: int | None = None) -> Segment:
-    return Segment(kind=FILE, name=name, size=size, index=index, file_id=file_id)
+                 file_id: int | None = None, detail: str = "") -> Segment:
+    return Segment(kind=FILE, name=name, size=size, index=index, file_id=file_id,
+                   detail=detail)
 
 
 def emoji_segment(name: str = "", index: int | None = None,
@@ -278,7 +284,8 @@ def render_segment(seg: Segment) -> str:
     if seg.kind == FILE:
         size = file_size_label(seg.size)
         tail = f"（{size}）" if size else ""
-        return f"- 文件{_number(seg.index)} {seg.name}{tail}" + _file_id_suffix(seg)
+        head = f"- 文件{_number(seg.index)} {seg.name}{tail}" + _file_id_suffix(seg)
+        return head + ("\n" + seg.detail if seg.detail else "")
     if seg.kind == EMOJI:
         head = "- 表情" + _number(seg.index)
         body = f"{head}：{seg.name}" if seg.name else head
@@ -458,9 +465,10 @@ def migration_notice(entries) -> str | None:
     if any((e.get("ref") or "") == NOTICE_REF for e in entries or ()):
         return None
     return (
-        f"【格式变更通知 · render v1→v{RENDER_VERSION}】消息块的排版升级了："
-        "形态从正文挪进结构（段行），附件段的尾巴带上 〔file_id=N〕。"
-        "之前的历史仍是旧排版，**能正常理解，不必因此改变行为**。"
-        "旧排版里的图片和文件没有编号；要按编号取图或转发（file_fetch / send_file 的 file_ids），"
-        "先调一次 compress_context：compact 会把保留的历史按新排版重写，之后每个附件段都带编号。"
+        f"【格式变更通知 · render v1→v{RENDER_VERSION}】消息块升级为 v4："
+        "附件段带 〔file_id=N〕，文档与文本附件的索引摘要写入附件段下方。"
+        "之前的历史仍是旧排版，**能正常理解，不必因此改变行为**；"
+        "旧排版里的图片和文件没有编号，文档也没有持久索引；"
+        "要按编号取图或转发（file_fetch / send_file 的 file_ids）或补索引，"
+        "先调一次 compress_context：compact 会把保留的历史按新排版重写。"
     )

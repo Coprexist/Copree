@@ -98,8 +98,11 @@ async def test_document_inlined_when_image_injection_disabled(migrated_db):
         messages = await _build(db, disable_images=True)
 
     joined = "\n".join(str(m.get("content")) for m in messages)
-    assert "关闭视觉也能读到的正文" in joined
-    assert f"attachment_read(file_id={fid}" in joined
+    assert "关闭视觉也能读到的正文" not in joined, "文档全文不再内联"
+    assert "索引：Word" in joined
+    assert "摘要：" in joined
+    assert f"attachment_read(file_id={fid})" in joined
+    assert f"attachment_render(file_id={fid}" in joined
     assert all(isinstance(m.get("content"), str) for m in messages), "关闭视觉后不注入图片 parts"
 
 
@@ -126,6 +129,8 @@ async def test_only_latest_attachment_message_inlines_text(migrated_db):
         messages = await _build(db, disable_images=False)
 
     joined = "\n".join(str(m.get("content")) for m in messages)
-    assert "第二份文档的正文" in joined, "最新一条带文档的消息要内联正文"
-    assert "第一份文档的正文" not in joined, "本轮较早的附件消息只留段，不重复内联正文"
-    assert "第一份.docx" in joined, "较早那条仍要有文件名段"
+    assert "第一份文档的正文" not in joined
+    assert "第二份文档的正文" not in joined, "文档全文不再内联"
+    assert "第一份.docx" in joined and "第二份.docx" in joined
+    assert f"attachment_read(file_id={fid1})" in joined
+    assert f"attachment_read(file_id={fid2})" in joined, "每条带文档的消息都有自己的索引"

@@ -28,6 +28,7 @@ from datetime import datetime, timezone
 from typing import Callable
 
 from app.utils.multimodal import is_file_attachment
+from app.utils.pure.document_index import FORMAT_LABELS
 
 logger = logging.getLogger(__name__)
 
@@ -68,15 +69,6 @@ _MIME_FORMATS = {
 _LEGACY_KEYS = {key: (target, label) for key, target, label in _LEGACY_BY_EXT.values()}
 _ZIP_FORMATS = frozenset({"docx", "pptx", "xlsx"})
 
-FORMAT_LABELS = {
-    "docx": "Word",
-    "pptx": "PowerPoint",
-    "xlsx": "Excel",
-    "pdf": "PDF",
-    "legacy-doc": "旧版 Word（.doc）",
-    "legacy-ppt": "旧版 PowerPoint（.ppt）",
-    "legacy-xls": "旧版 Excel（.xls）",
-}
 
 
 @dataclass(frozen=True)

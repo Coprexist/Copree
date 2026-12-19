@@ -73,6 +73,7 @@ async def resolve_dm_ai_target(db: AsyncSession, session_id: str, sender_id: int
 def dm_message_entry(message, *, agent_name: str, agent_user_id: int | None,
                      sender_name: str | None = None,
                      transcripts: dict[int, str] | None = None,
+                     details: dict[int, str] | None = None,
                      reply: ReplyTarget | None = None) -> dict:
     """一条私信 → 账本条目（**渲染即落库**：content 就是发给模型的最终字节）。
 
@@ -91,7 +92,7 @@ def dm_message_entry(message, *, agent_name: str, agent_user_id: int | None,
         message_id=message.id, actor="self" if is_self else "user",
         text="" if revoked else (message.content or ""),
         attachments=getattr(message, "attachments", None), transcripts=transcripts,
-        reply=reply, revoked=revoked,
+        details=details, reply=reply, revoked=revoked,
     )
 
 

@@ -24,6 +24,7 @@ from app.utils.pure.message_block import (
 def message_entry(*, time: str, speaker: str, message_id: int | None, actor: str,
                   text: str = "", attachments=None,
                   transcripts: dict[int, str] | None = None,
+                  details: dict[int, str] | None = None,
                   reply: ReplyTarget | None = None, revoked: bool = False) -> dict:
     """渲染成账本条目（content = 最终字节），并盖上 `flags.render_version`。
 
@@ -38,7 +39,8 @@ def message_entry(*, time: str, speaker: str, message_id: int | None, actor: str
             segments.append(reply.segment())
         if text:
             segments.append(text_segment(text))
-        segments.extend(attachment_segments(attachments, transcripts=transcripts))
+        segments.extend(attachment_segments(
+            attachments, transcripts=transcripts, details=details))
     rendered = render_block(time=time, speaker=speaker, message_id=message_id,
                            segments=segments)
     return make_entry("message", rendered, actor=actor, ref=str(message_id or ""),

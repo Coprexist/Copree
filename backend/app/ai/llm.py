@@ -43,10 +43,6 @@ from app.utils.multimodal import (
     messages_have_images, strip_image_parts, is_vision_unsupported_error,
     select_images_for_budget,
 )
-from app.services.content.attachment_content import (
-    append_attachment_text,
-    latest_readable_attachment_index,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -1291,7 +1287,6 @@ async def _attach_attachments_to_message(
     model: str | None = None,
     max_len: int | None = None,
     allow_images: bool = True,
-    allow_text: bool = True,
 ) -> int:
     """把 messages[index] 的附件升级成模型能读的内容（图片 parts / 文本与文档正文块）。
 
@@ -1300,8 +1295,7 @@ async def _attach_attachments_to_message(
     （见 docs/dev/conversation_history.md §7）。这里只负责省钱——历史每轮重带图要多花
     vision token。文本与文档正文同理，只在本轮消息里内联。
 
-    ``allow_images=False`` 时仍内联文本与文档（群聊的视觉注入开关只管图片）；
-    ``allow_text=False`` 时不内联正文（本轮较早的附件消息只保留文件段）。
+    文档索引摘要与文本附件摘要已写入账本，由历史条目带入请求；这里只处理图片。
 
     图片有两条路（2026-11-25）：
     - DeepSeek 官方端点 + `deepseek-flash` → 上传一次拿 `file_id`，请求里用
@@ -1380,10 +1374,6 @@ async def _attach_attachments_to_message(
                 messages[index]["content"] = content
                 injected = injected_image_count(content)
 
-    if allow_text:
-        messages[index]["content"] = await append_attachment_text(
-            db, messages[index].get("content"), attachments, data_dir,
-        )
     return injected
 
 
@@ -1403,32 +1393,6 @@ async def _turn_matching_messages(db, slots: list, orm_model, fallback_idx, fall
         if orm is not None and has(getattr(orm, "attachments", None)):
             found[index] = orm
     return sorted(found.items())
-
-
-async def _turn_attachment_messages(db, slots: list, orm_model, fallback_idx, fallback_orm):
-    """本轮用户消息里**所有**带附件的消息 → [(下标, ORM)]（按时间正序）。
-
-    与 ``_turn_image_messages`` 同一套本轮范围：图片、文本、文档附件都算。
-    纯文本/文档消息没有图片时也必须被选中，否则它们永远不会内联正文。
-    """
-    from app.utils.message_serializer import normalize_attachments
-    from app.utils.multimodal import is_file_attachment
-
-    def _has_file(attachments) -> bool:
-        items = normalize_attachments(attachments) or []
-        return any(is_file_attachment(att) for att in items)
-
-    return await _turn_matching_messages(
-        db, slots, orm_model, fallback_idx, fallback_orm, _has_file,
-    )
-
-
-def _latest_readable_index(attachment_msgs) -> int | None:
-    """本轮消息里最新一条带文本/文档附件的消息下标：只有它内联正文，其余只留段。"""
-    position = latest_readable_attachment_index(
-        [getattr(orm, "attachments", None) for _index, orm in attachment_msgs]
-    )
-    return None if position is None else attachment_msgs[position][0]
 
 
 async def _turn_image_messages(db, slots: list, orm_model, fallback_idx, fallback_orm):
@@ -1867,23 +1831,21 @@ async def build_messages(
         if pending_delivery is not None:
             pending_delivery.extend(undelivered(ledger))
 
-        # 附件处理的本轮范围与视觉开关解耦：图片受群设置控制，文本/文档内联始终进行；
-        # 正文只内联最新一条带可读附件的消息，本轮较早的附件消息只留段（与历史一致）
+        # 图片注入受群设置控制；文档索引与文本附件摘要已经写进账本条目，随历史带入
         image_enabled = context_config_parser.should_inject_image(context_config)
-        attachment_msgs = await _turn_attachment_messages(
+        image_msgs = await _turn_image_messages(
             db, turn_user_slots, MessageModel, last_user_idx, last_user_orm,
         )
-        text_index = _latest_readable_index(attachment_msgs)
         _n_img = 0
         # 最近的消息先拿额度（同一条消息内保留第一张，由 select_images_for_budget 保证）
-        for _idx, _orm in reversed(attachment_msgs):
+        for _idx, _orm in reversed(image_msgs):
             _n_img += await _attach_attachments_to_message(
                 db, messages, _idx, _orm, settings.data_dir,
                 agent_id=agent.id, context_ref=session_ref,
                 api_base_url=api_base_url, api_key=api_key, model=model,
                 # 群聊消息喂给 AI 的字数上限（群设置 max_msg_display_len）：
                 # 图片折算成字数后与正文一起受它约束，0 = 不折叠 = 图片不限制
-                max_len=max_len, allow_images=image_enabled, allow_text=(_idx == text_index),
+                max_len=max_len, allow_images=image_enabled,
             )
         if _n_img:
             messages.append({"role": "system", "content": image_note(_n_img, source="本轮消息")})
@@ -2221,18 +2183,17 @@ async def build_dm_messages(
     if pending_delivery is not None:
         pending_delivery.extend(undelivered(ledger))
 
-    # 本轮带附件的消息都处理：图片注入真图；文本/文档正文只内联最新一条带可读附件的消息
-    attachment_msgs = await _turn_attachment_messages(
+    # 本轮带图消息注入真图；文档索引与文本附件摘要已经写进账本条目
+    image_msgs = await _turn_image_messages(
         db, turn_user_slots, DMMessageModel, last_user_idx, last_user_orm)
-    text_index = _latest_readable_index(attachment_msgs)
     _n_img = 0
-    for _idx, _orm in reversed(attachment_msgs):
+    for _idx, _orm in reversed(image_msgs):
         _n_img += await _attach_attachments_to_message(
             db, messages, _idx, _orm, settings.data_dir,
             agent_id=agent.id, context_ref=_context_ref(session_id=session_id),
             api_base_url=api_base_url, api_key=api_key, model=model,
             # 私信没有群设置的字数上限 → 图片不限制（用户 2026-11-25 的口径）
-            max_len=None, allow_text=(_idx == text_index),
+            max_len=None,
         )
     if _n_img:
         messages.append({"role": "system", "content": image_note(_n_img, source="本轮消息")})

@@ -286,8 +286,9 @@ async def test_expand_message_includes_document_text_and_reason(migrated_db, tmp
             db, AI_AGENT, GROUP, {"group_id": GROUP, "msg_ids": [401, 402]}, {})
 
     expanded = result["expanded"]
-    assert "展开可见的文档正文" in expanded["401"]
-    assert "[文件内容]" in expanded["401"]
+    assert "展开可见的文档正文" not in expanded["401"], "展开不内联全文"
+    assert "索引：Word" in expanded["401"]
+    assert "attachment_read(file_id=21)" in expanded["401"]
     assert "无法读取正文" in expanded["402"]
 
 

@@ -60,7 +60,13 @@ async def collect_real_messages(world_repo, world) -> list[dict]:
     rows = await get_chat_history(
         world_repo, world.id, limit=None, session_id=session_id_for_db(world), roles=REAL_ROLES,
     )
-    return [{"id": r["id"], "role": r["role"], "content": r["content"] or ""} for r in rows]
+    return [
+        {
+            "id": r["id"], "role": r["role"], "content": r["content"] or "",
+            "attachments": r.get("attachments"),
+        }
+        for r in rows
+    ]
 
 
 def _increment_since_last_compact(world, rows: list[dict]) -> int:
@@ -119,8 +125,12 @@ async def compact_session(world_repo, world, *, force: bool = True) -> dict:
             select(WorldAI).where(WorldAI.world_id == world.id))).scalar_one_or_none()
         model = await resolve_world_chat_model(world_repo, world, api_base, wai)
 
+        from app.services.content.attachment_detail import (
+            attachment_details, session_file_index, strip_session_index,
+        )
+
         summaries = dict((world.config or {}).get("chat_summaries") or {})
-        previous = summaries.get(session_key(world)) or ""
+        previous = strip_session_index(summaries.get(session_key(world)) or "")
         try:
             summary, stats = await summarize_rows(
                 rows, previous_summary=previous, keep_last=WORLD_CHAT_KEEP_LAST,
@@ -130,6 +140,17 @@ async def compact_session(world_repo, world, *, force: bool = True) -> dict:
         except RuntimeError as e:
             # 摘不出来就别写边界：宁可这次没压，也不能「看起来压过、实际丢了」
             return {"success": False, "error": str(e), **plan}
+
+        # 会话文件索引单独生成并附在摘要末尾：不依赖模型记住旧文档
+        try:
+            attachments = [r.get("attachments") for r in rows]
+            details = await attachment_details(world_repo.session, attachments)
+            index_text = session_file_index(attachments, details)
+        except Exception as e:  # noqa: BLE001 —— 索引失败不阻断压缩
+            logger.warning("世界 #%s 会话文件索引生成失败（非致命）：%s", world.id, e)
+            index_text = ""
+        if index_text:
+            summary = f"{summary.rstrip()}\n\n【本会话文件索引】\n{index_text}"
 
         cfg = dict(world.config or {})
         skey = session_key(world)

@@ -86,9 +86,13 @@ async def test_latest_world_message_inlines_document_text(migrated_db, tmp_path,
 
     body = _user_messages(ctx["messages"])[-1]
     assert isinstance(body["content"], str)
-    assert "[文件内容] 报告.docx" in body["content"]
-    assert "世界对话文档正文" in body["content"]
-    assert "attachment_read(file_id=41" in body["content"]
+    assert "- 文件 报告.docx" in body["content"]
+    assert "〔file_id=41〕" in body["content"]
+    assert "索引：Word" in body["content"]
+    assert "摘要：" in body["content"]
+    assert "世界对话文档正文" not in body["content"], "文档全文不再内联"
+    assert "attachment_read(file_id=41)" in body["content"]
+    assert "attachment_render(file_id=41" in body["content"]
 
 
 async def test_current_world_message_marks_non_document_attachment(migrated_db, tmp_path, monkeypatch):
@@ -131,6 +135,8 @@ async def test_history_keeps_file_mark_without_document_text(migrated_db, tmp_pa
     content = str(history[0]["content"])
     assert "- 文件 历史文档.docx" in content
     assert "〔file_id=42〕" in content
+    assert "索引：Word" in content and "摘要：" in content
+    assert "attachment_read(file_id=42)" in content
     assert "历史消息里的文档正文" not in content
 
 
@@ -157,9 +163,9 @@ async def test_batch_only_latest_readable_attachment_gets_inline_text(
     users = _user_messages(ctx["messages"])
     first_content = str(users[-2]["content"])
     second_content = str(users[-1]["content"])
-    assert "第一份文档正文" not in first_content
-    assert "第一份.docx" in first_content
-    assert "第二份文档正文" in second_content
+    assert "第一份文档正文" not in first_content and "第二份文档正文" not in second_content
+    assert "第一份.docx" in first_content and "attachment_read(file_id=43)" in first_content
+    assert "第二份.docx" in second_content and "attachment_read(file_id=44)" in second_content
 
 
 async def test_world_attachment_read_scopes_to_current_session_and_paginates(
