@@ -156,7 +156,7 @@ export default function FilePreviewModal({ fileId, fileName, fileSize, mimeType,
   const isAudio = resolvedMime.startsWith('audio/')
   const previewable = isImage || isPDF || isDocx || isText || isHtml || isAudio
   const isMd = isMarkdownFile(fileName, resolvedMime)
-  // 只有拿得到 fileId 才走转换接口；只有 src 的场景（世界设计页等）仍是原文件下载
+  // 只有存在 fileId 时调用转换接口；只有 src 的场景（世界设计页等）下载原文件
   const canWord = isMd && fileId != null
   const codeLang = isHtml ? '' : getCodeLang(fileName, resolvedMime)  // HTML 用 iframe 渲染
   const isRichText = isMd || isHtml || !!codeLang

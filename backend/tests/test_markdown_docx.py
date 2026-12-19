@@ -145,8 +145,10 @@ def test_explicit_east_asia_fonts_on_styles_and_runs():
     assert normal.get(qn("w:eastAsia")) == "宋体"
     heading = doc.styles["Heading 1"].element.rPr.rFonts
     assert heading.get(qn("w:eastAsia")) == "黑体"
+    assert heading.get(qn("w:ascii")) != "Calibri", "标题西文字体沿用默认模板，不覆盖为 Calibri"
     heading_p = _find_paragraph(doc, "标题")
     assert heading_p.runs[0]._r.rPr.rFonts.get(qn("w:eastAsia")) == "黑体"
+    assert heading_p.runs[0]._r.rPr.rFonts.get(qn("w:ascii")) is None
     body_p = _find_paragraph(doc, "正文")
     for run in body_p.runs:
         if run.text:
@@ -322,11 +324,11 @@ def test_image_resolver_embeds_png_and_scales_large_image_down():
     small = _png(1, 1)
     large = _png(1000, 100)
     assets = {
-        "small.png": ImageAsset(data=small, suffix="png"),
-        "large.png": ImageAsset(data=large, suffix="png"),
+        "small.png": ImageAsset(data=small),
+        "large.png": ImageAsset(data=large),
     }
     md = "![小红](small.png)\n\n![大图](large.png)\n"
-    result = markdown_to_docx(md, source_path="users/1/files/doc.md", image_resolver=assets.get)
+    result = markdown_to_docx(md, image_resolver=assets.get)
     doc = _open(result)
     assert result.embedded_images == 2
     assert result.degraded_images == 0
@@ -341,7 +343,7 @@ def test_image_resolver_embeds_png_and_scales_large_image_down():
 def test_external_missing_and_unsupported_images_degrade_to_text():
     def resolver(src):
         if src == "bad.png":
-            return ImageAsset(data=b"not an image", suffix="png")
+            return ImageAsset(data=b"not an image")
         return None
 
     md = (
@@ -349,7 +351,7 @@ def test_external_missing_and_unsupported_images_degrade_to_text():
         "![缺失](missing.png)\n\n"
         "[文字](https://example.com) ![坏图](bad.png)\n"
     )
-    result = markdown_to_docx(md, source_path="users/1/files/doc.md", image_resolver=resolver)
+    result = markdown_to_docx(md, image_resolver=resolver)
     doc = _open(result)
     assert result.embedded_images == 0
     assert result.degraded_images == 3
@@ -374,16 +376,16 @@ def test_image_size_count_and_total_limits(monkeypatch):
     assert MAX_IMAGE_BYTES == 5 * 1024 * 1024
     assert MAX_IMAGE_COUNT == 20
     assert MAX_IMAGE_TOTAL_BYTES == 20 * 1024 * 1024
-    oversized = ImageAsset(data=b"x" * (MAX_IMAGE_BYTES + 1), suffix="png")
+    oversized = ImageAsset(data=b"x" * (MAX_IMAGE_BYTES + 1))
     result = markdown_to_docx(
         "![太大](big.png) ![正常](a.png)",
-        image_resolver={"big.png": oversized, "a.png": ImageAsset(data=TINY_PNG, suffix="png")}.get,
+        image_resolver={"big.png": oversized, "a.png": ImageAsset(data=TINY_PNG)}.get,
     )
     assert result.embedded_images == 1 and result.degraded_images == 1
 
     many = "\n".join(f"![图{i}](a.png)" for i in range(21))
     result = markdown_to_docx(
-        many, image_resolver=lambda _src: ImageAsset(data=TINY_PNG, suffix="png"),
+        many, image_resolver=lambda _src: ImageAsset(data=TINY_PNG),
     )
     assert result.embedded_images == 20 and result.degraded_images == 1
     assert len(_open(result).inline_shapes) == 20
@@ -391,7 +393,7 @@ def test_image_size_count_and_total_limits(monkeypatch):
     monkeypatch.setattr(markdown_docx, "MAX_IMAGE_TOTAL_BYTES", len(TINY_PNG) * 2)
     result = markdown_to_docx(
         "![1](a.png) ![2](a.png) ![3](a.png)",
-        image_resolver=lambda _src: ImageAsset(data=TINY_PNG, suffix="png"),
+        image_resolver=lambda _src: ImageAsset(data=TINY_PNG),
     )
     assert result.embedded_images == 2 and result.degraded_images == 1
 

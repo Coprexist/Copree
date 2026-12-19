@@ -1,7 +1,7 @@
 /**
  * Markdown 下载为 Word 的共享工具。
  *
- * 文件名按服务端 Content-Disposition 优先，这里只算兜底名；下载与鉴权统一走
+ * 文件名以服务端 Content-Disposition 为准，这里生成兜底文件名；下载与鉴权统一走
  * `api.download`，失败时把后端可读错误交给调用方展示。
  */
 import { api, fileDownloadUrl } from '../api/client'

@@ -22,7 +22,8 @@
 
 `backend/app/services/content/markdown_docx.py` 提供纯函数接口：
 
-- `markdown_bytes_to_docx(data, filename=..., title=..., source_path=..., image_resolver=...)`：检查字节上限、按 UTF-8 解码后转换。
+- `decode_markdown_bytes(data)`：检查 2 MB 字节上限并按 UTF-8 解码，非法字节替换为 `U+FFFD`。
+- `markdown_bytes_to_docx(data, filename=..., title=..., image_resolver=...)`：调用 `decode_markdown_bytes` 后转换。
 - `markdown_to_docx(markdown, ...)`：转换文本。返回 `DocxResult`，包含 `data`、`title`、`embedded_images`、`degraded_images`、`paragraphs`、`tables`。
 - `markdown_export.py` 负责读取文件、按权限预取本地图片、生成文件名与 `Content-Disposition`。转换核心不接受数据库或用户对象；后续 AI 写 docx 工具直接复用转换核心。
 
@@ -47,14 +48,14 @@
 | 转义 | 反斜杠加 Markdown 标点 | 输出字面字符 |
 | 行内 HTML | `<br>` 类标签换行 | 其他标签按字面文本输出，不解析 HTML |
 | 任务列表 | `- [ ]`、`- [x]` | 普通无序列表项，保留方括号与勾选字符 |
-| YAML front matter | 首行 `---` 到闭合 `---` 或 `...` | 不输出正文；`title` 用作文档属性标题 |
+| YAML front matter | 首行 `---` 开始、前 200 行内以 `---` 或 `...` 闭合 | 不输出正文；`title` 用作文档属性标题 |
 
 列表最多显示三级缩进样式；更深的层级继续使用第三级样式。表格中缺少表头分隔行的内容按段落输出。
 
 ### 文档格式
 
 - 页面为 A4（210mm × 297mm），四边距 1 英寸。
-- 正文样式 `Normal` 西文字体 `Calibri`，中文字体 `eastAsia` 为 `宋体`；`Heading 1` 到 `Heading 6` 中文字体 `eastAsia` 为 `黑体`；代码字体西文 `Consolas`，中文 `NSimSun`。每个文本 run 都通过 `w:rFonts` 显式设置字体，不依赖主题字体。
+- 正文样式 `Normal` 西文字体 `Calibri`，中文字体 `eastAsia` 为 `宋体`；`Heading 1` 到 `Heading 6` 中文字体 `eastAsia` 为 `黑体`，西文字体沿用默认模板样式；代码字体西文 `Consolas`，中文 `NSimSun`。每个文本 run 通过 `w:rFonts/@w:eastAsia` 显式设置中文字体；正文与代码 run 同时设置西文字体，标题 run 不覆盖西文字体。
 - 使用 python-docx 默认模板的内置样式，不加载自定义模板。
 - 文档属性 `title` 取参数标题、front matter 的 `title`、文件名去扩展名三者中第一个非空值；均空时为 `document`。`author` 为 `Copree`。
 - 超链接字符使用颜色 `0563C1` 与单下划线。
@@ -76,11 +77,11 @@
 6. 单张文件不超过 5 MB；
 7. 已嵌入图片少于 20 张，且已嵌入图片总字节不超过 20 MB。
 
-转换器在写入图片前再次检查单张大小、数量与总字节上限；超过上限的图片按降级处理。同一图片地址在正文出现多次时每次按一张计数。
+接口层在读取图片字节前按出现顺序模拟转换器的嵌入预算：单张超过 5 MB、已出现 20 次引用或累计超过 20 MB 时跳过读取，由转换器降级。同一图片地址在正文出现多次时每次引用占用一份数量与字节预算，文件字节只读取一次。转换器在写入图片前再次检查单张大小、数量与总字节上限。
 
 ### 降级处理
 
-外链、绝对路径、越界路径、缺失文件、无权限文件、格式不支持（包括 SVG、WebP）、无法解析的图片字节、超限图片都不读取文件字节或发起网络请求。转换器输出可见文本 `[图片说明](地址)`：说明取 alt，alt 为空时用「图片」；地址为 `http`、`https`、`mailto` 时生成可点击超链接，其他地址只输出文本。后续内容继续转换。
+外链、绝对路径、越界路径、缺失文件、无权限文件、格式不支持（包括 SVG、WebP）不读取文件字节，也不发起网络请求。超出单张大小、数量或总字节预算的图片在读取文件内容前按文件元数据大小跳过。转换器输出可见文本 `[图片说明](地址)`：说明取 alt，alt 为空时用「图片」；地址为 `http`、`https`、`mailto` 时生成可点击超链接，其他地址只输出文本。后续内容继续转换。
 
 知识库转换不传图片解析器，正文中的全部图片按降级文本输出。
 
@@ -95,6 +96,7 @@
 | 嵌入图片总字节 | 20 MB | 超出图片降级 |
 
 - 源文件按 UTF-8 解码，非法字节替换为 `U+FFFD` 后继续转换。
+- 知识库正文按字节读取，使用同一 UTF-8 替换规则后转换。
 - 转换失败返回可读原因；接口不返回部分写入的文档字节，服务端日志记录异常堆栈。
 - 转换不修改 `file_metadata` 与 `document_meta`，不写临时文件，不增加文件配额。
 
@@ -133,13 +135,14 @@
 - 知识库条目或正文文件不存在返回 `404`。
 - 文件名取条目标题去掉 `.md` / `.markdown` / `.docx` 后加 `.docx`；标题为空时用条目路径文件名。
 - 正文超过 2 MB 或 500,000 字符返回 `413`；不修改知识库条目与文件空间记录。
+- 正文按字节读取，非法 UTF-8 字节替换为 `U+FFFD` 后继续转换。
 
 ## 前端实现
 
 - `frontend/src/utils/markdownExport.ts`：`wordFileName` 生成兜底文件名；`downloadMarkdownAsWord` 与 `downloadKnowledgeAsWord` 调 `api.download`；`wordDownloadErrorText` 从异常提取可读原因。
 - `markdownWordUrl(fileId)` 基于现有 `fileDownloadUrl(fileId)` 拼接 `&format=docx`；世界对话附件链接使用它生成直链。
 - `api.download` 仍负责鉴权、解析 `Content-Disposition` 文件名与 `saveBlob` 落盘；Word 下载复用同一条前端下载通道。
-- 文件预览弹窗的转换失败显示在弹窗头部下方；聊天附件、知识库弹窗的失败通过 `notifyFail` 弹出全局提示。
+- 文件预览弹窗的转换失败显示在弹窗头部下方；聊天附件失败在气泡内显示 4 秒后自动清除；知识库预览弹窗失败在弹窗内显示错误条。
 - 文案键在 `common` 命名空间：`downloadMarkdown`、`downloadAsWord`、`downloadAsWordFailed`、`word`，中文、英文、日文三语齐全。
 
 ## 安全边界
@@ -158,15 +161,14 @@ docker exec -e TEST_DATABASE_URL="postgresql+asyncpg://<用户>:<密码>@postgre
   -w /app ai_group_backend python -m pytest tests/test_markdown_docx.py tests/test_markdown_docx_api.py -q
 ```
 
-`test_markdown_docx.py` 覆盖元素转换、字体、页面、属性、超链接、图片嵌入与降级、限制、非法 UTF-8 与 `extract_document` 读回；`test_markdown_docx_api.py` 覆盖文件与知识库接口的权限、类型、响应头、错误码、图片权限、引用记录与不落库。
+`test_markdown_docx.py` 覆盖元素转换、字体、页面、属性、超链接、图片嵌入与降级、限制、非法 UTF-8 与 `extract_document` 读回；`test_markdown_docx_api.py` 覆盖文件与知识库接口的权限、类型、响应头、错误码、图片权限、图片预取数量与总字节预算、知识库非法 UTF-8 替换、引用记录与不落库。
 
 前端检查：
 
 ```bash
 cd frontend
 ./node_modules/.bin/tsc -p tsconfig.json --noEmit
-node scripts/check-i18n.mjs && node scripts/check-i18n-keys.mjs \
-  && node scripts/check-i18n-parity.mjs && node scripts/check-i18n-hardcoded.mjs
+for s in scripts/check-*.mjs; do node "$s" || exit 1; done
 ```
 
 ## 暂不做

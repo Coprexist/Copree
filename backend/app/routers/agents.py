@@ -1250,22 +1250,27 @@ async def download_agent_knowledge(
     if format not in (None, "", "docx"):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="不支持的下载格式")
 
-    try:
-        entry = await kb.read_entry(db, agent_id, knowledge_id)
-    except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
+    entry = await kb.get_entry(db, agent_id, knowledge_id)
+    if entry is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="文档不存在")
 
-    if not is_markdown_file(entry.get("path") or ""):
+    path = str(entry.path or "")
+    if not is_markdown_file(path):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="只有 Markdown 条目可以转换为 Word")
-    physical = kb.knowledge_root(agent_id) / str(entry.get("path") or "")
+    physical = kb.knowledge_root(agent_id) / path
     if not physical.is_file():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="知识库文件不存在")
+    try:
+        data = physical.read_bytes()
+    except OSError as e:
+        logger.error("读取知识库条目 %s 失败: %s", knowledge_id, e)
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="读取知识库文件失败")
 
     try:
         result, filename = export_knowledge_markdown_to_docx(
-            content=entry.get("content") or "",
-            title=entry.get("title") or "",
-            path=entry.get("path") or "",
+            data=data,
+            title=entry.title or "",
+            path=path,
         )
     except MarkdownDocxError as e:
         code = e.status_code if 400 <= int(e.status_code) < 600 else 500

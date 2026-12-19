@@ -83,10 +83,9 @@ class MarkdownTooLargeError(MarkdownDocxError):
 
 @dataclass
 class ImageAsset:
-    """回调解析出的一张可读图片。suffix 不含点，如 png。"""
+    """回调解析出的一张可读图片字节。"""
 
     data: bytes
-    suffix: str
 
 
 ImageResolver = Callable[[str], ImageAsset | None]
@@ -124,7 +123,6 @@ class _RunStyle:
 class _Context:
     doc: Document
     image_resolver: ImageResolver | None = None
-    source_path: str = ""
     embedded_images: int = 0
     degraded_images: int = 0
     total_image_bytes: int = 0
@@ -337,9 +335,10 @@ def collect_image_targets(markdown: str) -> list[str]:
 # ── 字体与 run 构造 ──────────────────────────────────────────────────────────
 
 
-def _font_pair(font_kind: str) -> tuple[str, str]:
+def _font_pair(font_kind: str) -> tuple[str | None, str]:
+    """返回 (西文字体, 中文字体)；标题西文字体返回 None，沿用默认模板样式。"""
     if font_kind == "heading":
-        return BODY_LATIN_FONT, HEADING_EAST_ASIA_FONT
+        return None, HEADING_EAST_ASIA_FONT
     if font_kind == "code":
         return CODE_LATIN_FONT, CODE_EAST_ASIA_FONT
     return BODY_LATIN_FONT, BODY_EAST_ASIA_FONT
@@ -361,10 +360,11 @@ def _append_xml_run(
     r = OxmlElement("w:r")
     rPr = OxmlElement("w:rPr")
     rFonts = OxmlElement("w:rFonts")
-    rFonts.set(qn("w:ascii"), latin)
-    rFonts.set(qn("w:hAnsi"), latin)
+    if latin:
+        rFonts.set(qn("w:ascii"), latin)
+        rFonts.set(qn("w:hAnsi"), latin)
+        rFonts.set(qn("w:cs"), latin)
     rFonts.set(qn("w:eastAsia"), east_asia)
-    rFonts.set(qn("w:cs"), latin)
     rPr.append(rFonts)
     if style.bold:
         rPr.append(OxmlElement("w:b"))
@@ -674,7 +674,7 @@ def _find_emphasis_close(text: str, start: int, marker: str, underscore: bool) -
                 search = end + len(marker)
                 continue
         if marker == "*" and text.startswith("**", end) and end + 1 < len(text):
-            # 单个 '*' 的闭合不在 '**' 里挑第一个
+            # 单个 '*' 的闭合不匹配 '**' 的开头
             search = end + len(marker)
             continue
         return end
@@ -711,17 +711,18 @@ def _dedent(line: str, columns: int) -> str:
 
 
 def _configure_styles(doc: Document) -> None:
-    """设置默认模板中正文与标题样式的字体。"""
-    def set_fonts(style, east_asia: str) -> None:
-        style.font.name = BODY_LATIN_FONT
+    """设置默认模板中正文与标题的中文字体；标题西文字体沿用模板。"""
+    def set_fonts(style, east_asia: str, latin: str | None = None) -> None:
         rPr = style.element.get_or_add_rPr()
         rFonts = rPr.get_or_add_rFonts()
-        rFonts.set(qn("w:ascii"), BODY_LATIN_FONT)
-        rFonts.set(qn("w:hAnsi"), BODY_LATIN_FONT)
+        if latin:
+            style.font.name = latin
+            rFonts.set(qn("w:ascii"), latin)
+            rFonts.set(qn("w:hAnsi"), latin)
+            rFonts.set(qn("w:cs"), latin)
         rFonts.set(qn("w:eastAsia"), east_asia)
-        rFonts.set(qn("w:cs"), BODY_LATIN_FONT)
 
-    set_fonts(doc.styles["Normal"], BODY_EAST_ASIA_FONT)
+    set_fonts(doc.styles["Normal"], BODY_EAST_ASIA_FONT, latin=BODY_LATIN_FONT)
     for level in range(1, 7):
         name = f"Heading {level}"
         if name in [s.name for s in doc.styles]:
@@ -1207,7 +1208,6 @@ def markdown_to_docx(
     *,
     filename: str = "",
     title: str = "",
-    source_path: str = "",
     image_resolver: ImageResolver | None = None,
 ) -> DocxResult:
     """把 Markdown 文本转换为 docx 字节。"""
@@ -1225,7 +1225,6 @@ def markdown_to_docx(
     ctx = _Context(
         doc=doc,
         image_resolver=image_resolver,
-        source_path=source_path,
     )
     _render_blocks(doc, body.splitlines(), ctx)
     props = doc.core_properties
@@ -1244,25 +1243,28 @@ def markdown_to_docx(
     )
 
 
-def markdown_bytes_to_docx(
-    data: bytes,
-    *,
-    filename: str = "",
-    title: str = "",
-    source_path: str = "",
-    image_resolver: ImageResolver | None = None,
-) -> DocxResult:
-    """检查字节上限、按 UTF-8 解码后转换；非法字节替换为 U+FFFD。"""
+def decode_markdown_bytes(data: bytes) -> str:
+    """检查源文件字节上限并按 UTF-8 解码；非法字节替换为 U+FFFD。"""
     raw = data or b""
     if len(raw) > MAX_MARKDOWN_BYTES:
         raise MarkdownTooLargeError(
             f"Markdown 文件超过 {MAX_MARKDOWN_BYTES // (1024 * 1024)} MB 上限（当前 {len(raw):,} 字节）"
         )
-    text = raw.decode("utf-8", errors="replace")
+    return raw.decode("utf-8", errors="replace")
+
+
+def markdown_bytes_to_docx(
+    data: bytes,
+    *,
+    filename: str = "",
+    title: str = "",
+    image_resolver: ImageResolver | None = None,
+) -> DocxResult:
+    """检查字节上限、按 UTF-8 解码后转换；非法字节替换为 U+FFFD。"""
+    text = decode_markdown_bytes(data)
     return markdown_to_docx(
         text,
         filename=filename,
         title=title,
-        source_path=source_path,
         image_resolver=image_resolver,
     )

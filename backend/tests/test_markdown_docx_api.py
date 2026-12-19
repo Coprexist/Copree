@@ -444,3 +444,84 @@ async def test_knowledge_markdown_downloads_as_docx_and_checks_access(migrated_d
     assert content["content"] == "# 用户手册\n\n- 登录\n- 发消息\n\n![示意图](pic.png)\n"
     assert after_files == before_files
     assert after_file_count == before_file_count
+
+
+# ── 知识库非法 UTF-8 与图片预算 ───────────────────────────────────────────────
+
+
+async def test_knowledge_invalid_utf8_bytes_are_replaced(migrated_db):
+    from app.database import async_session
+    from app.services.agent import knowledge_service as kb
+
+    async with async_session() as db:
+        await _seed(db)
+        entry = await kb.add_entry(db, AGENT_ID, title="乱码文档", filename="bad.md", content="# 占位")
+        await db.commit()
+        knowledge_id = entry["id"]
+        physical = kb.knowledge_root(AGENT_ID) / entry["path"]
+        physical.write_bytes(b"# \xff\xfe ok\n\n\xff" + "正文".encode("utf-8"))
+
+    async with _client() as client:
+        resp = await client.get(
+            f"/agents/{AGENT_ID}/knowledge/{knowledge_id}/download",
+            params={"format": "docx"},
+            headers=_headers(),
+        )
+    assert resp.status_code == 200, resp.text
+    doc = Document(io.BytesIO(resp.content))
+    body = "\n".join(p.text for p in doc.paragraphs)
+    assert "ok" in body and "正文" in body
+    assert "\ufffd" in body
+
+
+async def test_image_prefetch_respects_count_and_total_byte_budget(migrated_db, monkeypatch):
+    from app.database import async_session
+    from app.services.content import markdown_export
+    from app.services.content.markdown_export import resolve_markdown_images
+
+    md_lines = [f"![图{i}](images/p{i}.png)" for i in range(21)]
+    md = "\n\n".join(md_lines).encode("utf-8")
+    async with async_session() as db:
+        await _seed(db)
+        _write("users/900001/files/gallery.md", md)
+        for i in range(21):
+            _write(f"users/900001/files/images/p{i}.png", TINY_PNG)
+        await _add_file(db, MD_FILE, "users/900001/files/gallery.md", size=len(md))
+        for i in range(21):
+            await _add_file(
+                db, 900201 + i, f"users/900001/files/images/p{i}.png",
+                mime_type="image/png", size=len(TINY_PNG),
+            )
+
+    async with _client() as client:
+        resp = await client.get(
+            f"/fs/download/{MD_FILE}", params={"format": "docx"}, headers=_headers(),
+        )
+    assert resp.status_code == 200, resp.text
+    doc = Document(io.BytesIO(resp.content))
+    assert len(doc.inline_shapes) == 20
+    body = "\n".join(p.text for p in doc.paragraphs)
+    assert "[图20](images/p20.png)" in body
+    assert "[图19](images/p19.png)" not in body
+
+    async with async_session() as db:
+        prefetched = await resolve_markdown_images(
+            db,
+            source_path="users/900001/files/gallery.md",
+            markdown=md.decode("utf-8"),
+            user_id=OWNER,
+        )
+    assert len(prefetched) == 20
+    assert "images/p20.png" not in prefetched
+
+    # 总字节预算：两张图片只允许读取第一张，第二张在读取前跳过
+    monkeypatch.setattr(markdown_export, "MAX_IMAGE_TOTAL_BYTES", len(TINY_PNG))
+    two = "\n\n".join(md_lines[:2])
+    async with async_session() as db:
+        prefetched = await resolve_markdown_images(
+            db,
+            source_path="users/900001/files/gallery.md",
+            markdown=two,
+            user_id=OWNER,
+        )
+    assert list(prefetched) == ["images/p0.png"]
