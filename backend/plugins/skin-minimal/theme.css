@@ -1,0 +1,148 @@
+/* 简约：无阴影平面材质、细描边与小圆角；场景只填充画布，不绘制装饰。 */
+
+& { --r-composer: 6px; }
+
+& .app-shell,
+& .app-main,
+& .page-canvas,
+& .chat-canvas {
+  background-color: transparent;
+}
+
+& .theme-scene {
+  display: block;
+  background-color: rgb(var(--tw-canvas));
+}
+
+& h1,
+& h2,
+& h3 {
+  letter-spacing: -.01em;
+}
+
+& .top-bar {
+  background: rgb(var(--tw-surface) / .84);
+  border-bottom: 1px solid rgb(var(--tw-border) / .5);
+  box-shadow: none;
+}
+
+& .sidebar-surface {
+  background-color: color-mix(in srgb, var(--tw-sidebar) 88%, transparent);
+  border-right-color: rgb(var(--tw-border) / .45);
+}
+
+& .chatlist-surface {
+  background-color: color-mix(in srgb, var(--tw-chatlist) 88%, transparent);
+  border-right-color: rgb(var(--tw-border) / .45);
+}
+
+& .contacts-surface {
+  background-color: transparent;
+}
+
+& .card {
+  background: rgb(var(--tw-surface) / .78);
+  border: 1px solid rgb(var(--tw-border) / .65);
+  border-radius: 12px;
+  box-shadow: none;
+}
+
+& .elev-sm,
+& .elev-md,
+& .elev-lg,
+& .elev-xl,
+& .elev-2xl {
+  box-shadow: none;
+}
+
+& .btn {
+  border-radius: 6px;
+}
+
+& :where(.icon-btn:not(.icon-btn-pill), .icon-btn-sm:not(.icon-btn-pill), .icon-btn-lg:not(.icon-btn-pill)) {
+  border-radius: 6px;
+}
+
+& .field {
+  background: rgb(var(--tw-surface) / .72);
+  border-color: rgb(var(--tw-border) / .65);
+  border-radius: 6px;
+}
+
+& .field-sm,
+& .field-lg {
+  border-radius: 6px;
+}
+
+& textarea.field {
+  border-radius: 8px;
+}
+
+& .chip {
+  border-radius: 4px;
+}
+
+& .list-divide > * + * {
+  border-top-color: rgb(var(--tw-border) / .45);
+}
+
+& .list-active-bar.is-active {
+  border-left-color: rgb(var(--tw-primary-500));
+}
+
+& ::selection {
+  background: rgb(var(--tw-primary-500) / .2);
+}
+
+&.dark .card {
+  background: rgb(var(--tw-surface) / .74);
+  border-color: rgb(var(--tw-border) / .55);
+  box-shadow: none;
+}
+
+&.dark .top-bar {
+  border-bottom-color: rgb(var(--tw-border) / .42);
+}
+
+&.dark .field {
+  background: rgb(var(--tw-surface) / .62);
+}
+
+/* 收起态会话栏：透明按钮与细描边选中框。 */
+& .chatlist-surface.is-rail {
+  background-color: color-mix(in srgb, var(--tw-chatlist) 76%, transparent);
+  border-right-color: rgb(var(--tw-border) / .5);
+}
+
+& .chatlist-surface.is-rail .top-bar {
+  background: rgb(var(--tw-surface) / .55);
+  border-bottom: 1px solid rgb(var(--tw-border) / .45);
+  box-shadow: none;
+}
+
+& .chatlist-surface.is-rail .icon-btn-sm {
+  width: 28px;
+  height: 28px;
+  border: 1px solid rgb(var(--tw-border) / .6);
+  border-radius: 6px;
+  background: transparent;
+  color: rgb(var(--tw-text-secondary));
+}
+
+& .chatlist-rail-divider {
+  background-color: rgb(var(--tw-border) / .5);
+}
+
+& .chatlist-rail-fold {
+  background: transparent;
+  color: rgb(var(--tw-text-muted));
+}
+
+& .chatlist-rail-fold:hover {
+  background: rgb(var(--tw-elevated) / .7);
+  color: rgb(var(--tw-text-primary));
+}
+
+& .chatlist-rail-item.is-active {
+  box-shadow: 0 0 0 2px rgb(var(--tw-border) / .7);
+}

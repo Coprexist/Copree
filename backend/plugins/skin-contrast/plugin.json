@@ -1,0 +1,11 @@
+{
+  "id": "skin-contrast",
+  "name": "高对比",
+  "description": "高对比主题提高文字、边框与按钮对比度，使用粗描边、硬阴影与零圆角，不包含动画。",
+  "version": "1.0.0",
+  "author": "Copree",
+  "category": "skin",
+  "icon": "Contrast",
+  "css": "theme.css",
+  "default_enabled": true
+}

@@ -134,7 +134,7 @@ export default function PluginMarketSection() {
 
   const q = keyword.trim().toLowerCase()
   const list = packages.filter(p => {
-    // 类别是商城的一等筛选：表情包、皮肤、技能各自看一眼，别全堆在一起
+    // 类别是商城的筛选维度：表情包、主题与技能分别筛选。
     if (category !== 'all' && (p.manifest?.category || 'other') !== category) return false
     if (!q) return true
     const m = p.manifest
@@ -268,7 +268,7 @@ export default function PluginMarketSection() {
       {/* 详情抽屉：安装前把 manifest 摊开（作者/版本/配置入口/校验值/文件清单） */}
       {detail && (
         <Dialog layer="drawer" className="flex justify-end" onClose={() => setDetail(null)}>
-          <div className="h-full w-full max-w-md bg-surface border-l border-border shadow-2xl overflow-y-auto">
+          <div className="h-full w-full max-w-md bg-surface border-l border-border elev-2xl overflow-y-auto">
             <div className="sticky top-0 bg-surface border-b border-border px-4 py-3 flex items-center justify-between">
               <span className="text-sm font-semibold text-textPrimary truncate">
                 {detail.manifest?.name || detail.file_name}

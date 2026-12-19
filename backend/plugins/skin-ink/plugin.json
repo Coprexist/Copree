@@ -1,0 +1,11 @@
+{
+  "id": "skin-ink",
+  "name": "松烟",
+  "description": "松烟主题使用一张静态的纯灰淡墨山水场景，包含山峦、山腰云雾与水下倒影。山体由柔边色块构成，不绘制轮廓线，山脊最高点位于画面 40% 高度以下，与纸底明度差不超过 20%；深色场景包含冷月，卡片使用小圆角与细墨边。",
+  "version": "1.0.0",
+  "author": "Copree",
+  "category": "skin",
+  "icon": "Feather",
+  "css": "theme.css",
+  "default_enabled": true
+}

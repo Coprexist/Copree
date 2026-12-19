@@ -1,0 +1,120 @@
+{
+  "runtime": "css-filters",
+  "config_schema": {
+    "scope": {
+      "type": "select",
+      "title": {
+        "zh": "应用范围",
+        "en": "Scope",
+        "ja": "適用範囲"
+      },
+      "default": "ui",
+      "options": [
+        {
+          "value": "ui",
+          "label": {
+            "zh": "界面元素",
+            "en": "Interface elements",
+            "ja": "画面要素"
+          }
+        },
+        {
+          "value": "images",
+          "label": {
+            "zh": "仅图片",
+            "en": "Images only",
+            "ja": "画像のみ"
+          }
+        },
+        {
+          "value": "all",
+          "label": {
+            "zh": "全部内容",
+            "en": "Everything",
+            "ja": "すべて"
+          }
+        }
+      ]
+    },
+    "blur": {
+      "type": "filter",
+      "title": {
+        "zh": "模糊",
+        "en": "Blur",
+        "ja": "ぼかし"
+      }
+    },
+    "brightness": {
+      "type": "filter",
+      "title": {
+        "zh": "亮度",
+        "en": "Brightness",
+        "ja": "明るさ"
+      }
+    },
+    "contrast": {
+      "type": "filter",
+      "title": {
+        "zh": "对比度",
+        "en": "Contrast",
+        "ja": "コントラスト"
+      }
+    },
+    "drop-shadow": {
+      "type": "filter",
+      "title": {
+        "zh": "投影",
+        "en": "Drop shadow",
+        "ja": "ドロップシャドウ"
+      }
+    },
+    "grayscale": {
+      "type": "filter",
+      "title": {
+        "zh": "灰度",
+        "en": "Grayscale",
+        "ja": "グレースケール"
+      }
+    },
+    "hue-rotate": {
+      "type": "filter",
+      "title": {
+        "zh": "色相旋转",
+        "en": "Hue rotation",
+        "ja": "色相"
+      }
+    },
+    "invert": {
+      "type": "filter",
+      "title": {
+        "zh": "反色",
+        "en": "Invert",
+        "ja": "反転"
+      }
+    },
+    "opacity": {
+      "type": "filter",
+      "title": {
+        "zh": "透明度",
+        "en": "Opacity",
+        "ja": "不透明度"
+      }
+    },
+    "saturate": {
+      "type": "filter",
+      "title": {
+        "zh": "饱和度",
+        "en": "Saturation",
+        "ja": "彩度"
+      }
+    },
+    "sepia": {
+      "type": "filter",
+      "title": {
+        "zh": "棕褐色",
+        "en": "Sepia",
+        "ja": "セピア"
+      }
+    }
+  }
+}

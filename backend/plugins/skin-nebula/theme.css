@@ -1,0 +1,223 @@
+/* 星云：三色星云团、明暗星点与流星，场景静态绘制。 */
+
+& {
+  --nb-a: 129 110 220;
+  --nb-b: 236 130 190;
+  --nb-c: 80 170 200;
+  --nb-star: 76 56 132;
+  --nb-star-a: .55;
+  --nb-haze: 255 255 255;
+  --nb-haze-a: .35;
+  --nb-ga: .22;
+  --nb-gb: .18;
+  --nb-gc: .18;
+  --nb-shadow: 62 38 110;
+}
+&.dark {
+  --nb-a: 138 102 250;
+  --nb-b: 232 92 170;
+  --nb-c: 58 166 228;
+  --nb-star: 255 250 255;
+  --nb-star-a: .9;
+  --nb-haze: 90 70 160;
+  --nb-haze-a: .18;
+  --nb-ga: .38;
+  --nb-gb: .32;
+  --nb-gc: .28;
+  --nb-shadow: 0 0 0;
+}
+
+& .app-shell,
+& .app-main,
+& .page-canvas,
+& .chat-canvas {
+  background-color: transparent;
+}
+
+& .theme-scene {
+  display: block;
+  background-color: rgb(var(--tw-canvas));
+  background-image: radial-gradient(ellipse 90% 70% at 50% 0%, rgb(var(--nb-haze) / var(--nb-haze-a)), transparent 70%);
+  background-repeat: no-repeat;
+}
+
+& .theme-scene::before {
+  content: "";
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 30vh;
+  background: radial-gradient(ellipse 70% 100% at 50% 100%, rgb(var(--nb-c) / var(--nb-gc)), transparent 72%);
+}
+
+& .theme-scene::after {
+  content: "";
+  position: absolute;
+  top: 16%;
+  left: 8%;
+  width: 170px;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgb(var(--nb-star) / .9));
+  opacity: 0;
+  transform: translate3d(0, 0, 0) rotate(-24deg);
+}
+
+& .theme-scene-layer:nth-child(1) {
+  background-image:
+    radial-gradient(ellipse 44% 40% at 28% 30%, rgb(var(--nb-a) / var(--nb-ga)), transparent 68%),
+    radial-gradient(ellipse 40% 36% at 72% 64%, rgb(var(--nb-b) / var(--nb-gb)), transparent 68%),
+    radial-gradient(ellipse 46% 38% at 50% 84%, rgb(var(--nb-c) / var(--nb-gc)), transparent 70%);
+  opacity: .85;
+  transform: translate3d(-2%, 1%, 0);
+}
+
+& .theme-scene-layer:nth-child(2)::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image:
+    radial-gradient(1.4px 1.4px at 24px 36px, rgb(var(--nb-star) / var(--nb-star-a)) 0 70%, transparent 100%),
+    radial-gradient(1px 1px at 118px 84px, rgb(var(--nb-star) / var(--nb-star-a)) 0 70%, transparent 100%),
+    radial-gradient(1.6px 1.6px at 204px 148px, rgb(var(--nb-star) / var(--nb-star-a)) 0 70%, transparent 100%),
+    radial-gradient(1px 1px at 288px 228px, rgb(var(--nb-star) / var(--nb-star-a)) 0 70%, transparent 100%);
+  background-size: 340px 300px;
+  opacity: .85;
+}
+
+& .theme-scene-layer:nth-child(2)::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image:
+    radial-gradient(2px 2px at 60px 80px, rgb(var(--nb-star) / var(--nb-star-a)) 0 70%, transparent 100%),
+    radial-gradient(1.3px 1.3px at 300px 190px, rgb(var(--nb-star) / var(--nb-star-a)) 0 70%, transparent 100%),
+    radial-gradient(1.8px 1.8px at 470px 60px, rgb(var(--nb-star) / var(--nb-star-a)) 0 70%, transparent 100%);
+  background-size: 560px 420px;
+  opacity: .7;
+}
+
+& h1,
+& h2,
+& h3 {
+  letter-spacing: .01em;
+}
+
+& .top-bar {
+  background: rgb(var(--tw-surface) / .74);
+  border-bottom: 1px solid rgb(var(--tw-primary-300) / .24);
+  box-shadow: none;
+}
+
+& .sidebar-surface {
+  background-color: color-mix(in srgb, var(--tw-sidebar) 82%, transparent);
+  border-right-color: rgb(var(--tw-primary-400) / .2);
+}
+
+& .chatlist-surface {
+  background-color: color-mix(in srgb, var(--tw-chatlist) 84%, transparent);
+  border-right-color: rgb(var(--tw-primary-400) / .2);
+}
+
+& .contacts-surface {
+  background-color: transparent;
+}
+
+& .card {
+  background: rgb(var(--tw-surface) / .82);
+  border: 1px solid rgb(var(--tw-primary-400) / .2);
+  border-radius: 22px;
+  box-shadow: 0 24px 50px -32px rgb(var(--nb-shadow) / .55);
+}
+
+&.dark .card {
+  background: rgb(var(--tw-surface) / .74);
+  border-color: rgb(var(--tw-primary-300) / .22);
+  box-shadow: 0 26px 54px -32px rgb(0 0 0 / .9);
+}
+
+& .btn-primary {
+  background: linear-gradient(135deg, rgb(var(--tw-primary-500)), rgb(var(--tw-primary-700)));
+  box-shadow: 0 6px 20px -10px rgb(var(--tw-primary-500) / .8);
+}
+
+& .btn-primary:hover {
+  background: linear-gradient(135deg, rgb(var(--tw-primary-600)), rgb(var(--tw-primary-800)));
+}
+
+& .field {
+  background: rgb(var(--tw-surface) / .55);
+  border-color: rgb(var(--tw-primary-400) / .26);
+  border-radius: 12px;
+}
+
+& .field-sm,
+& .field-lg {
+  border-radius: 12px;
+}
+
+& textarea.field {
+  border-radius: 14px;
+}
+
+& .list-divide > * + * {
+  border-top-color: rgb(var(--tw-primary-400) / .16);
+}
+
+& .list-active-bar.is-active {
+  border-left-color: rgb(var(--tw-primary-400));
+  box-shadow: 0 0 14px rgb(var(--tw-primary-500) / .55);
+}
+
+& ::selection {
+  background: rgb(var(--tw-primary-500) / .24);
+}
+
+&.dark .top-bar {
+  border-bottom-color: rgb(var(--tw-primary-300) / .18);
+}
+
+&.dark .field {
+  background: rgb(var(--tw-surface) / .45);
+  border-color: rgb(var(--tw-primary-300) / .3);
+}
+
+/* 收起态会话栏：星云玻璃、辉光分隔线与发光选中框。 */
+& .chatlist-surface.is-rail {
+  background-color: color-mix(in srgb, var(--tw-chatlist) 66%, transparent);
+  border-right-color: rgb(var(--tw-primary-400) / .24);
+  box-shadow: inset -1px 0 0 rgb(var(--tw-primary-300) / .18);
+}
+
+& .chatlist-surface.is-rail .top-bar {
+  background: rgb(var(--tw-surface) / .5);
+  border-bottom: 1px solid rgb(var(--tw-primary-300) / .22);
+  box-shadow: none;
+}
+
+& .chatlist-surface.is-rail .icon-btn-sm {
+  width: 28px;
+  height: 28px;
+  border: 1px solid rgb(var(--tw-primary-300) / .28);
+  border-radius: 12px;
+  background: rgb(var(--tw-surface) / .48);
+  color: rgb(var(--tw-primary-400));
+}
+
+& .chatlist-rail-divider {
+  background-color: transparent;
+  background-image: linear-gradient(90deg, transparent, rgb(var(--tw-primary-400) / .35) 20%, rgb(var(--tw-primary-400) / .35) 80%, transparent);
+  box-shadow: 0 0 10px rgb(var(--tw-primary-500) / .3);
+}
+
+& .chatlist-rail-fold {
+  background: linear-gradient(to bottom, rgb(var(--tw-primary-500) / .2), transparent);
+  color: rgb(var(--tw-primary-400));
+}
+
+& .chatlist-rail-item.is-active {
+  box-shadow: 0 0 0 2px rgb(var(--tw-primary-400)), 0 0 16px rgb(var(--tw-primary-500) / .65);
+}
+
+&.dark .chatlist-surface.is-rail .icon-btn-sm {
+  background: rgb(var(--tw-surface) / .55);
+  color: rgb(var(--tw-primary-300));
+}

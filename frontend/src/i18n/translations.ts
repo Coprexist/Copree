@@ -56,6 +56,7 @@ import { outlineZh, outlineEn, outlineJa } from './ns/outline'
 import { updateZh, updateEn, updateJa } from './ns/update'
 import { apiConfigZh, apiConfigEn, apiConfigJa } from './ns/apiConfig'
 import { voiceCallZh, voiceCallEn, voiceCallJa } from './ns/voiceCall'
+import { appearanceZh, appearanceEn, appearanceJa } from './ns/appearance'
 
 export type { TranslationDict, NamespacedDict } from './types'
 
@@ -74,7 +75,7 @@ export const translations: Record<Lang, NamespacedDict> = {
     outline: outlineZh, update: updateZh, apiConfig: apiConfigZh,
     configFallback: configFallbackZh, releaseNotes: releaseNotesZh,
     agentEndpoint: agentEndpointZh, tokens: tokensZh,
-    voiceCall: voiceCallZh,
+    voiceCall: voiceCallZh, appearance: appearanceZh,
   },
   en: {
     common: commonEn, nav: navEn, sidebar: sidebarEn, notFound: notFoundEn,
@@ -90,7 +91,7 @@ export const translations: Record<Lang, NamespacedDict> = {
     outline: outlineEn, update: updateEn, apiConfig: apiConfigEn,
     configFallback: configFallbackEn, releaseNotes: releaseNotesEn,
     agentEndpoint: agentEndpointEn, tokens: tokensEn,
-    voiceCall: voiceCallEn,
+    voiceCall: voiceCallEn, appearance: appearanceEn,
   },
   ja: {
     common: commonJa, nav: navJa, sidebar: sidebarJa, notFound: notFoundJa,
@@ -106,7 +107,7 @@ export const translations: Record<Lang, NamespacedDict> = {
     outline: outlineJa, update: updateJa, apiConfig: apiConfigJa,
     configFallback: configFallbackJa, releaseNotes: releaseNotesJa,
     agentEndpoint: agentEndpointJa, tokens: tokensJa,
-    voiceCall: voiceCallJa,
+    voiceCall: voiceCallJa, appearance: appearanceJa,
   },
 }
 

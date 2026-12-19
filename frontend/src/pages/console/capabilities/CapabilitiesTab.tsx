@@ -6,6 +6,7 @@ import { Wrench, Brain, Backpack, Plug } from 'lucide-react'
 import { Button, UnderlineTabs } from '../../../components/ui'
 import SkillBackpack from '../../../components/SkillBackpack'
 import PluginManager from './PluginManager'
+import { notifyFail } from '../../../utils/toast'
 
 // ─── 类型 ────────────────────────────────────────────
 
@@ -231,7 +232,7 @@ function SkillManagementTab() {
         s.id === skillId ? { ...s, is_enabled: !currentEnabled } : s
       ))
     } catch {
-      alert(t('admin:skillsToggleFailed'))
+      notifyFail(t('admin:skillsToggleFailed'))
     }
   }
 
@@ -278,14 +279,14 @@ function SkillManagementTab() {
                 <tr key={skill.id} className="border-b border-border hover:bg-elevated transition-colors">
                   <td className="px-3 py-2.5 font-medium text-textPrimary">{skill.name}</td>
                   <td className="px-3 py-2.5">
-                    <span className="text-xs px-2 py-0.5 rounded bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400">
+                    <span className="text-xs px-2 py-0.5 rounded bg-elevated text-textSecondary">
                       {SKILL_TYPE_LABELS[skill.skill_type] || skill.skill_type}
                     </span>
                   </td>
                   <td className="px-3 py-2.5">
                     <span className={`text-xs px-2 py-0.5 rounded ${skill.is_enabled
                       ? 'bg-mint-100 text-mint-700 dark:bg-mint-900/30 dark:text-mint-400'
-                      : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-500'
+                      : 'bg-elevated text-textMuted'
                     }`}>
                       {skill.is_enabled ? '已启用' : '已禁用'}
                     </span>

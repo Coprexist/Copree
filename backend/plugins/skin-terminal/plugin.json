@@ -1,0 +1,11 @@
+{
+  "id": "skin-terminal",
+  "name": "终端",
+  "description": "终端主题使用等宽字体、44 像素竖向网格、柔光与光标。",
+  "version": "1.0.0",
+  "author": "Copree",
+  "category": "skin",
+  "icon": "Terminal",
+  "css": "theme.css",
+  "default_enabled": true
+}

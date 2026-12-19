@@ -1,0 +1,11 @@
+{
+  "id": "skin-paper",
+  "name": "纸笺",
+  "description": "纸笺主题使用宣纸暖底、信笺横线与朱印，消息区显示暖色纸纹与光斑。",
+  "version": "1.0.0",
+  "author": "Copree",
+  "category": "skin",
+  "icon": "ScrollText",
+  "css": "theme.css",
+  "default_enabled": true
+}

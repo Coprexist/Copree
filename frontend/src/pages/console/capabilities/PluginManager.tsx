@@ -11,7 +11,7 @@ import DshBridgeTab from './DshBridgeTab'
 import PluginDetailPanel, { type PluginEntry } from './PluginDetailPanel'
 import PluginStorageSection from './PluginStorageSection'
 import Toggle from '../../../components/Toggle'
-import type { PluginView } from '../../../utils/skin'
+import type { PluginServiceState, PluginView } from '../../../utils/appearance/types'
 import { CATEGORY_ICON, CATEGORY_LABEL_KEY } from '../../../utils/pluginCategories'
 import { invalidateEmojiPacks } from '../../../utils/emojiPacks'
 
@@ -38,7 +38,7 @@ const STATUS_CLASS: Record<Tone, string> = {
 /** 状态点：一眼看出"在不在跑"，文字紧跟其后（Chrome 扩展页/VS Code 都是这个组合） */
 const DOT_CLASS: Record<Tone, string> = {
   mint: 'bg-mint-400',
-  muted: 'bg-gray-400',
+  muted: 'bg-textMuted',
   accent: 'bg-amber-400',
   rose: 'bg-rose-400',
 }
@@ -76,6 +76,7 @@ export default function PluginManager() {
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
 
   const [contentPlugins, setContentPlugins] = useState<PluginView[]>([])
+  const [serviceById, setServiceById] = useState<Record<string, PluginServiceState>>({})
   const [contentLoading, setContentLoading] = useState(false)
   const [contentToggling, setContentToggling] = useState<string | null>(null)
   const [builtins, setBuiltins] = useState<Plugin[]>([])
@@ -107,11 +108,34 @@ export default function PluginManager() {
     }
   }
 
-  useEffect(() => { fetchContentPlugins(); fetchBuiltins() }, [])
+  // 服务插件运行态来自快照接口；与目录列表分开读取，目录接口不再承担慢速状态查询。
+  const fetchServiceStatus = async () => {
+    try {
+      const data = await api.get<{ services: Record<string, PluginServiceState> }>('/plugins/service-status')
+      setServiceById(data.services || {})
+    } catch {
+      // 快照读取失败时保留上一次状态；下一次轮询继续。
+    }
+  }
 
-  // 内置服务有运行态，轮询刷新（目录插件的运行态跟着实例列表走）
+  const reloadAll = async () => {
+    await Promise.all([fetchContentPlugins(), fetchBuiltins(), fetchServiceStatus()])
+  }
+
   useEffect(() => {
-    const iv = setInterval(fetchBuiltins, 5000)
+    void reloadAll()
+    // 打开控制台时请求后台刷新一次快照；显式启停会在操作后立即更新 running。
+    void api.post('/plugins/service-status/refresh').catch(() => {})
+  }, [])
+
+  // 内置服务与服务插件快照每 5 秒刷新；快照接口只读数据库，不发外部请求。
+  useEffect(() => {
+    const tick = () => {
+      if (document.visibilityState !== 'visible') return
+      void fetchBuiltins()
+      void fetchServiceStatus()
+    }
+    const iv = setInterval(tick, 5000)
     return () => clearInterval(iv)
   }, [])
 
@@ -121,7 +145,8 @@ export default function PluginManager() {
     try {
       const res: any = await api.post(`/plugins/${plugin.id}/toggle`)
       setMessage({ type: 'success', text: res.message || '' })
-      await fetchContentPlugins()
+      await reloadAll()
+      void api.post('/plugins/service-status/refresh').catch(() => {})
       invalidateEmojiPacks()      // 表情包目录已变，输入框缓存失效
     } catch (e: any) {
       setMessage({ type: 'error', text: `${e?.message || e}` })
@@ -150,7 +175,8 @@ export default function PluginManager() {
     try {
       const res: any = await api.post('/plugins/rescan')
       setMessage({ type: 'success', text: res.message || '' })
-      await fetchContentPlugins()
+      await reloadAll()
+      void api.post('/plugins/service-status/refresh').catch(() => {})
     } catch (e: any) {
       setMessage({ type: 'error', text: `${e?.message || e}` })
     } finally {
@@ -180,7 +206,11 @@ export default function PluginManager() {
     },
   ]
 
-  const dirEntries: PluginEntry[] = contentPlugins.map(p => ({
+  const mergedPlugins = contentPlugins.map(p => (
+    p.category === 'service' && serviceById[p.id] ? { ...p, service: serviceById[p.id] } : p
+  ))
+
+  const dirEntries: PluginEntry[] = mergedPlugins.map(p => ({
     key: `dir:${p.id}`, kind: 'dir', id: p.id, name: p.name, description: p.description,
     category: p.category, categoryLabel: label(p.category), version: p.version, builtin: p.builtin,
     author: p.author,
@@ -230,7 +260,8 @@ export default function PluginManager() {
     try {
       await api.delete('/plugins/store/installed/' + encodeURIComponent(entry.id))
       setMessage({ type: 'success', text: t('tool:store.uninstallSuccess', { name: entry.name }) })
-      await Promise.all([fetchContentPlugins(), fetchBuiltins()])
+      await reloadAll()
+      void api.post('/plugins/service-status/refresh').catch(() => {})
       invalidateEmojiPacks()
     } catch (e: any) {
       setMessage({ type: 'error', text: e?.detail || e?.message || String(e) })
@@ -252,7 +283,7 @@ export default function PluginManager() {
             {/* 网络抖一下（后端重启/断网）时给个重试，别让人只能刷页面 */}
             {message.type === 'error' && (
               <button
-                onClick={async () => { setMessage(null); await fetchContentPlugins(); await fetchBuiltins() }}
+                onClick={async () => { setMessage(null); await reloadAll() }}
                 className="text-xs underline hover:no-underline shrink-0"
               >
                 {t('tool:plugin.retry')}
@@ -389,7 +420,7 @@ export default function PluginManager() {
         <PluginDetailPanel
           entry={openEntry}
           onClose={() => setOpenKey(null)}
-          onReload={async () => { await fetchContentPlugins(); await fetchBuiltins() }}
+          onReload={reloadAll}
           onMessage={setMessage}
         />
       )}

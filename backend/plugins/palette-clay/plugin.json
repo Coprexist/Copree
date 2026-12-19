@@ -1,0 +1,10 @@
+{
+  "id": "palette-clay",
+  "name": "陶土",
+  "description": "暖陶土色系配色，主色、气泡与光晕取自纸笺样式。",
+  "version": "1.0.0",
+  "author": "Copree",
+  "category": "palette",
+  "icon": "Palette",
+  "default_enabled": true
+}

@@ -1,0 +1,11 @@
+{
+  "id": "skin-minimal",
+  "name": "简约",
+  "description": "简约主题使用无阴影平面材质、细描边与小圆角；场景只填充画布，不绘制装饰。",
+  "version": "1.0.0",
+  "author": "Copree",
+  "category": "skin",
+  "icon": "Minus",
+  "css": "theme.css",
+  "default_enabled": true
+}

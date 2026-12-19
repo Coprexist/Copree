@@ -1,0 +1,10 @@
+{
+  "id": "palette-tide",
+  "name": "海蓝",
+  "description": "海蓝色系配色，主色、气泡与光晕取自晴川样式。",
+  "version": "1.0.0",
+  "author": "Copree",
+  "category": "palette",
+  "icon": "Waves",
+  "default_enabled": true
+}

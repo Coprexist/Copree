@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { AlertTriangle, CheckCircle2, ExternalLink, History, KeyRound, Loader2, MessageSquare, Plug, QrCode, RefreshCw, UserCheck } from 'lucide-react'
 import { api } from '../../api/client'
+import { mergePairingSnapshots } from '../../utils/channelPairing'
 import { useLang, useT } from '../../i18n/I18nContext'
 import type { Lang } from '../../i18n/languages'
 import { Button, Card, Input, SecretInput, Select, UnderlineTabs, confirmAsync, usePaged } from '../ui'
@@ -98,6 +99,8 @@ interface ChannelView {
   approved: { id: number; origin: string; nickname: string; approved_at: string | null }[]
   blocked: { id: number; origin: string; nickname: string }[]
   group_options: { id: number; name: string }[]
+  /** 最近一次状态采集时间（UTC ISO）；没有采集记录时为 null。 */
+  status_collected_at?: string | null
 }
 
 const POLICY_KEYS = ['pairing', 'owner', 'open', 'off'] as const
@@ -115,7 +118,7 @@ const POLICY_HINT_KEY: Record<string, string> = {
   off: 'tool:channel.policy_offHint',
 }
 
-const DOT: Record<string, string> = { mint: 'bg-mint-400', accent: 'bg-primary-400', muted: 'bg-gray-400' }
+const DOT: Record<string, string> = { mint: 'bg-mint-400', accent: 'bg-primary-400', muted: 'bg-textMuted' }
 const TEXT: Record<string, string> = { mint: 'text-mint-400', accent: 'text-primary-400', muted: 'text-textMuted' }
 
 /** 插件文案自带三语，缺哪个就退回中文那一份 */
@@ -250,7 +253,7 @@ function PairingBlock({ pending, approved, blocked, busy, approve, approveByCode
         <div className="space-y-1">
           {grantList.rows.map(g => (
             <div key={g.kind + ':' + g.id} className={'grid grid-cols-[auto_1fr_auto] items-center gap-2 text-3xs ' + (g.kind === 'approved' ? 'text-textSecondary' : 'text-textMuted')}>
-              <span className={'w-1.5 h-1.5 rounded-full ' + (g.kind === 'approved' ? 'bg-mint-400' : 'bg-gray-400')} />
+              <span className={'w-1.5 h-1.5 rounded-full ' + (g.kind === 'approved' ? 'bg-mint-400' : 'bg-textMuted')} />
               <span className="min-w-0 truncate">
                 {t(g.kind === 'approved' ? 'tool:channel.ownerRow' : 'tool:channel.blockedRow', { name: g.nickname || tail(g.origin) })}
               </span>
@@ -283,6 +286,7 @@ export default function ChannelCard({ agentId, showTitle = true }: { agentId: nu
   const [activeId, setActiveId] = useState('')
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState('')
+  const [pairRefreshing, setPairRefreshing] = useState(false)
   const [msg, setMsg] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null)
   // 草稿按通道分开存：切换子项时，另一条通道填了一半的内容不会被带过去
   const [configSection, setConfigSection] = useState('')   // 配置块的当前页签（接入/回复/额度/私聊）
@@ -292,6 +296,24 @@ export default function ChannelCard({ agentId, showTitle = true }: { agentId: nu
   const [newGroupName, setNewGroupName] = useState<Record<string, string>>({})
   /** 使用轨迹：默认看人话，点一下看模型实际传的原文 */
   const [activityRaw, setActivityRaw] = useState(false)
+
+  // 同一条通道同时只允许一次状态采集；后到的请求复用正在进行的结果。
+  const refreshingRef = useRef<Set<string>>(new Set())
+  const refreshStatus = useCallback(async (pluginId: string) => {
+    if (!pluginId || refreshingRef.current.has(pluginId)) return
+    refreshingRef.current.add(pluginId)
+    try {
+      const r = await api.post<{ channel: ChannelView }>(
+        '/me/agents/' + agentId + '/channels/' + pluginId + '/refresh-status', {},
+      )
+      const next = r?.channel
+      if (next) setViews(prev => prev.map(v => (v.plugin_id === pluginId ? { ...v, ...next } : v)))
+    } catch {
+      // 采集失败时保留当前视图；下一次打开或轮询继续尝试。
+    } finally {
+      refreshingRef.current.delete(pluginId)
+    }
+  }, [agentId])
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -323,12 +345,14 @@ export default function ChannelCard({ agentId, showTitle = true }: { agentId: nu
       setDrafts(nextDrafts)
       setSecrets(nextSecrets)
       setGroupMode(nextMode)
+      // 视图读取快照；打开页面时显式采集一次各通道的最新状态。
+      for (const v of list) void refreshStatus(v.plugin_id)
     } catch (e: any) {
       setMsg({ tone: 'err', text: e?.message || String(e) })
     } finally {
       setLoading(false)
     }
-  }, [agentId])
+  }, [agentId, refreshStatus])
 
   useEffect(() => { load() }, [load])
 
@@ -343,10 +367,12 @@ export default function ChannelCard({ agentId, showTitle = true }: { agentId: nu
   const hostedPending = Boolean(hostedEndpoint?.held_by_platform
     && (!hostedEndpoint?.logged_in || !hostedEndpoint?.bot_name))
   useEffect(() => {
-    if (!hostedPending) return
-    const timer = setInterval(() => { void load() }, 5000)
+    if (!hostedPending || !activeId) return
+    // 扫码等待期间只采集当前通道的状态，配置与配对名单不随轮询重建。
+    void refreshStatus(activeId)
+    const timer = setInterval(() => { void refreshStatus(activeId) }, 5000)
     return () => clearInterval(timer)
-  }, [hostedPending, load])
+  }, [hostedPending, activeId, refreshStatus])
 
   // 二维码：默认不摆码，点一下才向协议端要一张。拿到的那张做成快照留在这里，
   // 过期也不收起（用户可能正扫到一半），只是倒计时归零后标"已过期"；
@@ -454,6 +480,26 @@ export default function ChannelCard({ agentId, showTitle = true }: { agentId: nu
 
   const view = views.find(v => v.plugin_id === activeId) || null
   const base = view ? '/me/agents/' + agentId + '/channels/' + view.plugin_id : ''
+
+  /**
+   * 手动刷新配对名单：重新读取通道视图，只合并配对字段。
+   *
+   * 配对名单不自动推送。刷新过程不调用 refreshStatus，也不重建 drafts 与 secrets，
+   * 用户正在填写的凭据与配置保持原值。
+   */
+  const refreshPairing = async () => {
+    if (!view || pairRefreshing) return
+    setPairRefreshing(true)
+    setMsg(null)
+    try {
+      const r = await api.get<{ channels: ChannelView[] }>('/me/agents/' + agentId + '/channels')
+      setViews(prev => mergePairingSnapshots(prev, r.channels || []))
+    } catch (e: any) {
+      setMsg({ tone: 'err', text: e?.message || t('tool:channel.pairingRefreshFailed') })
+    } finally {
+      setPairRefreshing(false)
+    }
+  }
   const draft = drafts[activeId] || {}
   const secretDraft = secrets[activeId] || {}
   const mode = groupMode[activeId] || 'existing'
@@ -1059,7 +1105,22 @@ export default function ChannelCard({ agentId, showTitle = true }: { agentId: nu
 
       {/* 配对：三份名单各自分页，人再多也不把卡顶长 */}
       {view.pairing && (
-        <Card title={t('tool:channel.pairTitle')} icon={<UserCheck size={14} className="text-primary-400" />} hint={t('tool:channel.pairHint')}>
+        <Card
+          title={t('tool:channel.pairTitle')}
+          icon={<UserCheck size={14} className="text-primary-400" />}
+          hint={t('tool:channel.pairHint')}
+          action={(
+            <Button
+              size="xs"
+              variant="secondary"
+              loading={pairRefreshing}
+              onClick={refreshPairing}
+              icon={<RefreshCw size={12} />}
+            >
+              {t('tool:channel.refreshPairing')}
+            </Button>
+          )}
+        >
           <PairingBlock
             pending={view.pending}
             approved={view.approved}

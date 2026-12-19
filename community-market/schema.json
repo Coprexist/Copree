@@ -16,7 +16,7 @@
           "id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$" },
           "name": { "type": "string", "maxLength": 120 },
           "description": { "type": "string", "maxLength": 2000 },
-          "category": { "enum": ["skin", "skill", "world", "service", "emojipack", "other"] },
+          "category": { "enum": ["skin", "palette", "effect", "tool", "skill", "world", "service", "emojipack", "other"] },
           "author": { "type": "string", "maxLength": 80 },
           "version": { "type": "string", "pattern": "^[0-9]+[.][0-9]+[.][0-9]+" },
           "source": { "type": "string", "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+$" },

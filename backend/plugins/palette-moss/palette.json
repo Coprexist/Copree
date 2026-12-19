@@ -1,0 +1,32 @@
+{
+  "light": {
+    "primary_50": "#F3F9F5",
+    "primary_100": "#E3F0E7",
+    "primary_200": "#C7E1CF",
+    "primary_300": "#9CC9AB",
+    "primary_400": "#3E7450",
+    "primary_500": "#376747",
+    "primary_600": "#325D40",
+    "primary_700": "#294C35",
+    "primary_800": "#223F2C",
+    "primary_900": "#1B3222",
+    "bubble": "#325D40",
+    "bubble_ink": "#FFFFFF",
+    "bubble_glow": "#9CC9AB"
+  },
+  "dark": {
+    "primary_50": "#F2F8F4",
+    "primary_100": "#DDEEE3",
+    "primary_200": "#BFDEC9",
+    "primary_300": "#9DCDAD",
+    "primary_400": "#68B180",
+    "primary_500": "#407D54",
+    "primary_600": "#346544",
+    "primary_700": "#2B5439",
+    "primary_800": "#23432E",
+    "primary_900": "#1A3222",
+    "bubble": "#346544",
+    "bubble_ink": "#FFFFFF",
+    "bubble_glow": "#68B180"
+  }
+}

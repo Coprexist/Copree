@@ -1,4 +1,5 @@
 import { createContext, useContext, useCallback, useState, useEffect, type ReactNode } from 'react'
+import { emit, on } from '../utils/events'
 import { useAuth } from '../context/AuthContext'
 import { getTranslation } from './translations'
 import { type Lang, DEFAULT_LANG, isValidLang } from './languages'
@@ -16,7 +17,7 @@ const I18nContext = createContext<I18nContextType>({
 /** 缓存全局默认语言到 localStorage（登录页/未登录时使用） */
 export function cacheLangForUnauth(lang: Lang) {
   localStorage.setItem('i18n_cached_lang', lang)
-  window.dispatchEvent(new Event('i18n-lang-changed'))
+  emit('i18n:lang-changed')
 }
 
 /** 设置向导中临时覆盖语言（立即生效预览） */
@@ -26,7 +27,7 @@ export function overrideLangForSetup(lang: Lang | null) {
   } else {
     localStorage.removeItem('i18n_override_lang')
   }
-  window.dispatchEvent(new Event('i18n-lang-changed'))
+  emit('i18n:lang-changed')
 }
 
 export function I18nProvider({ children }: { children: ReactNode }) {
@@ -58,10 +59,10 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   // 监听语言变化（跨组件 custom event + 跨标签页 storage event）
   useEffect(() => {
     const onLangChanged = () => setLang(resolveLang())
-    window.addEventListener('i18n-lang-changed', onLangChanged)
+    const off = on('i18n:lang-changed', onLangChanged)
     window.addEventListener('storage', onLangChanged)
     return () => {
-      window.removeEventListener('i18n-lang-changed', onLangChanged)
+      off()
       window.removeEventListener('storage', onLangChanged)
     }
   }, [user?.language])

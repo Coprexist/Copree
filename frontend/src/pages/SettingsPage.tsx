@@ -1,23 +1,17 @@
 import { useState, useEffect, useRef } from 'react'
 import { api } from '../api/client'
 import { useAuth } from '../context/AuthContext'
-import { useTheme } from '../context/ThemeContext'
 import { useT, useLang } from '../i18n/I18nContext'
 import { fmtDateTime } from '../utils/time'
 import Toggle from '../components/Toggle'
+import AppearanceSettings from '../components/appearance/AppearanceSettings'
 import { Slider, UnderlineTabs } from '../components/ui'
 import ApiConfigSection from '../components/api-config/ApiConfigSection'
 import TokensSection from '../components/settings/TokensSection'
 import DefaultConfigSection from '../components/api-config/DefaultConfigSection'
 import { IN_APP_NOTIFICATION_KEY } from '../hooks/useNotificationSocket'
-import MagicVisionFilter from '../components/MagicVisionFilter.tsx'
-import ThemeCustomizer from '../components/ThemeCustomizer'
-import SkinPicker from '../components/SkinPicker'
-import { defaultPrefs, loadFromStorage, saveToStorage, apply } from '../utils/cssFilters'
-import type { MagicVisionPrefs } from '../utils/cssFilters'
 import { useResizableSidebar } from '../hooks/useResizableSidebar'
 import { useRailCollapsed, RAIL_COLLAPSED_WIDTH as RAIL_W } from '../hooks/useRailCollapsed'
-import { useChatSidebarPrefs } from '../hooks/useChatSidebarLayout'
 import VerificationCodeInput from '../components/VerificationCodeInput'
 import { LANGUAGES } from '../i18n/languages'
 import { NOTICE_BOX_CLASS, NOTICE_TEXT_CLASS, useNotice } from '../hooks/useNotice'
@@ -49,25 +43,6 @@ const TIMEZONES = [
   'UTC',
 ]
 
-/** 会话列表：显不显示 */
-const SIDEBAR_VISIBILITY_OPTIONS = [
-  { value: 'auto', labelKey: 'settings:sidebarAuto', descKey: 'settings:sidebarAutoDesc' },
-  { value: 'always', labelKey: 'settings:sidebarAlways', descKey: 'settings:sidebarAlwaysDesc' },
-  { value: 'never', labelKey: 'settings:sidebarNever', descKey: 'settings:sidebarNeverDesc' },
-] as const
-
-/** 会话列表：常驻后怎么展开（与宽度无关） */
-const SIDEBAR_EXPAND_OPTIONS = [
-  { value: 'auto', labelKey: 'settings:sidebarExpandAuto', descKey: 'settings:sidebarExpandAutoDesc' },
-  { value: 'overlay', labelKey: 'settings:sidebarExpandOverlay', descKey: 'settings:sidebarExpandOverlayDesc' },
-  { value: 'push', labelKey: 'settings:sidebarExpandPush', descKey: 'settings:sidebarExpandPushDesc' },
-] as const
-
-const CHAT_STYLES = [
-  { value: 'cozy', key: 'settings:cozyMode', descKey: 'settings:cozyModeDesc' },
-  { value: 'compact', key: 'settings:compactMode', descKey: 'settings:compactModeDesc' },
-]
-
 /** 侧边栏导航项（含分类） */
 interface NavSection {
   id: string
@@ -81,10 +56,9 @@ const NAV_SECTIONS: NavSection[] = [
   { id: 'api',         icon: Key,     labelKey: 'settings:apiConfigTitle',   category: 'settings:catApi' },
   { id: 'timezone',    icon: Clock,   labelKey: 'settings:timezone',         category: 'settings:catPrefs' },
   { id: 'language',    icon: Globe,   labelKey: 'settings:language',         category: 'settings:catPrefs' },
-  { id: 'chatstyle',   icon: Layout,   labelKey: 'settings:chatStyle',       category: 'settings:catPrefs' },
   { id: 'uiscale',    icon: Monitor,  labelKey: 'settings:uiScale',           category: 'settings:catPrefs' },
   { id: 'mermaid',    icon: BarChart3, labelKey: 'settings:mermaidTitle',     category: 'settings:catPrefs' },
-  { id: 'appearance',  icon: Palette, labelKey: 'settings:appearance',       category: 'settings:catPrefs' },
+  { id: 'appearance',  icon: Palette, labelKey: 'settings:personalization',  category: 'settings:catPrefs' },
   { id: 'notifications', icon: Bell,  labelKey: 'settings:notifications',   category: 'settings:catPrefs' },
   { id: 'tokens',      icon: Shield,  labelKey: 'tokens:title',             category: 'settings:catAccount' },
   { id: 'strategy',    icon: Zap,     labelKey: 'settings:strategy',         category: 'settings:catPrefs' },
@@ -97,7 +71,6 @@ export default function SettingsPage() {
   const t = useT()
   const lang = useLang()
   const { user, refreshUser } = useAuth()
-  const { theme, toggleTheme } = useTheme()
 
   const getMermaidSetting = (key: string, fallback: boolean) => {
     try {
@@ -114,13 +87,6 @@ export default function SettingsPage() {
   const [autoDefault, setAutoDefault] = useState(false)
   const [timezone, setTimezone] = useState('Asia/Shanghai')
   const [language, setLanguage] = useState('zh')
-  const [magicVision, setMagicVision] = useState<MagicVisionPrefs>(() => loadFromStorage() || defaultPrefs())
-  const [chatStyle, setChatStyle] = useState('cozy')
-  // 会话列表的显示与展开方式：与聊天页共用同一份 localStorage（改完立即生效）
-  const {
-    visibility: sidebarVisibility, expand: sidebarExpand,
-    setVisibility: setSidebarVisibility, setExpand: setSidebarExpand,
-  } = useChatSidebarPrefs()
   const [uiScale, setUiScale] = useState(() => {
     try { return parseFloat(localStorage.getItem('ui_scale') || '1') } catch { return 1 }
   })
@@ -274,7 +240,7 @@ export default function SettingsPage() {
   // ── 未保存修改检测 ──
   const [savedValues, setSavedValues] = useState<{
     autoTimeout: number; autoDefault: boolean
-    timezone: string; language: string; chatStyle: string; uiScale: number
+    timezone: string; language: string; uiScale: number
     preferOwnKey: boolean
   } | null>(null)
 
@@ -283,7 +249,6 @@ export default function SettingsPage() {
     autoDefault !== savedValues.autoDefault ||
     timezone !== savedValues.timezone ||
     language !== savedValues.language ||
-    chatStyle !== savedValues.chatStyle ||
     uiScale !== savedValues.uiScale ||
     preferOwnKey !== savedValues.preferOwnKey
   )
@@ -318,7 +283,6 @@ export default function SettingsPage() {
       api.get('/auth/me').then((data) => {
         const tz = data.timezone || 'Asia/Shanghai'
         const lang = data.language || 'zh'
-        const style = data.ui_prefs?.chat_style || 'cozy'
         const to = data.auto_approve_vector_timeout ?? 60
         const ad = data.auto_approve_vector_default ?? false
         setAutoTimeout(to)
@@ -326,7 +290,6 @@ export default function SettingsPage() {
         setPreferOwnKey(data.prefer_own_key ?? false)
         if (data.timezone) setTimezone(tz)
         if (data.language) setLanguage(lang)
-        if (data.ui_prefs?.chat_style) { setChatStyle(style); try { localStorage.setItem('chat_style', style) } catch {} }
         if (data.ui_prefs?.ui_scale) {
           const s = parseFloat(data.ui_prefs.ui_scale)
           if (s >= 0.7 && s <= 1.5) { setUiScale(s); try { localStorage.setItem('ui_scale', String(s)) } catch {} }
@@ -337,7 +300,6 @@ export default function SettingsPage() {
           autoDefault: ad,
           timezone: tz,
           language: lang,
-          chatStyle: style,
           uiScale: data.ui_prefs?.ui_scale || 1,
         })
       }).catch(console.error)
@@ -366,22 +328,19 @@ export default function SettingsPage() {
         auto_approve_vector_default: autoDefault,
         timezone,
         language,
-        ui_prefs: { chat_style: chatStyle, ui_scale: uiScale },
+        ui_prefs: { ui_scale: uiScale },
       })
-      try { localStorage.setItem('chat_style', chatStyle); localStorage.setItem('ui_scale', String(uiScale)) } catch {}
+      try { localStorage.setItem('ui_scale', String(uiScale)) } catch {}
       noticeOk(t('settings:saveSuccess'))
       setSavedValues({
         autoTimeout,
         autoDefault,
         timezone,
         language,
-        chatStyle,
         uiScale,
         preferOwnKey,
       })
-      saveToStorage(magicVision)
       refreshUser()
-      apply(magicVision)
     } catch (err: any) {
       noticeFail(err.message || t('error:saveFailed'))
     } finally {
@@ -597,78 +556,14 @@ export default function SettingsPage() {
         </select>
       </div>
 
-      {/* 聊天样式 */}
- <div id="settings-chatstyle" className={(activeTab === 'chatstyle' ? '' : 'hidden') + ' card p-3 md:p-6 scroll-mt-16'}>
+      {/* 外观主题 */}
+ <div id="settings-appearance" className={(activeTab === 'appearance' ? '' : 'hidden') + ' card p-3 md:p-6 scroll-mt-16'}>
         <div className="flex items-center gap-2 mb-4">
-          <Layout size={18} className="text-primary-400" />
-          <h2 className="font-semibold text-textPrimary">{t('settings:chatStyle')}</h2>
+          <Palette size={18} className="text-primary-400" />
+          <h2 className="font-semibold text-textPrimary">{t('settings:appearance')}</h2>
+          <span className="text-3xs px-2 py-0.5 rounded-full bg-mint-400/10 text-mint-400 border border-mint-400/20">{t('settings:instantApplyBadge')}</span>
         </div>
-        <p className="text-xs text-textMuted mb-3">{t('settings:chatStyleDesc')}</p>
-        <div className="flex gap-3">
-          {CHAT_STYLES.map((s) => (
-            // ui-standard-ignore: 聊天样式卡片（整卡可选），不是按钮形态
-            <button
-              key={s.value}
-              onClick={() => setChatStyle(s.value)}
-              className={`flex-1 px-4 py-3 rounded-card border text-sm font-medium transition-all text-left ${
-                chatStyle === s.value
-                  ? 'border-primary-500 bg-primary-500/10 text-primary-400'
-                  : 'border-border bg-canvas text-textSecondary hover:border-primary-500/30'
-              }`}
-            >
-              <div className="font-medium">{t(s.key)}</div>
-              <div className="text-3xs mt-0.5 opacity-70">{t(s.descKey)}</div>
-            </button>
-          ))}
-        </div>
-      </div>
-
-
-      {/* 会话列表：显示方式与展开方式 */}
- <div id="settings-chatlist" className={(activeTab === 'chatstyle' ? '' : 'hidden') + ' card p-3 md:p-6 scroll-mt-16'}>
-        <div className="flex items-center gap-2 mb-4">
-          <Layout size={18} className="text-primary-400" />
-          <h2 className="font-semibold text-textPrimary">{t('settings:chatListTitle')}</h2>
-        </div>
-        <p className="text-xs text-textMuted mb-3">{t('settings:chatListDesc')}</p>
-
-        <p className="text-2xs text-textMuted mb-1.5">{t('settings:chatListShow')}</p>
-        <div className="flex flex-col gap-3 sm:flex-row">
-          {SIDEBAR_VISIBILITY_OPTIONS.map((o) => (
-            // ui-standard-ignore: 与聊天样式同一套「整卡可选」的分段卡片，不是按钮形态
-            <button
-              key={o.value}
-              onClick={() => setSidebarVisibility(o.value)}
-              className={`flex-1 px-4 py-3 rounded-card border text-sm font-medium transition-all text-left ${
-                sidebarVisibility === o.value
-                  ? 'border-primary-500 bg-primary-500/10 text-primary-400'
-                  : 'border-border bg-canvas text-textSecondary hover:border-primary-500/30'
-              }`}
-            >
-              <div className="font-medium">{t(o.labelKey)}</div>
-              <div className="text-3xs mt-0.5 opacity-70">{t(o.descKey)}</div>
-            </button>
-          ))}
-        </div>
-
-        <p className="text-2xs text-textMuted mt-4 mb-1.5">{t('settings:chatListExpand')}</p>
-        <div className="flex flex-col gap-3 sm:flex-row">
-          {SIDEBAR_EXPAND_OPTIONS.map((o) => (
-            // ui-standard-ignore: 同上，分段卡片
-            <button
-              key={o.value}
-              onClick={() => setSidebarExpand(o.value)}
-              className={`flex-1 px-4 py-3 rounded-card border text-sm font-medium transition-all text-left ${
-                sidebarExpand === o.value
-                  ? 'border-primary-500 bg-primary-500/10 text-primary-400'
-                  : 'border-border bg-canvas text-textSecondary hover:border-primary-500/30'
-              }`}
-            >
-              <div className="font-medium">{t(o.labelKey)}</div>
-              <div className="text-3xs mt-0.5 opacity-70">{t(o.descKey)}</div>
-            </button>
-          ))}
-        </div>
+        <AppearanceSettings />
       </div>
 
       {/* UI 缩放 */}
@@ -744,36 +639,6 @@ export default function SettingsPage() {
             <span className="text-sm text-textSecondary">{t('settings:mermaidCollapseErrors')}</span>
           </div>
         </div>
-      </div>
-
-      {/* 外观主题 */}
- <div id="settings-appearance" className={(activeTab === 'appearance' ? '' : 'hidden') + ' card p-3 md:p-6 scroll-mt-16'}>
-        <div className="flex items-center gap-2 mb-4">
-          <Palette size={18} className="text-primary-400" />
-          <h2 className="font-semibold text-textPrimary">{t('settings:appearance')}</h2>
-          <span className="text-3xs px-2 py-0.5 rounded-full bg-mint-400/10 text-mint-400 border border-mint-400/20">{t('settings:instantApplyBadge')}</span>
-        </div>
-        <div className="flex items-center justify-between">
-          <div>
-            <p className="text-sm font-medium text-textPrimary">{t('settings:darkMode')}</p>
-            <p className="text-xs text-textMuted mt-0.5">
-              {theme === 'dark' ? t('settings:darkModeDesc') : t('settings:lightModeDesc')}
-            </p>
-          </div>
-          <Toggle checked={theme === 'dark'} onChange={() => toggleTheme()} />
-        </div>
-
-        {/* 主题定制 - 个性化主色 */}
-        <ThemeCustomizer />
-
-        {/* 皮肤插件 - 一键启用/停用 */}
-        <SkinPicker />
-
-        {/* 魔视界 - CSS 滤镜 */}
-        <MagicVisionFilter
-          value={magicVision}
-          onChange={(v) => setMagicVision(v)}
-        />
       </div>
 
       {/* 桌面通知 */}
@@ -1054,18 +919,18 @@ export default function SettingsPage() {
   return (
     <div className="h-full flex flex-col bg-canvas">
       {/* 头部 */}
-      <div className="top-bar px-4 h-14 flex items-center gap-2 shrink-0">
+      <div className="top-bar top-bar-nav top-bar-nav--wide h-14 flex items-center gap-2 shrink-0">
         {mobileView === 'detail' ? (
           <button
             onClick={() => setMobileView('list')}
-            className="icon-btn-sm md:hidden -ml-1 text-textSecondary"
+            className="icon-btn-sm md:hidden text-textSecondary"
           >
             <ArrowLeft size={18} />
           </button>
         ) : (
           <button
             onClick={() => navigate('/me')}
-            className="icon-btn-sm md:hidden -ml-1 text-textSecondary"
+            className="icon-btn-sm md:hidden text-textSecondary"
             title={t('nav:me')}
           >
             <ArrowLeft size={18} />
@@ -1226,7 +1091,7 @@ export default function SettingsPage() {
       {/* ── 邮箱绑定弹窗 ── */}
       {showBindEmail && (
         <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-modal p-4">
-          <div className="bg-surface border border-border rounded-dialog p-6 w-full max-w-sm shadow-2xl shadow-black/30">
+          <div className="bg-surface border border-border rounded-dialog p-6 w-full max-w-sm elev-2xl ">
             <h3 className="text-lg font-semibold text-textPrimary mb-4">{t('auth:bindEmailTitle')}</h3>
             <div className="space-y-3">
               <div>
@@ -1278,7 +1143,7 @@ export default function SettingsPage() {
       {/* ── 邮箱解绑确认弹窗 ── */}
       {removeConfirm && (
         <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-modal p-4">
-          <div className="bg-surface border border-border rounded-dialog p-6 w-full max-w-sm shadow-2xl shadow-black/30">
+          <div className="bg-surface border border-border rounded-dialog p-6 w-full max-w-sm elev-2xl ">
             <div className="flex items-start gap-3">
               <div className="w-10 h-10 rounded-full bg-rose-500/10 flex items-center justify-center shrink-0">
                 <AlertTriangle size={20} className="text-rose-400" />
@@ -1309,7 +1174,7 @@ export default function SettingsPage() {
       {/* ── 未保存修改离开确认弹窗 ── */}
       {blocker.state === 'blocked' && (
         <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-modal p-4">
-          <div className="bg-surface border border-border rounded-dialog p-6 w-full max-w-sm shadow-2xl shadow-black/30">
+          <div className="bg-surface border border-border rounded-dialog p-6 w-full max-w-sm elev-2xl ">
             <div className="flex items-start gap-3">
               <div className="w-10 h-10 rounded-full bg-accent-500/10 flex items-center justify-center shrink-0">
                 <AlertTriangle size={20} className="text-accent-500" />

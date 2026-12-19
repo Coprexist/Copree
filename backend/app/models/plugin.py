@@ -58,6 +58,21 @@ class PluginConfig(Base):
     __table_args__ = (UniqueConstraint("plugin_id", "instance", "key", name="uq_plugin_config_key"),)
 
 
+class PluginStatusSnapshot(Base):
+    """服务插件的运行态快照（按实例）。
+
+    读取路径只读这张表，不调用插件代码。后台采集任务写入 payload 与错误信息；
+    失败时保留上一次成功的 payload，并记录 error 与采集时间。
+    """
+    __tablename__ = "plugin_status_snapshots"
+
+    plugin_id = Column(String(80), primary_key=True, comment="插件 id")
+    instance = Column(String(80), primary_key=True, server_default="", comment="实例名；hosted:<agentId> 表示未建实例时的托管状态")
+    payload = Column(Text, default="{}", nullable=False, comment="插件 get_status() 返回的 JSON 对象")
+    error = Column(Text, default="", nullable=False, comment="最近一次采集失败原因；成功为空串")
+    collected_at = Column(DateTime, default=_now, nullable=False, comment="最近一次采集完成时间（UTC）")
+
+
 class PluginServiceState(Base):
     """服务插件的期望运行状态（按实例）。
 

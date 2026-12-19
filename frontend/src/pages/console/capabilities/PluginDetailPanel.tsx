@@ -4,7 +4,7 @@ import { api } from '../../../api/client'
 import { Badge, Button, Dialog, IconButton } from '../../../components/ui'
 import { useT } from '../../../i18n/I18nContext'
 import PluginServiceInstances from './PluginServiceInstances'
-import type { PluginView } from '../../../utils/skin'
+import type { PluginView } from '../../../utils/appearance/types'
 
 /** 列表里的一个条目：目录插件 / 内置服务 / 前端声明的内置能力，三种共用同一份详情 */
 export interface BuiltinService {
@@ -74,7 +74,7 @@ export default function PluginDetailPanel({ entry, onClose, onReload, onMessage 
 
   return (
     <Dialog layer="drawer" className="flex justify-end" backdrop="bg-black/40" onClose={onClose}>
-      <div className="h-full w-full max-w-xl bg-surface border-l border-border shadow-2xl overflow-y-auto">
+      <div className="h-full w-full max-w-xl bg-surface border-l border-border elev-2xl overflow-y-auto">
         <header className="top-bar top-bar-sticky flex items-start justify-between gap-3 px-4 py-3">
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">

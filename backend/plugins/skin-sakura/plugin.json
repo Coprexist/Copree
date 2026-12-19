@@ -1,0 +1,11 @@
+{
+  "id": "skin-sakura",
+  "name": "樱雾",
+  "description": "樱雾主题绘制三层花瓣与樱粉天光，卡片使用半透明表面与大圆角。",
+  "version": "1.0.0",
+  "author": "Copree",
+  "category": "skin",
+  "icon": "Flower2",
+  "css": "theme.css",
+  "default_enabled": true
+}

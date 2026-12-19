@@ -25,6 +25,14 @@ export default {
         // 自己的消息气泡（日夜两套主题变量）
         bubble: 'rgb(var(--tw-bubble) / <alpha-value>)',
         bubbleInk: 'rgb(var(--tw-bubble-ink) / <alpha-value>)',
+        // 主题表面：样式 surfaces 覆盖，默认值由 index.css 提供；不参与透明度修饰
+        sidebar: 'var(--tw-sidebar)',
+        chatlist: 'var(--tw-chatlist)',
+        contacts: 'var(--tw-contacts)',
+        listHover: 'var(--tw-list-hover)',
+        listActive: 'var(--tw-list-active)',
+        listActiveBorder: 'var(--tw-list-active-border)',
+        listActiveInk: 'var(--tw-list-active-ink)',
         // 主题色 —— CSS 变量驱动（index.css :root/.dark 各配一套）
         // 浅色主题整体深一档（对比度达标，不发虚）；深色主题保持亮紫发光感
         primary: {

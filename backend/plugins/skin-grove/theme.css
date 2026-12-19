@@ -1,0 +1,188 @@
+/* 苔庭：晨光光斑、叶影与浮尘，场景静态绘制。 */
+
+& {
+  --gr-moss: 56 103 71;
+  --gr-deep: 34 63 44;
+  --gr-leaf: 34 63 44;
+  --gr-light: 255 244 198;
+  --gr-mote: 255 248 210;
+  --gr-mote-a: .6;
+  --gr-shadow: 34 63 44;
+}
+&.dark {
+  --gr-moss: 104 177 128;
+  --gr-deep: 18 32 20;
+  --gr-leaf: 80 134 98;
+  --gr-light: 214 185 113;
+  --gr-mote: 242 224 160;
+  --gr-mote-a: .55;
+  --gr-shadow: 0 0 0;
+}
+
+& .app-shell,
+& .app-main,
+& .page-canvas,
+& .chat-canvas {
+  background-color: transparent;
+}
+
+& .theme-scene {
+  display: block;
+  background-color: rgb(var(--tw-canvas));
+  background-image:
+    linear-gradient(to bottom, rgb(var(--gr-moss) / .06), transparent 42%, rgb(var(--gr-moss) / .2)),
+    radial-gradient(ellipse 70% 55% at 18% 8%, rgb(var(--gr-light) / .3), transparent 68%);
+  background-repeat: no-repeat;
+}
+
+& .theme-scene::before {
+  content: "";
+  position: absolute;
+  top: -6vh;
+  right: 4vw;
+  width: 17vw;
+  height: 8vw;
+  background: rgb(var(--gr-leaf) / .11);
+  border-radius: 0 100% 0 100%;
+  transform: rotate(24deg);
+  box-shadow:
+    -10vw 8vh 1.5vw -3vw rgb(var(--gr-leaf) / .1),
+    4vw 13vh 0 -1vw rgb(var(--gr-leaf) / .08),
+    -22vw 17vh 0 -2vw rgb(var(--gr-leaf) / .07),
+    14vw 23vh 1vw -4vw rgb(var(--gr-leaf) / .06);
+}
+
+& .theme-scene::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 36vh;
+  background: linear-gradient(to top, rgb(var(--gr-moss) / .2), transparent);
+}
+
+& .theme-scene-layer:nth-child(1) {
+  background-image:
+    radial-gradient(ellipse 24% 18% at 22% 24%, rgb(var(--gr-light) / .34), transparent 70%),
+    radial-gradient(ellipse 18% 14% at 44% 58%, rgb(var(--gr-light) / .26), transparent 72%),
+    radial-gradient(ellipse 26% 20% at 78% 32%, rgb(var(--gr-light) / .3), transparent 70%),
+    radial-gradient(ellipse 20% 16% at 66% 78%, rgb(var(--gr-light) / .24), transparent 72%);
+  opacity: .8;
+  transform: translate3d(0, 0, 0);
+}
+
+& .theme-scene-layer:nth-child(1)::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image:
+    radial-gradient(2px 2px at 12% 18%, rgb(var(--gr-mote) / var(--gr-mote-a)) 0 70%, transparent 100%),
+    radial-gradient(1.5px 1.5px at 34% 48%, rgb(var(--gr-mote) / var(--gr-mote-a)) 0 70%, transparent 100%),
+    radial-gradient(2.5px 2.5px at 62% 22%, rgb(var(--gr-mote) / var(--gr-mote-a)) 0 70%, transparent 100%),
+    radial-gradient(1.5px 1.5px at 82% 68%, rgb(var(--gr-mote) / var(--gr-mote-a)) 0 70%, transparent 100%);
+  background-size: 520px 460px;
+  opacity: .55;
+}
+
+& .top-bar {
+  background: rgb(var(--tw-surface) / .82);
+  border-bottom: 1px solid rgb(var(--tw-primary-500) / .22);
+  box-shadow: none;
+}
+
+& .sidebar-surface {
+  background-color: color-mix(in srgb, var(--tw-sidebar) 88%, transparent);
+  border-right-color: rgb(var(--tw-primary-500) / .2);
+}
+
+& .chatlist-surface {
+  background-color: color-mix(in srgb, var(--tw-chatlist) 88%, transparent);
+  border-right-color: rgb(var(--tw-primary-500) / .2);
+}
+
+& .contacts-surface {
+  background-color: transparent;
+}
+
+& .card {
+  background: rgb(var(--tw-surface) / .82);
+  border: 1px solid rgb(var(--tw-primary-500) / .2);
+  border-radius: 20px;
+  box-shadow: 0 18px 38px -28px rgb(var(--gr-shadow) / .55);
+}
+
+&.dark .card {
+  background: rgb(var(--tw-surface) / .72);
+  border-color: rgb(var(--tw-primary-500) / .26);
+  box-shadow: 0 20px 42px -28px rgb(0 0 0 / .9);
+}
+
+& .field {
+  background: rgb(var(--tw-surface) / .68);
+  border-color: rgb(var(--tw-primary-500) / .24);
+}
+
+& .chip {
+  border-radius: 8px;
+}
+
+& .list-divide > * + * {
+  border-top-style: solid;
+  border-top-color: rgb(var(--tw-primary-500) / .14);
+}
+
+& .list-active-bar.is-active {
+  border-left-color: rgb(var(--tw-primary-500));
+}
+
+& ::selection {
+  background: rgb(var(--tw-primary-500) / .22);
+}
+
+&.dark .top-bar {
+  border-bottom-color: rgb(var(--tw-primary-500) / .28);
+}
+
+&.dark .field {
+  background: rgb(var(--tw-surface) / .56);
+  border-color: rgb(var(--tw-primary-500) / .3);
+}
+
+/* 收起态会话栏：苔绿竖栏、点状分隔与暖光选中环。 */
+& .chatlist-surface.is-rail {
+  background-color: color-mix(in srgb, var(--tw-chatlist) 84%, transparent);
+  border-right-color: rgb(var(--tw-primary-500) / .24);
+  box-shadow: inset 1px 0 0 rgb(var(--gr-light) / .2);
+}
+
+& .chatlist-surface.is-rail .top-bar {
+  background: rgb(var(--tw-surface) / .56);
+  border-bottom: 1px solid rgb(var(--tw-primary-500) / .22);
+  box-shadow: none;
+}
+
+& .chatlist-surface.is-rail .icon-btn-sm {
+  width: 28px;
+  height: 28px;
+  border: 1px solid rgb(var(--tw-primary-500) / .26);
+  border-radius: 12px;
+  background: rgb(var(--tw-surface) / .5);
+  color: rgb(var(--tw-primary-400));
+}
+
+& .chatlist-rail-divider {
+  background-color: transparent;
+  background-image: repeating-linear-gradient(90deg, rgb(var(--tw-primary-500) / .35) 0 5px, transparent 5px 10px);
+}
+
+& .chatlist-rail-fold {
+  background: linear-gradient(to bottom, rgb(var(--gr-moss) / .18), transparent);
+  color: rgb(var(--tw-primary-400));
+}
+
+& .chatlist-rail-item.is-active {
+  box-shadow: 0 0 0 2px rgb(var(--tw-primary-500) / .8), 0 0 0 5px rgb(var(--gr-light) / .35);
+}
+
+&.dark .chatlist-rail-item.is-active {
+  box-shadow: 0 0 0 2px rgb(var(--tw-primary-400)), 0 0 0 5px rgb(var(--gr-light) / .16);
+}

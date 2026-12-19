@@ -1,0 +1,11 @@
+{
+  "id": "skin-tide",
+  "name": "晴川",
+  "description": "晴川主题绘制天光、远山、水面与波光。",
+  "version": "1.0.0",
+  "author": "Copree",
+  "category": "skin",
+  "icon": "Waves",
+  "css": "theme.css",
+  "default_enabled": true
+}

@@ -150,25 +150,34 @@ def test_long_emoji_is_ignored_instead_of_truncated():
     assert catalog.emoji_face({"id": "space", "name": "带空格", "emoji": "a b"}) is None
 
 
-def test_skin_vars_reject_non_hex():
-    """皮肤值直接写进 CSS 变量，只判 startswith('#') 等于把无效样式放进前端"""
+def test_style_payload_reports_invalid_hex_and_missing_tokens():
+    """样式值直接写进 CSS 变量，非 hex 与缺失结构色都必须进入校验问题列表"""
     import json
     import tempfile
     from pathlib import Path
 
     from app.services.plugin import catalog
 
-    root = Path(tempfile.mkdtemp(prefix="skin-pack-"))
-    (root / "skin.json").write_text(json.dumps({
-        "light": {"primary_500": "#10B981", "accent_500": "#zzz", "mint_400": "#", "rose_400": "#12"},
-        "dark": {"primary_500": "#059669"},
-    }), encoding="utf-8")
-    manifest = {"id": "skin-x", "category": "skin", "entry": "skin.json", "_dir": str(root)}
-
-    assert catalog.get_skin_vars(manifest) == {
-        "light": {"primary_500": "#10B981"},
-        "dark": {"primary_500": "#059669"},
+    tokens = {
+        "canvas": "#F6F6F7", "surface": "#FFFFFF", "elevated": "#F1F1F2",
+        "border": "#D4D4D8", "text_primary": "#111827",
+        "text_secondary": "#4B5563", "text_muted": "#6B7280",
     }
+    root = Path(tempfile.mkdtemp(prefix="skin-pack-"))
+    (root / "style.json").write_text(json.dumps({
+        "tokens": {
+            "light": {**tokens, "canvas": "#zzz"},
+            "dark": {**tokens, "surface": "#", "muted": "#12"},
+        },
+    }), encoding="utf-8")
+    manifest = {"id": "skin-x", "category": "skin", "entry": "style.json", "_dir": str(root)}
+
+    parsed = catalog.get_style_payload(manifest)
+    assert parsed["tokens"]["light"]["surface"] == "#ffffff"
+    assert parsed["tokens"]["dark"].get("surface", "") == ""
+    assert any("tokens.light.canvas 必须是 #RRGGBB" in e for e in parsed["errors"])
+    assert any("tokens.dark.surface 必须是 #RRGGBB" in e for e in parsed["errors"])
+    assert any("tokens.dark 含未知字段 muted" in e for e in parsed["errors"])
 
 
 async def test_cached_packs_are_handed_out_as_copies(migrated_db):

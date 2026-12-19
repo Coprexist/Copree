@@ -51,7 +51,7 @@ from app.models.agent_event import AgentEvent
 from app.models.user_preferences import UserGroupPreference, UserDMPreference
 from app.models.user_remark import UserRemark
 from app.models.background_task import BackgroundTask
-from app.models.plugin import Plugin, UserPluginPref
+from app.models.plugin import Plugin, PluginStatusSnapshot, UserPluginPref
 from app.models.agent_skill_relation import AgentSkillRelation
 from app.models.alarm import AgentAlarm
 from app.models.structured_record import StructuredRecord
@@ -162,6 +162,7 @@ __all__ = [
     "UserRemark",
     "BackgroundTask",
     "Plugin",
+    "PluginStatusSnapshot",
     "UserPluginPref",
 ]
 

@@ -1,0 +1,32 @@
+{
+  "events": {
+    "message:appear": {
+      "keyframes": "@keyframes fx-soft-in { from { opacity: 0; transform: translateY(6px) scale(0.99); } to { opacity: 1; transform: translateY(0) scale(1); } }",
+      "animation": "fx-soft-in 280ms cubic-bezier(0.22, 1, 0.36, 1) both"
+    },
+    "message:send": {
+      "keyframes": "@keyframes fx-send-out { from { opacity: 0.4; transform: translateX(10px) scale(0.98); } to { opacity: 1; transform: translateX(0) scale(1); } }",
+      "animation": "fx-send-out 320ms cubic-bezier(0.22, 1, 0.36, 1) both"
+    },
+    "message:reply": {
+      "keyframes": "@keyframes fx-reply-sweep { from { opacity: 0.55; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }",
+      "animation": "fx-reply-sweep 340ms cubic-bezier(0.22, 1, 0.36, 1) both"
+    },
+    "message:mention": {
+      "keyframes": "@keyframes fx-mention-pulse { 0% { box-shadow: 0 0 0 0 rgb(var(--tw-primary-500) / 0); } 35% { box-shadow: 0 0 0 3px rgb(var(--tw-primary-500) / 0.32); } 100% { box-shadow: 0 0 0 0 rgb(var(--tw-primary-500) / 0); } }",
+      "animation": "fx-mention-pulse 620ms ease-out both"
+    },
+    "message:revoke": {
+      "keyframes": "@keyframes fx-revoke-fade { from { opacity: 1; transform: scale(1); } 50% { opacity: 0.55; transform: scale(0.995); } to { opacity: 1; transform: scale(1); } }",
+      "animation": "fx-revoke-fade 420ms ease-in-out both"
+    },
+    "unread:locate": {
+      "keyframes": "@keyframes fx-locate-flash { from { outline: 2px solid rgb(var(--tw-primary-500) / 0.55); outline-offset: 2px; } to { outline: 2px solid rgb(var(--tw-primary-500) / 0); outline-offset: 2px; } }",
+      "animation": "fx-locate-flash 700ms ease-out both"
+    },
+    "typing": {
+      "keyframes": "@keyframes fx-typing-bob { 0%, 100% { transform: translateY(0); opacity: 0.85; } 50% { transform: translateY(-2px); opacity: 1; } }",
+      "animation": "fx-typing-bob 600ms ease-in-out both"
+    }
+  }
+}

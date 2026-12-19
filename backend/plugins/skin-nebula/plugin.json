@@ -1,0 +1,11 @@
+{
+  "id": "skin-nebula",
+  "name": "星云",
+  "description": "星云主题绘制星云团、星点与流星，卡片使用半透明表面与大圆角。",
+  "version": "1.0.0",
+  "author": "Copree",
+  "category": "skin",
+  "icon": "Sparkles",
+  "css": "theme.css",
+  "default_enabled": true
+}

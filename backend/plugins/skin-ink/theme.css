@@ -1,0 +1,171 @@
+/* 松烟：单一静态淡墨山水场景位图，不含动画。
+   场景图由 style.json 的 art 声明（键名 scene），前端按当前明暗写入 --theme-art-scene；
+   山峦、云雾、水下倒影与深色冷月都在这一张图里，朱印由 ::after 叠在右下角。 */
+
+& {
+  --r-composer: 6px;
+  --ink-paper: 236 234 229;
+  --ink-rule: 104 128 148;
+  --ink-seal: 163 58 46;
+}
+
+&.dark {
+  --ink-paper: 10 16 24;
+  --ink-rule: 64 86 108;
+  --ink-seal: 222 116 98;
+}
+
+& .app-shell,
+& .app-main,
+& .page-canvas,
+& .chat-canvas {
+  background-color: transparent;
+}
+
+& .theme-scene {
+  display: block;
+  background-color: rgb(var(--ink-paper));
+  background-image: var(--theme-art-scene);
+  background-position: center;
+  background-size: cover;
+  background-repeat: no-repeat;
+}
+
+/* 朱印位于右下角。 */
+& .theme-scene::after {
+  content: "松烟";
+  position: absolute;
+  right: 32px;
+  bottom: 28px;
+  width: 26px;
+  padding: 7px 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  writing-mode: vertical-rl;
+  text-orientation: upright;
+  letter-spacing: 2px;
+  font-family: "Noto Serif SC", "Songti SC", Georgia, serif;
+  font-size: 13px;
+  line-height: 1;
+  color: rgb(var(--ink-seal) / .82);
+  border: 2px solid rgb(var(--ink-seal) / .72);
+  border-radius: 3px;
+  background: rgb(var(--ink-seal) / .06);
+  transform: rotate(-2deg);
+}
+
+/* 面板使用半透明表面，不使用背景模糊滤镜。 */
+& .top-bar {
+  background: rgb(var(--tw-surface) / .80);
+  border-bottom: 1px solid rgb(var(--tw-border) / .60);
+  box-shadow: none;
+}
+
+&.dark .top-bar {
+  border-bottom-color: rgb(var(--tw-border) / .55);
+}
+
+& .sidebar-surface {
+  background-color: color-mix(in srgb, var(--tw-sidebar) 84%, transparent);
+  border-right-color: rgb(var(--tw-border) / .60);
+}
+
+& .chatlist-surface {
+  background-color: color-mix(in srgb, var(--tw-chatlist) 84%, transparent);
+  border-right-color: rgb(var(--tw-border) / .60);
+}
+
+& .contacts-surface {
+  background-color: rgb(var(--tw-canvas) / .36);
+}
+
+& .card {
+  background: rgb(var(--tw-surface) / .84);
+  border: 1px solid rgb(var(--tw-border) / .65);
+  border-radius: 8px;
+  box-shadow: 0 16px 36px -28px rgb(10 24 36 / .55);
+}
+
+&.dark .card {
+  box-shadow: 0 18px 40px -28px rgb(0 0 0 / .85);
+}
+
+& .btn {
+  border-radius: 6px;
+}
+
+& :where(.icon-btn:not(.icon-btn-pill), .icon-btn-sm:not(.icon-btn-pill), .icon-btn-lg:not(.icon-btn-pill)) {
+  border-radius: 6px;
+}
+
+& .field {
+  background: rgb(var(--tw-surface) / .78);
+  border-color: rgb(var(--tw-border) / .65);
+  border-radius: 6px;
+}
+
+& .field-sm,
+& .field-lg {
+  border-radius: 6px;
+}
+
+& textarea.field {
+  border-radius: 8px;
+}
+
+& .chip {
+  border-radius: 4px;
+}
+
+& .list-divide > * + * {
+  border-top-color: rgb(var(--tw-border) / .55);
+}
+
+& .list-active-bar.is-active {
+  border-left-color: rgb(var(--tw-primary-500));
+}
+
+& ::selection {
+  background: rgb(var(--tw-primary-500) / .22);
+}
+
+&.dark .field {
+  background: rgb(var(--tw-surface) / .60);
+}
+
+/* 收起态会话栏：墨色竖栏、渐隐墨线与侧边选中框。 */
+& .chatlist-surface.is-rail {
+  background-color: color-mix(in srgb, var(--tw-chatlist) 88%, transparent);
+  border-right-color: rgb(var(--tw-border) / .6);
+  box-shadow: inset 1px 0 0 rgb(255 255 255 / .06);
+}
+
+& .chatlist-surface.is-rail .top-bar {
+  background: rgb(var(--tw-surface) / .55);
+  border-bottom: 1px solid rgb(var(--tw-border) / .45);
+  box-shadow: none;
+}
+
+& .chatlist-surface.is-rail .icon-btn-sm {
+  width: 28px;
+  height: 28px;
+  border: 1px solid rgb(var(--tw-border) / .5);
+  border-radius: 6px;
+  background: rgb(var(--tw-surface) / .45);
+  color: rgb(var(--tw-text-secondary));
+}
+
+& .chatlist-rail-divider {
+  background-color: transparent;
+  background-image: linear-gradient(90deg, transparent, rgb(var(--tw-border) / .7) 18%, rgb(var(--tw-border) / .7) 82%, transparent);
+}
+
+& .chatlist-rail-fold {
+  background: linear-gradient(to bottom, rgb(var(--ink-rule) / .26), transparent);
+  color: rgb(var(--tw-text-muted));
+}
+
+& .chatlist-rail-item.is-active {
+  box-shadow: 0 0 0 2px rgb(var(--tw-primary-500)), 0 0 0 4px rgb(var(--tw-surface) / .55);
+}

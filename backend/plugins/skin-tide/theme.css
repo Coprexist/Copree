@@ -1,0 +1,203 @@
+/* 晴川：天光、远山与水面，场景静态绘制。 */
+
+& {
+  --td-sky: 206 228 250;
+  --td-sky-a: .65;
+  --td-sun: 255 251 236;
+  --td-water: 120 174 222;
+  --td-water-a: .22;
+  --td-foam: 255 255 255;
+  --td-foam-a: .55;
+  --td-far: 90 126 165;
+  --td-far-a: .12;
+  --td-shadow: 58 104 144;
+}
+&.dark {
+  --td-sky: 10 22 40;
+  --td-sky-a: .5;
+  --td-sun: 230 240 255;
+  --td-water: 64 126 180;
+  --td-water-a: .3;
+  --td-foam: 190 226 255;
+  --td-foam-a: .5;
+  --td-far: 24 44 70;
+  --td-far-a: .35;
+  --td-shadow: 0 0 0;
+}
+
+& .app-shell,
+& .app-main,
+& .page-canvas,
+& .chat-canvas {
+  background-color: transparent;
+}
+
+& .theme-scene {
+  display: block;
+  background-color: rgb(var(--tw-canvas));
+  background-image: linear-gradient(to bottom, rgb(var(--td-sky) / var(--td-sky-a)) 0%, transparent 52%, rgb(var(--td-water) / var(--td-water-a)) 100%);
+  background-repeat: no-repeat;
+}
+
+& .theme-scene::before {
+  content: "";
+  position: absolute;
+  top: 10%;
+  right: 14%;
+  width: 30vmin;
+  height: 30vmin;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgb(var(--td-sun) / .85) 0 26%, rgb(var(--td-sun) / .28) 27% 54%, transparent 58%);
+  opacity: .9;
+}
+
+& .theme-scene::after {
+  content: "";
+  position: absolute;
+  top: 12%;
+  left: -15%;
+  width: 80vw;
+  height: 26vh;
+  background-image:
+    radial-gradient(ellipse 45% 50% at 30% 50%, rgb(var(--td-sun) / .28), transparent 72%),
+    radial-gradient(ellipse 40% 46% at 72% 40%, rgb(var(--td-sun) / .2), transparent 72%);
+  opacity: .6;
+  transform: translate3d(-2%, 0, 0);
+}
+
+& .theme-scene-layer:nth-child(1)::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 34vh;
+  height: 22vh;
+  background: linear-gradient(to bottom, rgb(var(--td-far) / var(--td-far-a)), transparent);
+  clip-path: polygon(0 58%, 12% 40%, 26% 52%, 42% 28%, 56% 48%, 70% 34%, 84% 54%, 100% 42%, 100% 100%, 0 100%);
+}
+
+& .theme-scene-layer:nth-child(1)::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 36vh;
+  background: linear-gradient(to bottom, rgb(var(--td-water) / .1), rgb(var(--td-water) / .28));
+}
+
+& .theme-scene-layer:nth-child(2)::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 34vh;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgb(var(--td-foam) / .4) 20%, rgb(var(--td-foam) / .4) 80%, transparent);
+}
+
+& h1,
+& h2,
+& h3 {
+  letter-spacing: .01em;
+}
+
+& .top-bar {
+  background: rgb(var(--tw-surface) / .78);
+  border-bottom: 1px solid rgb(var(--tw-primary-500) / .18);
+  box-shadow: none;
+}
+
+& .sidebar-surface {
+  background-color: color-mix(in srgb, var(--tw-sidebar) 84%, transparent);
+  border-right-color: rgb(var(--tw-primary-500) / .16);
+}
+
+& .chatlist-surface {
+  background-color: color-mix(in srgb, var(--tw-chatlist) 86%, transparent);
+  border-right-color: rgb(var(--tw-primary-500) / .16);
+}
+
+& .contacts-surface {
+  background-color: transparent;
+}
+
+& .card {
+  background: rgb(var(--tw-surface) / .88);
+  border: 1px solid rgb(var(--tw-primary-500) / .18);
+  border-radius: 18px;
+  box-shadow: 0 18px 40px -28px rgb(var(--td-shadow) / .5);
+}
+
+&.dark .card {
+  background: rgb(var(--tw-surface) / .78);
+  border-color: rgb(var(--tw-primary-300) / .22);
+  box-shadow: 0 22px 46px -30px rgb(0 0 0 / .9);
+}
+
+& .field {
+  background: rgb(var(--tw-surface) / .68);
+  border-color: rgb(var(--tw-primary-500) / .24);
+}
+
+& .list-divide > * + * {
+  border-top-color: rgb(var(--tw-primary-500) / .14);
+}
+
+& .list-active-bar.is-active {
+  border-left-color: rgb(var(--tw-primary-500));
+}
+
+& ::selection {
+  background: rgb(var(--tw-primary-500) / .22);
+}
+
+&.dark .top-bar {
+  border-bottom-color: rgb(var(--tw-primary-300) / .2);
+}
+
+&.dark .field {
+  background: rgb(var(--tw-surface) / .55);
+  border-color: rgb(var(--tw-primary-300) / .28);
+}
+
+/* 收起态会话栏：水色竖栏、渐变分隔与蓝色选中环。 */
+& .chatlist-surface.is-rail {
+  background-color: color-mix(in srgb, var(--tw-chatlist) 70%, transparent);
+  border-right-color: rgb(var(--tw-primary-500) / .2);
+  box-shadow: inset 1px 0 0 rgb(var(--td-sun) / .3);
+}
+
+& .chatlist-surface.is-rail .top-bar {
+  background: rgb(var(--tw-surface) / .55);
+  border-bottom: 1px solid rgb(var(--tw-primary-500) / .18);
+  box-shadow: none;
+}
+
+& .chatlist-surface.is-rail .icon-btn-sm {
+  width: 28px;
+  height: 28px;
+  border: 1px solid rgb(var(--tw-primary-500) / .24);
+  border-radius: 12px;
+  background: rgb(var(--tw-surface) / .5);
+  color: rgb(var(--tw-primary-500));
+}
+
+& .chatlist-rail-divider {
+  background-color: transparent;
+  background-image: linear-gradient(90deg, transparent, rgb(var(--tw-primary-500) / .3) 20%, rgb(var(--tw-primary-500) / .3) 80%, transparent);
+}
+
+& .chatlist-rail-fold {
+  background: linear-gradient(to bottom, rgb(var(--td-water) / .22), transparent);
+  color: rgb(var(--tw-primary-500));
+}
+
+& .chatlist-rail-item.is-active {
+  box-shadow: 0 0 0 2px rgb(var(--tw-primary-500) / .85), 0 0 14px rgb(var(--tw-primary-500) / .35);
+}
+
+&.dark .chatlist-surface.is-rail .icon-btn-sm,
+&.dark .chatlist-rail-fold {
+  color: rgb(var(--tw-primary-300));
+}

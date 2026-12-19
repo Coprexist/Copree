@@ -31,6 +31,7 @@ from typing import Any
 
 from app.paths import PLUGIN_DATA_DIR, PLUGIN_PACKAGES_DIR
 from app.services.plugin import catalog
+from app.utils.pure import appearance, theme_css
 
 logger = logging.getLogger(__name__)
 
@@ -38,13 +39,19 @@ MANIFEST_NAME = catalog.MANIFEST_NAME
 # 安装包仓库：数据根的子目录（与插件目录同源）
 PACKAGE_DIR = PLUGIN_PACKAGES_DIR
 
-MAX_PACKAGE_BYTES = 5 * 1024 * 1024            # 单个安装包上限
-MAX_TOTAL_UNCOMPRESSED = 20 * 1024 * 1024      # 解压后总体积上限（防 zip 炸弹）
+MAX_PACKAGE_BYTES = 20 * 1024 * 1024          # 单个安装包上限
+MAX_TOTAL_UNCOMPRESSED = 48 * 1024 * 1024      # 解压后总体积上限（防 zip 炸弹）
 MAX_ENTRIES = 500                              # 条目数上限
-MAX_FILE_BYTES = 2 * 1024 * 1024               # 单文件上限
+MAX_FILE_BYTES = 2 * 1024 * 1024               # 单文件上限（与主题美术单张上限一致）
 MAX_COMPRESSION_RATIO = 200                    # 解压/压缩 比值上限（防压缩炸弹）
 
-CATEGORIES = ("skin", "skill", "emojipack", "world", "service", "other")
+CATEGORIES = ("skin", "palette", "effect", "tool", "skill", "emojipack", "world", "service", "other")
+# 带外观载荷文件的类别：安装在包校验阶段读取并校验 entry 文件
+APPEARANCE_PARSERS = {
+    "skin": appearance.parse_style_payload,
+    "palette": appearance.parse_palette_payload,
+    "effect": appearance.parse_effect_payload,
+}
 
 # 这些后缀出现在插件包里没有正当理由：插件行为走 plugin.py，不靠外部可执行文件
 BANNED_SUFFIXES = (
@@ -95,6 +102,14 @@ def _normalize_manifest(raw: Any, fallback_id: str) -> dict:
     category = str(raw.get("category") or "other").strip()
     if category not in CATEGORIES:
         raise PackageError("未知插件类别：" + category + "（可选 " + "/".join(CATEGORIES) + "）")
+    tool_key = ""
+    if category == "tool":
+        tool_key = str(raw.get("tool_key") or "").strip()
+        if tool_key not in appearance.TOOL_KEYS:
+            raise PackageError("tool 类插件必须在 plugin.json 声明合法的 tool_key（可选 " + "/".join(appearance.TOOL_KEYS) + "）")
+    css = str(raw.get("css") or "").strip()[:80]
+    if css and category != "skin":
+        raise PackageError("只有 skin 类插件支持 css 主题样式")
     return {
         "id": plugin_id,
         "name": str(raw.get("name") or plugin_id)[:120],
@@ -104,6 +119,8 @@ def _normalize_manifest(raw: Any, fallback_id: str) -> dict:
         "author": str(raw.get("author") or "")[:80],
         "entry": str(raw.get("entry") or catalog.ENTRY_FILE.get(category, ""))[:80],
         "default_enabled": bool(raw.get("default_enabled", True)),
+        **({"tool_key": tool_key} if tool_key else {}),
+        **({"css": css} if css else {}),
     }
 
 
@@ -127,7 +144,7 @@ def _read_zip(zip_bytes: bytes) -> tuple[dict, str, list[tuple[str, zipfile.ZipI
         if total > MAX_TOTAL_UNCOMPRESSED:
             raise PackageError("解压后体积过大：" + str(total // 1024 // 1024) + "MB")
 
-        # 压缩比：只限"解压后 20MB"挡不住 5MB→20MB 的极端压缩比（四两拨千斤的炸弹），
+        # 压缩比：只限解压后总量挡不住"小包展开成大目录"的极端压缩比（四两拨千斤的炸弹），
         # 再加一道比值上限。小包不设限，避免正常的小体积高压缩（JSON/皮肤）被误杀。
         compressed = sum(max(i.compress_size, 1) for i in infos)
         if total > 4 * 1024 * 1024 and total / compressed > MAX_COMPRESSION_RATIO:
@@ -175,7 +192,99 @@ def _read_zip(zip_bytes: bytes) -> tuple[dict, str, list[tuple[str, zipfile.ZipI
             rel = name[len(prefix) + 1:] if prefix else name
             if rel:
                 inner.append((rel, info))
+        parsed_payload = _check_appearance_payload(manifest, inner, zf, prefix)
+        _check_theme_art(manifest, parsed_payload, inner)
+        _check_theme_css(manifest, inner, zf, prefix)
         return manifest, prefix, inner
+
+
+def _check_appearance_payload(
+    manifest: dict, inner: list[tuple[str, zipfile.ZipInfo]], zf: zipfile.ZipFile, prefix: str,
+) -> dict[str, Any] | None:
+    """外观类插件在安装前校验 entry 载荷；问题列表不为空即拒绝安装。返回解析结果供后续校验使用。"""
+    parser = APPEARANCE_PARSERS.get(manifest["category"])
+    if parser is None:
+        return None
+    entry = manifest.get("entry") or ""
+    if not entry:
+        raise PackageError("缺少 entry 字段：外观类插件必须声明载荷文件")
+    target = (prefix + "/" + entry).lstrip("/") if prefix else entry
+    member = next((info for rel, info in inner if (prefix + "/" + rel if prefix else rel) == target), None)
+    if member is None:
+        raise PackageError("插件缺少 " + entry + "（" + manifest["category"] + " 类插件需要该载荷文件）")
+    try:
+        payload = json.loads(zf.read(member).decode("utf-8"))
+    except Exception as e:
+        raise PackageError(entry + " 解析失败：" + str(e))
+    parsed = parser(payload)
+    errors = parsed.get("errors") or []
+    if errors:
+        raise PackageError(entry + " 校验失败：" + "；".join(str(e) for e in errors[:3]))
+    return parsed
+
+
+def _check_theme_art(
+    manifest: dict[str, Any], parsed: dict[str, Any] | None,
+    inner: list[tuple[str, zipfile.ZipInfo]],
+) -> None:
+    """主题插件声明 art 图片时，安装前校验文件存在、单张大小与总大小。"""
+    if manifest.get("category") != "skin" or not isinstance(parsed, dict):
+        return
+    declared = parsed.get("art")
+    if not isinstance(declared, dict):
+        return
+    members = {rel: info for rel, info in inner}
+    seen: set[str] = set()
+    total = 0
+    for mode in ("light", "dark"):
+        section = declared.get(mode)
+        if not isinstance(section, dict):
+            continue
+        for key, rel in section.items():
+            if not isinstance(rel, str):
+                continue
+            member = members.get(rel)
+            if member is None:
+                raise PackageError(f"{rel} 缺失：art.{mode}.{key} 指向的图片不在包内")
+            if member.file_size > appearance.ART_MAX_FILE_BYTES:
+                limit = appearance.ART_MAX_FILE_BYTES // (1024 * 1024)
+                raise PackageError(f"{rel} 大小超过单张上限 {limit}MB")
+            if rel not in seen:
+                seen.add(rel)
+                total += member.file_size
+    if total > appearance.ART_MAX_TOTAL_BYTES:
+        limit = appearance.ART_MAX_TOTAL_BYTES // (1024 * 1024)
+        raise PackageError(f"主题美术资源总大小超过上限 {limit}MB")
+
+
+def _check_theme_css(
+    manifest: dict[str, Any], inner: list[tuple[str, zipfile.ZipInfo]], zf: zipfile.ZipFile, prefix: str,
+) -> None:
+    """主题插件声明 css 时，安装前校验文件路径、大小与作用域规则。"""
+    css = manifest.get("css") or ""
+    if not css:
+        return
+    rel = PurePosixPath(css)
+    if (
+        rel.is_absolute()
+        or ".." in rel.parts
+        or any(part.startswith(".") for part in rel.parts)
+        or not css.lower().endswith(".css")
+    ):
+        raise PackageError("css 路径不合法：" + css)
+    target = (prefix + "/" + css).lstrip("/") if prefix else css
+    member = next((info for name, info in inner if (prefix + "/" + name if prefix else name) == target), None)
+    if member is None:
+        raise PackageError("插件缺少 " + css + "（plugin.json 的 css 指向的文件）")
+    if member.file_size > theme_css.MAX_THEME_CSS_BYTES:
+        raise PackageError(f"{css} 大小超过上限 {theme_css.MAX_THEME_CSS_BYTES // 1024}KB")
+    try:
+        text = zf.read(member).decode("utf-8")
+    except Exception as exc:
+        raise PackageError(css + " 读取失败：" + str(exc))
+    _, errors = theme_css.validate_theme_css(text)
+    if errors:
+        raise PackageError(css + " 校验失败：" + "；".join(errors[:3]))
 
 
 def inspect_package(zip_bytes: bytes) -> dict[str, Any]:
@@ -356,3 +465,197 @@ def delete_package(file_name: str) -> None:
         raise PackageError("安装包不存在：" + safe_name)
     target.unlink()
     logger.info("插件安装包已删除：%s", safe_name)
+
+
+def export_plugin(plugin_id: str) -> tuple[str, bytes]:
+    """把已安装插件（含内置插件）打包为 zip，返回 (文件名, 字节)。
+
+    导出内容与安装包同构：插件目录内的普通文件，排除隐藏文件、缓存目录与可执行后缀。
+    管理员可据此备份、分享或提交社区索引。
+    """
+    if not slug_ok(plugin_id):
+        raise PackageError("插件 id 不合法：" + plugin_id)
+    roots = [catalog.USER_PLUGIN_DIR, catalog.BUILTIN_PLUGIN_DIR]
+    base = next(
+        (root / plugin_id for root in roots if (root / plugin_id / MANIFEST_NAME).is_file()),
+        None,
+    )
+    if base is None:
+        raise PackageError("插件未安装：" + plugin_id)
+    resolved = base.resolve()
+    if not any(root.resolve() in resolved.parents for root in roots):
+        raise PackageError("拒绝导出插件目录之外的路径")
+    manifest_file = resolved / MANIFEST_NAME
+    try:
+        manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
+    except Exception as e:
+        raise PackageError(MANIFEST_NAME + " 解析失败：" + str(e))
+    version = str(manifest.get("version") or "1.0.0")
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as zf:
+        for path in sorted(resolved.rglob("*")):
+            if not path.is_file():
+                continue
+            rel = path.relative_to(resolved)
+            if any(part in BANNED_PARTS or part.startswith(".") for part in rel.parts):
+                continue
+            if path.suffix.lower() in BANNED_SUFFIXES or path.suffix.lower() == ".pyc":
+                continue
+            zf.write(path, rel.as_posix())
+    logger.info("插件已导出：%s v%s", plugin_id, version)
+    return plugin_id + "-" + version + ".zip", buffer.getvalue()
+
+
+# ── 社区索引（community-market）────────────────────────────────────────
+
+COMMUNITY_INDEX_MAX_BYTES = 1024 * 1024
+COMMUNITY_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$")
+COMMUNITY_SOURCE_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+$")
+COMMUNITY_ASSET_RE = re.compile(r"^[A-Za-z0-9_.-]+\.zip$")
+COMMUNITY_SHA_RE = re.compile(r"^[0-9a-f]{64}$")
+COMMUNITY_TIERS = ("verified", "community")
+COMMUNITY_FIELDS = (
+    "id", "name", "description", "category", "author", "version",
+    "source", "source_path", "asset", "sha256", "tier", "channel_kind",
+    "reviewed_by", "reviewed_at", "min_client", "yanked", "yank_reason",
+)
+
+
+def community_index_location() -> str:
+    """社区索引位置：优先配置项（URL 或文件路径），其次自动探测仓库与容器挂载目录。"""
+    from app.config import settings
+
+    configured = str(getattr(settings, "plugin_community_index_url", "") or "").strip()
+    if configured:
+        return configured
+    candidates = (
+        catalog.BACKEND_ROOT / "community-market" / "index.json",
+        catalog.BACKEND_ROOT.parent / "community-market" / "index.json",
+    )
+    for path in candidates:
+        if path.is_file():
+            return str(path)
+    return ""
+
+
+def parse_community_index(payload: Any) -> list[dict[str, Any]]:
+    """校验社区索引：返回规范化条目列表，不合规范的条目跳过。"""
+    if not isinstance(payload, dict):
+        raise PackageError("社区索引必须是 JSON 对象")
+    if payload.get("version") != 1:
+        raise PackageError("社区索引版本不受支持：" + str(payload.get("version")))
+    packages = payload.get("packages")
+    if not isinstance(packages, list):
+        raise PackageError("社区索引缺少 packages 列表")
+    entries: list[dict[str, Any]] = []
+    for raw in packages:
+        if not isinstance(raw, dict):
+            continue
+        plugin_id = raw.get("id")
+        name = raw.get("name")
+        category = raw.get("category")
+        version = raw.get("version")
+        source = raw.get("source")
+        asset = raw.get("asset")
+        sha256 = raw.get("sha256")
+        tier = raw.get("tier")
+        if not isinstance(plugin_id, str) or not COMMUNITY_ID_RE.match(plugin_id):
+            continue
+        if not isinstance(name, str) or not name.strip():
+            continue
+        if category not in CATEGORIES:
+            continue
+        if not isinstance(version, str) or not _VERSION_RE.match(version):
+            continue
+        if not isinstance(source, str) or not COMMUNITY_SOURCE_RE.match(source):
+            continue
+        if not isinstance(asset, str) or not COMMUNITY_ASSET_RE.match(asset):
+            continue
+        if not isinstance(sha256, str) or not COMMUNITY_SHA_RE.match(sha256):
+            continue
+        if tier not in COMMUNITY_TIERS:
+            continue
+        entry: dict[str, Any] = {}
+        for field in COMMUNITY_FIELDS:
+            value = raw.get(field)
+            if field in ("yanked",):
+                entry[field] = bool(value)
+            elif field == "description" or field == "author" or field == "source_path" or field == "channel_kind" or field == "reviewed_by" or field == "reviewed_at" or field == "min_client" or field == "yank_reason":
+                entry[field] = str(value or "")[:2000]
+            elif value is not None:
+                entry[field] = str(value)[:2000]
+        entry["id"] = plugin_id
+        entry["name"] = name.strip()[:120]
+        entry["category"] = category
+        entry["version"] = version[:20]
+        entry["source"] = source
+        entry["asset"] = asset
+        entry["sha256"] = sha256
+        entry["tier"] = tier
+        entries.append(entry)
+    return entries
+
+
+def community_asset_url(package: dict[str, Any]) -> str:
+    """由索引条目的 source（owner/repo@tag）与 asset 构造 GitHub Release 下载地址。"""
+    source = str(package.get("source") or "")
+    asset = str(package.get("asset") or "")
+    if not COMMUNITY_SOURCE_RE.match(source) or not COMMUNITY_ASSET_RE.match(asset):
+        raise PackageError("社区索引条目的 source 或 asset 不合法")
+    owner_repo, tag = source.split("@", 1)
+    owner, repo = owner_repo.split("/", 1)
+    return "https://github.com/" + owner + "/" + repo + "/releases/download/" + tag + "/" + asset
+
+
+async def _http_get_bytes(url: str) -> bytes:
+    """下载远程内容，超过单包体积上限立即中断。"""
+    import httpx
+
+    chunks: list[bytes] = []
+    size = 0
+    async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
+        async with client.stream("GET", url) as response:
+            if response.status_code != 200:
+                raise PackageError("下载失败：HTTP " + str(response.status_code))
+            async for chunk in response.aiter_bytes():
+                size += len(chunk)
+                if size > MAX_PACKAGE_BYTES:
+                    raise PackageError("下载内容超过上限 " + str(MAX_PACKAGE_BYTES // 1024 // 1024) + "MB")
+                chunks.append(chunk)
+    return b"".join(chunks)
+
+
+async def fetch_community_index(location: str | None = None) -> tuple[str, list[dict[str, Any]]]:
+    """读取并校验社区索引，返回 (来源标识, 条目列表)。来源可以是 URL 或本地文件路径。"""
+    target = (location if location is not None else community_index_location()).strip()
+    if not target:
+        raise PackageError("未配置社区索引")
+    if target.startswith(("http://", "https://")):
+        raw = await _http_get_bytes(target)
+        source = target
+    else:
+        path = Path(target)
+        if not path.is_file():
+            raise PackageError("社区索引文件不存在：" + target)
+        raw = path.read_bytes()
+        source = str(path)
+    if len(raw) > COMMUNITY_INDEX_MAX_BYTES:
+        raise PackageError("社区索引超过 1MB 上限")
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+    except Exception as e:
+        raise PackageError("社区索引解析失败：" + str(e))
+    return source, parse_community_index(payload)
+
+
+async def download_community_package(package: dict[str, Any]) -> bytes:
+    """下载社区插件安装包并核对索引中的 sha256。"""
+    url = community_asset_url(package)
+    data = await _http_get_bytes(url)
+    if len(data) > MAX_PACKAGE_BYTES:
+        raise PackageError("安装包过大：" + str(len(data) // 1024) + "KB（上限 " + str(MAX_PACKAGE_BYTES // 1024 // 1024) + "MB）")
+    digest = hashlib.sha256(data).hexdigest()
+    expected = str(package.get("sha256") or "")
+    if digest != expected:
+        raise PackageError("安装包 sha256 与社区索引不一致")
+    return data

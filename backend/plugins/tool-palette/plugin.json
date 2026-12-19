@@ -1,0 +1,11 @@
+{
+  "id": "tool-palette",
+  "name": "调色台",
+  "description": "在自定义配色模式下调整主题颜色并保存为个人预设。",
+  "version": "1.0.0",
+  "author": "Copree",
+  "category": "tool",
+  "tool_key": "palette-studio",
+  "icon": "SlidersHorizontal",
+  "default_enabled": true
+}

@@ -1,0 +1,11 @@
+{
+  "id": "skin-grove",
+  "name": "苔庭",
+  "description": "苔庭主题绘制叶影、晨光光斑与浮尘，卡片使用大圆角与半透明表面。",
+  "version": "1.0.0",
+  "author": "Copree",
+  "category": "skin",
+  "icon": "Leaf",
+  "css": "theme.css",
+  "default_enabled": true
+}

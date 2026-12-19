@@ -1,0 +1,10 @@
+{
+  "id": "palette-indigo",
+  "name": "黛蓝",
+  "description": "冷黛蓝色系配色，主色、气泡与光晕取自松烟样式。",
+  "version": "1.0.0",
+  "author": "Copree",
+  "category": "palette",
+  "icon": "Layers",
+  "default_enabled": true
+}

@@ -111,6 +111,9 @@ services:
       # 平台文档给 AI 读（read_manual / 创建助手 / 群视界机器人共用 services/docs/library）。
       # 只读：文档是随代码走的说明文件，AI 只该查，不该改
       - ./docs:/app/docs:ro
+      # 社区插件索引：管理员在「设置 → 外观 → 工具 → 导入插件」读取并安装社区包。
+      # 只读：索引由 community-market 目录维护，不在实例内改写。
+      - ./community-market:/app/community-market:ro
     depends_on:
       postgres:
         condition: service_healthy

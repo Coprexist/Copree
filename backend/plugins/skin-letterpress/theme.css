@@ -1,0 +1,236 @@
+/* 铅印：网点纸纹、套色圆盘、裁切角标与硬边印刷质感，场景静态绘制。 */
+
+& {
+  --r-composer: 2px;
+  --lp-ink: 42 35 28;
+  --lp-shadow: 42 35 28;
+  --lp-red: 193 60 37;
+  --lp-blue: 38 92 142;
+  --lp-gold: 180 132 42;
+  --lp-dot: 42 35 28;
+  --lp-dot-a: .07;
+  --lp-sheen: 255 250 240;
+  --lp-sheen-a: .5;
+}
+&.dark {
+  --lp-ink: 247 239 225;
+  --lp-shadow: 0 0 0;
+  --lp-red: 226 116 96;
+  --lp-blue: 132 170 208;
+  --lp-gold: 216 181 110;
+  --lp-dot: 247 239 225;
+  --lp-dot-a: .06;
+  --lp-sheen: 90 68 44;
+  --lp-sheen-a: .3;
+}
+
+& .app-shell,
+& .app-main,
+& .page-canvas,
+& .chat-canvas {
+  background-color: transparent;
+}
+
+& .theme-scene {
+  display: block;
+  background-color: rgb(var(--tw-canvas));
+  background-image:
+    radial-gradient(circle at 1px 1px, rgb(var(--lp-dot) / var(--lp-dot-a)) 1px, transparent 1.4px),
+    radial-gradient(ellipse 80% 60% at 50% 0%, rgb(var(--lp-sheen) / var(--lp-sheen-a)), transparent 68%);
+  background-size: 8px 8px, 100% 100%;
+  background-repeat: repeat, no-repeat;
+}
+
+& .theme-scene::before {
+  content: "";
+  position: absolute;
+  inset: 16px;
+  background-image:
+    linear-gradient(to right, rgb(var(--lp-ink) / .3) 0 18px, transparent 18px),
+    linear-gradient(to bottom, rgb(var(--lp-ink) / .3) 0 18px, transparent 18px),
+    linear-gradient(to right, rgb(var(--lp-ink) / .3) 0 18px, transparent 18px),
+    linear-gradient(to bottom, rgb(var(--lp-ink) / .3) 0 18px, transparent 18px);
+  background-size: 18px 1px, 1px 18px, 18px 1px, 1px 18px;
+  background-position: 0 0, 0 0, 100% 100%, 100% 100%;
+  background-repeat: no-repeat;
+  opacity: .75;
+}
+
+& .theme-scene-layer:nth-child(1)::before {
+  content: "";
+  position: absolute;
+  right: 4vw;
+  top: 12vh;
+  width: min(40vw, 480px);
+  height: min(40vw, 480px);
+  border-radius: 50%;
+  background: repeating-radial-gradient(circle at 50% 50%, rgb(var(--lp-red) / .07) 0 7px, transparent 7px 15px);
+  border: 1px solid rgb(var(--lp-red) / .13);
+  transform: translate3d(6px, -4px, 0);
+}
+
+& .theme-scene-layer:nth-child(1)::after {
+  content: "";
+  position: absolute;
+  right: 4vw;
+  top: 12vh;
+  width: min(40vw, 480px);
+  height: min(40vw, 480px);
+  border-radius: 50%;
+  background: repeating-radial-gradient(circle at 50% 50%, rgb(var(--lp-blue) / .055) 0 7px, transparent 7px 15px);
+  opacity: .55;
+  transform: translate3d(-20px, 15px, 0);
+}
+
+& .theme-scene-layer:nth-child(2)::after {
+  content: "印";
+  position: absolute;
+  right: 34px;
+  bottom: 28px;
+  width: 36px;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: rgb(var(--lp-red) / .6);
+  border: 2px solid rgb(var(--lp-red) / .55);
+  border-radius: 3px;
+  font-family: "Noto Serif SC", "Songti SC", Georgia, serif;
+  font-size: 18px;
+  line-height: 1;
+  text-shadow: 2px 2px 0 rgb(var(--lp-blue) / .35);
+  transform: rotate(7deg);
+}
+
+& h1,
+& h2,
+& h3 {
+  font-family: Georgia, "Noto Serif SC", "Songti SC", serif;
+  letter-spacing: .02em;
+}
+
+& .top-bar {
+  background: rgb(var(--tw-surface) / .84);
+  border-bottom: 2px solid rgb(var(--tw-border));
+  box-shadow: 0 3px 0 rgb(var(--lp-shadow) / .14);
+}
+
+& .sidebar-surface {
+  background-color: color-mix(in srgb, var(--tw-sidebar) 86%, transparent);
+  border-right: 2px solid rgb(var(--tw-border));
+}
+
+& .chatlist-surface {
+  background-color: color-mix(in srgb, var(--tw-chatlist) 86%, transparent);
+  border-right: 2px solid rgb(var(--tw-border));
+}
+
+& .contacts-surface {
+  background-color: transparent;
+}
+
+& .card {
+  background: rgb(var(--tw-surface));
+  border: 2px solid rgb(var(--tw-border));
+  border-radius: 4px;
+  box-shadow: 5px 5px 0 rgb(var(--lp-shadow) / .22);
+}
+
+&.dark .card {
+  box-shadow: 5px 5px 0 rgb(0 0 0 / .65);
+}
+
+& .btn {
+  border-radius: 2px;
+}
+
+& .btn-primary,
+& .btn-danger {
+  box-shadow: 3px 3px 0 rgb(var(--lp-shadow) / .28);
+}
+
+& :where(.icon-btn:not(.icon-btn-pill), .icon-btn-sm:not(.icon-btn-pill), .icon-btn-lg:not(.icon-btn-pill)) {
+  border-radius: 2px;
+}
+
+& .field {
+  background: rgb(var(--tw-surface) / .92);
+  border-width: 2px;
+  border-color: rgb(var(--tw-border));
+  border-radius: 2px;
+}
+
+& .field-sm,
+& .field-lg {
+  border-radius: 2px;
+}
+
+& textarea.field {
+  border-width: 2px;
+  border-radius: 3px;
+}
+
+& .chip {
+  border-radius: 2px;
+}
+
+& .list-divide > * + * {
+  border-top-style: dotted;
+  border-top-color: rgb(var(--tw-border) / .65);
+}
+
+& .list-active-bar.is-active {
+  border-left-color: rgb(var(--lp-red));
+}
+
+& ::selection {
+  background: rgb(var(--lp-red) / .25);
+}
+
+&.dark .top-bar {
+  background: rgb(var(--tw-surface) / .9);
+  box-shadow: 0 3px 0 rgb(0 0 0 / .5);
+}
+
+&.dark .field {
+  background: rgb(var(--tw-surface) / .72);
+}
+
+/* 收起态会话栏：硬边竖栏、点线分隔与套色选中框。 */
+& .chatlist-surface.is-rail {
+  background-color: color-mix(in srgb, var(--tw-chatlist) 92%, transparent);
+  border-right: 2px solid rgb(var(--tw-border));
+  box-shadow: inset -1px 0 0 rgb(var(--lp-red) / .25);
+}
+
+& .chatlist-surface.is-rail .top-bar {
+  background: rgb(var(--tw-surface) / .9);
+  border-bottom: 2px solid rgb(var(--tw-border));
+  box-shadow: none;
+}
+
+& .chatlist-surface.is-rail .icon-btn-sm {
+  width: 28px;
+  height: 28px;
+  border: 2px solid rgb(var(--tw-border));
+  border-radius: 2px;
+  background: rgb(var(--tw-surface));
+  color: rgb(var(--tw-text-primary));
+  box-shadow: 2px 2px 0 rgb(var(--lp-shadow) / .25);
+}
+
+& .chatlist-rail-divider {
+  background-color: transparent;
+  background-image: repeating-linear-gradient(90deg, rgb(var(--tw-border) / .8) 0 3px, transparent 3px 7px);
+}
+
+& .chatlist-rail-fold {
+  height: 22px;
+  background: rgb(var(--tw-elevated));
+  border-bottom: 1px solid rgb(var(--tw-border) / .6);
+  color: rgb(var(--tw-text-secondary));
+}
+
+& .chatlist-rail-item.is-active {
+  box-shadow: 0 0 0 2px rgb(var(--tw-border)), 3px 3px 0 rgb(var(--lp-shadow) / .3);
+}

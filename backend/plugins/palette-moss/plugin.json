@@ -1,0 +1,10 @@
+{
+  "id": "palette-moss",
+  "name": "苔绿",
+  "description": "苔绿色系配色，主色、气泡与光晕取自苔庭样式。",
+  "version": "1.0.0",
+  "author": "Copree",
+  "category": "palette",
+  "icon": "Leaf",
+  "default_enabled": true
+}

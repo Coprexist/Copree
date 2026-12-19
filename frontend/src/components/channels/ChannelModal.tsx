@@ -15,7 +15,7 @@ export default function ChannelModal({ agentId, onClose }: { agentId: number; on
   return (
     <Dialog onClose={onClose} layer="toast" className="flex items-center justify-center p-4">
       <div
-        className="w-full max-w-lg sm:max-w-2xl lg:max-w-4xl bg-surface border border-border rounded-dialog max-h-[85vh] flex flex-col shadow-xl"
+        className="w-full max-w-lg sm:max-w-2xl lg:max-w-4xl bg-surface border border-border rounded-dialog max-h-[85vh] flex flex-col elev-xl"
         onClick={e => e.stopPropagation()}
       >
         <div className="top-bar top-bar-sticky px-4 py-3 flex items-center gap-2 shrink-0">

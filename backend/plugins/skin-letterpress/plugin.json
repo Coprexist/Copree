@@ -1,0 +1,11 @@
+{
+  "id": "skin-letterpress",
+  "name": "铅印",
+  "description": "铅印主题使用网点纸纹、套色圆盘、裁切角标与硬边印刷边框。",
+  "version": "1.0.0",
+  "author": "Copree",
+  "category": "skin",
+  "icon": "Stamp",
+  "css": "theme.css",
+  "default_enabled": true
+}

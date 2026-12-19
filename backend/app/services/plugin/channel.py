@@ -760,7 +760,7 @@ async def _view_one(
     group_options: list[dict[str, Any]],
 ) -> dict[str, Any]:
     from app.services.infrastructure.plugin_registry import get_by_owner
-
+    from app.services.plugin import status as plugin_status
     from app.services.plugin.skill_bridge import ensure_declared
 
     plugin_id = declared_channel["plugin_id"]
@@ -773,22 +773,26 @@ async def _view_one(
     plugin = get_by_owner(plugin_id, instance)
     running = False
     detail: dict = {}
+    snap = None
     if plugin is None:
-        # 还没有实例（用户尚未配置）：托管协议端的登录状态仍要能看到，否则卡片上
-        # 既没有扫码入口、也没有别的地方能扫码
-        from app.services.plugin import api as plugin_api
-
-        definition = plugin_api.get_service_def(plugin_id)
-        hosted = await definition.cls.hosted_status(agent_id=agent_id) if definition else None
-        if hosted:
-            detail = {"hosted_endpoint": hosted}
+        # 还没有实例（用户尚未配置）：托管协议端的登录状态来自快照。
+        # 卡片需要新状态时调用 POST .../refresh-status，由后台采集写入快照；
+        # 视图读取不访问外部网络。
+        snap = await plugin_status.snapshot(db, plugin_id, plugin_status.hosted_key(agent_id))
+        if snap is not None:
+            hosted = snap.payload.get("hosted_endpoint")
+            if isinstance(hosted, dict) and hosted:
+                detail = {"hosted_endpoint": hosted}
+            elif snap.error:
+                detail = {"error": snap.error}
     else:
-        try:
-            detail = dict(await plugin.get_status() or {})
+        snap = await plugin_status.snapshot(db, plugin_id, instance)
+        if snap is not None:
+            detail = dict(snap.payload)
             running = bool(detail.pop("running", False))
             detail.pop("installed", None)
-        except Exception as e:  # 插件自己报状态失败不该把整个卡片打挂
-            detail = {"error": str(e)}
+            if snap.error:
+                detail["error"] = snap.error
     # managed=True 的字段由平台自己填（如 target_agent = 这个 AI 自己），
     # 不列进"还缺什么"——用户看不到、也填不了的东西不该变成一条待办
     missing = [
@@ -844,7 +848,25 @@ async def _view_one(
         ],
         # 前端下拉用：能接的 Copree 群（你管的 + 这个 AI 已经在里面的）
         "group_options": group_options,
+        "status_collected_at": plugin_status.snapshot_time(snap) if snap is not None else None,
     }
+
+
+async def refresh_status(
+    db: AsyncSession, *, plugin_id: str, agent_id: int, user_id: int,
+) -> dict[str, Any]:
+    """显式采集一条通道的状态并返回最新视图。
+
+    读取路径只读快照；本函数由用户打开或停留在通道卡片时调用。采集有超时上限，
+    失败时保留上一次快照并写入错误信息。
+    """
+    from app.services.plugin import status as plugin_status
+
+    declared(plugin_id)
+    instance = instance_of(agent_id)
+    await plugin_status.capture_channel(plugin_id, agent_id, instance)
+    channel_views = await views(db, agent_id, user_id)
+    return next(view for view in channel_views if view["plugin_id"] == plugin_id)
 
 
 async def save(
@@ -903,6 +925,11 @@ async def save(
         warning = f"配置已保存，但实例还没起来（请确认管理员已开放{ch['label']}通道）"
     except StartFailed as e:
         warning = "配置已保存，但" + str(e)
+    # 保存后后台采集完整状态：二维码、登录态与运行细节随后进入快照，
+    # 保存请求不等待外部网络。
+    from app.services.plugin import status as plugin_status
+
+    plugin_status.schedule_channel_capture(plugin_id, agent_id, instance)
     return {"running": running, "warning": warning}
 
 
@@ -912,7 +939,11 @@ async def start(db: AsyncSession, *, plugin_id: str, agent_id: int) -> dict[str,
     ch = declared(plugin_id)
     if not await _plugin_enabled(db, plugin_id):
         raise PermissionError(f"管理员还没有开放{ch['label']}通道")
-    return await runtime_control.start_instance(db, registry_key(plugin_id, instance_of(agent_id)))
+    result = await runtime_control.start_instance(db, registry_key(plugin_id, instance_of(agent_id)))
+    from app.services.plugin import status as plugin_status
+
+    plugin_status.schedule_channel_capture(plugin_id, agent_id, instance_of(agent_id))
+    return result
 
 
 async def stop(db: AsyncSession, *, plugin_id: str, agent_id: int) -> dict[str, Any]:
@@ -930,10 +961,13 @@ async def remove(db: AsyncSession, *, plugin_id: str, agent_id: int) -> dict[str
     """
     from app.services.plugin import lifecycle
 
+    from app.services.plugin import status as plugin_status
+
     ch = declared(plugin_id)
     instance = instance_of(agent_id)
     await lifecycle.purge_instance(db, plugin_id, instance)
     await db.commit()
+    await plugin_status.delete_channel(plugin_id, agent_id, instance)
     return {"message": f"{ch['label']}通道已删除", "instance": instance}
 
 
@@ -967,18 +1001,24 @@ async def refresh_login_qr(*, plugin_id: str, agent_id: int) -> dict[str, Any]:
     from app.services.infrastructure.plugin_registry import get_by_owner
     from app.services.plugin import api as plugin_api
 
+    from app.services.plugin import status as plugin_status
+
     declared(plugin_id)
-    plugin = get_by_owner(plugin_id, instance_of(agent_id))
+    instance = instance_of(agent_id)
+    plugin = get_by_owner(plugin_id, instance)
     if plugin is not None:
         request = getattr(plugin, "request_login_qr", None)
         if request is None:
             raise NoSelfTest(f"{plugin.display_name()} 没有扫码登录")
-        return await request()
-    definition = plugin_api.get_service_def(plugin_id)
-    refresh = getattr(definition.cls, "refresh_login_qr", None) if definition else None
-    if refresh is None:
-        raise NoSelfTest(f"{plugin_id} 没有扫码登录")
-    return await refresh(agent_id=agent_id)
+        result = await request()
+    else:
+        definition = plugin_api.get_service_def(plugin_id)
+        refresh = getattr(definition.cls, "refresh_login_qr", None) if definition else None
+        if refresh is None:
+            raise NoSelfTest(f"{plugin_id} 没有扫码登录")
+        result = await refresh(agent_id=agent_id)
+    plugin_status.schedule_channel_capture(plugin_id, agent_id, instance)
+    return result
 
 
 async def relogin(*, plugin_id: str, agent_id: int) -> dict[str, Any]:
@@ -989,14 +1029,19 @@ async def relogin(*, plugin_id: str, agent_id: int) -> dict[str, Any]:
     """
     from app.services.infrastructure.plugin_registry import get_by_owner
 
+    from app.services.plugin import status as plugin_status
+
     declared(plugin_id)
-    plugin = get_by_owner(plugin_id, instance_of(agent_id))
+    instance = instance_of(agent_id)
+    plugin = get_by_owner(plugin_id, instance)
     if plugin is None:
         raise NoSelfTest("这个 AI 还没配置通道")
     quick = getattr(plugin, "quick_login", None)
     if not callable(quick):
         raise NoSelfTest(f"{plugin.display_name()} 没有可拉起的登录态")
-    return await quick()
+    result = await quick()
+    plugin_status.schedule_channel_capture(plugin_id, agent_id, instance)
+    return result
 
 
 async def accounts(db: AsyncSession, user_id: int) -> list[dict[str, Any]]:

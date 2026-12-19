@@ -108,6 +108,18 @@ class Settings(BaseSettings):
     db_password: str = ""
     db_password_file: str = ""
 
+    # ── 社区插件索引（见 docs/plugin-dev/plugin-market.md）──
+    # 社区索引位置：http(s) URL 或本地文件路径。留空时按 backend/community-market/index.json
+    # 与仓库根 community-market/index.json 顺序探测；容器部署由 docker-compose 只读挂载。
+    plugin_community_index_url: str = ""
+
+    # ── 插件运行态快照（见 app/services/plugin/status.py）──
+    # 采集周期（秒）、单实例状态读取超时（秒）与单条快照大小上限（字节）。
+    # 列表、外观与通道卡片只读快照，采集在后台按此周期运行；显式刷新按需触发。
+    plugin_status_interval_seconds: float = 15.0
+    plugin_status_timeout_seconds: float = 3.0
+    plugin_status_max_bytes: int = 131072
+
     # ── 容量准入（见 docs/dev/capacity.md）──
     # 本进程同时运行的 AI 回合上限。0 = 跟随连接池容量（pool_size + max_overflow）：
     # 也就是"在排到池子之前先在这里排"——那里的排队没有优先级，也看不见。负数 = 不限。

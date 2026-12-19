@@ -186,26 +186,3 @@ class PluginRegistry:
     def get_all(cls) -> list[ServicePlugin]:
         return list(cls._plugins.values())
 
-    @classmethod
-    async def get_status_all(cls) -> list[dict[str, Any]]:
-        """获取所有实例的状态（供 API 返回）"""
-        results = []
-        for plugin in cls._plugins.values():
-            try:
-                status = await plugin.get_status()
-            except Exception as e:
-                logger.warning(f"获取插件 {plugin.key} 状态失败: {e}")
-                status = {"installed": False, "running": False}
-            results.append({
-                "id": plugin.key,
-                "plugin_id": plugin.id,
-                "instance": plugin.instance,
-                "name": plugin.display_name(),
-                "description": plugin.description,
-                "category": plugin.category,
-                # owner 一并回给前端：目录插件（可配置）与内置插件（无配置）由此区分
-                "owner": plugin.owner,
-                "config_schema": plugin.config_schema or {},
-                **status,
-            })
-        return results

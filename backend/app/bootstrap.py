@@ -240,6 +240,17 @@ async def _startup_plugins() -> None:
     spawn_task(_reconcile_orphan_channels, "_reconcile_orphan_channels")
 
 
+async def _startup_plugin_status() -> None:
+    """启动服务插件状态采集任务。
+
+    采集任务独立于请求处理：它按配置周期刷新 plugin_status_snapshots，
+    并用咨询锁保证多实例中同一时刻只有一个采集者。
+    """
+    from app.services.plugin import status
+
+    spawn_task(status.worker_loop, "plugin_status_worker", restart=True)
+
+
 async def _reconcile_orphan_channels() -> None:
     """启动巡检：清掉所有者已不存在的通道实例。
 
@@ -585,6 +596,10 @@ async def _start_service_plugins() -> None:
                 logger.warning(f"[WARN] 服务插件启动失败: {plugin.key}（相关功能不可用）")
         except Exception as e:
             logger.warning(f"[WARN] 服务插件启动异常: {plugin.key}: {e}", exc_info=True)
+    # 服务启动完成后立即刷新一次快照，控制台无需等待下一个采集周期
+    from app.services.plugin import status as plugin_status
+
+    plugin_status.request_refresh()
 
 
 async def _stop_service_plugins() -> None:
@@ -670,6 +685,7 @@ async def lifespan(app: FastAPI):
     # 插件自带的表要在插件代码加载前就位（插件的首次查询发生在启动阶段）
     await _startup_plugin_schemas()
     await _startup_plugins()
+    await _startup_plugin_status()
     await _startup_workers()
     await _startup_world()
     await _startup_federation()

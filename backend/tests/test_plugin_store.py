@@ -72,9 +72,16 @@ async def test_inspect_and_install_plain_package():
     from app.services.plugin import catalog, store
 
     with _Sandbox() as box:
+        style = {
+            "tokens": {
+                "light": {"canvas": "#F6F6F7", "surface": "#FFFFFF", "elevated": "#F1F1F2", "border": "#D4D4D8", "text_primary": "#111827", "text_secondary": "#4B5563", "text_muted": "#5F6672"},
+                "dark": {"canvas": "#0E0E10", "surface": "#18181B", "elevated": "#232327", "border": "#34343A", "text_primary": "#F4F4F5", "text_secondary": "#A1A1AA", "text_muted": "#8B8B94"},
+            },
+            "roles": {"light": {"action_bg": "$primary-600"}},
+        }
         data = _zip({
             "plugin.json": _manifest(id="demo-skin", category="skin", version="1.2.0"),
-            "skin.json": json.dumps({"light": {"primary_500": "#123456"}}),
+            "style.json": json.dumps(style, ensure_ascii=False),
             "assets/icon.png": b"\x89PNG\r\n",
         })
         info = store.inspect_package(data)
@@ -344,3 +351,75 @@ async def test_broadcast_and_router_helpers_importable():
                      "/plugins/store/packages/{file_name}",
                      "/plugins/store/installed/{plugin_id}"):
         assert expected in paths, f"缺少路由 {expected}"
+
+
+async def test_store_checks_theme_art_assets():
+    """主题包声明 art 时：安装校验图片存在与大小，导出包含图片，目录层可解析资源哈希。"""
+    from app.services.plugin import catalog, store
+    from app.utils.pure import appearance
+
+    tokens = {
+        "light": {"canvas": "#F6F6F7", "surface": "#FFFFFF", "elevated": "#F1F1F2", "border": "#D4D4D8", "text_primary": "#111827", "text_secondary": "#4B5563", "text_muted": "#5F6672"},
+        "dark": {"canvas": "#0E0E10", "surface": "#18181B", "elevated": "#232327", "border": "#34343A", "text_primary": "#F4F4F5", "text_secondary": "#A1A1AA", "text_muted": "#8B8B94"},
+    }
+    style = {
+        "tokens": tokens,
+        "art": {
+            "light": {"far": "assets/far.webp", "mist": "assets/mist.webp"},
+            "dark": {"far": "assets/far.webp", "mist": "assets/mist.webp"},
+        },
+    }
+    manifest = _manifest(id="demo-art", category="skin")
+    files = {
+        "plugin.json": manifest,
+        "style.json": json.dumps(style, ensure_ascii=False),
+        "assets/far.webp": b"RIFF-far",
+        "assets/mist.webp": b"RIFF-mist",
+    }
+    with _Sandbox() as box:
+        good = _zip(files)
+        info = store.inspect_package(good)
+        assert info["manifest"]["id"] == "demo-art"
+        store.install_package(good)
+        target = catalog.USER_PLUGIN_DIR / "demo-art"
+        assert (target / "assets" / "far.webp").read_bytes() == b"RIFF-far"
+        installed = catalog.scan_disk()["demo-art"]
+        payload = catalog.get_style_payload(installed)
+        assert payload["errors"] == []
+        assert payload["art"]["light"]["far"]["path"] == "assets/far.webp"
+        assert payload["art"]["light"]["far"]["bytes"] == 8
+        assert payload["art"]["light"]["far"]["hash"] == payload["art"]["dark"]["far"]["hash"]
+        assert catalog.theme_art_asset_path(installed, "assets/far.webp") is not None
+        file_name, data = store.export_plugin("demo-art")
+        assert file_name == "demo-art-1.0.0.zip"
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            names = set(archive.namelist())
+            assert {"plugin.json", "style.json", "assets/far.webp", "assets/mist.webp"} <= names
+            assert archive.read("assets/mist.webp") == b"RIFF-mist"
+
+        missing = _zip({key: value for key, value in files.items() if not key.startswith("assets/mist")})
+        try:
+            store.inspect_package(missing)
+            raise AssertionError("art 声明的图片缺失时必须拒绝安装")
+        except store.PackageError as exc:
+            assert "assets/mist.webp" in str(exc) and "缺失" in str(exc)
+
+        original_file = appearance.ART_MAX_FILE_BYTES
+        original_total = appearance.ART_MAX_TOTAL_BYTES
+        try:
+            appearance.ART_MAX_FILE_BYTES = 4
+            try:
+                store.inspect_package(good)
+                raise AssertionError("超过单张上限的图片必须拒绝安装")
+            except store.PackageError as exc:
+                assert "单张上限" in str(exc)
+            appearance.ART_MAX_FILE_BYTES = original_file
+            appearance.ART_MAX_TOTAL_BYTES = 12
+            try:
+                store.inspect_package(good)
+                raise AssertionError("超过总大小上限的图片必须拒绝安装")
+            except store.PackageError as exc:
+                assert "总大小超过上限" in str(exc)
+        finally:
+            appearance.ART_MAX_FILE_BYTES = original_file
+            appearance.ART_MAX_TOTAL_BYTES = original_total

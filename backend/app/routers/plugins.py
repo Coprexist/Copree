@@ -1,11 +1,17 @@
 """
 统一插件 API — 目录即插件，两级开关
 
-- GET    /plugins                 插件列表（含管理员全局开关 + 当前用户偏好 + 生效状态 + 皮肤变量
-                                   + service 类的运行态与配置需求）
+- GET    /plugins                 插件目录列表（含管理员全局开关 + 当前用户偏好 + 生效状态 + 外观载荷）
+                                  只读数据库与磁盘元数据，不调用插件代码，不访问外部网络。
+                                  支持 category 过滤（逗号分隔），外观选择器与表情包只取所需类别。
+- GET    /plugins/service-status  管理员：服务插件实例的配置与运行态快照（只读快照，不调用 get_status）
+- POST   /plugins/service-status/refresh  管理员：请求后台刷新服务插件状态快照
 - POST   /plugins/{id}/toggle     管理员全局开放/关闭
 - POST   /plugins/{id}/pref       用户个人启用/停用
+- POST   /plugins/appearance/validate  校验外观载荷与主题 CSS（创作台与导入预检使用，不落库）
 - GET    /plugins/{id}/assets/{f} emojipack 插件里的图片（无需鉴权，白名单 = emoji.json 声明过的文件）
+- GET    /plugins/{id}/art/{f}   主题插件的美术图片（无需鉴权，白名单 = style.json 的 art 声明）
+- GET    /plugins/{id}/theme.css  主题插件的作用域 CSS（无需鉴权，按文件哈希做长缓存）
 - POST   /plugins/rescan          管理员手动重扫磁盘（新增/卸载/改代码立即生效）
 - GET    /plugins/{id}/config     管理员：每个实例的配置与运行态（永不回显机密）
 - PUT    /plugins/{id}/config     管理员：全量保存实例列表（列表即真相；未传的键不动，空串=清除）
@@ -14,15 +20,20 @@
 - POST   /plugins/store/packages/{file}/install  管理员：安装 / 更新（先亮 manifest 再确认）
 - DELETE /plugins/store/packages/{file}          管理员：删除安装包
 - DELETE /plugins/store/installed/{id}           管理员：卸载已安装插件（内置插件不可卸）
+- GET    /plugins/store/installed/{id}/export    管理员：导出已安装插件为 zip
+- GET    /plugins/store/community                 社区索引中的插件（来源与安装状态）
+- POST   /plugins/store/community/{id}/install    管理员：从社区索引下载并安装（核对 sha256）
 
-生效规则：effective = plugins.enabled AND user_plugin_prefs.enabled（偏好默认开）
-皮肤规则：用户同一时刻只启用一个 skin 类插件（启用 A 自动停用其余 skin）
+生效规则：effective = plugins.enabled AND user_plugin_prefs.enabled；外观类（skin/palette/effect）的个人偏好默认关闭，其余类别默认开启。
+互斥规则：同一时刻只启用一个 skin 类插件与一个 palette 类插件（启用 A 自动停用同类别其余插件）。
 服务规则：service 类插件的启停走 /admin/plugins/{id}/start|stop（运行态属于服务，不属于用户偏好）
 """
 import logging
 import shutil
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
 from pydantic import BaseModel
 from sqlalchemy import select
 
@@ -32,8 +43,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.paths import PLUGIN_DATA_DIR
 
 from app.utils.auth import get_current_user, require_admin
+from app.utils.pure import appearance, theme_css
 from app.services.plugin import catalog
 from app.services.plugin import config as plugin_config
+from app.services.plugin import service_view, status
 from app.services.plugin.skill_bridge import apply_skill_plugins
 
 logger = logging.getLogger(__name__)
@@ -44,6 +57,7 @@ router = APIRouter(prefix="/plugins", tags=["统一插件"])
 async def _broadcast_plugins_changed() -> None:
     """广播插件变更 → 在线用户前端即时刷新皮肤/插件状态（回退保障）"""
     catalog.invalidate_caches()           # 插件目录可能已变，入口归一不能沿用旧缓存
+    status.request_refresh()              # 插件装载变化会影响快照集合，立即安排采集
     try:
         from app.routers.ws import manager as ws_manager
         await ws_manager.broadcast_to_all({"type": "plugins_changed"})
@@ -60,57 +74,35 @@ class ConfigRequest(BaseModel):
     instances: list[dict] = []
 
 
-async def _service_view(plugin_id: str, db: AsyncSession) -> dict:
-    """service 插件视图：每个实例的运行态 + 配置 + 缺口。
+class AppearanceValidateRequest(BaseModel):
+    """外观载荷校验请求：category 为 skin / palette / effect，payload 为 JSON 对象，css 为可选的 theme.css 文本。"""
+    category: str
+    payload: dict = {}
+    css: str = ""
 
-    一个插件可以有多份配置（每份 = 一个实例，比如每个 QQ 机器人一份）。
-    列表视图与配置接口共用这一份数据——前端一次拿全，不用自己拼。
-    """
-    from app.services.infrastructure.plugin_registry import PluginRegistry, registry_key
-    from app.services.plugin import api
 
-    defn = api.get_service_def(plugin_id)
-    schema = dict(defn.config_schema) if defn else {}
-    states = await plugin_config.desired_states(db=db)
-    instances = []
-    for instance in await plugin_config.list_instances(plugin_id, db=db):
-        masked = await plugin_config.mask_config(plugin_id, instance, db=db)
-        plugin = PluginRegistry.get(registry_key(plugin_id, instance))
-        running = False
-        detail: dict = {}
-        if plugin is not None:
-            try:
-                detail = dict(await plugin.get_status() or {})
-                running = bool(detail.pop("running", False))
-                detail.pop("installed", None)
-            except Exception:
-                running = False
-        missing = [
-            key for key, spec in schema.items()
-            if spec.get("required") and not (
-                masked["secrets"].get(key, False) if spec.get("secret") else bool(masked["values"].get(key))
-            )
-        ]
-        instances.append({
-            "instance": instance,
-            "values": masked["values"],
-            "secrets": masked["secrets"],
-            "running": running,
-            "missing_required": missing,
-            "detail": detail,
-            "desired_running": states.get((plugin_id, instance), True),
-        })
-    return {
-        "multi_instance": bool(defn and defn.multi_instance),
-        "config_schema": schema,
-        "instances": instances,
-    }
+# 外观类插件的个人偏好默认关闭：样式、配色与特效由用户在选择时主动启用。
+OPT_IN_CATEGORIES = frozenset({"skin", "palette", "effect"})
+# 同一时刻只允许一个生效的类别。
+EXCLUSIVE_CATEGORIES = frozenset({"skin", "palette"})
+
+
+def _default_user_pref(category: str) -> bool:
+    """无个人偏好记录时的默认启用状态：外观类为关闭，其余类别为开启。"""
+    return category not in OPT_IN_CATEGORIES
 
 
 def _to_view(row, manifest: dict, user_pref: bool, is_admin: bool, users_count: int | None = None) -> dict:
     """DB 行 + 磁盘 manifest → API 视图"""
-    skin_vars = catalog.get_skin_vars(manifest) if manifest.get("category") == "skin" else {}
-    # 仅在管理员开放时下发载荷：前端选择器与渲染层按 effective 使用
+    # 仅在管理员开放时下发载荷：前端选择器与渲染层按 effective 使用。
+    # 外观载荷始终按类别解析为对象或 null，前端以非 null 且 errors 为空作为可应用的判据。
+    category = row.category
+    has_payload = bool(row.enabled and manifest.get("category") == category)
+    style = catalog.get_style_payload(manifest) if has_payload and category == "skin" else None
+    palette = catalog.get_palette_payload(manifest) if has_payload and category == "palette" else None
+    effect = catalog.get_effect_payload(manifest) if has_payload and category == "effect" else None
+    theme_css_hash = catalog.get_theme_css(manifest)["hash"] if has_payload and category == "skin" else ""
+    tool_key = appearance.parse_tool_key(manifest.get("tool_key")) if category == "tool" else ""
     emoji_pack = (
         catalog.get_emoji_pack(manifest)
         if manifest.get("category") == "emojipack" and row.enabled else {}
@@ -128,24 +120,31 @@ def _to_view(row, manifest: dict, user_pref: bool, is_admin: bool, users_count: 
         "user_enabled": user_pref,
         "effective": bool(row.enabled and user_pref),
         "is_admin": is_admin,
-        "users_count": users_count,  # 管理员视角：显式启用了该插件的用户数（皮肤 = 正在用这套的人数）
-        "skin_vars": skin_vars,
+        "users_count": users_count,  # 管理员视角：显式启用了该插件的用户数（样式 = 正在用这套的人数）
+        "style": style,
+        "palette": palette,
+        "effect": effect,
+        "theme_css_hash": theme_css_hash,
+        "tool_key": tool_key,
         "emoji_pack": emoji_pack,
     }
 
 
 @router.get("")
 async def list_plugins(
+    category: Annotated[str | None, Query(description="按类别过滤，多个类别用逗号分隔，如 skin,palette,effect")] = None,
     current_user: dict = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """插件列表（登录即可；管理员看到全局开关，普通用户看到自己的开关）"""
+    """插件目录列表（登录即可；管理员看到全局开关，普通用户看到自己的开关）。
+
+    列表只读数据库与磁盘元数据，不写库、不调用插件代码、不访问外部网络。
+    目录同步在启动、安装、卸载、重扫与开关变更时执行。
+    """
     from app.models.plugin import Plugin, UserPluginPref
     from app.models.user import User as UserModel
 
-    await catalog.sync_plugins_to_db(db)  # 懒同步：目录变化即时可见（装好即可用）
-    await apply_skill_plugins(db)
-
+    categories = {item.strip() for item in (category or "").split(",") if item.strip()}
     user_id = current_user["user_id"]
     # 角色从 DB 重读（JWT role 可能是提权前的旧值），与 require_admin 同源
     urow = await db.get(UserModel, user_id)
@@ -175,14 +174,68 @@ async def list_plugins(
     plugins = []
     for pid in sorted(rows.keys()):
         row = rows[pid]
+        if categories and row.category not in categories:
+            continue
         manifest = disk.get(pid, {})
-        user_pref = prefs.get(pid, True)
-        view = _to_view(row, manifest, user_pref, is_admin, users_count.get(pid))
-        if row.category == "service":
-            # service 类的"运行态"在注册表里，不在 DB 里——两个来源合并成一份视图
-            view["service"] = await _service_view(pid, db)
-        plugins.append(view)
+        user_pref = prefs.get(pid, _default_user_pref(row.category))
+        plugins.append(_to_view(row, manifest, user_pref, is_admin, users_count.get(pid)))
     return {"plugins": plugins}
+
+
+@router.get("/service-status")
+async def list_plugin_service_status(
+    _admin: dict = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """服务插件实例的配置与运行态快照（管理员）。
+
+    运行态来自 plugin_status_snapshots，不调用插件 get_status()，也不访问外部网络。
+    控制台打开页面或收到操作结果后读取本接口；需要立即刷新时调用 /service-status/refresh。
+    """
+    from app.models.plugin import Plugin
+
+    result = await db.execute(select(Plugin).where(Plugin.category == "service"))
+    ids = [row.id for row in result.scalars().all()]
+    return {"services": await service_view.service_views(ids, db)}
+
+
+@router.post("/service-status/refresh")
+async def refresh_plugin_service_status(
+    _admin: dict = Depends(require_admin),
+):
+    """请求后台采集服务插件状态；立即返回，结果由采集任务写入快照。"""
+    status.request_refresh()
+    return {"message": "已请求刷新插件状态"}
+
+
+@router.post("/appearance/validate")
+async def validate_appearance_payload(
+    req: AppearanceValidateRequest,
+    _user: dict = Depends(get_current_user),
+):
+    """校验外观载荷：返回清洗后的结构与问题列表，不读写数据库与磁盘。"""
+    parsers = {
+        "skin": appearance.parse_style_payload,
+        "palette": appearance.parse_palette_payload,
+        "effect": appearance.parse_effect_payload,
+    }
+    parser = parsers.get(req.category)
+    if parser is None:
+        raise HTTPException(400, "未知外观类别：可选 skin、palette、effect")
+    parsed = parser(req.payload)
+    css_errors: list[str] = []
+    scoped_css = ""
+    if req.css.strip():
+        if req.category != "skin":
+            css_errors = ["只有 skin 类插件支持 theme.css"]
+        else:
+            scoped_css, css_errors = theme_css.validate_theme_css(req.css)
+    return {
+        "ok": not parsed.get("errors") and not css_errors,
+        **parsed,
+        "css": scoped_css,
+        "css_errors": css_errors,
+    }
 
 
 @router.get("/{plugin_id}/assets/{file_path:path}")
@@ -198,6 +251,48 @@ async def serve_plugin_asset(plugin_id: str, file_path: str):
     if path is None:
         raise HTTPException(404, "资源不存在")
     return FileResponse(path, headers={"Cache-Control": "public, max-age=604800"})
+
+
+@router.get("/{plugin_id}/art/{file_path:path}")
+async def serve_theme_art(plugin_id: str, file_path: str, request: Request):
+    """主题美术资源。无需鉴权：CSS 背景图与 <img> 无法携带 Authorization 头。
+
+    白名单为 style.json 的 art 声明，文件必须位于插件包的 assets/ 目录；其余一律 404。
+    请求带 v 参数时按内容哈希做长缓存，与 theme.css 的缓存规则一致。
+    """
+    from fastapi.responses import FileResponse
+
+    manifest = catalog.scan_disk().get(plugin_id) or {}
+    path = catalog.theme_art_asset_path(manifest, file_path)
+    if path is None:
+        raise HTTPException(404, "资源不存在")
+    immutable = bool(request.query_params.get("v"))
+    cache_control = "public, max-age=31536000, immutable" if immutable else "no-cache"
+    media_type = {
+        ".webp": "image/webp",
+        ".png": "image/png",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+    }.get(path.suffix.lower(), "application/octet-stream")
+    return FileResponse(path, media_type=media_type, headers={"Cache-Control": cache_control})
+
+
+@router.get("/{plugin_id}/theme.css")
+async def serve_theme_css(plugin_id: str, request: Request):
+    """主题插件的作用域 CSS。无需鉴权：<link> 无法携带 Authorization 头，与 emoji 资源一致。"""
+    from fastapi.responses import Response
+
+    manifest = catalog.scan_disk().get(plugin_id) or {}
+    state = catalog.get_theme_css(manifest)
+    if not state["css"]:
+        raise HTTPException(404, "主题样式缺失")
+    immutable = bool(request.query_params.get("v"))
+    cache_control = "public, max-age=31536000, immutable" if immutable else "no-cache"
+    return Response(
+        content=state["css"],
+        media_type="text/css; charset=utf-8",
+        headers={"Cache-Control": cache_control},
+    )
 
 
 @router.post("/rescan")
@@ -240,7 +335,7 @@ async def set_plugin_pref(
     current_user: dict = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """用户个人启用/停用插件；skin 类互斥（启用一个自动停用其余）"""
+    """用户个人启用/停用插件；skin 与 palette 类互斥（启用一个自动停用同类别其余插件）"""
     from app.models.plugin import Plugin, UserPluginPref
 
     row = await db.get(Plugin, plugin_id)
@@ -251,13 +346,13 @@ async def set_plugin_pref(
 
     user_id = current_user["user_id"]
 
-    if req.enabled and row.category == "skin":
-        # 互斥：显式把其他所有皮肤的用户偏好置为停用（无记录也要落 False 记录，
-        # 否则列表默认 user_enabled=True 会让多个皮肤同时 effective）
-        other_skins = await db.execute(
-            select(Plugin).where(Plugin.category == "skin", Plugin.id != plugin_id)
+    if req.enabled and row.category in EXCLUSIVE_CATEGORIES:
+        # 互斥：显式把同类别其它插件的用户偏好置为停用（无记录也要落 False 记录，
+        # 否则列表按默认值判断会让多个插件同时 effective）
+        other_rows = await db.execute(
+            select(Plugin).where(Plugin.category == row.category, Plugin.id != plugin_id)
         )
-        for other_row in other_skins.scalars().all():
+        for other_row in other_rows.scalars().all():
             other_pref = (
                 await db.execute(
                     select(UserPluginPref).where(
@@ -305,7 +400,7 @@ async def get_plugin_config(
 
     if await db.get(Plugin, plugin_id) is None:
         raise HTTPException(404, f"未知插件: {plugin_id}")
-    return await _service_view(plugin_id, db)
+    return await service_view.service_view(plugin_id, db)
 
 
 @router.put("/{plugin_id}/config")
@@ -355,6 +450,90 @@ async def _after_store_change(db: AsyncSession, plugin_id: str | None = None) ->
     await apply_skill_plugins(db, force=True)
     await _broadcast_plugins_changed()
     return changed
+
+
+async def _community_view() -> dict:
+    """社区索引视图：返回来源与条目，并附带安装状态。未配置索引时 configured 为 false。"""
+    from app.services.plugin import store
+
+    location = store.community_index_location()
+    if not location:
+        return {"configured": False, "source": "", "packages": []}
+    try:
+        source, entries = await store.fetch_community_index(location)
+    except store.PackageError as e:
+        raise HTTPException(502, str(e))
+    packages = []
+    for entry in entries:
+        plugin_id = entry["id"]
+        builtin = store.is_builtin(plugin_id)
+        installed = (catalog.USER_PLUGIN_DIR / plugin_id / store.MANIFEST_NAME).is_file()
+        installed_version = store._installed_version(plugin_id) if installed else None
+        yanked = bool(entry.get("yanked"))
+        packages.append({
+            **entry,
+            "builtin": builtin,
+            "installed": installed,
+            "installed_version": installed_version,
+            "updatable": bool(installed and installed_version != entry["version"]),
+            "can_install": bool(not builtin and not yanked),
+        })
+    return {"configured": True, "source": source, "packages": packages}
+
+
+@router.get("/store/community")
+async def list_community_plugins(
+    _user: dict = Depends(get_current_user),
+):
+    """社区索引中的插件：索引来源、条目与安装状态。所有登录用户可浏览。"""
+    return await _community_view()
+
+
+@router.post("/store/community/{plugin_id}/install")
+async def install_community_plugin(
+    plugin_id: str,
+    allow_downgrade: bool = Query(False),
+    _admin: dict = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """从社区索引安装 / 更新插件：下载 release 资产、核对 sha256、入库并安装。
+
+    yanked 条目与内置插件 id 一律拒绝；下载或校验失败时不写入安装包仓库。
+    """
+    from app.services.plugin import storage, store
+
+    location = store.community_index_location()
+    if not location:
+        raise HTTPException(400, "未配置社区索引：设置 PLUGIN_COMMUNITY_INDEX_URL 或提供 community-market 目录")
+    try:
+        _source, entries = await store.fetch_community_index(location)
+    except store.PackageError as e:
+        raise HTTPException(502, str(e))
+    package = next((item for item in entries if item["id"] == plugin_id), None)
+    if package is None:
+        raise HTTPException(404, f"社区索引中没有插件：{plugin_id}")
+    if package.get("yanked"):
+        raise HTTPException(400, "该插件已下架，不能安装")
+    if store.is_builtin(plugin_id):
+        raise HTTPException(400, "内置插件不能通过社区索引覆盖")
+    installed = (catalog.USER_PLUGIN_DIR / plugin_id / store.MANIFEST_NAME).is_file()
+    try:
+        data = await store.download_community_package(package)
+        file_name = str(package.get("asset") or (plugin_id + "-" + str(package.get("version")) + ".zip"))
+        store.save_package(file_name, data)
+        result = store.install_package(data, upgrade=installed, allow_downgrade=allow_downgrade)
+    except store.PackageError as e:
+        raise HTTPException(400, str(e))
+    changed = await _after_store_change(db, result["manifest"]["id"])
+    schema = await storage.ensure_installed(result["manifest"]["id"])
+    logger.info("管理员从社区安装插件 %s v%s（DB 变更 %s，迁移 %s）",
+                result["manifest"]["id"], result["manifest"]["version"], changed,
+                (schema or {}).get("applied"))
+    return {
+        "message": f"「{result['manifest']['name']}」已{'更新' if installed else '安装'}",
+        **result,
+        "schema": schema,
+    }
 
 
 @router.get("/store")
@@ -467,6 +646,28 @@ async def uninstall_store_plugin(
         "message": f"「{plugin_id}」已卸载" + ("，数据一并删除" if purge_data else "，数据已保留"),
         "data_kept": kept,
     }
+
+
+@router.get("/store/installed/{plugin_id}/export")
+async def export_installed_plugin(
+    plugin_id: str,
+    _admin: dict = Depends(require_admin),
+):
+    """导出已安装插件（含内置插件）为 zip：用于备份、分享与提交社区索引。"""
+    from urllib.parse import quote
+
+    from fastapi.responses import Response
+
+    from app.services.plugin import store
+
+    try:
+        file_name, data = store.export_plugin(plugin_id)
+    except store.PackageError as e:
+        raise HTTPException(404, str(e))
+    headers = {
+        "Content-Disposition": "attachment; filename=\"plugin.zip\"; filename*=UTF-8''" + quote(file_name),
+    }
+    return Response(content=data, media_type="application/zip", headers=headers)
 
 
 @router.get("/storage")

@@ -81,6 +81,29 @@ async def list_channels(
     return {"channels": await channel.views(db, agent_id, int(user["user_id"]))}
 
 
+@router.post("/{agent_id}/channels/{plugin_id}/refresh-status")
+async def refresh_channel_status(
+    agent_id: int,
+    plugin_id: str,
+    user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """采集一条通道的最新状态。
+
+    通道卡片在打开、切换通道与扫码等待期间调用本接口。GET /channels 只读快照；
+    本接口在超时上限内采集一次并写入快照，随后返回该通道的最新视图。
+    """
+    _declared(plugin_id)
+    await _owned(db, agent_id, user)
+    try:
+        channel_view = await channel.refresh_status(
+            db, plugin_id=plugin_id, agent_id=agent_id, user_id=int(user["user_id"]),
+        )
+    except channel.UnknownChannel as e:
+        raise HTTPException(404, str(e))
+    return {"channel": channel_view}
+
+
 @router.put("/{agent_id}/channels/{plugin_id}")
 async def save_channel(
     agent_id: int,

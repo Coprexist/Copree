@@ -2,7 +2,7 @@ import { useState } from 'react'
 import {   Play, Plus, RefreshCw, Settings2, Square, Trash2 } from 'lucide-react'
 import { api } from '../../../api/client'
 import { useT } from '../../../i18n/I18nContext'
-import type { PluginConfigField, PluginServiceInstance, PluginView } from '../../../utils/skin'
+import type { PluginConfigField, PluginServiceInstance, PluginView } from '../../../utils/appearance/types'
 import { Button, SecretInput } from '../../../components/ui'
 
 /**
@@ -168,7 +168,7 @@ export default function PluginServiceInstances({ plugin, onChanged, onMessage, s
               <span className={
                 running
                   ? 'chip chip-mint shrink-0 dark:bg-mint-900/30 dark:text-mint-400'
-                  : 'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-2xs font-medium bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-400'
+                  : 'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-2xs font-medium bg-elevated text-textSecondary'
               }>
                 {running ? t('tool:pluginService.running') : t('tool:pluginService.stopped')}
               </span>

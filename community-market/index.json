@@ -108,7 +108,9 @@
       "tier": "verified",
       "source_path": "backend/plugins/skin-aurora",
       "reviewed_by": "Copree",
-      "reviewed_at": "2026-10-31"
+      "reviewed_at": "2026-10-31",
+      "yanked": true,
+      "yank_reason": "使用旧皮肤协议（skin.json）；当前版本改为样式插件协议（style.json），该包安装前校验会被拒绝。"
     }
   ]
 }

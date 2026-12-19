@@ -6,14 +6,20 @@
 - 扫描两个位置（同名 id 后者覆盖前者）：
     1. backend/plugins/          内置插件（随代码走，git 跟踪）
     2. <数据根>/plugins/         用户安装插件（持久化目录，覆盖内置同名）
-- category: skin | skill | emojipack | world | other
-  - skin     插件 entry=skin.json   → {light:{var:hex}, dark:{var:hex}} 变量覆盖
-  - skill    插件 entry=skill.json  → {skills:[{type,name,category,description,config_schema}]}
-  - emojipack 插件 entry=emoji.json → {usage, faces:[{id,name,emoji,file}]} 表情资源
+- category: skin | palette | effect | tool | skill | emojipack | world | service | other
+  - skin      插件 entry=style.json   → 样式包：结构色、角色色、材质与可选推荐配色（协议见 utils/pure/appearance.py）
+  - palette   插件 entry=palette.json → 配色包：颜色组覆盖
+  - effect    插件 entry=effect.json  → 特效包：事件动画与运行配置字段
+  - tool      插件无载荷文件          → 工具入口，plugin.json 的 tool_key 指向内置工具界面
+  - skill     插件 entry=skill.json   → {skills:[{type,name,category,description,config_schema}]}
+  - emojipack 插件 entry=emoji.json   → {usage, faces:[{id,name,emoji,file}]} 表情资源
 - 两级开关：plugins.enabled（管理员全局）+ user_plugin_prefs（用户个人），生效 = 两者都开
+- 外观类（skin/palette/effect）的个人偏好默认关闭，由用户主动启用
 """
 from __future__ import annotations
 
+import copy
+import hashlib
 import json
 import logging
 import os
@@ -23,6 +29,7 @@ from typing import Any
 
 from app.paths import PLUGINS_DIR
 from app.repositories.plugin_repo import PluginRepository, SQLAlchemyPluginRepository
+from app.utils.pure import appearance, theme_css
 from sqlalchemy.ext.asyncio import AsyncSession
 logger = logging.getLogger(__name__)
 
@@ -43,7 +50,9 @@ MANIFEST_NAME = "plugin.json"
 
 # 类别 → entry 载荷文件名
 ENTRY_FILE = {
-    "skin": "skin.json",
+    "skin": "style.json",
+    "palette": "palette.json",
+    "effect": "effect.json",
     "skill": "skill.json",
     "emojipack": "emoji.json",
 }
@@ -79,20 +88,6 @@ def emoji_size(raw: Any, fallback: str = EMOJI_SIZE_DEFAULT) -> str:
 EMOJI_SHORTCODE_RE = re.compile(r":([a-z][a-z0-9_-]{0,39}):")
 EMOJI_LEGACY_RE = re.compile(r"\[表情:([^\]\n]{1,24})\]")
 _CODE_RUN_RE = re.compile(r"`+")
-
-# 皮肤值必须是合法 hex：皮肤插件可由用户安装，值会直接写进 CSS 变量，
-# 只判 startswith("#") 等于把无效样式放进前端（#zzz 会静默失效）
-SKIN_HEX_RE = re.compile(r"^#[0-9a-fA-F]{3,8}$")
-
-# 皮肤变量 key（与前端 THEME_COLOR_KEYS 一致，另加 bubble）
-SKIN_KEYS = [
-    "primary_400", "primary_500", "primary_600",
-    "accent_400", "accent_500",
-    "mint_400", "mint_500",
-    "rose_400", "rose_500",
-    "bubble",
-]
-
 
 def _scan_dir(root: Path, builtin: bool) -> dict[str, dict[str, Any]]:
     """扫描一个插件根目录，返回 {id: manifest}"""
@@ -130,6 +125,14 @@ def _scan_dir(root: Path, builtin: bool) -> dict[str, dict[str, Any]]:
 
 _CACHE_TTL = 30.0
 _disk_cache: dict[str, Any] = {"at": 0.0, "sig": None, "plugins": {}}
+# 外观载荷解析缓存：entry 文件路径 → ((mtime_ns, size), 解析结果)。
+# GET /plugins 每次都会组装样式、配色与特效载荷；解析结果按文件戳复用，文件变更或显式失效时重算。
+_payload_cache: dict[str, tuple[tuple[int, int], dict[str, Any]]] = {}
+# 主题 CSS 缓存：theme.css 文件路径 → ((mtime_ns, size), {css, hash, errors})。
+_theme_css_cache: dict[str, tuple[tuple[int, int], dict[str, Any]]] = {}
+# 主题美术资源缓存：插件目录 → (声明与文件戳签名, ({light, dark}, errors))。
+# 签名同时包含声明的键名、路径与每个文件的 mtime 和大小，任一项变化都会重新校验并计算哈希。
+_theme_art_cache: dict[str, tuple[tuple[Any, ...], tuple[dict[str, dict[str, dict[str, Any]]], list[str]]]] = {}
 
 
 def _source_signature() -> tuple:
@@ -248,7 +251,7 @@ def channel_plugin(plugin_id: str) -> dict[str, Any] | None:
 
 
 def load_entry_payload(manifest: dict[str, Any]) -> dict[str, Any]:
-    """读取插件 entry 载荷（skin.json / skill.json），无则返回 {}"""
+    """读取插件 entry 载荷（style.json / palette.json / effect.json / skill.json），无则返回 {}"""
     entry = manifest.get("entry")
     if not entry:
         return {}
@@ -263,18 +266,205 @@ def load_entry_payload(manifest: dict[str, Any]) -> dict[str, Any]:
         return {}
 
 
-def get_skin_vars(manifest: dict[str, Any]) -> dict[str, Any]:
-    """skin 插件 → {light:{key:hex}, dark:{key:hex}}（只保留合法 key）"""
+def _cached_parsed_payload(manifest: dict[str, Any], category: str, parser) -> dict[str, Any]:
+    """解析外观载荷并按 entry 文件的 mtime 与大小缓存；返回副本，调用方改写结果不会污染缓存。"""
+    if manifest.get("category") != category:
+        return parser(None)
+    entry = manifest.get("entry")
+    if not entry:
+        return parser({})
+    payload_file = Path(manifest["_dir"]) / entry
+    try:
+        stat = payload_file.stat()
+    except OSError:
+        _payload_cache.pop(str(payload_file), None)
+        return parser({})
+    stamp = (stat.st_mtime_ns, stat.st_size)
+    cached = _payload_cache.get(str(payload_file))
+    if cached is not None and cached[0] == stamp:
+        return copy.deepcopy(cached[1])
+    parsed = parser(load_entry_payload(manifest))
+    _payload_cache[str(payload_file)] = (stamp, parsed)
+    return copy.deepcopy(parsed)
+
+
+def get_style_payload(manifest: dict[str, Any]) -> dict[str, Any]:
+    """skin 插件 → 主题载荷（结构色、角色色、材质、滚动条、列表、页面级覆盖、美术资源与校验问题列表）
+
+    art 在此由声明路径展开为资源描述 {path, bytes, hash}；声明文件缺失或超限时问题写入 errors，
+    前端只在 errors 为空时应用主题。
+    """
+    parsed = _cached_parsed_payload(manifest, "skin", appearance.parse_style_payload)
+    if manifest.get("category") == "skin":
+        declared = parsed.get("art") if isinstance(parsed.get("art"), dict) else {}
+        assets, art_errors = get_theme_art_assets(manifest, declared)
+        parsed["art"] = assets
+        parsed["errors"].extend(art_errors)
+    return parsed
+
+
+def get_palette_payload(manifest: dict[str, Any]) -> dict[str, Any]:
+    """palette 插件 → 配色载荷（浅色与深色颜色组、校验问题列表）"""
+    return _cached_parsed_payload(manifest, "palette", appearance.parse_palette_payload)
+
+
+def get_effect_payload(manifest: dict[str, Any]) -> dict[str, Any]:
+    """effect 插件 → 特效载荷（事件动画、运行配置字段、校验问题列表）"""
+    return _cached_parsed_payload(manifest, "effect", appearance.parse_effect_payload)
+
+
+def _theme_css_path(manifest: dict[str, Any]) -> Path | None:
+    """解析 skin 插件声明的 theme.css 路径；路径不合法或文件缺失时返回 None。"""
     if manifest.get("category") != "skin":
-        return {}
-    payload = load_entry_payload(manifest)
-    result: dict[str, Any] = {"light": {}, "dark": {}}
+        return None
+    raw = manifest.get("css")
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    rel = PurePosixPath(raw.strip())
+    if rel.is_absolute() or ".." in rel.parts or not str(rel).lower().endswith(".css"):
+        return None
+    base = Path(manifest["_dir"]).resolve()
+    path = (base / Path(*rel.parts)).resolve()
+    try:
+        path.relative_to(base)
+    except ValueError:
+        return None
+    return path if path.is_file() else None
+
+
+def get_theme_css(manifest: dict[str, Any]) -> dict[str, Any]:
+    """读取并校验主题 CSS，返回 {css, hash, errors}；按文件戳缓存结果。"""
+    if manifest.get("category") != "skin" or not manifest.get("css"):
+        return {"css": "", "hash": "", "errors": []}
+    path = _theme_css_path(manifest)
+    if path is None:
+        return {"css": "", "hash": "", "errors": ["theme.css 缺失或路径不合法"]}
+    try:
+        stat = path.stat()
+    except OSError:
+        return {"css": "", "hash": "", "errors": ["theme.css 缺失"]}
+    stamp = (stat.st_mtime_ns, stat.st_size)
+    cached = _theme_css_cache.get(str(path))
+    if cached is not None and cached[0] == stamp:
+        return copy.deepcopy(cached[1])
+    if stat.st_size > theme_css.MAX_THEME_CSS_BYTES:
+        state = {"css": "", "hash": "", "errors": [f"theme.css 大小超过上限 {theme_css.MAX_THEME_CSS_BYTES // 1024}KB"]}
+    else:
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            state = {"css": "", "hash": "", "errors": ["theme.css 读取失败"]}
+        else:
+            scoped, errors = theme_css.validate_theme_css(text)
+            digest = hashlib.sha256(scoped.encode("utf-8")).hexdigest()[:16] if scoped and not errors else ""
+            state = {"css": scoped, "hash": digest, "errors": errors}
+            if errors:
+                logger.warning("主题样式校验失败 %s: %s", path, errors[0])
+    _theme_css_cache[str(path)] = (stamp, state)
+    return copy.deepcopy(state)
+
+
+def _theme_art_file(manifest: dict[str, Any], rel: str) -> Path | None:
+    """把声明的美术资源路径解析为插件目录内的文件；路径越界、隐藏或不存在时返回 None。"""
+    directory = manifest.get("_dir")
+    if not isinstance(directory, str) or not directory:
+        return None
+    base = Path(directory).resolve()
+    assets_root = (base / appearance.ART_ASSET_DIR).resolve()
+    try:
+        path = (base / rel).resolve()
+    except OSError:
+        return None
+    if assets_root not in path.parents:
+        return None
+    return path if path.is_file() else None
+
+
+def get_theme_art_assets(
+    manifest: dict[str, Any], declared: dict[str, Any],
+) -> tuple[dict[str, dict[str, dict[str, Any]]], list[str]]:
+    """校验主题美术资源文件并计算内容哈希，返回 ({light, dark}, errors)。
+
+    声明中的每个键解析为一个 {path, bytes, hash} 资源；同一路径被多个键或两种模式引用时
+    只读取一次文件，体积按去重后的路径累计。文件缺失、单张超限或总大小超限都会写入 errors。
+    """
+    empty: dict[str, dict[str, dict[str, Any]]] = {"light": {}, "dark": {}}
+    entries: list[tuple[str, str, str]] = []
     for mode in ("light", "dark"):
-        src = payload.get(mode) or {}
-        for key, hex_val in src.items():
-            if key in SKIN_KEYS and isinstance(hex_val, str) and SKIN_HEX_RE.match(hex_val):
-                result[mode][key] = hex_val
-    return result
+        section = declared.get(mode)
+        if not isinstance(section, dict):
+            continue
+        for key, rel in section.items():
+            if isinstance(rel, str):
+                entries.append((mode, key, rel))
+    if not entries:
+        return empty, []
+    directory = manifest.get("_dir")
+    cache_key = str(directory or "")
+    signature: list[tuple[Any, ...]] = []
+    for mode, key, rel in entries:
+        path = _theme_art_file(manifest, rel)
+        if path is None:
+            signature.append((mode, key, rel, -1, -1))
+            continue
+        try:
+            stat = path.stat()
+        except OSError:
+            signature.append((mode, key, rel, -1, -1))
+            continue
+        signature.append((mode, key, rel, stat.st_mtime_ns, stat.st_size))
+    signature_key = tuple(signature)
+    cached = _theme_art_cache.get(cache_key)
+    if cached is not None and cached[0] == signature_key:
+        return copy.deepcopy(cached[1])
+    assets: dict[str, dict[str, dict[str, Any]]] = {"light": {}, "dark": {}}
+    errors: list[str] = []
+    unique_sizes: dict[str, int] = {}
+    for mode, key, rel in entries:
+        path = _theme_art_file(manifest, rel)
+        if path is None:
+            errors.append(f"art.{mode}.{key} 指向的文件不存在：{rel}")
+            continue
+        try:
+            data = path.read_bytes()
+        except OSError:
+            errors.append(f"art.{mode}.{key} 读取失败：{rel}")
+            continue
+        size = len(data)
+        unique_sizes[rel] = size
+        if size > appearance.ART_MAX_FILE_BYTES:
+            errors.append(
+                f"art.{mode}.{key} 超过单张大小上限 {appearance.ART_MAX_FILE_BYTES // (1024 * 1024)}MB"
+            )
+        assets[mode][key] = {
+            "path": rel,
+            "bytes": size,
+            "hash": hashlib.sha256(data).hexdigest()[:16],
+        }
+    total = sum(unique_sizes.values())
+    if total > appearance.ART_MAX_TOTAL_BYTES:
+        errors.append(
+            f"主题美术资源总大小超过上限 {appearance.ART_MAX_TOTAL_BYTES // (1024 * 1024)}MB"
+        )
+    state = (assets, errors)
+    _theme_art_cache[cache_key] = (signature_key, state)
+    return copy.deepcopy(state)
+
+
+def theme_art_asset_path(manifest: dict[str, Any], file_path: str) -> Path | None:
+    """美术资源路由的白名单：只服务 style.json 的 art 声明中列出的文件。"""
+    if manifest.get("category") != "skin":
+        return None
+    parsed = _cached_parsed_payload(manifest, "skin", appearance.parse_style_payload)
+    declared = parsed.get("art") if isinstance(parsed.get("art"), dict) else {}
+    allowed: set[str] = set()
+    for mode in ("light", "dark"):
+        section = declared.get(mode)
+        if isinstance(section, dict):
+            allowed.update(rel for rel in section.values() if isinstance(rel, str))
+    if file_path not in allowed:
+        return None
+    return _theme_art_file(manifest, file_path)
 
 
 def get_skill_defs(manifest: dict[str, Any]) -> list[dict[str, Any]]:
@@ -442,6 +632,9 @@ _emoji_cache: dict[str, Any] = {"at": 0.0, "packs": []}
 def invalidate_caches() -> None:
     """插件目录或开关变化后清缓存：安装、卸载、开关、重扫都要调，入口归一与选择器立刻生效"""
     _disk_cache.update({"at": 0.0, "sig": None})
+    _payload_cache.clear()
+    _theme_css_cache.clear()
+    _theme_art_cache.clear()
     _emoji_cache["at"] = 0.0
 
 
@@ -741,10 +934,9 @@ async def sync_plugins_to_db(db) -> int:
         )
         existing = db_plugins.get(pid)
         if existing is None:
-            is_skin = defaults.get('category') == 'skin'
             # 默认值必须与 _scan_dir 的 setdefault 一致：两边不一致时，谁删掉自己那份都会让
             # 所有插件的默认开关静默翻转
-            enabled = False if is_skin else bool(m.get("default_enabled", True))
+            enabled = bool(m.get("default_enabled", True))
             repo.add(Plugin(id=pid, enabled=enabled, **defaults))
             logger.info(f"插件发现: {pid} ({defaults['name']})")
             changed += 1

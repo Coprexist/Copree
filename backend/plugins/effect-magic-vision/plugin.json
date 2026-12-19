@@ -1,0 +1,10 @@
+{
+  "id": "effect-magic-vision",
+  "name": "魔视界",
+  "description": "为界面、图片或全部内容添加可调的 CSS 滤镜。",
+  "version": "2.0.0",
+  "author": "Copree",
+  "category": "effect",
+  "icon": "Wand2",
+  "default_enabled": true
+}

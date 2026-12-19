@@ -1,0 +1,10 @@
+{
+  "id": "effect-motion",
+  "name": "轻动效",
+  "description": "为消息出现、发送、回复、提及、撤回、未读定位与输入状态提供克制的短动画。",
+  "version": "1.0.0",
+  "author": "Copree",
+  "category": "effect",
+  "icon": "Zap",
+  "default_enabled": true
+}

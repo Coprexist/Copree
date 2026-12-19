@@ -39,7 +39,7 @@ MAX_FILE_BYTES = 2 * 1024 * 1024
 
 # emojipack 是真实存在的插件类别（表情资源包，plugin.json 里 emoji.json 载荷），
 # 少写它会让主仓的内置插件根本进不了索引——枚举跟着产品走，不跟着这里的历史走。
-CATEGORIES = {"skin", "skill", "world", "service", "emojipack", "other"}
+CATEGORIES = {"skin", "palette", "effect", "tool", "skill", "world", "service", "emojipack", "other"}
 TIERS = {"verified", "community"}
 BANNED_SUFFIXES = (
     ".exe", ".dll", ".so", ".dylib", ".bin", ".msi", ".bat", ".cmd",

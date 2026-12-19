@@ -1,0 +1,11 @@
+{
+  "id": "tool-appearance-studio",
+  "name": "主题工坊",
+  "description": "编辑主题、配色与特效载荷，校验后预览并导出插件包。",
+  "version": "1.0.0",
+  "author": "Copree",
+  "category": "tool",
+  "tool_key": "appearance-studio",
+  "icon": "Paintbrush",
+  "default_enabled": true
+}

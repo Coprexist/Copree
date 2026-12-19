@@ -1,0 +1,10 @@
+{
+  "id": "palette-berry",
+  "name": "莓红",
+  "description": "莓红色系配色，主色、气泡与光晕取自樱雾样式。",
+  "version": "1.0.0",
+  "author": "Copree",
+  "category": "palette",
+  "icon": "Flower2",
+  "default_enabled": true
+}

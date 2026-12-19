@@ -1,0 +1,221 @@
+/* 樱雾：樱粉天光、三层花瓣与雾光，场景静态绘制。 */
+
+& {
+  --sakura-top: 255 246 249;
+  --sakura-top-a: .75;
+  --sakura-haze: 255 208 222;
+  --sakura-sun: 255 252 248;
+  --sakura-sun-a: .55;
+  --sakura-sun-halo: .2;
+  --sakura-petal: 232 128 160;
+  --sakura-petal-soft: 247 180 198;
+  --sakura-petal-a: .78;
+  --sakura-shadow: 109 62 80;
+}
+&.dark {
+  --sakura-top: 18 9 14;
+  --sakura-top-a: .8;
+  --sakura-haze: 92 42 60;
+  --sakura-sun: 255 232 240;
+  --sakura-sun-a: .42;
+  --sakura-sun-halo: .12;
+  --sakura-petal: 250 160 192;
+  --sakura-petal-soft: 230 120 152;
+  --sakura-petal-a: .65;
+  --sakura-shadow: 0 0 0;
+}
+
+& .app-shell,
+& .app-main,
+& .page-canvas,
+& .chat-canvas {
+  background-color: transparent;
+}
+
+& .theme-scene {
+  display: block;
+  background-color: rgb(var(--tw-canvas));
+  background-image:
+    radial-gradient(ellipse 70% 58% at 84% 6%, rgb(var(--sakura-haze) / .62), transparent 66%),
+    radial-gradient(ellipse 64% 52% at 6% 100%, rgb(var(--sakura-petal-soft) / .42), transparent 70%),
+    radial-gradient(ellipse 60% 40% at 50% 100%, rgb(var(--sakura-haze) / .3), transparent 72%),
+    linear-gradient(to bottom, rgb(var(--sakura-top) / var(--sakura-top-a)), transparent 62%);
+  background-repeat: no-repeat;
+}
+
+& .theme-scene::before {
+  content: "";
+  position: absolute;
+  top: 8%;
+  right: 10%;
+  width: 34vmin;
+  height: 34vmin;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgb(var(--sakura-sun) / var(--sakura-sun-a)) 0 30%, rgb(var(--sakura-sun) / var(--sakura-sun-halo)) 31% 62%, transparent 64%);
+  opacity: .8;
+}
+
+& .theme-scene-layer:nth-child(1)::before {
+  content: "";
+  position: absolute;
+  inset: -380px 0 0 0;
+  background-image:
+    radial-gradient(ellipse 11px 5px at 14% 12%, rgb(var(--sakura-petal) / var(--sakura-petal-a)) 0 62%, transparent 68%),
+    radial-gradient(ellipse 7px 4px at 62% 34%, rgb(var(--sakura-petal) / var(--sakura-petal-a)) 0 62%, transparent 68%),
+    radial-gradient(ellipse 12px 6px at 28% 58%, rgb(var(--sakura-petal-soft) / var(--sakura-petal-a)) 0 62%, transparent 68%),
+    radial-gradient(ellipse 8px 4px at 82% 86%, rgb(var(--sakura-petal) / var(--sakura-petal-a)) 0 62%, transparent 68%);
+  background-size: 360px 380px;
+  background-repeat: repeat;
+  opacity: .95;
+}
+
+& .theme-scene-layer:nth-child(2)::before {
+  content: "";
+  position: absolute;
+  inset: -340px 0 0 0;
+  background-image:
+    radial-gradient(ellipse 16px 7px at 20% 16%, rgb(var(--sakura-petal-soft) / var(--sakura-petal-a)) 0 62%, transparent 68%),
+    radial-gradient(ellipse 10px 5px at 74% 38%, rgb(var(--sakura-petal) / var(--sakura-petal-a)) 0 62%, transparent 68%),
+    radial-gradient(ellipse 14px 6px at 44% 70%, rgb(var(--sakura-petal) / var(--sakura-petal-a)) 0 62%, transparent 68%),
+    radial-gradient(ellipse 9px 4px at 12% 90%, rgb(var(--sakura-petal-soft) / var(--sakura-petal-a)) 0 62%, transparent 68%);
+  background-size: 300px 340px;
+  background-repeat: repeat;
+  opacity: .85;
+}
+
+& .theme-scene-layer:nth-child(2)::after {
+  content: "";
+  position: absolute;
+  inset: -480px 0 0 0;
+  background-image:
+    radial-gradient(ellipse 20px 9px at 72% 18%, rgb(var(--sakura-petal) / var(--sakura-petal-a)) 0 62%, transparent 68%),
+    radial-gradient(ellipse 14px 7px at 24% 54%, rgb(var(--sakura-petal-soft) / var(--sakura-petal-a)) 0 62%, transparent 68%),
+    radial-gradient(ellipse 17px 8px at 58% 86%, rgb(var(--sakura-petal) / var(--sakura-petal-a)) 0 62%, transparent 68%);
+  background-size: 460px 480px;
+  background-repeat: repeat;
+  opacity: .65;
+}
+
+& .theme-scene-layer:nth-child(1)::after {
+  content: "";
+  position: absolute;
+  left: -10%;
+  right: -10%;
+  top: 28%;
+  height: 42vh;
+  background-image:
+    radial-gradient(ellipse 45% 50% at 30% 50%, rgb(var(--sakura-sun) / .3), transparent 70%),
+    radial-gradient(ellipse 40% 45% at 75% 50%, rgb(var(--sakura-haze) / .34), transparent 72%);
+  opacity: .8;
+  transform: translate3d(-2%, 0, 0);
+}
+
+& h1,
+& h2,
+& h3 {
+  letter-spacing: .01em;
+}
+
+& .top-bar {
+  background: rgb(var(--tw-surface) / .76);
+  border-bottom: 1px solid rgb(var(--tw-primary-500) / .16);
+  box-shadow: none;
+}
+
+& .sidebar-surface {
+  background-color: color-mix(in srgb, var(--tw-sidebar) 84%, transparent);
+  border-right-color: rgb(var(--tw-primary-500) / .14);
+}
+
+& .chatlist-surface {
+  background-color: color-mix(in srgb, var(--tw-chatlist) 86%, transparent);
+  border-right-color: rgb(var(--tw-primary-500) / .14);
+}
+
+& .contacts-surface {
+  background-color: transparent;
+}
+
+& .card {
+  background: rgb(var(--tw-surface) / .86);
+  border: 1px solid rgb(var(--tw-primary-500) / .16);
+  border-radius: 22px;
+  box-shadow: 0 22px 46px -32px rgb(var(--sakura-shadow) / .55);
+}
+
+&.dark .card {
+  background: rgb(var(--tw-surface) / .80);
+  border-color: rgb(var(--tw-primary-500) / .24);
+  box-shadow: 0 24px 50px -32px rgb(0 0 0 / .9);
+}
+
+& .field {
+  background: rgb(var(--tw-surface) / .66);
+  border-color: rgb(var(--tw-primary-500) / .22);
+}
+
+& .list-divide > * + * {
+  border-top-color: rgb(var(--tw-primary-500) / .12);
+}
+
+& .list-active-bar.is-active {
+  border-left-color: rgb(var(--tw-primary-500));
+}
+
+& ::selection {
+  background: rgb(var(--tw-primary-500) / .22);
+}
+
+&.dark .top-bar {
+  border-bottom-color: rgb(var(--tw-primary-500) / .22);
+}
+
+&.dark .field {
+  background: rgb(var(--tw-surface) / .55);
+  border-color: rgb(var(--tw-primary-500) / .28);
+}
+
+/* 收起态会话栏：樱色竖栏、渐变分隔线与莓红光环选中框。 */
+& .chatlist-surface.is-rail {
+  background-color: color-mix(in srgb, var(--tw-chatlist) 70%, transparent);
+  border-right-color: rgb(var(--tw-primary-500) / .18);
+}
+
+& .chatlist-surface.is-rail .top-bar {
+  background: rgb(var(--tw-surface) / .5);
+  border-bottom: 1px solid rgb(var(--tw-primary-500) / .16);
+  box-shadow: none;
+}
+
+& .chatlist-surface.is-rail .icon-btn-sm {
+  width: 28px;
+  height: 28px;
+  border: 1px solid rgb(var(--tw-primary-500) / .22);
+  border-radius: 12px;
+  background: rgb(var(--tw-surface) / .55);
+  color: rgb(var(--tw-primary-600));
+}
+
+& .chatlist-rail-divider {
+  background-color: transparent;
+  background-image: linear-gradient(90deg, transparent, rgb(var(--tw-primary-500) / .28) 22%, rgb(var(--tw-primary-500) / .28) 78%, transparent);
+}
+
+& .chatlist-rail-fold {
+  background: linear-gradient(to bottom, rgb(var(--sakura-haze) / .55), transparent);
+  color: rgb(var(--tw-primary-600));
+}
+
+& .chatlist-rail-item.is-active {
+  box-shadow: 0 0 0 2px rgb(var(--tw-primary-500) / .85), 0 0 0 5px rgb(var(--sakura-haze) / .7);
+}
+
+&.dark .chatlist-surface.is-rail .icon-btn-sm {
+  background: rgb(var(--tw-surface) / .5);
+  color: rgb(var(--tw-primary-300));
+}
+
+&.dark .chatlist-rail-fold {
+  background: linear-gradient(to bottom, rgb(var(--sakura-haze) / .4), transparent);
+  color: rgb(var(--tw-primary-300));
+}

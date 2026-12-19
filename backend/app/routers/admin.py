@@ -4243,8 +4243,10 @@ async def test_browser_connection(
 async def list_plugins(
     admin: dict = Depends(require_admin),
 ):
-    """列出所有可选插件及运行状态"""
-    plugins = await PluginRegistry.get_status_all()
+    """列出所有可选插件及运行状态（读取快照，不调用插件 get_status()）"""
+    from app.services.plugin import service_view
+
+    plugins = await service_view.runtime_views()
     return {"plugins": plugins}
 
 

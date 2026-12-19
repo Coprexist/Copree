@@ -28,6 +28,13 @@ async def _remember(db: AsyncSession, plugin_key: str, running: bool) -> None:
     await set_desired_running(plugin_id, instance, running, db)
 
 
+async def _remember_snapshot(plugin, running: bool) -> None:
+    """启停成功后立即更新快照中的 running；其余字段保留到下一次采集。"""
+    from app.services.plugin import status
+
+    await status.set_running(plugin.id, plugin.instance, running)
+
+
 async def start_instance(db: AsyncSession, plugin_key: str) -> dict:
     from app.services.infrastructure.plugin_registry import PluginRegistry
 
@@ -38,9 +45,11 @@ async def start_instance(db: AsyncSession, plugin_key: str) -> dict:
     status = await plugin.get_status()
     if status.get("running", False):
         await _remember(db, plugin_key, True)
+        await _remember_snapshot(plugin, True)
         return {"running": True, "message": name + " 已在运行"}
     if await plugin.start():
         await _remember(db, plugin_key, True)
+        await _remember_snapshot(plugin, True)
         return {"running": True, "message": name + " 已启动"}
     # 把插件自己记的原因带出去（如"未配置 AppID"）：管理页和用户卡片都要显示"为什么起不来"
     reason = str(getattr(plugin, "last_error", "") or "").strip()
@@ -57,7 +66,9 @@ async def stop_instance(db: AsyncSession, plugin_key: str) -> dict:
     status = await plugin.get_status()
     if not status.get("running", False):
         await _remember(db, plugin_key, False)
+        await _remember_snapshot(plugin, False)
         return {"running": False, "message": name + " 已停止"}
     await plugin.stop()
     await _remember(db, plugin_key, False)
+    await _remember_snapshot(plugin, False)
     return {"running": False, "message": name + " 已停止"}

@@ -1,0 +1,213 @@
+/* 终端：44 像素竖向网格、柔光、扫光与光标，场景静态绘制。 */
+
+& {
+  --r-composer: 4px;
+  --tm-glow: 35 112 94;
+  --tm-glow-a: .1;
+  --tm-line: 17 52 46;
+  --tm-line-a: .08;
+  --tm-scan: 0 0 0;
+  --tm-scan-a: .22;
+  --tm-vignette: 0 0 0;
+  --tm-vignette-a: .1;
+  --tm-cursor: 35 112 94;
+}
+&.dark {
+  --tm-glow: 108 208 185;
+  --tm-glow-a: .12;
+  --tm-line: 47 147 124;
+  --tm-line-a: .1;
+  --tm-scan: 0 0 0;
+  --tm-scan-a: .55;
+  --tm-vignette: 0 0 0;
+  --tm-vignette-a: .5;
+  --tm-cursor: 108 208 185;
+}
+
+& .app-shell,
+& .app-main,
+& .page-canvas,
+& .chat-canvas {
+  background-color: transparent;
+}
+
+& .theme-scene {
+  display: block;
+  background-color: rgb(var(--tw-canvas));
+  background-image:
+    linear-gradient(to right, rgb(var(--tm-line) / var(--tm-line-a)) 1px, transparent 1px),
+    radial-gradient(ellipse 80% 60% at 50% 0%, rgb(var(--tm-glow) / var(--tm-glow-a)), transparent 70%);
+  background-size: 44px 44px, 100% 100%;
+  background-repeat: repeat, no-repeat;
+}
+
+& .theme-scene::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse at center, transparent 54%, rgb(var(--tm-vignette) / var(--tm-vignette-a)) 100%);
+}
+
+& .theme-scene-layer:nth-child(1)::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -24vh;
+  height: 26vh;
+  background: linear-gradient(to bottom, transparent, rgb(var(--tm-glow) / .16), transparent);
+  opacity: .9;
+}
+
+& .theme-scene-layer:nth-child(2)::before {
+  content: "";
+  position: absolute;
+  right: 36px;
+  top: 86px;
+  width: 9px;
+  height: 18px;
+  background: rgb(var(--tm-cursor) / .75);
+  box-shadow: 0 0 12px rgb(var(--tm-cursor) / .5);
+  opacity: 1;
+}
+
+& .app-shell {
+  font-family: "JetBrains Mono", "SF Mono", "Fira Code", Consolas, "Noto Sans SC", monospace;
+}
+
+& h1,
+& h2,
+& h3 {
+  font-family: inherit;
+  letter-spacing: .01em;
+}
+
+& .top-bar {
+  background: rgb(var(--tw-surface) / .90);
+  border-bottom: 1px solid rgb(var(--tm-glow) / .26);
+  border-radius: 0;
+  box-shadow: 0 0 22px -14px rgb(var(--tm-glow) / .6);
+}
+
+& .sidebar-surface {
+  background-color: color-mix(in srgb, var(--tw-sidebar) 86%, transparent);
+  border-right: 1px solid rgb(var(--tm-glow) / .22);
+}
+
+& .chatlist-surface {
+  background-color: color-mix(in srgb, var(--tw-chatlist) 86%, transparent);
+  border-right: 1px solid rgb(var(--tm-glow) / .22);
+}
+
+& .contacts-surface {
+  background-color: transparent;
+}
+
+& .card {
+  background: rgb(var(--tw-surface) / .86);
+  border: 1px solid rgb(var(--tm-glow) / .24);
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 1px rgb(var(--tm-glow) / .04), 0 16px 36px -26px rgb(0 0 0 / .8);
+}
+
+&.dark .card {
+  background: rgb(var(--tw-surface) / .78);
+  box-shadow: inset 0 0 0 1px rgb(var(--tm-glow) / .06), 0 18px 40px -28px rgb(0 0 0 / .9);
+}
+
+& .btn {
+  border-radius: 4px;
+}
+
+& .btn-primary {
+  box-shadow: 0 0 18px -8px rgb(var(--tm-glow) / .8);
+}
+
+& :where(.icon-btn:not(.icon-btn-pill), .icon-btn-sm:not(.icon-btn-pill), .icon-btn-lg:not(.icon-btn-pill)) {
+  border-radius: 4px;
+}
+
+& .field {
+  background: rgb(var(--tw-surface) / .7);
+  border-color: rgb(var(--tm-glow) / .28);
+  border-radius: 4px;
+}
+
+& .field-sm,
+& .field-lg {
+  border-radius: 4px;
+}
+
+& textarea.field {
+  border-radius: 6px;
+}
+
+& .chip {
+  border-radius: 4px;
+}
+
+& .list-divide > * + * {
+  border-top-style: dashed;
+  border-top-color: rgb(var(--tm-glow) / .24);
+}
+
+& .list-active-bar.is-active {
+  border-left-color: rgb(var(--tm-glow));
+  box-shadow: 0 0 10px rgb(var(--tm-glow) / .45);
+}
+
+& ::selection {
+  background: rgb(var(--tm-glow) / .32);
+}
+
+&.dark .top-bar {
+  background: rgb(var(--tw-surface) / .72);
+  border-bottom-color: rgb(var(--tm-glow) / .3);
+}
+
+&.dark .field {
+  background: rgb(var(--tw-surface) / .55);
+}
+
+/* 收起态会话栏：终端网格、虚线分隔与荧光选中框。 */
+& .chatlist-surface.is-rail {
+  background-color: color-mix(in srgb, var(--tw-chatlist) 90%, transparent);
+  border-right: 1px solid rgb(var(--tm-glow) / .28);
+  box-shadow: inset -1px 0 0 rgb(var(--tm-glow) / .08);
+}
+
+& .chatlist-surface.is-rail .top-bar {
+  background: rgb(var(--tw-surface) / .8);
+  border-bottom: 1px dashed rgb(var(--tm-glow) / .3);
+  box-shadow: none;
+}
+
+& .chatlist-surface.is-rail .icon-btn-sm {
+  width: 28px;
+  height: 28px;
+  border: 1px solid rgb(var(--tm-glow) / .35);
+  border-radius: 4px;
+  background: rgb(var(--tw-surface) / .65);
+  color: rgb(var(--tm-glow));
+}
+
+& .chatlist-rail-divider {
+  background-color: transparent;
+  background-image: linear-gradient(90deg, rgb(var(--tm-glow) / .45) 50%, transparent 50%);
+  background-size: 8px 1px;
+  background-repeat: repeat-x;
+  opacity: .8;
+}
+
+& .chatlist-rail-fold {
+  background: linear-gradient(to bottom, rgb(var(--tm-glow) / .14), transparent);
+  color: rgb(var(--tm-glow));
+}
+
+& .chatlist-rail-item.is-active {
+  box-shadow: 0 0 0 2px rgb(var(--tm-glow)), 0 0 12px rgb(var(--tm-glow) / .55);
+}
+
+&.dark .chatlist-rail-fold {
+  background: linear-gradient(to bottom, rgb(var(--tm-glow) / .18), transparent);
+}

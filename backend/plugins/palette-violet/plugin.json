@@ -1,0 +1,10 @@
+{
+  "id": "palette-violet",
+  "name": "星紫",
+  "description": "星紫色系配色，主色、气泡与光晕取自星云样式。",
+  "version": "1.0.0",
+  "author": "Copree",
+  "category": "palette",
+  "icon": "Sparkles",
+  "default_enabled": true
+}

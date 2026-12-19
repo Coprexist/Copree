@@ -1,0 +1,246 @@
+{
+  "tokens": {
+    "light": {
+      "canvas": "#F2F6FB",
+      "surface": "#FFFFFF",
+      "elevated": "#E7EEF7",
+      "border": "#C7D5E6",
+      "text_primary": "#0F1D2E",
+      "text_secondary": "#3E536B",
+      "text_muted": "#536880"
+    },
+    "dark": {
+      "canvas": "#0A111B",
+      "surface": "#101A28",
+      "elevated": "#182638",
+      "border": "#2B405A",
+      "text_primary": "#EAF2FB",
+      "text_secondary": "#B4C5D8",
+      "text_muted": "#8FA4BA"
+    }
+  },
+  "roles": {
+    "light": {
+      "action_bg": "$primary-600",
+      "action_hover": "$primary-700",
+      "action_ink": "#FFFFFF",
+      "danger_bg": "$rose-600",
+      "danger_hover": "$rose-700",
+      "danger_ink": "#FFFFFF",
+      "success_bg": "$mint-600",
+      "success_hover": "$mint-700",
+      "success_ink": "#FFFFFF",
+      "accent_bg": "$accent-500",
+      "accent_hover": "$accent-700",
+      "accent_ink": "#FFFFFF",
+      "focus_ring": "$primary-600"
+    },
+    "dark": {
+      "action_bg": "$primary-600",
+      "action_hover": "$primary-700",
+      "action_ink": "#FFFFFF",
+      "danger_bg": "$rose-700",
+      "danger_hover": "$rose-800",
+      "danger_ink": "#FFFFFF",
+      "success_bg": "$mint-700",
+      "success_hover": "$mint-800",
+      "success_ink": "#FFFFFF",
+      "accent_bg": "$accent-400",
+      "accent_hover": "$accent-500",
+      "accent_ink": "#000000",
+      "focus_ring": "$primary-400"
+    }
+  },
+  "material": {
+    "light": {
+      "bubble_face_bg": "linear-gradient(to bottom, rgb(var(--tw-surface)), rgb(var(--tw-surface)) 65%, rgb(var(--tw-elevated)))",
+      "bubble_face_border": "1px solid rgb(var(--tw-primary-500) / 0.22)",
+      "bubble_face_shadow": "inset 0 1px 0 rgb(255 255 255 / 0.8), 0 2px 12px -8px rgb(var(--tw-primary-900) / 0.22)",
+      "bubble_face_radius": "8px 16px 16px 16px",
+      "bubble_self_bg": "$primary-600",
+      "bubble_self_border": "1px solid rgb(var(--tw-primary-300) / 0.45)",
+      "bubble_self_shadow": "0 6px 18px -10px rgb(var(--tw-primary-600) / 0.55)",
+      "bubble_self_radius": "16px 8px 16px 16px",
+      "elev_sm": "0 1px 2px rgb(var(--tw-primary-900) / 0.05)",
+      "elev_md": "0 4px 12px -6px rgb(var(--tw-primary-900) / 0.15)",
+      "elev_lg": "0 10px 28px -14px rgb(var(--tw-primary-900) / 0.21)",
+      "elev_xl": "0 18px 40px -20px rgb(var(--tw-primary-900) / 0.25)",
+      "elev_2xl": "0 24px 60px -28px rgb(var(--tw-primary-900) / 0.31)"
+    },
+    "dark": {
+      "bubble_face_bg": "linear-gradient(to bottom, rgb(var(--tw-surface)), rgb(var(--tw-surface)) 65%, rgb(var(--tw-elevated)))",
+      "bubble_face_border": "1px solid rgb(var(--tw-primary-400) / 0.28)",
+      "bubble_face_shadow": "inset 0 1px 0 rgb(255 255 255 / 0.06), 0 4px 16px -10px rgb(0 0 0 / 0.5)",
+      "bubble_face_radius": "8px 16px 16px 16px",
+      "bubble_self_bg": "$primary-600",
+      "bubble_self_border": "1px solid rgb(var(--tw-primary-300) / 0.35)",
+      "bubble_self_shadow": "0 6px 20px -10px rgb(0 0 0 / 0.55)",
+      "bubble_self_radius": "16px 8px 16px 16px",
+      "elev_sm": "0 1px 2px rgb(0 0 0 / 0.3)",
+      "elev_md": "0 6px 16px -8px rgb(0 0 0 / 0.45)",
+      "elev_lg": "0 12px 32px -16px rgb(0 0 0 / 0.55)",
+      "elev_xl": "0 20px 44px -22px rgb(0 0 0 / 0.62)",
+      "elev_2xl": "0 28px 64px -30px rgb(0 0 0 / 0.7)"
+    }
+  },
+  "colors": {
+    "light": {
+      "primary_50": "#F1F6FB",
+      "primary_100": "#DDE9F6",
+      "primary_200": "#BBD4ED",
+      "primary_300": "#86B2DF",
+      "primary_400": "#2E6EAD",
+      "primary_500": "#3073B5",
+      "primary_600": "#25598D",
+      "primary_700": "#1E4771",
+      "primary_800": "#193B5D",
+      "primary_900": "#132E49",
+      "accent_50": "#FCF5F3",
+      "accent_100": "#F8E6E0",
+      "accent_200": "#EFC9BD",
+      "accent_300": "#E29983",
+      "accent_400": "#953D23",
+      "accent_500": "#883820",
+      "accent_600": "#78311C",
+      "accent_700": "#632917",
+      "mint_50": "#F1FBFA",
+      "mint_100": "#DEF5F3",
+      "mint_200": "#BDEAE6",
+      "mint_300": "#8BDAD4",
+      "mint_400": "#2C8C84",
+      "mint_500": "#2A847C",
+      "mint_600": "#25746E",
+      "mint_700": "#1D5D58",
+      "mint_800": "#184E49",
+      "mint_900": "#143E3A",
+      "rose_50": "#FBF1F3",
+      "rose_100": "#F5DEE2",
+      "rose_200": "#EABDC5",
+      "rose_300": "#DA8B98",
+      "rose_400": "#A73548",
+      "rose_500": "#AE374B",
+      "rose_600": "#882B3A",
+      "rose_700": "#6D222F",
+      "rose_800": "#591C26",
+      "rose_900": "#46161E",
+      "bubble": "#25598D",
+      "bubble_ink": "#FFFFFF",
+      "bubble_glow": "#86B2DF"
+    },
+    "dark": {
+      "primary_50": "#EFF5FB",
+      "primary_100": "#D7E5F4",
+      "primary_200": "#B2CFEB",
+      "primary_300": "#8AB5E0",
+      "primary_400": "#669ED6",
+      "primary_500": "#3278BD",
+      "primary_600": "#25598D",
+      "primary_700": "#1E4771",
+      "primary_800": "#183859",
+      "primary_900": "#122B44",
+      "accent_50": "#FBF1EE",
+      "accent_100": "#F5DDD6",
+      "accent_200": "#EDBFB1",
+      "accent_300": "#E29983",
+      "accent_400": "#DC856A",
+      "accent_500": "#D1603D",
+      "accent_600": "#B2492A",
+      "accent_700": "#8C3A21",
+      "mint_50": "#EFFAF9",
+      "mint_100": "#D8F3F1",
+      "mint_200": "#B5E8E4",
+      "mint_300": "#8FDCD5",
+      "mint_400": "#45C4BA",
+      "mint_500": "#319B92",
+      "mint_600": "#267871",
+      "mint_700": "#1F615B",
+      "mint_800": "#184E49",
+      "mint_900": "#123A37",
+      "rose_50": "#FAEFF1",
+      "rose_100": "#F3D8DD",
+      "rose_200": "#E8B5BE",
+      "rose_300": "#DC8F9B",
+      "rose_400": "#D06C7D",
+      "rose_500": "#B63A4E",
+      "rose_600": "#882B3A",
+      "rose_700": "#6D222F",
+      "rose_800": "#551B25",
+      "rose_900": "#42151C",
+      "bubble": "#25598D",
+      "bubble_ink": "#FFFFFF",
+      "bubble_glow": "#669ED6"
+    }
+  },
+  "typography": {
+    "light": {
+      "bubble_face_ink": "$text-primary",
+      "bubble_self_ink": "$bubble-ink",
+      "bubble_font_family": "sans",
+      "bubble_font_size": 14.5,
+      "bubble_font_weight": 400,
+      "bubble_line_height": 1.65
+    },
+    "dark": {
+      "bubble_face_ink": "$text-primary",
+      "bubble_self_ink": "$bubble-ink",
+      "bubble_font_family": "sans",
+      "bubble_font_size": 14.5,
+      "bubble_font_weight": 400,
+      "bubble_line_height": 1.65
+    }
+  },
+  "scrollbar": {
+    "light": {
+      "thumb": "#A9C2DD",
+      "thumb_hover": "#7FA4C9",
+      "track": "transparent",
+      "width": "6px",
+      "thumb_radius": "3px"
+    },
+    "dark": {
+      "thumb": "#2B4664",
+      "thumb_hover": "#446C99",
+      "track": "transparent",
+      "width": "6px",
+      "thumb_radius": "3px"
+    }
+  },
+  "lists": {
+    "light": {
+      "row_padding_x": "14px",
+      "row_padding_y": "9px",
+      "divider": "#D6E1EE",
+      "active_bar_width": "2px"
+    },
+    "dark": {
+      "row_padding_x": "14px",
+      "row_padding_y": "9px",
+      "divider": "#24364D",
+      "active_bar_width": "2px"
+    }
+  },
+  "pages": {
+    "chat": {
+      "light": {
+        "canvas": "#EDF4FC",
+        "sidebar": "#EEF5FD",
+        "chatlist": "#F7FAFE"
+      },
+      "dark": {
+        "canvas": "#070E18",
+        "sidebar": "#0B1421",
+        "chatlist": "#0D1725"
+      }
+    },
+    "market": {
+      "light": {
+        "canvas": "#EEF5FC",
+        "sidebar": "#F5F9FE"
+      },
+      "dark": {
+        "canvas": "#08101B",
+        "sidebar": "#0C1625"
+      }
+    }
+  }
+}
