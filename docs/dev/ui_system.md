@@ -18,7 +18,7 @@ src/index.css          语义类：.btn .icon-btn .field .card .chip   ← 视�
 src/components/ui/     React 壳：PageShell PageHeader Button IconButton
                                  Input Select Card Badge Modal Dialog EmptyState
         ↓
-页面 / 业务组件         只写布局（flex / grid / gap / 宽度），不写颜色、圆角、阴影
+页面 / 业务组件         只写布局（flex / grid / gap / 宽度），不写颜色、圆角、阴影；阴影用 .elev-*，颜色用主题变量
 ```
 
 **判断标准**：如果一个页面里出现了 `bg-primary-500`、`rounded-2xl`、`px-3 py-1.5` 这类
@@ -430,10 +430,11 @@ node scripts/check-voice-bars.mjs
 | 浮层让位 | 浮在内容上的块（输入区、底部导航）不占布局，就得由容器声明让位量 `--xxx-inset`，见下面「浮层让位」 |
 | 通栏灯带（出血条） | 状态条/横幅要横向出血时：外层 `relative left-1/2 w-screen -translate-x-1/2` 撑到视口宽，滚动容器加 `overflow-x-hidden` 裁边（**不要**用 `overflow-x-auto`，会多出横向滚动条）；条里的文字必须再包一层 `width: var(--page-content-w)` + `mx-auto`，才能和内容列左对齐——否则字会跑到侧栏底下（2026-11-14 概览页踩过） |
 | 顶部条 | `.top-bar`：**全站唯一**的顶部条外观——surface 底 + 一层普通的软阴影（不加发丝线、不用负扩散）。页面头（PageShell/PageHeader）、侧栏头、聊天头部、抽屉与弹窗头都挂它，别再写 `border-b border-border bg-surface`；高度统一 `h-14`。它自带 `position: relative; z-index: 10`——不抬层级时阴影会被下面不透明的卡片整段盖掉；吸顶的用 `top-bar-sticky`（不要再写裸 `sticky top-0`，会被上面那句 position 盖掉） |
+| 导航顶栏 | 可返回或带导航动作的顶栏加 `.top-bar-nav`（内容列宽内距用 `.top-bar-nav--wide`）：图标按钮占满栏高，一般最小宽度 48px（480px 以下 32px），首个图标按钮（返回/菜单）在 480px 以下保持 44px，栏高 56px；首尾图标按钮贴齐左右边缘；右侧动作组包在 `.top-bar-actions`，最右为图标按钮时再加 `.top-bar-actions--edge` 贴右边缘，胶囊按钮与文字按钮组不加，保留栏内边距。2 个及以上图标的动作组加 `.top-bar-actions--icon-group`：图标间隙 G 为 22px（480px 以下 14px），两端按钮外侧留 G、内侧留 G/2，中间按钮两侧各留 G/2，使组左右外沿到首末图标与图标之间等距；两端按钮随图标加宽（18px 图标时桌面 51px、小屏 39px），命中区延伸到组外沿。单页不再写按钮宽高、负边距或命中选择器；弹窗与工具条的 `.top-bar` 不加 `.top-bar-nav`。图标按钮的开启态（`.is-active`）与警示态（`.is-alert`）整高显示矩形底色：保留左右硬边，中段 44% 至 56% 恒色，向上、向下平滑淡出到透明；常态峰值透明度 14%，悬停 22%，按钮不留圆角。主题 CSS 对 `.icon-btn` 的圆角规则用 `:where()` 包裹，权限低于组件选择器，顶栏按钮几何不受主题覆盖，普通图标按钮仍按主题圆角显示 |
 | 胶囊按钮 | 按钮四档（xs/sm/md/lg）**一律胶囊**（2026-11-15 定）：动作是「一行可以点」，形状不随尺寸变、只有高度在变；半径取 `calc(var(--ctl-h) / 2)`（高度的一半），不取 9999px；md 以前是 8px 圆角，和同排的 sm 胶囊挨在一起「一个方一个圆」已统一。`.btn-pill` 已删除（全站无调用方）；只有图标钮要圆用 `.icon-btn-pill`。**不要**在元素上补 `rounded-full`——工具类在本层规则之前，同权重会被 `.btn` 的圆角盖掉 |
 | 浮起圆钮 | `.float-btn`：36px 圆形玻璃钮（"回到底部"），比 `.glass-float` 圆、小、投影浅；**挂在滚动区里**用 `absolute` 定位，挂到面板根上会把 `bottom-*` 算到输入区上 |
 | 引用（回复某条） | `<QuotedMessage>`（`components/shared/`）：气泡里的引用与输入框上方的引用条**同一份实现**，顺序固定「竖线 → 名字 → 缩略图 → 文字」；竖线用 `self-stretch`（父级常是 `items-start`，`h-full` 撑不开）；`inverse` 切深底配色、`lines` 管行数、`prefix` 给输入框那侧加「回复 」 |
-| 头像 | **只调 `utils/avatar.ts`**：`avatarGradient(senderType, hasAvatar)` 出类名、`avatarShadowColor(senderType)` 出投影色。自己 `primary-500→700`、他人 `primary-500→300`（`to-br`，深紫在左上）、系统 `rose-400→600`（`to-bl`）；有头像时末端色带 `/30`；首字字号走 `chatStyleClasses().textSize`，别在组件里另写一套 |
+| 头像 | **只调 `utils/avatar.ts`**：`avatarGradient(senderType, hasAvatar)` 出类名、`avatarShadowColor(senderType)` 出投影色。自己 `primary-500→700`、他人 `primary-500→300`（`to-br`，深紫在左上）、系统 `rose-400→600`（`to-bl`）；有头像时末端色带 `/30`；首字字号走 `chatStyleClasses().textSize`，别在组件里另写一套。网络头像统一使用 `<AvatarImage>`（`components/ui/AvatarImage.tsx`）：`utils/avatarImage.ts` 为下载头像生成带版本参数的缩略图候选，加载失败时依次使用重试参数与原图地址，候选耗尽后显示 fallback；页面不再直接写 `<img src={avatar_url}>` |
 | 空状态 | `<EmptyState>`，不要自己拼居中提示 |
 | 管理页列表 | `<ListPanel>`（表格壳 + 标题 + 工具条 + 空态）；行用 `border-b border-border/50`，单元格 `py-2 px-3` |
 | 实体列表（插件/AI/应用） | **两行式**：上排「名称 + 类型 + 版本」，下排**一行截断的说明**（`truncate` + `title` 悬停看全文）。**完整说明与元信息（作者/来源）住详情，不住列表** —— 列表负责"认出它"，详情负责"讲清楚它" |
@@ -442,7 +443,7 @@ node scripts/check-voice-bars.mjs
 | 开关 | `<Toggle>`：两态都是**实心轨道 + 白色滑块，轨道不描边**（对齐 iOS UISwitch / Material 3）。近白底 + 2px 灰描边 + 白滑块会糊成一个灰圈，"关闭态丑"就是这三层灰叠出来的；描边还让轨道可用宽度凭空少 4px。开 `mint-400`、关 `border/60`（深色 `white/15`）；md 48×24（滑块 20）、sm 32×16（滑块 12），内距恒为 2px，位移按 px 算不按百分比 |
 | 备注（只对自己可见的称呼） | `<RemarkField>`：**收起态只占一行**「设置备注」（已有备注时显示备注本身），点开才换成输入框。Enter 保存、Esc 退出、保存后自动收起；两个按键都要 `stopPropagation`——资料卡和抽屉自己也监听 Esc，不拦会连带关掉它们 |
 | 可编辑字段（名称 / 简介 / 公告 / 规矩） | `<EditableText>`：收起态**直接显示现有文字**（多行用 `clampLines` 截断），右侧一颗铅笔点开才出输入框与保存/取消。常驻输入框会把每个没在改的字段都画成表单，一屏全是框。单行 Enter 保存、多行 Cmd/Ctrl+Enter；`onDelete` 给删除动作（排在编辑态左下角）、`extraContent` 放同一块里的勾选项 |
-| 列表里的详情 | **只读内容**用 `<ExpandPanel>` 就地展开（技能背包）；**带表单/凭据的配置**用右侧抽屉（`<Dialog layer="drawer" className="flex justify-end">` + `h-full w-full max-w-xl bg-surface border-l shadow-2xl overflow-y-auto`，见 `PluginDetailPanel`）——**先列表给状态与动作，详情按需展开** |
+| 列表里的详情 | **只读内容**用 `<ExpandPanel>` 就地展开（技能背包）；**带表单/凭据的配置**用右侧抽屉（`<Dialog layer="drawer" className="flex justify-end">` + `h-full w-full max-w-xl bg-surface border-l elev-2xl overflow-y-auto`，见 `PluginDetailPanel`）——**先列表给状态与动作，详情按需展开** |
 | 为什么不用弹窗/悬窗放配置 | 悬窗（popover）鼠标一移开就没了，装不下表单；弹窗遮全屏，看不清"我在改列表里的哪一个"。抽屉两头都避开：列表留在原地当上下文 |
 | 设置卡的保存按钮 | **操作区统一在卡片右下角**（`flex justify-end mt-3`），按钮统一 `size="sm"`（32px）主色；不要跟输入框挤在同一行、不要用 md/40px。理由：一行里的输入框已经是 32px，旁边立一颗 40px 的按钮会把整行撑高、也让人分不清"保存的是这一格还是整张卡"。**抽屉/面板是卡片级容器，这条同样适用**——`.card .btn` 那条降档规则不覆盖抽屉，所以抽屉里与 `.field` 并排的按钮要自己写 `size="sm"`（群设置的自定义免打扰、群名保存都栽过） |
 | 确认框 | `confirmAsync()`，不要用 `window.confirm` |
@@ -521,7 +522,7 @@ iOS / iPadOS 只留系统指示器。自绘的唯一理由是**轨道能止于�
 （WebKit bug 236586），因此这些设备关不掉系统那一条。`isAppleTouch()`（UA，或 `MacIntel` 且触摸点数
 大于 1，覆盖桌面模式的 iPadOS）为真时组件直接不渲染：iPhone 的系统条只在滚动瞬间闪现，iPad 接指针时
 常驻。在这些设备上再画自绘条，必然是一深一浅两条并存；取舍是接受系统条的位置，只保留一根。
-桌面 Chromium 与 Android 不受这条限制，仍用自绘条。
+桌面 Chromium 与 Android 不受这条限制，仍用自绘条。原生滚动条的宽度、滑块、轨道与圆角由主题 `scrollbar` 字段控制（`--scrollbar-w`、`--tw-scrollbar-*`）；`MobileScrollbar` 自绘条保持 4px 几何，不读取主题滚动条字段。
 
 **几何从哪里来**
 
@@ -657,14 +658,31 @@ cd frontend
 **进对话的默认定位与已读**
 
 - 首条未读落在最新 `AUTO_LOCATE_RECENT`（10）条内时定位到它，否则停在最新（`shouldLocateUnread`）。
+  定位到未读线后，在用户主动操作前，每次实测高度变化都会重新对齐目标，图片迟到加载不会把未读线推离视口。
 - 贴底时内容变高（实测回填、图片与字体迟到加载、输入区变高抬高底部留白）后保持贴底。此前初始定位
   按 `scrollHeight` 计算，图片加载完成后列表变高，滚动位置不动，视口停在中间。
-- 定位到某条消息统一由 `scrollToMessage` 完成：点引用条跳回原消息、跳到首条未读、回到最新。
-  虚拟列表下目标不在渲染窗口时，先按高度表滚动到该消息附近，渲染后对齐。
-- 未读状态来自后端会话列表的 `unread_count` 与 `first_unread_message_id`（已读位是消息 id）。
-  进入会话时取一次快照：标记已读会清掉列表项的未读数，红线与未读通知保留到本次会话结束。
-- 已读只在到达最新时上报：合并 800 毫秒内的多次触发，请求体带 `last_read_message_id`；
-  滚离底部或停在未读处不推进已读位。
+- 定位到某条消息由 `scrollToMessage` 完成，点引用条与跳转未读共用；跳到未读线使用 `scrollToUnread`，
+  它让主线停在头部下方可见。虚拟列表下目标不在渲染窗口时，先按高度表滚动到该消息附近，渲染后对齐。
+- 未读快照来自会话列表接口的 `first_unread_message_id`、`last_message_id` 与 `unread_count`。
+  进入会话时取一次快照并立即清除列表项的未读角标；当前打开且页面可见的会话不显示未读角标。
+  离开会话时，入场后到达且未被看到的实时消息恢复为本地未读。
+- 未读线指向快照区间内最旧的未打勾消息。打勾集合只保存在内存中，切换会话时清空。
+  消息区可见范围以消息滚动容器为基准：由容器的 scrollTop 与 clientHeight 扣除顶部悬浮头部、
+  提示条与底部悬浮输入区得到。消息可见高度达到自身高度与消息区可见高度较小值的一半
+  （长消息按覆盖消息区一半以上计算）并停留满 500 毫秒后，离开可见范围才打勾；消息区位于底部时
+  停留满 500 毫秒即打勾。页面隐藏、未达到可见比例或未停留满 500 毫秒的快速滚动不计数。
+  阅读当前屏幕时未读线保持原位；主线只向下移动，主线移动前的旧位置保留淡色残留线。
+  未读线目标消息与消息区可见范围有交集时视为可见，不显示距离提示。线在消息区可见范围
+  上方时显示「距未读线还有 N 条消息」；线在下方时显示「下方有未读消息」，不显示条数；
+  首条未读未加载时显示「上方有未读消息」。未读提示胶囊右侧带清空按钮（×）：
+  点击后本次入场未读区间全部标为已看，收起提示与主线并保留淡色残留线，不滚动消息区；切换会话后重置。
+- 未读线、提示与底部按钮归 `MessageList` 持有；`useUnreadLine` 在滚动停止 120 毫秒后结算一次，
+  滚动回调不读取 DOM 矩形，也不写入 React 状态。主线为绝对定位的零高度分界，位于消息间隙中央
+  （舒适样式 20 像素、紧凑样式 12 像素的一半），文案固定为「以下为新消息」，不带圆点与数量。
+  底部控件纵向排列：未读提示在上，回到底部按钮在下；存在实时未看消息时由「N 条新消息」按钮承担回到底部操作。
+- 已读游标由 `useReadCursor` 上报：每个会话只有一个 `last_read_message_id`，只前进不回退，
+  同一时刻只有一个请求在途，800 毫秒内的多次触发合并为一次并取最大消息 id，切换会话或卸载时立即发出待发目标。
+  打开会话且页面可见时自动推进到当前最新；贴底跟随时随新消息推进；滚离底部时不推进。
 
 ### 真实页面长什么样（控制台 → 对话日志）
 
@@ -684,13 +702,17 @@ cd frontend
 ## 7. 自检（提交前跑一遍）
 
 ```bash
-# 前端在容器里跑，容器内不装依赖
-docker exec -w /app ai_group_frontend node_modules/.bin/tsc --noEmit
+# 在仓库的 frontend 目录运行
+./node_modules/.bin/tsc -p tsconfig.json --noEmit
 # i18n 四道闸门（等价于 npm run i18n:check）
-docker exec -w /app ai_group_frontend node scripts/check-i18n.mjs
-docker exec -w /app ai_group_frontend node scripts/check-i18n-keys.mjs
-docker exec -w /app ai_group_frontend node scripts/check-i18n-parity.mjs
-docker exec -w /app ai_group_frontend node scripts/check-i18n-hardcoded.mjs
+node scripts/check-i18n.mjs
+node scripts/check-i18n-keys.mjs
+node scripts/check-i18n-parity.mjs
+node scripts/check-i18n-hardcoded.mjs
+# 外观、特效与引用纯逻辑闸门
+node scripts/check-appearance.mjs
+node scripts/check-effects.mjs
+node scripts/check-reply-preview.mjs
 
 # 别让旧的裸写法回流（数字应逐步下降，不应上升）
 cd frontend/src
@@ -811,3 +833,83 @@ import { SecretInput } from '../components/ui'
   等它 compact 时按新版重渲染（2026-11-22 的不回溯口径 + 2026-12-01 的 render v2 迁移）
 
 名字要能被 AI 原样抄回正文（`:id:` / 字符是入口认的写法，`[表情:名字]` 是兼容写法），所以 `emoji_face` 会去掉名字里的 `[`/`]` 与换行、截到 24 字——往返不回来的名字等于没标。
+
+---
+
+## 6. 聊天消息列表与全局交互底座
+
+- **职责边界**：`components/chat/MessageList.tsx` 持有滚动容器、虚拟窗口、实测高度、上下哨兵、未读线、未读提示与底部按钮；`ChatView` 只持有消息数据、加载、发送、入场未读快照与实时未看队列。滚动状态变化只重渲染列表，不重渲染聊天页。
+- **滚动不写 React 状态**：消息条数不超过 200 时不更新 `scrollTop` 与 `viewportH`；虚拟化会话只在渲染窗口跨越条目或视口高度变化时更新。`useUnreadLine` 在滚动停止 120 毫秒后读取一次几何位置并结算，滚动回调不调用 `getBoundingClientRect`。
+- **气泡 memo**：`onReply`、`onJumpToMessage` 等回调保持稳定；引用数据按消息 id 预计算（`replyToMap`）；消息列表的 ref 回调按 id 缓存。新增传给 `MessageBubble` 的对象或函数 prop 必须保持引用稳定。
+- **输入与草稿**：`ChatInput` 是草稿唯一所有者，读写走 `utils/draftStorage.ts`；键盘判定走 `utils/chatKeys.ts`。
+- **弹窗与确认**：所有弹窗使用 `Dialog` / `Modal`；嵌套滚动锁与 ESC 由 `utils/dialogStack.ts` 统一管理；确认使用 `confirmAsync`，不调用原生 `confirm` / `alert` / `prompt`。
+- **全局提示与输入**：轻量提示走 `utils/toast.ts` 的 `notify` / `notifyOk` / `notifyFail`，`ToastHost` 挂在 `Layout`；需要用户输入走 `promptAsync`，对应 `PromptHost`；两者不阻塞页面。
+- **未读线与本地打勾**：未读线模型与断言在 `utils/unreadViewport.ts` 与 `scripts/check-unread-viewport.mjs`；实时可见判定、打勾与结算在 `components/chat/useUnreadLine.ts`；视觉在 `components/chat/UnreadLine.tsx`。线在视口上方时显示「距未读线还有 N 条消息」，线在下方时显示「下方有未读消息」，首条未读未加载时显示「上方有未读消息」。底部控件与「N 条新消息」、回到底部按钮纵向排列，回到底部按钮不被未读提示替换。
+- **已读游标**：`hooks/useReadCursor.ts` 负责合并与串行上报 `last_read_message_id`；本地未读状态在 `hooks/useChatLists.ts` 的 `openConversationUnread`、`restoreConversationUnread` 与 `markConversationRead` 中维护，阅读态在 `hooks/useReadingConversation.ts` 中拆分为打开状态与贴底跟随状态。
+ - **免打扰与未读呈现**：判定唯一来源是 `utils/dnd.ts`（`isDndActive`、`isConversationMuted`、`unreadIndicator`、`totalUnread`），断言在 `scripts/check-dnd.mjs`。字段非空不等于生效：按到期时间判断，群看 `dnd_until`，私信看 `my_dnd_until`；取消后的哨兵值与过期时间不生效。免打扰会话只显示红点，不显示未读数字，不计入群聊/私信分组合计与浏览器标题未读；未读状态切换（顶栏、群设置、私信顶栏、私信设置）写回 `useChatLists`，共享列表与通知缓存同步更新。站内浮窗只在点名到个人时穿透群免打扰，`@all` 不穿透；免打扰私信不弹通知。后端列表与详情用 `active_until` 只返回未过期时间，私信永久免打扰落成 `2099-12-31`，取消写 `NULL`。
+- **鉴权与错误**：读取 token 只走 `api/baseUrl.ts` 的 `getAccessToken()`，请求头只走 `api/client.ts` 的 `authHeaders()`；错误文案统一用 `errorMessage(e)`，不读取 `e.response.data.detail`。
+
+
+---
+
+## 13. 外观插件与事件特效
+
+外观由主题、配色与事件特效三层组成。协议细节见 [外观插件开发指南](../../plugin-dev/appearance-plugins.md)。
+
+### 13.1 变量分层
+
+| 层 | CSS 变量 | 来源 | 默认值 |
+| --- | --- | --- | --- |
+| 结构色 | `--tw-canvas`、`--tw-surface`、`--tw-elevated`、`--tw-border`、`--tw-text-primary/secondary/muted` | 主题 `tokens`；写入 `r g b` 三元组 | `index.css` 的 `:root` 与 `.dark` |
+| 颜色组 | `--tw-primary-*`、`--tw-accent-*`、`--tw-mint-*`、`--tw-azure-*`、`--tw-cyan-*`、`--tw-rose-*`、`--tw-bubble`、`--tw-bubble-ink`、`--tw-bubble-glow` | 主题推荐配色为底；自定义色或配色插件按颜色来源覆盖 | `index.css` 的 `:root` 与 `.dark` |
+| 角色色 | `--tw-action-bg/hover/ink`、`--tw-danger-bg/hover/ink`、`--tw-success-bg/hover/ink`、`--tw-accent-bg/hover/ink`、`--tw-focus-ring` | 主题 `roles` | `index.css` 的 `:root` |
+| 材质 | `--tw-bubble-face-bg/border/shadow/radius`、`--tw-bubble-self-bg/border/shadow/radius` | 主题 `material`；未声明时使用核心默认值 | `index.css` 的 `:root` 与 `.dark` |
+| 排版 | `--tw-bubble-face-ink-rgb`、`--tw-bubble-self-ink-rgb`、`--tw-bubble-font-family`、`--tw-bubble-font-size`、`--tw-bubble-font-weight`、`--tw-bubble-line-height` | 主题 `typography`；未声明时使用核心默认值（正文 14px、400 字重、1.625 行高、继承页面字体） | `index.css` 的 `:root` |
+| 阴影档位 | `--tw-elev-sm/md/lg/xl/2xl` | 主题 `material` 的 `elev_*` | Tailwind `shadow-sm` 至 `shadow-2xl` 的等价阴影 |
+| 表面 | `--tw-sidebar`、`--tw-chatlist`、`--tw-contacts`、`--tw-list-hover`、`--tw-list-active`、`--tw-list-active-border`、`--tw-list-active-ink`；表格 `--tw-table-head/zebra/hover/border` 及 `-light`/`-dark` 两套 | 主题 `surfaces`；表格同时写入浅色与深色两套 | `index.css` 的 `:root` 与 `.dark` |
+| 形状 | `--r-control`、`--r-card`、`--r-dialog` | 主题 `shapes` | `index.css` 的 `:root`（8px / 16px / 16px） |
+| 滚动条 | `--tw-scrollbar-thumb`、`--tw-scrollbar-thumb-hover`、`--tw-scrollbar-track`、`--scrollbar-w`、`--tw-scrollbar-radius` | 主题 `scrollbar`；未声明时使用核心默认值 | `index.css` 的 `:root` 与 `.dark` |
+| 列表 | `--tw-list-row-px`、`--tw-list-row-py`、`--tw-list-divider`、`--tw-list-active-bar-w` | 主题 `lists`；颜色继续取 `surfaces` 的 `list_*` | `index.css` 的 `:root` |
+| 页面 | `--tw-*` 中在 `pages` 声明的结构色与表面色 | 主题 `pages`；写入 `Layout` 的 `[data-page]` 节点，不写 `:root` | 根变量与核心默认值 |
+| 主题美术 | `--theme-art-<key>` | 主题 `art` 当前明暗模式下的资源，值为 `url("/api/plugins/{id}/art/{path}?v={hash}")` | 应用时写入；切换主题时按 `--theme-art-` 前缀清理；首屏快照同时保存 |
+
+规则：
+
+- 外观变量由 `utils/appearance/apply.ts` 写入，首屏快照由 `utils/appearance/storage.ts` 的 `bootstrapAppearance` 写回，快照包含 `--tw-*` 与 `--theme-art-*`；页面级变量由 `computePageVars` 计算并由 `Layout` 写入 `[data-page]` 节点；组件与页面不直接 `setProperty` 这些变量。主题美术资源的地址由主题插件 id、资源路径与内容哈希组成，切换主题时清理上一次写入的全部 `--theme-art-*` 变量。
+- 主题卡片与主题工坊预览由 `StyleThumb` 渲染；`computeStylePreviewVars` 把主题缺省的材质、排版、滚动条、列表与配色补齐为核心默认值，再复用 `computeAppearanceVars` 计算变量，并按当前明暗模式写入美术资源变量。主题卡片在隔离 iframe 中加载该主题的 `theme.css` 并绘制 `.theme-scene` 场景；场景图片使用带 origin 的绝对地址，iframe 使用 `loading="lazy"`，未选中卡片不播放动画。经典主题与主题工坊的颜色预览只使用变量。预览容器不继承当前生效主题的变量，并随明暗模式、颜色来源与调色台未保存预览值更新。
+- 外观设置页面：`AppearanceSettings` 使用 `UnderlineTabs` 分「显示」「主题」「配色」「特效」与「工具」页签；「工具」页签在存在可用的工具插件或账号为管理员时显示。「显示」页签包含深色模式、消息密度与 `ChatListSettings`（会话列表的显示与展开方式）。页签内容保持挂载，切换页签不重建主题缩略图 iframe。主题卡片由 `StylePicker` 渲染，只显示预览与名称，预览使用 `StyleThumb` 的 `compact` 变体（不显示列表行与滚动条）；`IconButton` 打开 `StyleDetailDialog`，弹窗与主题工坊使用完整预览，并展示描述、版本、作者与插件 id，提供当前主题状态与应用按钮。
+- 内置主题位于 `backend/plugins/skin-*`；每个主题均提供浅色与深色模式的气泡材质（背景、描边、阴影、圆角）、完整排版（文字色、字体、字号、字重、行高）、滚动条、列表与页面配色字段，并提供 `theme.css`。10 个内置主题使用 `.theme-scene` 场景层；`skin-minimal` 只填充纯色画布，其余主题绘制背景与装饰；内置主题均不包含动画。`skin-ink` 在 `style.json` 的 `art` 中声明浅色与深色各 1 张场景位图，素材位于 `backend/plugins/skin-ink/assets/`，由 `backend/scripts/generate_ink_theme_art.py` 生成；场景图包含远山、中山、近山、山腰云雾、水下倒影与深色冷月，山体为纯灰淡墨色块且不绘制轮廓线；`theme.css` 直接绘制这一张图，不含动画。内置主题的常驻顶栏、侧栏、会话列表与卡片不使用 `backdrop-filter`。`skin-terminal` 提供 `surfaces` 与 `shapes` 示例，`skin-paper` 等主题提供 `pages` 覆盖。
+- 表面字段：`--tw-sidebar` 用于主导航底色，`--tw-chatlist` 用于会话列表，`--tw-contacts` 用于通讯录页；`--tw-list-hover` 用于列表与导航行悬停，`--tw-list-active`、`--tw-list-active-border`、`--tw-list-active-ink` 用于选中态；表格通过 `--tw-table-*` 读取，深浅两套由 `:root` / `.dark` 选择，深色气泡使用 inline 变量取深色套。
+- 列表语义类：`.list-row` 使用 `--tw-list-row-px` 与 `--tw-list-row-py`；`.list-active-bar` 在选中行（`.is-active`）取 `--tw-list-active-bar-w` 与 `--tw-list-active-border`；`.list-divide` 与 `.list-divider-b` 使用 `--tw-list-divider`。会话列表使用 `.list-row` 与 `.list-active-bar`；通讯录行与搜索浮层行使用 `.list-row`，容器使用 `.list-divide`；`ListPanel` 表格行使用 `.list-divider-b`；侧栏主导航项保持自身内边距。
+- 滚动条：`--scrollbar-w`、`--tw-scrollbar-thumb`、`--tw-scrollbar-thumb-hover`、`--tw-scrollbar-track` 与 `--tw-scrollbar-radius` 由主题 `scrollbar` 字段写入；Chromium 与 Safari 使用 `::-webkit-scrollbar`，Firefox 使用 `scrollbar-color`。`.no-scrollbar`、`.chat-scroll` 与 `.pb-nav` 保持隐藏规则；`MobileScrollbar` 自绘条保持固定几何，不读取主题滚动条字段。
+- 形状字段写入 `--r-control`、`--r-card`、`--r-dialog`，覆盖 `rounded-control`、`rounded-card`、`rounded-dialog` 的圆角；按钮与单行输入保持胶囊形态，主题 CSS 可以覆盖 `.btn`。聊天输入框圆角由 `--r-composer` 控制（默认 22px），主题 CSS 覆盖为与 `.btn` 相同的数值；`.glass-float--input` 读取该变量，DSH 对话输入区复用同一类。
+- 主题 CSS：根元素 `data-theme` 记录当前生效主题插件 id；`utils/appearance/themeCss.ts` 只在当前主题插件带 `theme_css_hash` 时维护一个 `<link data-theme-css>`，停用或切换时替换或移除。服务端把选择器改写为 `[data-theme]` 作用域，允许顶层 `@keyframes` 与 animation 长写属性，关键帧只允许 `transform`、`opacity`、`filter`；动画声明自动包进 `prefers-reduced-motion: no-preference`，并拒绝外部资源、脚本样式、`animation` 简写与 `will-change`。页面节点带 `[data-page]`，主题 CSS 可用 `[data-page="页面标识"]`、`&.dark` 与稳定组件类限定范围；选择器清单见开发指南 11.1 节。
+- 主题场景层：`Layout` 在外壳根节点内渲染 `aria-hidden` 的 `.theme-scene`（含三个 `.theme-scene-layer`），默认 `display: none`；每个子层自身与 `::before`、`::after` 组成一个绘制面，共九个绘制面。`.app-shell` 以 `isolation: isolate` 创建层叠上下文，场景层以 `z-index: -1` 固定在内容下方，不接收指针事件，打印时隐藏。场景层继承 `[data-page]` 节点上的页面变量，主题 CSS 将 `.theme-scene` 设为 `display: block` 后绘制背景、装饰与美术图片。
+- 外壳语义类：`.app-shell` 为 `[data-page]` 节点，`.app-main` 为主内容区，`.page-canvas` 为 `PageShell` 根节点，`.chat-canvas` 为消息滚动区与无会话空态；`.sidebar-surface`、`.chatlist-surface`、`.contacts-surface` 分别用于主导航、会话列表与通讯录表面。主题 CSS 将这些容器改为透明或半透明后，场景层才在内容下方显示。
+- 收起态会话栏：会话列表收起后根节点带 `.chatlist-surface.is-rail`，并包含 `.chatlist-rail-head`、`.chatlist-rail-body`、`.chatlist-rail-section`、`.chatlist-rail-divider`、`.chatlist-rail-fold`、`.chatlist-rail-item`（选中态 `.is-active`）与 `.chatlist-rail-unread`。默认选中框与分隔线定义在 `index.css`，10 个内置主题提供各自的竖栏背景、分隔线、折叠按钮与选中框样式。
+- 气泡正文文字色由 `--tw-bubble-face-ink` / `--tw-bubble-self-ink` 控制（在 `.bubble-content` 上通过 `text-[color:var(--tw-*)]` 引用）；背景层圆角由 `--tw-bubble-*-radius` 控制。气泡内描边按钮（如 Mermaid 展开）通过 `currentColor` 取气泡文字色；纯附件消息不画气泡，文件胶囊与引用条按页面级浅底配色，不套用深色气泡样式；浅色文字气泡在 `.bubble-content` 上添加 `bubble-ink-light`，代码高亮的深色底配色据此生效。气泡内部套件（表格、链接、彩色文字、附件按钮、引用条等）通过 `hooks/useBubbleDark.ts` 选择浅底或深底配色：`utils/appearance/bubble.ts` 的 `resolveBubbleInkIsLight` 取当前生效文字色（`typography` 声明的值，或默认 `$text-primary` / `$bubble-ink`），相对亮度高于 0.5 时使用深底配色，否则使用浅底配色；主题推荐配色、自定义色或配色插件覆盖 `bubble_ink` 时自己气泡的明暗随之切换。
+- 角色色与材质值使用 `$css-key` 或 `rgb(var(--tw-*) / alpha)` 引用颜色变量；不写裸色值以外的外部资源。
+- 阴影统一使用 `.elev-sm` 至 `.elev-2xl` 语义类与 `.hover-elev-md`、`.active-elev-lg` 交互类；不使用 Tailwind `shadow-*` 大小类、`shadow-black/30` 颜色修饰类或 `shadow-[...]` 自定义值。
+- 灰阶使用主题语义色（`text-textMuted`、`text-textSecondary`、`bg-elevated`、`border-border` 等）；不使用 `slate`、`gray`、`zinc`、`neutral`、`stone` 命名色阶。白字与半透明遮罩作为中性色保留。
+- 头像、间距、消息间距与头像字号通过根属性 `data-ui-density` 驱动：`--msg-gap`（6px / 桌面 12px；紧凑 4px / 桌面 8px）、`--msg-mb`（20px；紧凑 12px）、`--avatar-size`（32px / 桌面 36px；紧凑 24px / 桌面 28px）、`--avatar-text-size`（12px / 桌面 14px；紧凑 12px）。
+- `.msg-enter` 只在 `html[data-effect-appear="default"]` 下播放核心 `fadeIn`；系统开启减少动效时关闭。
+- 插件列表只在页面可见时轮询；响应内容与当前列表相同时保持原引用；外观列表请求同一时刻只保留一个。
+- 主题、配色与特效切换先应用本地乐观状态，目标控件显示处理中标记；提交失败时回滚并提示；队列清空后延迟一次列表校准。纯函数 `applyPluginPref` 与 `disableStylePlugins` 实现本地生效集合，由 `check-appearance` 钉住同类别互斥与默认主题回退。
+- 页面切换反馈由 `NavigationFeedback` 提供：非首屏页面使用 `pageRegistry.routeLazy` 的路由级懒加载，导航进入 `loading` 状态后显示顶部进度条，超过 140 毫秒显示「加载中…」提示；进度条样式为 `.nav-progress` / `.nav-progress-bar`。侧边栏与移动端导航在悬停、聚焦或触摸时调用 `preloadPath` 预取目标页面分包。
+- 新增页面使用 `routeLazy` 注册，不使用 `React.lazy` 包裹组件：组件级懒加载在路由保留旧页面时不触发 `useNavigation`，顶部进度条不会出现。
+
+### 13.2 事件特效
+
+- 统一事件表位于 `utils/events.ts`；组件不派发 `window` 自定义事件。业务事件与 7 个表现事件都在同一张表内声明载荷类型。
+- 表现事件：`message:appear`、`message:reply`、`message:mention`、`message:revoke`、`message:send`、`unread:locate`、`typing`。消息事件派发时目标行已带 `data-message-id`，输入状态条带 `data-effect-typing`。
+- 特效编译位于 `utils/effects/css.ts`：关键帧名称加 `fx-<插件>-<事件>-` 前缀，规则限定在 `[data-fx-active="<插件>|<事件>"]`，并包在 `prefers-reduced-motion: no-preference` 内。
+- 调度位于 `utils/effects/runtime.ts`：同一消息同一事件只播放一次；同一元素按 `message:send` > `message:mention` > `message:appear` > `message:reply` > 其他保留一个；同时最多 4 个；页面不可见或目标不在视口内不播放；历史加载不派发事件。
+- `runtime: css-filters` 的特效插件参数由 `config_schema` 渲染，参数保存在 `ui_prefs.effect_params`；多个此类插件同时生效时按插件 id 升序取第一个。
+- 文案、注释与文档按 `official-copy` 规范书写；新增可见文案同步 `i18n/ns/appearance.ts` 三语。
+
+### 13.3 检查
+
+- `scripts/check-appearance.mjs`：核心默认值与 `index.css` 一致性、偏好归一化、颜色来源叠加、根变量计算、主题预览变量、表面/形状/滚动条/列表/页面变量、页面路径解析、主题场景层与预览隔离、跨端协议清单、绑定合并、特效参数归一化与旧魔视界迁移。
+- `scripts/check-effects.mjs`：事件动画编译、作用域、减少动效包裹与绑定解析。
+- 后端 `tests/test_plugin_appearance.py`：载荷校验、表面/形状/滚动条/列表/页面字段、默认偏好、互斥、校验接口（含主题 CSS）、安装包校验、导出、内置主题圆角与排版完整性、气泡文字对比度、外观载荷与主题 CSS 缓存。
+- 后端 `tests/test_theme_css.py`：主题 CSS 作用域改写、at-rule 处理、禁止项、行号错误、体积/规则/选择器预算、关键帧与动画长写属性、减少动效包裹、动画预算与全部内置主题包校验。

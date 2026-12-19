@@ -115,6 +115,11 @@ jobs:
       - name: UI standards
         run: yarn ui:check
 
+      # 外观、特效与引用纯逻辑断言表：核心默认值与 index.css 一致性、颜色来源叠加、事件绑定与参数归一化、
+      # 动画编译与作用域、引用摘要与撤回同步。
+      - name: Appearance, effects and reply checks
+        run: yarn appearance:check && yarn effects:check && yarn reply:check
+
       # proxy 前缀对账：后端「浏览器直接访问的挂根路径」（browser_paths.py）必须与服务端
       # 转发规则一一对应。少一条，浏览器就落进 SPA fallback 看到自制的 404——协议端控制台
       # 从 /qq-napcat 改成 /channels 之后就是这么坏的（vite 还留着旧键，新键没人转发）。

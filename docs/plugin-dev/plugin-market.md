@@ -1,107 +1,134 @@
 # 插件商城（总商城 · 插件分区）
 
-> 状态：一期已实现（本地安装包）。社区索引仓的目录与 CI 已就位，客户端直连索引安装属于二期。
-> 相关代码：backend/app/services/plugin/store.py、backend/app/routers/plugins.py、
-> frontend/src/pages/StorePage.tsx、frontend/src/pages/store/PluginMarketSection.tsx、
-> community-market/
+> 状态：本地安装包、导出与社区索引直连安装已实现。社区索引仓的目录与 CI 已就位；verified 审阅记录与版本历史属于后续阶段。
+> 代码位置：`backend/app/services/plugin/store.py`、`backend/app/routers/plugins.py`、
+> `frontend/src/pages/console/capabilities/PluginMarketSection.tsx`、`frontend/src/pages/console/capabilities/StoreConsoleTab.tsx`、
+> `community-market/`
+
+## 目录
+
+1. [定位与分级](#1-定位与分级)
+2. [三层信任](#2-三层信任)
+3. [客户端安装流程与安全边界](#3-客户端安装流程与安全边界)
+4. [社区索引仓（community-market/）](#4-社区索引仓-community-market)
+    - [4.1 客户端直连](#4-1-客户端直连)
+5. [未采用的方案](#5-未采用的方案)
+6. [后续阶段（未实现）](#6-后续阶段-未实现)
 
 ## 1. 定位与分级
 
-**世界商城**是给普通用户找世界的地方，留在 /market 对外开放（浏览、发布、一键导入）。
-**插件商城、已安装、商城源**都是管理动作，住在控制台里：管理 → 能力与扩展 → **商城**，
-下面三个子页签，实现见 frontend/src/components/StoreConsoleTab.tsx。
+**世界商城**供普通用户查找世界，位于 `/market`（浏览、发布、一键导入）。
+**插件商城、已安装、商城源**属于管理功能，位于控制台「管理 → 能力与扩展 → **商城**」，包含三个子页签，实现见 `frontend/src/pages/console/capabilities/StoreConsoleTab.tsx` 与同目录的 `PluginMarketSection.tsx`。
 
-这么分是因为两者受众不同：世界包是内容，普通用户自己就能用；插件是往宿主里装可执行代码，
-必须管理员经手（后端 require_admin，普通用户调装卸接口是 403）。
+两类受众不同：世界包是内容，普通用户可自行使用；插件向宿主安装可执行代码，必须由管理员操作（后端 `require_admin`，普通用户调用装卸接口返回 403）。
 
-排版约定（和设计体系一致）：
+排版约定与设计体系一致：
 
-| 区域 | 形态 | 为什么 |
+| 区域 | 形态 | 原因 |
 | --- | --- | --- |
-| 插件商城 | 卡片网格 | 浏览型：一眼比较"哪个是我要的" |
-| 已安装 | 管理型表格（直接复用能力面板的 PluginManager） | 管理型：状态、开关、配置 |
-| 插件详情 | 右侧抽屉 | 安装前把 manifest 摊开，列表留在原地当上下文 |
-| 控制台 | 收起应用侧边栏 + 可折叠导航栏 | 管理项会越来越多，先要宽度，再要折叠 |
+| 插件商城 | 卡片网格 | 浏览型：便于同时比较多个插件 |
+| 已安装 | 管理型表格（复用能力面板的 `PluginManager`） | 管理型：显示状态、开关与配置 |
+| 插件详情 | 右侧抽屉 | 安装前展开 manifest，列表保留在页面中作为上下文 |
+| 控制台 | 收起应用侧边栏 + 可折叠导航栏 | 管理项持续增加，优先保证内容宽度，再提供折叠 |
 
 ## 2. 三层信任
 
-| 层级 | 源码在哪 | 门禁 | 界面标识 |
+| 层级 | 源码位置 | 门禁 | 界面标识 |
 | --- | --- | --- | --- |
-| 内置 | 主仓 backend/plugins/ | 我们自己审，随版本发布 | 内置（同时进索引，见下） |
-| 已验证 verified | 我们自家仓里的源码：主仓 `backend/plugins/<id>/`（索引用 `source_path` 指过去）或本仓 `verified/<id>/` | 我们自己审源码与权限，索引留 reviewed_by / reviewed_at | 已验证 |
-| 社区 community | 作者自持仓库，索引只记 source + sha256 | CI 通过即收录 | 社区（CI 校验） |
-| 未收录 | 管理员上传的本地包（一期内容） | 无（管理员自己负责） | 未收录 |
+| 内置 | 主仓 `backend/plugins/` | 项目维护者审阅，随版本发布 | 内置（同时进入索引，见下） |
+| 已验证 verified | 项目自有仓库中的源码：主仓 `backend/plugins/<id>/`（索引用 `source_path` 指向该目录）或本仓 `verified/<id>/` | 项目维护者审阅源码与权限，索引记录 `reviewed_by` / `reviewed_at` | 已验证 |
+| 社区 community | 作者自持仓库，索引只记录 `source` + `sha256` | CI 通过即收录 | 社区（CI 校验） |
+| 未收录 | 管理员上传的本地包（一期内容） | 无（管理员自行负责） | 未收录 |
 
-**内置插件也进索引**：它们在实例里开箱就在，但索引里仍有一条 `tier: verified` 的记录，
-用 `source_path` 指向主仓的插件目录（如 `backend/plugins/qq-channel`），不复制源码。
-这样非官方部署（旧版本、自建客户端、第三方托管）能装上，插件被卸载/删掉后也能从商城装回来
-——卸载只删 `data/plugins/<id>`，之后 `is_builtin()` 为假，商城安装不再被判成"撞内置"。
-复制源码进索引是本仓明确避免的做法：复制品一定和真源漂。
+**内置插件同样进入索引**：内置插件随实例部署、默认可用；索引中仍保留一条 `tier: verified` 记录，用 `source_path` 指向主仓的插件目录（如 `backend/plugins/qq-channel`），不复制源码。
+非官方部署（旧版本、自建客户端、第三方托管）可据此安装；插件被卸载或删除后也可从商城重新安装。卸载只删除 `data/plugins/<id>`，此后 `is_builtin()` 为假，商城安装不再判为与内置插件冲突。
+项目避免把源码复制进索引：副本会与真源产生偏差。
 
-规则一句话：**源码在不在我们仓里，决定能不能给 verified 标**。
+**源码是否位于项目仓库，决定条目能否标记为 verified。**
 
 ## 3. 客户端安装流程与安全边界
 
-安装包 = 一个 zip，根目录含 plugin.json（或整个插件套一层目录，自动下钻）。
+安装包为 zip 文件，根目录包含 `plugin.json`；插件整体位于一层目录内时自动下钻。
 
-1. 上传：只做校验与入库（data/plugin_packages/），**不安装**
-2. 审阅：界面把 manifest 摊开——id / 版本 / 作者 / 类型 / 载荷文件 / 解压体积 / sha256 / 文件清单
-3. 安装：data/plugin_packages 的 zip → data/plugins/<id>/ → 同步 DB → 运行时加载
+1. 上传：只校验并入库（`data/plugin_packages/`），**不安装**。
+2. 审阅：界面展开 manifest：id、版本、作者、类型、载荷文件、解压体积、sha256、文件清单。
+3. 安装：`data/plugin_packages` 的 zip → `data/plugins/<id>/` → 同步 DB → 运行时加载。
 
-安全边界（都在 store.py 一处，客户端是最后一道闸）：
+安全校验集中在 `store.py`，客户端侧为最后一道校验：
 
-- 只写 DATA_DIR；**id 撞内置一律拒绝**（内置插件不能被用户包覆盖）
-- 拒绝绝对路径、..、符号链接、隐藏目录（.git / __pycache__）、可执行后缀（.exe/.sh/.dll…）
-- 限单包 5MB、解压后 20MB、条目 500、单文件 2MB
-- 覆盖安装走「临时目录 + 原子替换」，失败保留原目录，不留半个插件
-- 卸载只删 DATA_DIR/plugins 下的目录，并把该插件的服务期望状态一起清掉
+- 只写入 `DATA_DIR`；插件 id 与内置插件冲突时一律拒绝安装，用户包不能覆盖内置插件。
+- 拒绝绝对路径、`..`、符号链接、隐藏目录（`.git` / `__pycache__`）与可执行后缀（`.exe` / `.sh` / `.dll` 等）。
+- 限制单包 20MB、解压后 48MB、条目 500、单文件 2MB。
+- 外观类插件（`skin` / `palette` / `effect`）在安装前读取 entry 文件并校验；问题列表非空或文件缺失时拒绝安装。`tool` 类插件缺少合法 `tool_key` 时拒绝安装。
+- 社区索引安装：只接受索引中 id 匹配且未下架的条目；按 `source` 与 `asset` 构造 GitHub Release 下载地址；下载内容超过单包上限时立即中断；核对 `sha256`，不一致时拒绝；内置插件 id 拒绝安装；下载或校验失败时不写入安装包仓库。
+- 覆盖安装使用临时目录与原子替换；失败时保留原目录，不留下不完整文件。
+- 卸载只删除 `DATA_DIR/plugins` 下的目录，并清除该插件的服务期望状态。
 
-接口（前缀 /plugins，读对登录用户开放，装卸删要管理员）：
+接口（前缀 `/plugins`，读接口对登录用户开放，安装、卸载与删除需要管理员权限）：
 
 | 方法 | 路径 | 作用 |
 | --- | --- | --- |
-| GET | /plugins/store | 安装包清单 + 每个包的安装状态（含坏包标记） |
+| GET | /plugins/store | 安装包清单及每个包的安装状态（含坏包标记） |
 | POST | /plugins/store/packages | 上传安装包（只入库） |
-| POST | /plugins/store/packages/{file}/install | 安装 / 更新（upgrade=true） |
-| DELETE | /plugins/store/packages/{file} | 删除安装包（不影响已安装） |
+| POST | /plugins/store/packages/{file}/install | 安装 / 更新（`upgrade=true`） |
+| DELETE | /plugins/store/packages/{file} | 删除安装包（不影响已安装插件） |
 | DELETE | /plugins/store/installed/{id} | 卸载插件（内置插件拒绝） |
+| GET | /plugins/store/installed/{id}/export | 管理员导出已安装插件为 zip（含内置插件），用于备份、分享或提交社区索引 |
+| GET | /plugins/store/community | 社区索引条目、来源与安装状态（登录用户） |
+| POST | /plugins/store/community/{id}/install | 管理员从社区索引下载、核对 sha256 并安装或更新 |
 
 ## 4. 社区索引仓（community-market/）
 
-形态上像 awesome 列表，机制上像注册表：一个仓 + index.json 作为唯一事实来源，
-README 目录由 CI 生成（手写列表一定漂移）。
+仓库以 `index.json` 为唯一事实来源，README 目录由 CI 生成；手写列表会与索引产生偏差。
 
 ~~~
 index.json      唯一事实来源（id / 版本 / source / sha256 / 分类 / 层级 / 下架标记）
-schema.json     条目的 JSON Schema（编辑器提示与 CI 校验同一份契约）
-tools/verify.py 两层校验：索引格式（离线）+ 制品（下载 pin 住的发布物核对 sha256 与 manifest）
-verified/<id>/  我们审过的源码——只有它才配 tier: verified
+schema.json     条目的 JSON Schema（编辑器提示与 CI 校验使用同一份契约）
+tools/verify.py 两层校验：索引格式（离线）+ 制品（下载固定版本的发布物并核对 sha256 与 manifest）
+verified/<id>/  经审阅的源码；只有此目录的条目可标记 tier: verified
 ~~~
 
 条目字段：
 
 | 字段 | 说明 |
 | --- | --- |
-| id | 插件 id，同时是安装目录名（字母数字开头，含 . _ -，≤40） |
-| source | owner/repo@ref，ref 必须是 tag，不许用分支 |
+| id | 插件 id，同时是安装目录名（字母数字开头，含 `.`、`_`、`-`，最长 40 字符） |
+| source | `owner/repo@ref`，ref 必须是 tag，不能使用分支 |
 | asset | Release 资产文件名（只能是 zip 文件名，不含路径） |
-| sha256 | 制品的 sha256。**客户端只认它**：只写 tag 的话作者挪 tag 就能绕过"CI 校验过" |
+| sha256 | 制品的 sha256。**客户端只校验此值**：仅写 tag 时，作者移动 tag 即可绕过 CI 校验 |
 | tier | verified / community |
-| yanked / yank_reason | 下架标记：客户端显示已下架并拒绝新装，已装的不动 |
+| yanked / yank_reason | 下架标记：客户端显示已下架并拒绝新安装，已安装插件不受影响 |
 
-CI（.github/workflows/verify.yml）：索引格式 → 下载发布物核对 sha256 → 校验 manifest 的
-id/version/category 与索引一致 → 生成目录并比较是否过时。全过即合入，这就是社区层的"通过"。
+CI（`.github/workflows/verify.yml`）：索引格式 → 下载发布物核对 sha256 → 校验 manifest 的 id/version/category 与索引一致 → 生成目录并比较是否过时。全部通过后合入，即社区层的「通过」。
 
-## 5. 为什么不这么设计
+### 4.1 客户端直连
 
-- **不做 ClawHub 那样的中心注册表服务**：账号体系、发布 CLI、审核员、公开 API，我们维护不起；
-  我们的商店嵌在实例里，索引仓 + GitHub 就够分发。
-- **不只做 awesome 列表**：那只解决"发现"，装不上、更不了、撤不掉。
-- **不自动抓取 GitHub**：收录量一大就是垃圾场（awesome 那边 13655 个仓要靠人工逐个复核），
-  只收作者主动提交 + CI 通过的条目。
+后端读取社区索引的位置按以下顺序确定：
 
-## 6. 二期（未做）
+1. 环境变量 `PLUGIN_COMMUNITY_INDEX_URL`，取值为 http(s) URL 或本地文件路径；
+2. `backend/community-market/index.json`，容器部署由 `docker-compose.yml` 只读挂载 `./community-market:/app/community-market:ro`；
+3. 仓库根 `community-market/index.json`，供源码运行使用。
 
-1. 客户端直连索引：/plugins/store 增加远端索引分区，按 sha256 下载并校验后安装
-2. verified 审阅流程落地：审阅记录进索引并在界面展示审阅人
-3. 版本历史与降级：目前同 id 只保留当前版本，历史在作者仓库
+索引项格式见 `schema.json`：`id`、`name`、`category`（`skin`、`palette`、`effect`、`tool`、`skill`、`emojipack`、`world`、`service`、`other`）、`version`（`x.y.z`）、`source`（`owner/repo@tag`）、`asset`（zip 文件名）、`sha256`（64 位小写十六进制）、`tier`（`verified` 或 `community`）、`yanked`。字段不合规的条目在校验时跳过。
+
+接口与行为：
+
+| 接口 | 行为 |
+| --- | --- |
+| `GET /plugins/store/community` | 返回 `{configured, source, packages}`；每个条目附带 `builtin`、`installed`、`installed_version`、`updatable`、`can_install`。未配置索引或索引文件不存在时 `configured` 为 `false`；索引读取或解析失败返回 502。 |
+| `POST /plugins/store/community/{id}/install` | 管理员。按条目 `source`（`owner/repo@tag`）与 `asset` 构造 `https://github.com/{owner}/{repo}/releases/download/{tag}/{asset}` 下载；超过 20MB 时中断；核对 `sha256`；写入安装包仓库并安装或更新；安装前仍按本地流程校验 manifest 与外观载荷。已下架条目与内置插件 id 返回 400，条目不存在返回 404，下载或校验失败返回 400。 |
+
+管理入口位于「设置 → 个性化 → 工具 → 导入插件」的「社区插件」区：列出索引条目、版本、类别、信任层级与安装状态；已安装且版本一致时显示「已安装」，有更新时显示「更新」，`yanked` 条目显示「已下架」并禁用安装，内置插件显示「内置」。
+
+索引来源与条目由管理员配置；普通用户只能浏览列表。已安装插件与本地安装包一样受两级开关与卸载规则管理。
+
+## 5. 未采用的方案
+
+- **中心注册表服务**（类似 ClawHub）：需要账号体系、发布 CLI、审核员与公开 API，维护成本超出当前需求；商城嵌入实例，索引仓与 GitHub 已满足分发需求。
+- **仅提供 awesome 列表**：这种形式只解决「发现」，无法安装、更新或撤回插件。
+- **自动抓取 GitHub**：收录量增大后内容质量不可控（awesome 的 13655 个仓库需要人工逐个复核）；只收录作者主动提交且 CI 通过的条目。
+
+## 6. 后续阶段（未实现）
+
+1. verified 审阅流程：审阅记录写入索引，并在界面展示审阅人。
+2. 版本历史与降级：当前同一 id 只保留当前版本，历史版本位于作者仓库。

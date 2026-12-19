@@ -29,14 +29,61 @@
 >
 
 ## [未发布]
-
 ### ✨ 新增
 
-- 消息附件中的 Word、PowerPoint、Excel、PDF 与旧格式 .doc/.ppt/.xls 文档在首次进入会话账本时写入索引与摘要（格式、页/表结构、标题、图片 id 与读取提示）；AI 用 `attachment_read` 分页读取全文，用 `attachment_render` 按页或图片 id 获取页面截图与内嵌图片，一次最多 4 张。
+- 外观插件体系：新增 `skin`（样式）、`palette`（配色）、`effect`（特效）与 `tool`（工具入口）四类插件。`/plugins` 返回解析后的 `style`、`palette`、`effect` 与 `tool_key` 字段；新增 `POST /plugins/appearance/validate` 校验接口与 `GET /plugins/store/installed/{id}/export` 导出接口。`skin` 与 `palette` 同类互斥；外观类插件的个人偏好默认关闭，管理员全局开关默认开启。
 
-- 管理控制台「设置 → 文档处理」新增 LibreOffice 可选组件管理，显示来源、版本与占用，支持安装、卸载、停用与启用；Docker 镜像默认预装 LibreOffice 与中文字体，源码与桌面部署按需安装。
+- 外观设置页合并：深色模式、消息密度、样式卡片、配色来源（默认、自定义、配色插件）、调色台、事件绑定、特效插件配置、工具入口与管理员导入导出集中在「设置 → 个性化」。原「聊天样式」「主题定制」「魔视界」入口移除，旧 `chat_style` 与 `magic_vision` 设置首次登录时迁移。
 
-- `search_messages` 与群视界 `get_group_messages` 返回消息 id 与附件清单（序号、`file_id`、文件名、大小、类型）；`search_messages` 支持按附件文件名匹配。
+- 统一前端事件表：`frontend/src/utils/events.ts` 定义业务事件与 7 个表现事件（`message:appear`、`message:reply`、`message:mention`、`message:revoke`、`message:send`、`unread:locate`、`typing`），原先散落的 `window` 自定义事件全部迁移。消息表现事件在消息提交渲染后派发，历史加载不派发。
+
+- 事件特效运行时：按绑定编译并播放插件动画。同一消息同一事件只播放一次；同一消息行按发送 > 提及 > 出现 > 回复保留一个；同时最多播放 4 个；页面不可见、目标不在视口内或系统开启减少动效时不播放；动画结束或超时后清除目标标记。
+
+- 内置外观插件 21 个：样式「简约」「高对比」「纸笺」「松烟」「樱雾」「苔庭」「晴川」「星云」「铅印」「终端」，配色「陶土」「黛蓝」「莓红」「苔绿」「海蓝」「星紫」，特效「轻动效」「回弹」「魔视界」，工具「调色台」「样式工坊」。
+
+- 魔视界改为特效插件：10 个滤镜与应用范围作为 `config_schema` 字段在插件列表中配置，参数保存在 `ui_prefs.effect_params`；旧 `ui_prefs.magic_vision` 与本地缓存首次同步时迁移到 `effect_params["effect-magic-vision"]`，此前启用的设置会启用插件。
+
+- 样式工坊：按样式、配色、特效三类编辑插件信息与载荷 JSON，调用后端校验并预览样式、配色或事件动画，导出 zip 安装包；草稿保存在浏览器本地。管理员在外观页上传 zip、核对插件信息后安装或更新。
+
+- 社区插件直连：管理员在「设置 → 个性化 → 工具 → 导入插件」查看社区索引条目并安装或更新。后端读取 `PLUGIN_COMMUNITY_INDEX_URL`、`backend/community-market/index.json` 或仓库根 `community-market/index.json`，按 `source` 与 `asset` 下载 GitHub Release 资产，超过 5MB 时中断，核对 `sha256` 后安装；`yanked` 条目与内置插件 id 拒绝安装。新增 `GET /plugins/store/community` 与 `POST /plugins/store/community/{id}/install`，`community-market` 的 `schema.json` 与 `verify.py` 类别枚举加入 `palette`、`effect`、`tool`。
+
+- 样式协议新增气泡圆角与排版。`material` 增加 `bubble_face_radius`、`bubble_self_radius`，取值为 `0` 或 1 到 4 个长度（`px`、`rem`、`em`、`%`；px 上限 999，rem 与 em 上限 62，百分比上限 50），背景、边框与阴影可设为 `none`；新增 `typography` 区块，按浅色与深色主题设置 `bubble_face_ink`、`bubble_self_ink`（`$颜色键` 或 `#RRGGBB`）、`bubble_font_family`（`inherit`、`sans`、`serif`、`mono`、`rounded`）、`bubble_font_size`（11–24px）、`bubble_font_weight`（300 至 800 整百）、`bubble_line_height`（1.2–2.2）。气泡内部配色按声明的文字色明暗切换内置的浅底或深底配色；未声明时保持默认。
+
+- 内置样式补齐气泡参数：10 个样式均提供浅色与深色主题的气泡背景、描边、阴影、圆角与文字色、字体、字号、字重、行高。既有「简约」「高对比」「纸笺」「松烟」补充圆角、排版与描边；新增「樱雾」「苔庭」「晴川」「星云」「铅印」「终端」覆盖圆体、衬线、等宽、渐变气泡、柔光阴影、硬阴影与 2px 描边。
+
+- 样式预览复用根变量计算：`computeStylePreviewVars` 将未声明的材质、排版与推荐配色补齐为核心默认值后调用 `computeAppearanceVars`；样式卡片与样式工坊缩略图显示当前语言的气泡文字样本、圆角、描边、阴影与配色点，并随主题、颜色来源与调色台未保存预览更新。样式工坊的样式模板加入气泡材质与排版字段。
+
+- 主题插件表面与形状字段：`style.json` 新增可选 `surfaces`（侧栏、会话与通讯录列表、列表悬停与选中、表格表头/斑马纹/悬停/边框）与 `shapes`（控件、卡片、弹窗圆角）；后端校验、前端根变量、侧栏、会话列表、通讯录与表格接线同步支持，未声明字段回退核心默认值。`skin-terminal` 提供自定义列表、表格表面与全局圆角示例。
+
+- 主题 CSS（`theme.css`）：`skin` 插件通过 manifest 的 `css` 声明静态样式文件；`theme_css.py` 校验并改写为 `[data-theme]` 作用域，限制输入 64KB、作用域化后 96KB、300 条规则、400 个选择器与 3000 条声明，拒绝 `@import`、`url()`、`@font-face`、`expression()`、`!important`、`animation` 系列属性与反斜杠转义。前端只在当前样式生效时按 `theme_css_hash` 加载一个 `<link>`，停用或切换即移除；新增 `GET /plugins/{id}/theme.css`、`theme_css_hash` 视图字段、校验接口 `css`/`css_errors` 与 `skin-terminal` 示例。
+
+- 样式工坊支持主题 CSS：新增「主题 CSS（theme.css）」编辑框，校验请求携带 `css`，校验通过后导出包含 `theme.css` 与 manifest `css` 的安装包；样式模板补充表面与形状示例。
+
+- 主题插件支持 `scrollbar`、`lists` 与 `pages` 字段：`scrollbar` 设置滑块、轨道、宽度与滑块圆角，`lists` 设置列表行内边距、分隔线与选中指示条宽度，`pages` 按页面标识覆盖结构色与表面色。前端在 `Layout` 的 `[data-page]` 节点写入页面级变量，主题 CSS 支持 `[data-page="页面标识"]` 选择器与稳定的组件语义类；字段规则见 `docs/plugin-dev/appearance-plugins.md` 第 2.8 至 2.10 节与第 11 节。
+
+- 主题工坊模板与字段说明补充滚动条、列表与页面字段；主题缩略预览增加列表行与滚动条小样；内置主题提供各自的滚动条、列表与页面配色，其中 9 个主题提供 `theme.css`。
+
+- 主题 CSS 支持场景层与有限动画：`theme.css` 可将 `.theme-scene` 设为 `display: block`，在固定于内容下方的场景层绘制背景、渐变与装饰；新增顶层 `@keyframes`、`animation-name` 等长写属性、`tw-theme-` 关键帧前缀、200ms 到 120s 时长校验，以及 12 个关键帧、48 帧与 24 条动画规则的预算。动画声明由服务端包进 `prefers-reduced-motion: no-preference`；`Layout` 新增 `app-shell`、`app-main`、`page-canvas`、`chat-canvas`、`theme-scene` 语义节点。主题选择卡片在 `sandbox` iframe 中加载主题 CSS 并绘制场景缩略预览，未选中卡片不播放动画。
+
+- 收起态会话栏支持主题定制：会话列表收起为头像列时，根节点带 `.chatlist-surface.is-rail`，并新增 `.chatlist-rail-head`、`.chatlist-rail-body`、`.chatlist-rail-section`、`.chatlist-rail-divider`、`.chatlist-rail-fold`、`.chatlist-rail-item`（选中态 `.is-active`）与 `.chatlist-rail-unread` 语义类。10 个内置主题补充收起态竖栏背景、分隔线、分组折叠按钮、收起按钮与头像选中框样式；`index.css` 保留默认选中框与分隔线。
+
+- 主题美术资源协议：`style.json` 新增可选 `art`，按 `light` 与 `dark` 声明键名到 `assets/` 下相对图片路径的映射，键名对应 `--theme-art-<key>` 变量。每个模式最多 24 个键，单张不超过 2MB，去重后总量不超过 16MB，只接受 webp、png、jpg 与 jpeg。新增 `GET /plugins/{id}/art/{path}`，只服务 `art` 声明的文件并按内容哈希长缓存；安装包校验声明文件是否存在与大小，导出随包包含 `assets/`。前端在应用主题时写入当前明暗模式的资源地址，首屏快照同时保存这些变量，切换主题时按前缀清理旧变量。
+
+- 主题工坊支持多张美术图片：新增「美术图片」列表，可按 `assets/<文件名>` 添加、预览与移除多张图片；校验与导出前检查 `art` 声明的每个资源都已添加，导出的 zip 包含 `assets/` 下的图片。单张上限 2MB、总量上限 16MB、图片数量上限 48 张；图片不保存到浏览器草稿，刷新后需要重新添加。
+
+- 外驻工具面接入绑定世界的世界侧技能：`allowed_specs` 在平台工具之后追加按作用群与 agent 绑定世界、按绑定类型过滤的世界技能；同名技能只保留一份并支持 `world_id` 参数，技能参数保留 `required`，执行走 `ToolRegistry.dispatch` 的世界技能分支。`tool_scope=none` 与 `blocked` 状态不追加世界技能，世界 AI 的设计侧技能不进入外驻工具面。
+
+- 通道卡片配对区新增「刷新名单」按钮：点击后重新读取待批准、已批准与已拉黑名单，不重启通道，不覆盖正在填写的凭据与配置。
+
+- 外驻配置支持修改名称、作用群与工具范围：新增 `PATCH /agents/{agent_id}/endpoints/{endpoint_id}`，创建与修改共用名称、作用群归属与工具范围的校验；令牌哈希、展示前缀与创建时间不变，已撤销的外驻修改返回 `409`。
+
+- AI 详情页「外驻」页签与设置页「访问令牌」共用外驻配置弹窗与字段组件，字段控件统一取自公共 `Input` / `Select`。访问令牌页新增「添加外驻」入口、外驻行的「编辑」与「管理外驻」操作，以及 MCP 配置、令牌一次性展示与配置修改的使用说明；所选 AI 已有生效外驻时显示提示并给出前往外驻页签的入口。
+
+- 外驻创建与编辑弹窗补全字段说明：作用群说明其作为工具调用群上下文的含义、可选群范围与不限制接管事件的边界；工具范围按选项说明全部工具与最小集的差异，最小集列出保留的 7 个工具，并说明 `fetch_events` 不受工具范围影响。
+
+- 栖木改为单实例管理器：面板新增「添加 AI」与详情页「移除接入」，宿主先校验外驻令牌并取得 AI 身份，再保存到自有配置 `{DSH_HOME}/copree-perch/instances.json`（权限 0600），立即启动或停止对应事件循环，不写入 `cordis.patch.yml`，也不需要重启 `dsh-web`。旧版单实例配置首次启动自动迁入；`pluginKey` 不是默认键的旧多实例条目不再自行启动。
+
+- 栖木单会话切换改为事务：在已绑定会话后选择另一条会话或新建会话时，暂停取数并等待旧会话空闲，读取旧会话所属工作区及其模式、权限预设与模型；新建会话按旧模式在原会话所属工作区内创建并挂入，复制权限与模型；已有会话逐项校验这三项设置，不一致返回 `409`。新建会话通过不唤醒的 `inject` 写入交接摘要（原会话 id、工作区、游标与最近 5 条事件摘要）。提交时同步写入 `*` 帧映射、`agent.json`（含工作区）与 `instances.json`；任一步失败回滚并恢复取数；成功后旧会话卸载 Copree 工具。旧会话不属于任何已注册工作区、目标已有会话不在同一工作区、权限为 `custom`、缺少权限预设或模型接口、旧会话 60 秒内未空闲时拒绝切换。单会话记忆插件状态不随切换迁移，响应的 `warnings` 与面板提示说明该限制。
 
 - 文档正文抽取与缓存：`file_metadata` 新增 `document_text`（Text）与 `document_meta`（JSON，迁移 `0164`）；平台统一抽取 `.docx`、`.pptx`、`.xlsx`、`.pdf` 正文并懒解析缓存，失败与不支持结果同样缓存。旧格式 `.doc`、`.ppt`、`.xls` 返回另存为新格式的提示。限制为单文件 20 MB、抽取正文 2,000,000 字、Office 包 2000 个成员与解压后 200 MB，xlsx 每表最多输出 500 行、50 列。解析依赖新增 `python-pptx`、`openpyxl`、`pypdf`。
 
@@ -44,15 +91,63 @@
 
 - 群视界世界对话支持文档附件：输入框与拖拽上传开放非图片文件；当前消息补齐文件段并内联最新一条带可读附件的正文，历史消息只保留文件段；新增世界工具 `attachment_read`（`file` 段，只读白名单），按当前世界与当前会话（`session_id`）限定可读附件并按行分页。
 
-- 栖木改为单实例管理器：面板新增「添加 AI」与详情页「移除接入」，宿主先校验外驻令牌并取得 AI 身份，再保存到自有配置 `{DSH_HOME}/copree-perch/instances.json`（权限 0600），立即启动或停止对应事件循环，不写入 `cordis.patch.yml`，也不需要重启 `dsh-web`。旧版单实例配置首次启动自动迁入；`pluginKey` 不是默认键的旧多实例条目不再自行启动。
+- 消息附件中的 Word、PowerPoint、Excel、PDF 与旧格式 .doc/.ppt/.xls 文档在首次进入会话账本时写入索引与摘要（格式、页/表结构、标题、图片 id 与读取提示）；AI 用 `attachment_read` 分页读取全文，用 `attachment_render` 按页或图片 id 获取页面截图与内嵌图片，一次最多 4 张。
 
-- 栖木单会话切换改为事务：在已绑定会话后选择另一条会话或新建会话时，暂停取数并等待旧会话空闲，读取旧会话所属工作区及其模式、权限预设与模型；新建会话按旧模式在原会话所属工作区内创建并挂入，复制权限与模型；已有会话逐项校验这三项设置，不一致返回 `409`。新建会话通过不唤醒的 `inject` 写入交接摘要（原会话 id、工作区、游标与最近 5 条事件摘要）。提交时同步写入 `*` 帧映射、`agent.json`（含工作区）与 `instances.json`；任一步失败回滚并恢复取数；成功后旧会话卸载 Copree 工具。旧会话不属于任何已注册工作区、目标已有会话不在同一工作区、权限为 `custom`、缺少权限预设或模型接口、旧会话 60 秒内未空闲时拒绝切换。单会话记忆插件状态不随切换迁移，响应的 `warnings` 与面板提示说明该限制。
+- 管理控制台「设置 → 文档处理」新增 LibreOffice 可选组件管理，显示来源、版本与占用，支持安装、卸载、停用与启用；Docker 镜像默认预装 LibreOffice 与中文字体，源码与桌面部署按需安装。
+
+- `search_messages` 与群视界 `get_group_messages` 返回消息 id 与附件清单（序号、`file_id`、文件名、大小、类型）；`search_messages` 支持按附件文件名匹配。
 
 - 新增 Markdown 下载为 Word（.docx）：文件预览弹窗对带 `fileId` 的 Markdown 文件提供「下载 Markdown」与「下载为 Word（.docx）」格式菜单，聊天附件菜单、知识库预览弹窗与世界对话附件增加 Word 下载入口，原 `.md` 下载保留。后端新增 `GET /fs/download/{file_id}?format=docx` 与 `GET /agents/{agent_id}/knowledge/{knowledge_id}/download`，复用文件读权限与 AI 访问权限；转换由 `python-docx` 完成，支持标题、段落、强调、行内代码、代码块、引用、嵌套列表、GFM 表格、分隔线与可点击超链接，中文显式设置 `eastAsia` 字体（正文宋体、标题黑体、代码 Consolas / NSimSun）。Markdown 源文件上限 2 MB、正文上限 500,000 字符；源文件所在目录子树内且当前用户可读的 PNG/JPEG/GIF/BMP 图片按单张 5 MB、最多 20 张、总量 20 MB 嵌入并按 6 英寸宽等比缩小，其余本地图片与外链图片不抓取，降级为说明文字与链接。转换不写 `file_metadata` 与临时文件，不占文件配额。行为与限制见 `docs/dev/markdown_export.md`，首版未做项见 `docs/dev/TODO.md`。
 
 ### 🐛 修复
 
-- 旧版 `.doc`、`.ppt`、`.xls` 不再返回另存提示；安装 LibreOffice 组件后可转换读取，组件缺失时给出安装提示。docx、pptx、xlsx、pdf 文本读取与 PDF 页图不受组件影响。
+- 服务连接状态条反复显示「第 N 次重连」并延迟收起：去掉次数，首次失败等待 1 秒再显示；连续失败不重置显示等待与探测退避；任一成功响应或 `/health` 200 立即隐藏，探测间隔从 1 秒按 2 倍增长并封顶 5 秒。聊天页在全局条可见时不再显示重复的实时通道重连条，服务恢复时立即重连。样式改为顶部居中的主题色胶囊。
+
+- 会话加载失败时停在「加载中…」或退回空态「开始私信」：请求层 GET/HEAD 统一 15 秒超时并禁用浏览器缓存，私信元数据与消息首屏加载失败显示统一的「加载失败 + 重试」组件，群成员加载失败不再阻断消息加载。
+
+- 接口响应与重定向缺少统一缓存策略：未显式声明 `Cache-Control` 的响应与所有 3xx 重定向默认 `no-store`，显式声明的头像与文件缓存保持不变，避免浏览器缓存旧接口响应或旧重定向。
+
+- 会话列表未读角标在进入会话后需等待服务端回传才消失，当前打开且页面可见的会话在滚离底部后仍显示红点；会话列表接口补充返回 `last_message_id`。进入会话时取未读快照并立即本地清零，打开状态与贴底跟随状态分开维护，当前打开且页面可见的会话不显示未读角标；离开会话时把入场后到达且未被看到的实时消息恢复为本地未读。
+
+- 安卓端令牌过期后重新登录，「我的」页面头像显示默认图标、上线天数为 1 天：登录与注册响应只含令牌与账号基本字段，`AuthContext` 用登录响应构造用户对象时把 `avatar_url` 与 `created_at` 抄成空值，之后也不再请求完整资料；改为登录与注册后调用 `refreshUser()` 从 `/auth/me` 读取完整资料。
+
+- 登录态抖动被当成登出：`/auth/me` 遇到超时、断网或 5xx 时清空令牌并踢出登录。`AuthContext.refreshUser` 改为只在 `ApiError.status === 401` 时清除登录态，其它错误保留令牌与现有用户。
+
+- 聊天草稿被旧值覆盖：`ChatView` 与 `ChatInput` 各自保存一份输入并写同一个 `localStorage` 键，`ChatView` 的 500 毫秒防抖会用旧值覆盖刚输入的内容。删除 `ChatView` 的输入状态与三条草稿 effect，`ChatInput` 成为草稿唯一所有者，草稿读写走 `utils/draftStorage.ts`，发送后清除草稿。
+
+- 输入法组合态按 Enter 误发送：三个聊天输入框直接判断 `Enter`，中文输入法确认候选词时会发送消息或选择 @ 候选。新增 `utils/chatKeys.ts` 的 `isImeComposing` 与 `shouldSubmitOnEnter`，`ChatInput` 在组合态下不触发发送与候选选择。
+
+- 嵌套弹窗的滚动锁与 ESC 竞态：每个 `Dialog` 各自保存与恢复 `body.style.overflow`，嵌套时提前解锁或永久锁住；每层都监听 ESC，按一次会关闭全部层。新增 `utils/dialogStack.ts` 以引用计数管理滚动锁，只由栈顶响应 ESC，同一事件只消费一次；`Modal` 通过 `aria-labelledby` 透传标题 id；`ConfirmDialog` 对非字符串内容使用自增去重键，宿主卸载时全部 `resolve(false)`。
+
+- 原生 `alert`、`confirm`、`prompt` 混用阻塞页面：41 处 `alert` 迁到 `notify` / `notifyOk` / `notifyFail`，3 处 `prompt` 迁到 `promptAsync`，19 个文件中的 35 处 `confirm` 迁到 `confirmAsync` 并保留原判定与文案；全局提示与输入弹窗分别由 `utils/toast.ts`、`utils/promptQueue.ts` 管理。
+
+- 登出或换号后残留上一个账号的状态：新增 `resetChatLists()` 与 `resetReadingConversation()`，清空会话列表缓存、去重表、重试计时器与阅读态；`useChatLists` 增加代次计数，旧账号在途请求返回后不再写入新账号的列表；`useAppVersion` 的失败结果不再写入缓存。
+
+- 鉴权入口与错误文案不统一：25 处手拼 `localStorage.getItem('access_token')` 与 Bearer 头的调用改为 `api/baseUrl.ts` 的 `getAccessToken()` 与 `api/client.ts` 的 `authHeaders()`，无令牌时不发送 `Bearer null`；6 处读取 `e.response.data.detail` 的调用改为 `errorMessage(e)`；`AgentDetailPage` 的导出复制先检查 `res.ok`。
+
+- 跳到未读位置后底部长期显示「还有 1 条到本次最旧未读」，阅读当前屏幕时提示不消失，回到底部按钮被未读提示替换：未读结算把消息区可见范围内达到可见比例并停留满 500 毫秒的消息直接打勾，未读线立即推进到下一条位于视口下方的消息，距离恒为 1。修法：消息在消息区可见范围内达到可见比例并停留满 500 毫秒后只进入待离开集合，离开可见范围后才打勾；消息区位于底部时停留满 500 毫秒即打勾。距离提示改为「距未读线还有 N 条消息」，线在下方时显示「下方有未读消息」且不显示条数，首条未读未加载时显示「上方有未读消息」；底部控件改为未读提示在上、回到底部按钮在下的纵向排列。
+
+- 引用消息在撤回与跨页场景下显示不同步：后端在群聊、私信的历史列表、发送响应与 WS 推送中统一返回 `reply` 摘要（发送者、截断到 200 字符的正文、首图、撤回与缺失标记）；已撤回的引用只显示「该消息已撤回」，不显示原文与缩略图。群聊与私信发送时引用目标不存在、已撤回或不属于本会话时，引用置空并照常发送。
+
+- 引用状态实时更新：收到撤回广播或本人撤回成功后，消息列表同时更新被撤回消息与所有引用它的消息；输入框引用条按引用状态实时派生，引用目标撤回或缺失时发送自动去掉 `reply_to`。
+
+- 样式排版字段拒绝非有限数字：`bubble_font_size`、`bubble_line_height` 传入 `NaN` 或 `Infinity` 时返回「必须是数字」，`bubble_font_weight` 传入 `NaN` 时返回取值错误，不再抛出内部异常。
+
+- 配色载荷的 `light` 或 `dark` 为数组、空字符串等非对象值时被当作空对象跳过校验；解析器改为把原始值交给主题区块校验，非对象值进入问题列表，空配色仍返回「至少提供一个颜色组」。
+
+- 头像图片统一通过 `AvatarImage` 与 `utils/avatarImage.ts` 生成带版本参数的缩略图地址；加载失败时依次切换重试地址与原图地址，候选耗尽后显示占位内容。修复旧缓存地址长期复用导致的图片加载失败，覆盖会话列表、群头像、通讯录、私信头部、消息气泡、资料卡、搜索、通知、转发与个人页面。
+
+- 插件列表不再在请求内调用服务插件状态：新增 `plugin_status_snapshots` 后台快照（15 秒采集、3 秒单实例超时、跨实例采集互斥、失败保留上次详情），`GET /plugins` 改为只读并支持 `category` 过滤；管理台与通道卡片改读快照，通道卡片按需调用 `refresh-status`。
+
+- 样式切换改为本地乐观更新：点击后立即生效并显示处理中标记，提交失败时回滚；列表请求合并，提交后延迟校准。页面改用路由级懒加载，导航期间显示顶部进度条与加载提示，导航项悬停或聚焦时预取页面分包。
+
+- 好友申请接入外驻：三个创建入口（`POST /friends/requests`、`POST /chat/friend/request` 与 `send_friend_request` 工具）统一经 `friend_service.send_friend_request` 发送目标通知、注入附言并分发目标 AI；目标 AI 已外驻时一律写入 `friend_request` 事件，`auto_respond_friend_request` 只控制未外驻 AI 的平台自答。事件载荷补 `request_id` 与 `requester.type`，栖木渲染显示申请 ID 并在提示中点名 `copree_handle_friend_request`。
+
+- 消息事件字段补齐：群聊与私信事件携带发送者显示名 `sender_name`；私信事件携带 `message_type`；AI 用 `send_file` 向群聊发送文件时事件携带附件；世界事件载荷与世界事件提示词补 `world_id`。
+
+- 世界事件不再绕过外驻接管：`world_ai_events.emit_event` 在进入平台决策技能前检查生效外驻，外驻目标只写 `world_event` 事件并响铃，不再由平台规则代处理或代发回复；返回值新增 `handed_off`。
+
+- 私信 AI 账本的说话人缺少外部通道来源标记：QQ 私信在账本里只显示昵称，AI 无法区分对方是否来自外部通道。`resolve_dm_sender_names` 与 `resolve_reply_targets` 新增 `with_channel` 参数，AI 账本与回复段传入 `True` 后显示「昵称[QQ]」；站内显示名保持原样。
 
 - 栖木单会话落点保存只更新运行时内存，未写入管理器配置 `instances.json`，重启后 `landing` 与 `sessionId` 回落为旧值；单会话新建会话后也未将实际会话 id 写回状态文件与配置。现落点改动、切换提交与单会话新建均同步写入帧表、`agent.json` 与 `instances.json`，启动时按状态、映射与配置对齐三份数据。
 
@@ -60,7 +155,55 @@
 
 - 栖木单会话接入已有会话后，后续新建与失效重建的会话落在 AI 专用工作区，未沿用该已有会话所属工作区。接入时按会话 cwd 解析并校验会话属于该工作区，并写入 `agent.json`；启动时对齐单会话已有会话的工作区；单会话新建与失效重建沿用该工作区；无法确认工作区时返回 `409` 并拒绝接入。
 
+- 旧版 `.doc`、`.ppt`、`.xls` 不再返回另存提示；安装 LibreOffice 组件后可转换读取，组件缺失时给出安装提示。docx、pptx、xlsx、pdf 文本读取与 PDF 页图不受组件影响。
+
+- 未读视口判定改为以消息滚动容器（消息区）为基准：可见范围由容器的 scrollTop 与 clientHeight 扣除顶部悬浮头部、提示条与底部悬浮输入区得到；消息可见高度达到自身高度与消息区可见高度较小值的一半、且停留满 500 毫秒后才计入看过，长消息按覆盖消息区一半以上计算。未读提示的距离按与消息区可见范围相交的首尾消息索引计算。
+
+- 从私信或群聊返回列表页后出现两条滚动条：窄屏列表页整页只渲染会话列表，但右侧分支仍在离屏位置挂载 DMChatView 与 ChatView，它的 MobileScrollbar 与列表自己的滚动条叠在一起。列表页铺满时不再渲染右侧区域，离开会话后 ChatView 与滚动条一并卸载。
+
+- 浏览未读线目标消息时仍显示「距未读线还有 1 条消息」：未读线是否在视口内按线标记的位置判定，目标消息顶部滚过头部后线标记位于视口上方，提示持续显示并盖住消息。改为按未读线目标消息与消息区可见范围是否有交集判定；目标消息可见时隐藏距离提示。
+
+- SMTP 验证码邮件发送失败并返回 535：12-14 保存的 SMTP 授权码用旧版默认的 JWT_SECRET_KEY 加密，独立 ENCRYPTION_KEY 下解密失败，发送代码将失败降级为空密码，smtp.126.com 以 `535 authentication failed` 拒绝。新增 `decrypt_smtp_password`：当前 ENCRYPTION_KEY 解不开时回退旧 JWT 密钥；启动时 `migrate_legacy_smtp_passwords` 自动将旧密文重加密为当前密钥并写回，日志记录迁移条数。两种密钥都解不开时，发送与后台测试接口返回「SMTP 密码无法解密，请在管理后台重新填写授权码」，不再以空密码连接 SMTP。
+
+- 移动端侧栏抽屉关闭后仍保持挂载，侧栏搜索框的非空查询与清除按钮留在 DOM 中，用户在会话列表页看到残留的清除 ×。抽屉关闭时卸载内部 Sidebar 并清空搜索状态，关闭状态下容器加 `invisible` 不参与绘制与点击，路由变化时自动关闭抽屉。
+
+- 免打扰会话的未读只显示红点，不显示数字，也不计入群聊、私信分组合计与浏览器标题未读。顶栏、群设置、私信顶栏与私信设置切换免打扰时只改组件本地状态，共享会话列表不更新，侧栏角标与通知缓存继续使用旧值；现在四个入口都写回 `useChatLists`。站内浮窗只在点名到个人时穿透群免打扰，`@all` 不穿透，免打扰私信不弹通知。
+
+- 后端列表与详情原样返回免打扰截止时间：取消群免打扰写入的 2000-01-01 与过期时间被前端当成仍然生效，私信永久免打扰写入 NULL，刷新后丢失。现在 `active_until` 只返回未过期时间，私信永久免打扰落成 2099-12-31；前端判定统一到 `utils/dnd.ts`，按到期时间判断。
+
+- 主题 CSS 的 `[data-theme] .icon-btn:not(.icon-btn-pill)` 权重高于 `.top-bar-nav .icon-btn`，顶栏按钮圆角被主题 6px 覆盖。主题对图标按钮的圆角规则改用 `:where()` 包裹，权重降到 `[data-theme]` 一层；普通图标按钮继续跟随主题，顶栏按钮由组件规则控制圆角。
+
 ### 🔧 变更
+
+- 外观类插件（`skin`、`palette`、`effect`）的个人偏好默认关闭，由用户在设置页启用；其他类别默认开启。原皮肤插件 `enabled=False` 特判移除。
+
+- 安装包校验新增外观载荷检查：`skin`、`palette`、`effect` 包必须在安装前通过 `style.json`、`palette.json`、`effect.json` 的问题列表校验；`tool` 包必须声明合法 `tool_key`。问题列表非空或文件缺失时拒绝安装。
+
+- 阴影与灰阶统一为语义来源：`.elev-sm` 至 `.elev-2xl` 对应原 `shadow-sm` 至 `shadow-2xl`，`.hover-elev-md` 与 `.active-elev-lg` 承载交互阴影；样式插件可按主题覆盖材质与阴影档位。`slate`、`gray` 等命名灰阶替换为 `text-textMuted`、`bg-elevated` 等语义色。
+
+- 消息密度改由根属性 `data-ui-density` 与 CSS 变量控制（`--msg-gap`、`--msg-mb`、`--avatar-size`、`--avatar-text-size`），未读线与消息列表在密度或断点切换时重新读取间距。
+
+- 社区索引中的 `skin-aurora` 条目标记为已下架并写明原因：该包使用旧皮肤协议（`skin.json`），当前版本安装前校验会拒绝；`community-market/README.md` 目录同步显示「已下架」。
+
+- 设置中的大选项「外观」改名为「个性化」，页内的「外观」卡片移到最前（会话列表卡片之前）；导航文案新增 `settings:personalization`，文档中的路径同步更新。
+
+- 插件图标改用矢量图标。内置外观插件的 manifest `icon` 改为图标名称（`Minus`、`Contrast`、`ScrollText`、`Feather`、`Palette`、`Layers`、`Zap`、`Wand2`、`SlidersHorizontal`、`Paintbrush`；新增样式与回弹特效使用 `Flower2`、`Leaf`、`Waves`、`Sparkles`、`Stamp`、`Terminal` 与 `Activity`），前端通过 `PluginIcon` 映射表渲染 lucide 图标，未登记的名称回退为 `Puzzle`；样式工坊的图标输入改为图标名称（最长 40 字符），图标提示与插件文档同步更新。
+
+- 样式核心默认颜色组在 `frontend/src/utils/appearance/types.ts` 完整定义（57 个键，浅色与深色各一套），`scripts/check-appearance.mjs` 逐项核对 `index.css`；气泡字体栈与文字明暗判定移到 `frontend/src/utils/appearance/bubble.ts`，样式未声明排版时按默认文字色（`$text-primary`、`$bubble-ink`）判定，样式推荐配色、自定义色或配色插件覆盖 `bubble_ink` 时自己气泡内部配色同步切换；后端样式解析抽取共用的主题区块与数字校验；样式工坊图标输入框下拉列出可用图标名称。
+
+- 样式、配色与特效载荷顶层可选的 `schema_version` 只接受整数 `1`；`2`、`"1"`、`true` 与 `1.0` 进入问题列表。
+
+- 外观插件列表轮询只在页面可见时请求；响应内容与当前列表相同时保持原引用；气泡文字明暗上下文复用相同结果对象，避免轮询触发全部消息重渲染；插件开关、配色选择与特效启用按调用顺序串行执行，较早的插件列表响应不覆盖较新结果。
+
+- 界面与文档将「样式」统一为「主题」：设置页、主题工坊、插件管理分类、内置主题描述与用户手册同步更新；协议类别 `skin` 与入口文件 `style.json` 为兼容已有插件保留，主题字段与安装包格式不变。
+
+- 主题 CSS 校验规则调整：允许顶层 `@keyframes` 与 `animation-*` 长写属性，关键帧只允许 `transform`、`opacity` 与 `filter`，关键帧名统一加 `tw-theme-` 前缀；`animation` 简写、`-webkit-animation-*`、`animation-timeline` 与 `will-change` 被拒绝。动画声明自动移入 `@media (prefers-reduced-motion: no-preference)`。`theme.css` 仍拒绝 `url()`、外部资源、`!important` 与 `:has()`；单文件 64KB、作用域化后 96KB、普通规则 300 条、选择器 400 个、声明 3000 条的限制保持不变。
+
+- 安装包体积上限提升：单包上限从 5MB 调整为 20MB，解压后总量上限从 20MB 调整为 48MB，单文件上限保持 2MB，条目数上限保持 500；压缩比超过 200:1 时仍按压缩炸弹拦截。
+
+- 主题场景层由两个 `.theme-scene-layer` 调整为三个，每个子层自身与 `::before`、`::after` 构成一个绘制面，共九个绘制面按 DOM 顺序叠放；`StyleThumb` 主题缩略预览同步渲染三个子层。
+
+- 「自动回应好友申请」开关仅约束平台托管的 AI；已接入外驻的 AI 始终接收好友申请事件。相关三语设置文案与字段说明同步更新。
 
 - 文档与文本附件不再在本轮临时内联或截取前 3000 字：索引摘要写入账本，后续轮次持续可见；compact 摘要附带会话文件索引。`RENDER_VERSION` 升为 4，旧账本条目保持原字节，compact 时重渲染保留的消息。
 
@@ -68,15 +211,129 @@
 
 ### ⚡ 性能
 
+- 聊天页上下滑动卡顿：滚动监听在每帧 rAF 中写入 `scrollTop`，导致 `ChatView` 整体重渲染；`windowRange` 每帧返回新对象使消息数组重算；气泡的 `onReply`、`replyTo` 与 ref 回调每帧更换，`MessageBubble` 的 memo 失效；未读判定在滚动 rAF 内查询 DOM 并读取矩形，每帧强制同步布局。新增 `components/chat/MessageList.tsx` 承载滚动容器、虚拟窗口、实测高度与哨兵，`ChatView` 只负责消息数据、加载、发送与已读上报；非虚拟化会话滚动不写 React 状态，虚拟化会话只在渲染窗口跨越条目或视口高度变化时更新；回调与引用数据保持稳定，ref 回调按消息 id 缓存。未读结算改为滚动停止 120 毫秒后执行一次，滚动回调不读取 DOM 矩形、不写 React 状态；消息在消息区可见范围内达到可见比例并停留满 500 毫秒后离开可见范围才打勾，消息区位于底部时停留满 500 毫秒即打勾。无头浏览器实测 `1_4`（95 条）与 `1_253`（122 条）滚动帧耗时中位数 16.7 毫秒，未读结算阶段没有长任务帧。
+
+- 外观载荷解析按 entry 文件戳缓存：`get_style_payload`、`get_palette_payload` 与 `get_effect_payload` 在文件未变更时复用解析结果，文件变更或 `invalidate_caches()` 后重算；接口返回副本，调用方改写结果不会污染缓存。`/plugins` 轮询不再重复解析未变更的样式、配色与特效载荷。
+
+- 移除 7 个内置主题位于顶栏、侧栏、会话列表与卡片上的 `backdrop-filter`：纸笺、星云、樱雾、晴川、苔庭、终端与简约改用不透明度 74% 至 90% 的半透明表面色，并移除`樱雾`、`星云`主题描述中的背景模糊表述；新增的松烟场景同样不使用背景模糊。
+
+- 内置主题场景改为静态：移除苔庭、纸笺、铅印、简约、星云、樱雾、终端与晴川的 `@keyframes` 与 `animation-*` 声明，并移除苔庭、纸笺、简约、晴川的全屏 `mask-image` 与星云、樱雾、晴川的 `filter`；内置主题的动画关键帧数量降为 0 个。主题 CSS 协议保留动画能力，供第三方主题按需使用。
+
 - 栖木把平台人设注册为 DSH 会话的系统提示段，事件正文不再重复携带人设。人设不再随事件累积，上下文压缩与新会话保留系统提示，人设更新后在下一次请求生效；宿主没有 `systemPrompt` 注册面时回退到事件正文。
 
+### ♻️ 重构
+
+- 未读模型抽成纯函数与独立 hook：`utils/unreadViewport.ts` 负责候选过滤、未读线目标、淡色残留位置与距离提示计算，本人口径与 `backend/app/chat/unread.py` 一致；`components/chat/useUnreadLine.ts` 负责滚动停止后的可见判定、打勾、线推进与勾选集合，集合只保存在内存并在切换会话时清空；`hooks/useReadCursor.ts` 统一已读游标上报，合并 800 毫秒内的触发、取最大消息 id、同一时刻只保留一个在途请求，切换会话或卸载时立即发出待发目标；`hooks/useReadingConversation.ts` 拆分为打开状态与贴底跟随状态。
+
+- 聊天页与全局交互底座拆分：`ChatView` 拆出 `MessageList`、`ChatInput`、草稿存储与键盘判定；`ChatSidebar` 的未读角标改为按打开状态派生；`ChatView` 的初始加载、分页、跳转补齐与活动状态请求在会话切换后丢弃旧响应，避免覆盖新会话的消息与加载状态。
+
+- 好友申请副作用收口：创建后的目标通知与附言注入集中到 `friend_service.send_friend_request`；`trigger_ai_auto_respond` 改为 `dispatch_ai_friend_request`；接受与拒绝通知、附言注入复用同一组函数，三个创建入口不再各自维护一份通知逻辑。
+
+### 🗑 移除
+
+- 删除未读通知里的「标为已读」按钮、旧的「N 条新消息」未读分隔线与上下未读数跳转入口，以及 `chat:markRead` 三语文案：未读位置改由未读线与单条距离提示表达，进入会话且页面可见时自动推进已读位。
+
+- 移除极光青碧皮肤与遗留备份：删除 `backend/plugins/skin-aurora`、`ThemeCustomizer` 的内置极光青碧预设与 `settings:themePresetAurora` 三语 key，同步后数据库不再保留该皮肤；删除 `frontend/src/components/Sidebar.tsx.bak` 与 `frontend/src/context/AuthContext.tsx.bak-20260805`；上传限制缓存解析失败时重新拉取。
+
+- 旧皮肤协议与入口移除：`skin.json` 与 `/plugins` 视图的 `skin_vars` 停用；`utils/skin.ts`、`utils/userTheme.ts`、`ThemeCustomizer`、`SkinPicker`、`MagicVisionFilter` 删除；「聊天样式」设置页签与 `chat-refresh`、`plugins-changed` 等全局事件常量删除。
+
 ### 🎨 界面与交互
+
+- 未读线改为悬浮分界样式：主线位于消息间隙中央，由两端渐隐的 1 像素细线与固定文案「以下为新消息」组成，不带圆点与数量，不占布局高度；线指向未读区间内最旧的未打勾消息，只向下推进，全部看完后约 300 毫秒淡出并在原位置保留淡色残留线。未读线在视口上方时显示「距未读线还有 N 条消息」；线在下方时显示「下方有未读消息」，不显示条数；首条未读尚未加载时显示「上方有未读消息」。阅读当前屏幕时未读线保持原位，离开视口后才推进。底部控件纵向排列：未读提示在上，回到底部按钮在下；存在实时未看消息时由「N 条新消息」按钮承担回到底部操作，回到底部按钮不再被替换或遮挡。动画只改变透明度，系统开启减少动态效果时取消动画。
+
+- 外观设置改为分区布局：样式以真实材质缩略图卡片展示；配色来源三选一；事件绑定逐事件选择默认、关闭或已启用的特效插件；启用特效插件时弹出「整套替换 / 选择性启用」选择；参数面板按 `config_schema` 生成开关、滑杆与下拉。
+
+- 焦点环、按钮与消息气泡改读角色色与材质变量：高对比样式只影响按钮角色、焦点环与材质，不改变配色来源；自定义色与配色插件覆盖在样式推荐配色之上。
+
+- 手机文件预览顶栏改为两行：第一行显示返回、文件图标、文件名与大小、收进/转发/下载，第二行只在图片预览时显示缩放控件；窄屏下富文本切换与操作按钮只留图标，桌面端保持单行。
+
+- 内置主题视觉重做：纸笺增加宣纸纹理、信笺横线、朱印与 38 秒光斑；松烟绘制远山、冷月与 46 秒山岚；樱雾绘制三层飘落花瓣与 16 秒日光明暗变化；铅印增加网点纸纹、套色圆盘与 120 秒旋转；星云增加星云漂移、7 秒与 11 秒星点及 17 秒流星；苔庭增加叶影、光斑与浮尘；晴川增加天光、远山、水面波光与 56 秒云层；终端增加 44 像素网格、扫描线、下移扫光与 1.6 秒光标；简约增加细线网格、圆环与 32 秒柔光；高对比改为粗描边、硬阴影与静态几何条纹，不含动画。10 个主题均提供 `theme.css`，卡片、顶栏、侧栏与列表表面同步调整，主题描述与界面文案更新。
+
+- 主题画面调整：纸笺去除交叉细纹，改为柔和暖色底纹与低浓度信笺横线；高对比去除斜纹块与底部粗条，改为纯色画布与低透明度细框；松烟改用三层水墨山峦、流动山岚、冷月与飞鸟，三层山峦按 64 秒、50 秒与 38 秒往复移动，雾层按 36 秒流动，飞鸟每 48 秒穿行一次。
+
+- 松烟主题改用单张静态淡墨场景位图：浅色与深色各 1 张，覆盖远山、中山、近山、云雾、水下倒影与深色冷月，素材由 `backend/scripts/generate_ink_theme_art.py` 生成；场景尺寸为 1600×900。山体为纯灰淡墨色块，不绘制轮廓线、皴线与苔点，山脊最高点位于画面 40% 高度以下，相对纸底最大明度差不超过 20%；场景不含动画与飞鸟，`theme.css` 直接绘制这一张图；朱印位于右下角。主题缩略预览与当前主题使用同一张素材。
+
+- 铅印主题的套色圆盘改为红蓝两版错位并降低不透明度，背景网点与圆盘色带减淡；终端主题移除水平 CRT 扫描线与横向网格，保留 44 像素竖向网格、柔光和光标。
+
+- 外观设置改为页签布局：「设置 → 个性化」按「显示」「主题」「配色」「特效」与「工具」分为页签，「工具」页签仅在存在可用的工具插件或账号为管理员时显示；「显示」页签包含深色模式、消息密度与会话列表。主题网格在窄屏显示为两列。主题卡片使用紧凑预览，只显示场景、两行消息气泡、配色点与名称；点击卡片切换主题，卡片右侧的详情按钮打开主题详情弹窗，弹窗展示包含列表行与滚动条的完整预览、完整描述、版本、作者与插件 id，并提供「使用此主题」按钮。当前主题的按钮显示「当前主题」并禁用。
+
+- 简约主题移除场景中的细线网格、两处柔光、圆环、主色圆点与顶部横线，场景只填充画布；界面保留无阴影平面、细描边与小圆角。主题卡片与详情预览同步显示纯色画布。
 
 - 文件预览弹窗头部动作在手机端只显示图标：移除胶囊边框、底色与横向内距，宽高为 28×32px，与关闭按钮一致；桌面端保留胶囊与文字。渲染/原文切换、收藏、分享与下载按钮同步调整；SVG 下载按钮在手机端隐藏下拉箭头。
 
 - DSH 对话页输入区：停止按钮改为图标按钮；忙时将「排队 / 插队」两档与发送按钮合并为一个分段胶囊，左段显示当前发送时机，点击后展开菜单选择，右段为发送图标，两段之间以淡分割线分隔。Enter 与 Ctrl/⌘+Enter 的反选规则保持不变。
 
 - 图片预览支持触屏手势：单指拖动平移，双指捏合缩放与旋转。缩放条新增旋转 90° 按钮，重置按钮同时复位缩放、旋转与滚动位置。鼠标拖动、滚轮缩放与滑块缩放的行为保持不变。
+
+- 会话列表的群聊分组标题由「聊天」改为「群聊」：新增 `chatlist:groups` 三语文案，展开态与收起态的群聊分段都使用它；顶栏总标题继续使用 `chatlist:chat`（聊天 = 群聊 + 私信），`chatlist:chat` 不再用于群聊分组。
+
+- 未读提示胶囊新增清空按钮：点击右侧 × 后，本次入场未读区间全部标为已看，未读提示与主线收起，淡色残留线保留，消息区不滚动；切换会话后重置。
+
+- 导航顶栏的图标按钮统一使用 `.top-bar-nav` 标准：按钮占满顶栏高度；一般图标按钮最小宽度 48 像素，480 像素以下 32 像素；首个子元素的图标按钮（返回/菜单）在 480 像素以下保持 44 像素；栏高保持 56 像素；图标动作组按独立规则排布（见下方条目）。聊天头部的动作图标为 18 像素，与返回箭头同尺寸。首尾图标按钮贴齐左右边缘；右侧动作组使用 `.top-bar-actions`，最右为图标按钮时加 `.top-bar-actions--edge` 贴齐右边缘，胶囊按钮与文字按钮组保留栏内边距。该标准覆盖聊天头部、PageHeader、会话列表、列表页（含移动端搜索页）、设置、控制台、DSH 对话页与世界设计页顶栏，控制台移动端的反馈图标按钮同步获得整高命中区；原先只用于聊天头部的 `.chat-header-hit` 类移除。
+
+- 图片预览的旋转按钮改用自绘图标：圆角方框与左上角弯箭头连成一个轮廓，与 iOS 照片的旋转图标同形；重置视图按钮保持四角取景框 `Scan`。原 Lucide `RotateCwSquare` 的方框断口与直线箭头分离，外观接近刷新图标。
+
+- 松烟主题浅色模式下，己方深蓝气泡里的 Mermaid 展开按钮与纯附件消息的文件胶囊对比度不足：气泡内描边按钮改用 `currentColor` 取气泡文字色，描边与悬停底色按当前文字色取透明度；无气泡的纯附件消息不再套用深色气泡的白色半透明文件胶囊，改用页面级浅底文件胶囊；浅色文字气泡在 `.bubble-content` 上添加 `bubble-ink-light`，代码高亮的深色底配色由过时的 `.text-white` 判定切到该标记。
+
+- 「我的」页面管理入口的悬停与按下背景是直角：外层圆角描边卡片没有裁切，内部 Link 的 `hover:bg-elevated` 铺在圆角外。改为 Link 自身承载 `bg-surface rounded-dialog border border-border`，与设置入口一致，悬停与选中态随卡片圆角。
+
+- 松烟等主题的聊天输入框圆角与发送按钮不一致：输入容器固定 22px，纸笺、松烟、简约、终端、凸版、高对比主题把 `.btn` 改为 8、6、4、2、0px。新增 `--r-composer` 变量（默认 22px），`.glass-float--input` 读取该变量，上述主题将其设为与 `.btn` 相同的圆角；DSH 对话输入区同步使用 `glass-float--input`。
+
+- 导航顶栏的图标动作组改为「图标间隙 = 组边间隙」：`.top-bar-actions--icon-group` 内图标间隙为 22px（480px 以下 14px），两端按钮外侧留同值留白、内侧留一半，中间按钮两侧各留一半，使组左外沿到首图标、图标之间、末图标到组右外沿三者相等；两端按钮随图标加宽（18px 图标时桌面 51px、小屏 39px），图标不再居中，命中区延伸到组外沿。聊天头部与会话列表头部使用该规则；会话列表的新建菜单锚点改挂在动作组上，新建按钮直接作为组内子元素。
+
+- 顶栏图标按钮的开启态与警示态改为整高矩形底色：保留左右硬边，中段 44% 至 56% 恒色，向上、向下平滑淡出到透明；常态峰值透明度 14%，悬停 22%，整高命中区不留圆角。
+
+### 🧪 测试
+
+- 新增与重写前端断言闸：`check-unread-viewport.mjs` 覆盖候选过滤、未读线推进、残留位置与距离提示；新增 `check-chat-input.mjs`、`check-dialog.mjs`（77 条）与 `check-notify.mjs`（62 条），并接入 i18n 四项与原有的前端检查清单。
+
+- 新增外观与引用断言：`frontend/scripts/check-appearance.mjs` 校验核心默认值与 `index.css` 一致性、颜色叠加、绑定合并与参数归一化；`check-effects.mjs` 校验动画编译与作用域；`check-reply-preview.mjs` 校验引用摘要、撤回同步与草稿引用；后端新增 `tests/test_plugin_appearance.py` 与 `tests/test_reply_summary.py`。
+
+- 新增 `tests/test_plugin_community.py`：社区索引条目过滤与下载地址构造、下载 `sha256` 与体积校验、安装路由的安装状态与下架、内置、缺失条目处理、未配置索引的返回值；`tests/test_plugin_appearance.py` 补充高对比推荐配色与渐变材质校验。
+
+- `tests/test_plugin_appearance.py` 补充圆角与排版字段的合法与非法用例；`scripts/check-appearance.mjs` 补充圆角变量、排版变量与气泡文字明暗判定的断言。
+
+- `tests/test_plugin_appearance.py` 新增非有限数字、圆角单位上限与字号、行高边界用例；`scripts/check-appearance.mjs` 新增核心颜色组对齐、默认文字色明暗判定与颜色来源覆盖断言。
+
+- `tests/test_plugin_appearance.py` 新增三类载荷的 `schema_version` 用例；`scripts/check-appearance.mjs` 新增跨端协议清单一致性（材质、排版、字体与颜色组键与后端对齐）与插件列表去重断言。
+
+- 主题美术资源用例：`tests/test_plugin_appearance.py` 覆盖 `art` 键名与路径校验、文件缺失与大小上限、哈希缓存、白名单路由与内置主题素材完整性；`tests/test_plugin_store.py` 覆盖美术图片的安装校验、导出与超限拒绝；`scripts/check-appearance.mjs` 覆盖美术变量写入、深色切换、首屏快照恢复、预览绝对地址与跨端限制一致性。
+
+- 新增 `frontend/scripts/check-dnd.mjs` 与 `backend/tests/test_dnd_state.py`：覆盖免打扰到期与哨兵值判定、红点与未读合计口径、私信永久免打扰与取消后的空状态。
+
+### 📝 文档与工程
+
+- 更新 `AGENTS.md`、`docs/dev/ui_system.md` 与 `docs/dev/online_fixes.md`：记录未读线模型、滚动与结算性能约束、聊天输入与弹窗/提示底座，以及本轮修复的验证结果。
+
+- 新增 `docs/plugin-dev/appearance-plugins.md`（外观插件协议、事件表与校验）；更新插件系统设计文档第五节、插件市场文档、用户手册 §11.3、`docs/dev/ui_system.md` 第 13 节与 `AGENTS.md` 检查清单；`community-market` 的 `schema.json` 与 `verify.py` 类别枚举加入 `palette`、`effect`、`tool`。
+
+- 外观插件协议文档补充样式圆角、气泡排版、对比度要求与视图字段；用户手册、管理手册、界面说明与插件系统设计文档同步设置路径、变量分层与图标字段说明。
+
+- 外观插件协议与界面说明同步气泡内部配色判定、图标候选与核心默认颜色组。
+
+- 外观插件协议补充 `schema_version` 与插件轮询、并发执行说明；`AGENTS.md` 与界面说明同步检查范围。
+
+- 插件开发文档统一按 `official-copy` 规范重写：覆盖 `docs/plugin-dev/` 全部文档、`docs/plugin_system/design/plugin_system_design.md`、`community-market/README.md` 与 `community-market/verified/README.md`；同步规范 `docs/magic-vision.md`、`docs/SUMMARY.md` 与《管理与开发者手册》的插件章节，移除文档内的表情符号，技术字段、命令、路径与代码示例保持不变。
+
+- `docs/magic-vision.md` 按当前实现更新：参数存储为 `ui_prefs.effect_params["effect-magic-vision"]`，补充旧值迁移流程，删除独立「应用」按钮的旧说明。
+
+- `docs/plugin-dev/README.md` 重构为完整文档地图：补充 `tool-errors.md`、`bridge-protocol.md`、`bridge-todo.md` 与社区索引入口，增加插件类型、按类型阅读路径、快速开始与通用约定；同步修正外观插件指南中 `plugin.json` 的 `id` 缺省规则。
+
+- 其余插件文档结构统一：`appearance-plugins`、`channel-plugins`、`plugin-protocol-v2/v3`、`environment-api`、`plugin-frames`、`plugin-storage`、`plugin-market`、`tool-errors`、`world_tools_plugin`、`bridge-protocol` 与 `magic-vision` 增加目录，修正标题层级与章节编号（协议 v3 §13 子节、世界工具 §6 通知章节、通道 §4 子节层级）。
+
+- 统一插件系统设计文档补全：修复目录锚点，补充插件配置、服务实例状态与插件迁移表说明，补充内置示例插件与已完成事项；同步更新 `capability_lazy_loading` 的章节引用与《管理与开发者手册》的插件文档入口及目录锚点。
+
+- 外观文档同步内置样式清单、气泡材质与排版预览、高对比气泡文字阈值与载荷解析缓存：`docs/plugin-dev/appearance-plugins.md`、`docs/dev/ui_system.md`、`docs/guides/用户手册.md` 与 `AGENTS.md`。
+
+- 主题插件协议文档补充 `surfaces`、`shapes` 与第十一节主题 CSS（文件作用域、校验规则、加载缓存与示例）；界面规范、用户手册与 `AGENTS.md` 同步表面、形状、`theme.css` 与新增测试。
+
+- 外观插件开发指南新增 2.11 节 `art` 主题美术图片，补充美术资源变量、缓存、安装校验、工坊打包与性能约束；同步更新 `docs/dev/ui_system.md`、用户手册、管理与开发者手册、插件系统设计文档、插件开发文档索引与 `AGENTS.md`，并将文档与说明中的场景层数量、松烟内部主题描述、内置主题关键帧数量与安装包上限更新为当前实现。
+
+- 用户手册与界面说明同步外观设置页签布局、会话列表归属、主题详情弹窗与紧凑预览；`check-appearance.mjs` 的主题选择器断言改为校验卡片预览的插件与选中状态传参，并新增主题卡片紧凑预览断言。
+
+- 同步外驻接入契约与说明（`docs/spec/runtime-integration.md`、`docs/dev/inbound_events.md`、`docs/dev/agent_endpoint.md`、`docs/spec/perch.md`、世界事件与世界能力文档、栖木 README 与用户手册）；新增 `test_friend_request_dispatch.py`、`test_agent_endpoint_world_skills.py`，并补充入站契约、传输、外驻事件、世界事件与世界技能测试。
+
+- `docs/dev/ui_system.md` 补充顶栏开启与警示态规则、免打扰与未读呈现口径；`AGENTS.md` 检查清单加入 `check-dnd.mjs` 并记录免打扰判定、口径与主题 `:where()` 约定。
 
 ## [v1.0.0-preview.11] - 2026-12-16
 ### 🐛 修复

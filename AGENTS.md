@@ -19,11 +19,25 @@ docker exec -e TEST_DATABASE_URL="postgresql+asyncpg://<用户>:<密码>@postgre
 cd frontend
 ./node_modules/.bin/tsc -p tsconfig.json --noEmit   # 已开 noUnusedLocals / noUnusedParameters
 node scripts/check-ui.mjs
+node scripts/check-avatar.mjs       # 头像版本参数与失败重试候选
 node scripts/check-voice-bars.mjs
 node scripts/check-realtime-voice.mjs
 node scripts/check-route-guard.mjs
 node scripts/check-upload-progress.mjs
+node scripts/check-channel-pairing.mjs  # 通道配对名单刷新只合并名单字段
+node scripts/check-agent-endpoint.mjs   # 外驻 MCP 地址与生效外驻判定
+node scripts/check-service-status.mjs
+node scripts/check-request-policy.mjs
+node scripts/check-unread-viewport.mjs
+node scripts/check-dnd.mjs          # 免打扰到期判定、红点与未读合计口径
+node scripts/check-scroll-anchoring.mjs
+node scripts/check-chat-input.mjs
+node scripts/check-dialog.mjs
+node scripts/check-notify.mjs
 node scripts/check-i18n.mjs && node scripts/check-i18n-keys.mjs && node scripts/check-i18n-parity.mjs && node scripts/check-i18n-hardcoded.mjs
+node scripts/check-appearance.mjs     # 外观纯逻辑与核心默认值
+node scripts/check-effects.mjs        # 事件特效编译
+node scripts/check-reply-preview.mjs  # 引用摘要与撤回同步
 ```
 
 前端**生产服务是 nginx 托管 `dist`**（`frontend/nginx.conf`，容器里没有 Node、源码和
@@ -75,6 +89,55 @@ en 少一个键、ja 少一个 `{count}` 都不会崩、不会报错，只在某
 附件进度条的百分比换算是纯函数（`utils/uploadProgress.ts`），按断言表钉住三项：整数取整、
 越界与非有限值夹在 0–100、`sent` 递增时百分比不下降。改动 `uploadPercent` 或进度条口径前运行这道闸。
 
+前端有一条 **服务连接状态闸**（`frontend/scripts/check-service-status.mjs`，`npm run service:check`）：
+全局服务连接状态（`utils/serviceStatus.ts`）的显示延迟、`Retry-After` 夹紧、探测退避与状态迁移按断言表钉住：
+首次失败等待 1 秒、连续失败不重置计时、探测间隔封顶 5 秒、探测成功或成功响应立即恢复。改动这些规则前运行这道闸。
+
+前端有一条 **请求超时闸**（`frontend/scripts/check-request-policy.mjs`）：
+请求层（`api/requestPolicy.ts`）的 GET 默认超时与显式超时规则按断言表钉住。页面首屏加载失败须显示失败态与重试入口
+（`components/ui/LoadFailure.tsx`），不得用空态或持续加载态代替；完整约定见 `docs/dev/request_resilience.md`。
+
+前端有一条 **未读视口闸**（`frontend/scripts/check-unread-viewport.mjs`）：
+未读线模型（`utils/unreadViewport.ts`）按进入会话时固定的未读区间计算候选消息，本人口径与
+`backend/app/chat/unread.py` 一致。未读线指向区间内最旧的未打勾消息，勾选较新的消息不移动线；
+主线移动或消失时，淡色残留线保留移动前的位置。未读提示只在未读线目标消息不在消息区可见范围内时出现：线在消息区可见范围上方时显示「距未读线还有 N 条消息」，
+N 按消息区可见范围边缘与线目标的消息索引差计算，最小为 1；线在下方时显示「下方有未读消息」，不显示条数；首条未读未加载时显示「上方有未读消息」。
+滚动回调不读 DOM 矩形，也不写 React 状态；`useUnreadLine` 在滚动停止 120 毫秒后结算一次。消息区可见范围以消息滚动容器为基准，由 scrollTop 与 clientHeight 扣除顶部悬浮头部、提示条与底部悬浮输入区得到；消息可见高度达到自身高度与消息区可见高度较小值的一半（长消息按覆盖消息区一半以上计算）并停留满 500 毫秒后离开可见范围才打勾，消息区位于底部时停留满 500 毫秒即打勾。未读提示胶囊右侧提供清空按钮 ×：点击后本次入场未读区间全部标为已看，收起提示与主线并保留残留线，不滚动消息区；切换会话后重置。改动这些规则前运行这道闸。
+
+前端有一条 **免打扰与未读呈现闸**（`frontend/scripts/check-dnd.mjs`）：
+免打扰判定（`utils/dnd.ts`）按到期时间判断，字段非空不等于生效；群看 `dnd_until`，私信看 `my_dnd_until`。
+免打扰会话只显示红点，不显示未读数字，不计入群聊/私信分组合计与浏览器标题未读；站内浮窗只在点名到个人时穿透群免打扰，`@all` 不穿透，免打扰私信不弹通知。
+后端列表与详情用 `active_until` 只返回未过期时间，私信永久免打扰落成远期时间；改动这些规则前运行这道闸与 `tests/test_dnd_state.py`。
+
+前端有一条 **聊天输入闸**（`frontend/scripts/check-chat-input.mjs`）：
+输入法组合态判定（`utils/chatKeys.ts`）与草稿存取规则（`utils/draftStorage.ts`）按断言表钉住；
+组合态的 Enter/Tab 不触发发送或候选选择，草稿只由 `ChatInput` 保存，读写异常不打断输入。
+
+前端有一条 **弹窗栈闸**（`frontend/scripts/check-dialog.mjs`）：
+嵌套弹窗的滚动锁引用计数、ESC 只由栈顶消费、确认框去重键与卸载清理按断言表钉住。
+
+前端有一条 **全局提示闸**（`frontend/scripts/check-notify.mjs`）：
+全局提示队列（`utils/toast.ts`）的去重、上限、自动过期与手动关闭，以及输入弹窗队列（`utils/promptQueue.ts`）
+的提交、取消、同 key 复用与卸载清理按断言表钉住。业务代码不调用原生 `confirm`、`alert`、`prompt`。
+
+前端有两条 **外观闸门**（`npm run appearance:check` / `effects:check`）：
+外观纯逻辑（`utils/appearance/types.ts`、`bubble.ts`、`apply.ts`、`pages.ts`）按断言表钉住核心默认结构色、材质与颜色组（须与 `index.css` 的 `:root` 与 `.dark` 一致）、跨端协议清单（材质、排版、字体、表面、形状、滚动条、列表、页面标识、颜色组键与主题美术资源限制与后端 `appearance.py` 一致）、气泡文字明暗判定、主题预览变量、主题美术变量、表面/形状/滚动条/列表变量、页面级变量与页面路径解析、插件列表去重、
+颜色来源叠加顺序（主题推荐配色为底，自定义色或配色插件覆盖）、事件绑定合并、特效参数归一化与旧魔视界迁移；
+特效编译（`utils/effects/css.ts`）钉住关键帧重命名、作用域选择器与减少动效包裹。列表行使用 `.list-row` / `.list-active-bar` / `.list-divide` / `.list-divider-b`，滚动条使用 `--tw-scrollbar-*` 变量；页面节点带 `[data-page]`，主题可用 `[data-page="..."]` 与稳定组件类限定范围；协议、事件表与校验规则见
+`docs/plugin-dev/appearance-plugins.md`，界面变量分层见 `docs/dev/ui_system.md` 第 13 节。
+
+主题 CSS 对图标按钮的规则用 `:where()` 包裹，避免 `[data-theme] .icon-btn` 的权重压过 `.top-bar-nav .icon-btn` 等组件选择器；普通按钮仍由主题控制圆角。
+
+主题 CSS 由后端 `theme_css.py` 校验并改写为 `[data-theme]` 作用域，允许顶层 `@keyframes` 与 animation 长写属性，关键帧只允许 `transform`、`opacity`、`filter`，动画声明自动包进 `prefers-reduced-motion: no-preference`；拒绝 `url()`、外部资源、`animation` 简写与 `will-change`。前端 `utils/appearance/themeCss.ts` 只在主题生效时维护一个链接。`Layout` 在 `[data-page]` 节点内渲染 `.theme-scene` 场景层（含三个 `.theme-scene-layer`，每个子层自身与 `::before`、`::after` 共九个绘制面；默认隐藏，`z-index: -1`），主题 CSS 设为 `display: block` 后绘制背景；场景要在内容下方可见，主题需将 `.app-shell`、`.app-main`、`.page-canvas`、`.chat-canvas` 背景改为透明或半透明，侧栏、会话列表、通讯录分别使用 `.sidebar-surface`、`.chatlist-surface`、`.contacts-surface`；会话列表收起为头像列时根节点带 `.is-rail`，主题可用 `.chatlist-rail-head`、`.chatlist-rail-body`、`.chatlist-rail-divider`、`.chatlist-rail-fold`、`.chatlist-rail-item`（选中态 `.is-active`）等语义类覆盖收起态样式。主题包可在 `style.json` 的 `art` 中按 `light`、`dark` 声明多张 `assets/` 图片（键名对应 `--theme-art-<key>` 变量；只接受 webp、png、jpg、jpeg；每模式最多 24 个键，单张不超过 2MB，总量不超过 16MB），由 `/plugins/{id}/art/{path}?v={hash}` 下发。主题卡片在 `sandbox` iframe 中加载 `theme.css` 绘制缩略场景，美术资源使用绝对地址并延迟加载，未选中卡片不播放动画。常驻顶栏、侧栏、会话列表与卡片不使用 `backdrop-filter`。新增或修改主题 CSS 或美术资源后运行 `tests/test_theme_css.py`、`tests/test_plugin_appearance.py` 与 `scripts/check-appearance.mjs`。
+
+新增页面时同步 `frontend/src/utils/appearance/pages.ts` 的 `PAGE_IDS`、`pageIdFromPath` 与后端 `appearance.py` 的 `PAGE_KEYS`；页面级主题变量写入 `Layout` 的 `[data-page]` 节点，不写 `:root`。
+
+插件运行态读取走快照：`GET /plugins` 只读目录与用户偏好，不调用插件 `get_status()`；服务插件的后台采集、超时、互斥与快照读取在 `app/services/plugin/status.py` 与 `service_view.py`。修改插件状态接口或通道状态读取前运行 `tests/test_plugin_status.py`。新增前端页面使用 `utils/pageRegistry.tsx` 的 `routeLazy`，不使用 `React.lazy` 包裹页面组件；页面采用组件级懒加载时路由不进入 loading 状态，`NavigationFeedback` 不会显示。
+
+前端有一条 **头像地址闸门**（`npm run avatar:check`）：
+下载头像地址的版本参数、重试候选顺序、GIF 保持原图与外部地址原样返回按断言表钉住（`utils/avatarImage.ts`）。
+网络头像统一通过 `components/ui/AvatarImage.tsx` 渲染，失败时依次切换候选并在耗尽后显示 fallback；组件接入说明见 `docs/dev/ui_system.md` 的头像条目。
+
 前端还有一条 **硬编码文案闸**（`frontend/scripts/check-i18n-hardcoded.mjs`，同样随 `npm run i18n:check` 跑）：
 上面三条都以「文案已经走了 `t()`」为前提，看不见「压根没走 i18n 的可见文案」。这条用 TypeScript AST
 只审确定的文案位置（JSX 文本、`title` / `placeholder` / `aria-label` 这类属性），`className`、`href`、
@@ -98,3 +161,17 @@ docker exec -w /app ai_group_backend python scripts/selfcheck_local_llm.py
   ASCII 图在不同字体、窄屏和移动端会错位，而 Mermaid 由前端 `MermaidBlock` 渲染成 SVG
   （依赖已装，手册页与聊天页都支持）。决策分支、时序、状态机同理。
 - 命令块**整段可复制**，需要占位的地方用 `<密码>` 这类尖括号，不要写成 `你的密码`。
+
+## Agent skills
+
+### Issue tracker
+
+Issues and specs live as local markdown under `.scratch/`. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Labels map to the five canonical triage roles. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.

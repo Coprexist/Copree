@@ -1,27 +1,48 @@
 # 魔视界 — CSS 滤镜系统
 
+> **现状（2026-12-17）**：魔视界由内置特效插件 `effect-magic-vision`（`backend/plugins/effect-magic-vision/effect.json`）提供，`runtime` 为 `css-filters`，10 个滤镜与应用范围由插件的 `config_schema` 声明。用户参数保存在 `ui_prefs.effect_params["effect-magic-vision"]`；旧 `ui_prefs.magic_vision` 与 `localStorage.magic_vision_prefs` 在首次同步时迁移。界面由 `frontend/src/components/appearance/EffectConfigForm.tsx` 按 `config_schema` 渲染，`MagicVisionFilter.tsx` 已删除。执行器仍为 `frontend/src/utils/cssFilters.ts`，由 `utils/effects/runtime.ts` 调用；下文的执行原理、补偿算法与作用域说明继续适用。
+>
 > 当前版本：**v1.1**
 >
 > **v1.1 变更**：
-> - 新增 `data-mv-force` 强制补偿标记：UI 模式下 hue-rotate 嵌套叠加导致的颜色不一致（如有头像/无头像的在线状态点）通过补偿算法统一，保证标记元素无论嵌套深度都正好旋转一次
-> - 关闭主开关时立即持久化（onChange + localStorage + 后端），不再依赖“应用”按钮（此前关闭后面板隐藏、保存入口消失，刷新后旧效果复活）
-> - 新增「魔视界关闭立即持久化」行为说明，见下方「持久化」章节
+> - 新增 `data-mv-force` 强制补偿标记：UI 模式下 hue-rotate 嵌套叠加导致的颜色不一致（如带或不带头像的在线状态点）通过补偿算法统一；标记元素无论嵌套深度，总旋转次数均为 1。
+> - 开关与参数修改即时生效并自动保存，不依赖独立的「应用」按钮。
+> - 新增「魔视界关闭立即持久化」行为说明，见下方「持久化」章节。
+
+## 目录
+
+1. [概述](#概述)
+2. [三种作用域](#三种作用域)
+3. [核心技术：:has() 选择器](#核心技术-has-选择器)
+    - [兼容性](#兼容性)
+    - [性能说明](#性能说明)
+4. [CSS 优先级处理](#css-优先级处理)
+    - [嵌套叠加（v1.1 已知行为与补偿）](#嵌套叠加-v1-1-已知行为与补偿)
+    - [气泡背景拆分（优先于补偿）](#气泡背景拆分-优先于补偿)
+    - [与 JS 遍历（TreeWalker）的对比](#与-js-遍历-treewalker-的对比)
+5. [背景图清零说明](#背景图清零说明)
+6. [已知限制](#已知限制)
+7. [10 种滤镜函数](#10-种滤镜函数)
+8. [持久化](#持久化)
+9. [标记说明](#标记说明)
+10. [文件结构](#文件结构)
+11. [后端实现](#后端实现)
 
 ## 概述
 
-魔视界为用户提供 10 种 CSS 标准滤镜函数的可视化调节面板，可实时预览并持久化保存。配置存储在 `ui_prefs.magic_vision` JSONB 字段。
+魔视界提供 10 种 CSS 标准滤镜函数的可视化调节面板，支持实时预览与持久化保存。参数保存在 `ui_prefs.effect_params["effect-magic-vision"]`。
 
 ## 三种作用域
 
 | 模式 | 实现方式 | 原理 |
 |------|---------|------|
-| `all` 全部生效 | `html.style.filter` | 直接挂 `<html>`，整页作为其渲染内容被滤镜处理（`filter` 非继承属性） |
+| `all` 全部生效 | `html.style.filter` | 直接挂在 `<html>` 上，整页作为其渲染内容被滤镜处理（`filter` 非继承属性） |
 | `images` 仅对图片 | `<style>* { filter: none !important } img { filter: css !important }</style>` | 先通配清零，再对媒体元素单独激活 |
-| `ui` 仅对 UI | `<style>*:not(:has(img)) { css }</style>` | `:has()` 跳过含媒体子树的容器 + `[id] img` 高特异性清零 |
+| `ui` 仅对 UI | `<style>*:not(:has(img)) { css }</style>` | `:has()` 跳过含媒体子树的容器，并用 `[id] img` 高特异性规则清零 |
 
 ## 核心技术：`:has()` 选择器
 
-仅对 UI 使用 CSS `:has()` 父选择器精准跳过含媒体子树的容器：
+仅对 UI 生效时，使用 CSS `:has()` 父选择器跳过含媒体子树的容器：
 
 ```css
 *:not(:has(img)):not(:has(video)):not(:has(canvas)):not(:has(picture)) {
@@ -29,15 +50,15 @@
 }
 ```
 
-图片所在的祖先容器不挂滤镜，图片本身也被清零规则拦截。接受 `filter` 的元素浏览器会创建堆叠上下文。
+图片所在的祖先容器不挂滤镜，图片本身也被清零规则拦截。接受 `filter` 的元素会由浏览器创建堆叠上下文。
 
-### ⚠️ 兼容性
+### 兼容性
 
-`:has()` 需要 **Chrome 105+ / Safari 15.4+ / Firefox 121+**。不支持 `:has()` 的浏览器下此规则被整体丢弃，"仅对 UI" 模式降级为无效果（不影响其他功能）。
+`:has()` 需要 **Chrome 105+ / Safari 15.4+ / Firefox 121+**。不支持 `:has()` 的浏览器会丢弃该规则；「仅对 UI」模式降级为无效果，不影响其他功能。
 
 ### 性能说明
 
-`*:not(:has(img))` 会让浏览器为每个元素检查子树中是否含有媒体元素。在典型聊天页面（数百 DOM 节点）中实测无感；若在数千节点的重型页面中使用需评估。相比 JS TreeWalker + MutationObserver 方案，`:has()` 仍为更优选择。
+`*:not(:has(img))` 会让浏览器为每个元素检查子树中是否含有媒体元素。在典型聊天页面（数百 DOM 节点）中未观察到可感知延迟；在数千节点的重型页面中使用时需评估。相比 JS TreeWalker + MutationObserver 方案，`:has()` 仍为更优选择。
 
 ## CSS 优先级处理
 
@@ -58,21 +79,21 @@
 
 `[id]` 匹配所有带 `id` 属性的元素（React 的 `<div id="root">` 天然存在），无需注入额外 DOM。特异性 (0,1,1) 确定性地压过 `:has()` 的 (0,0,4)。
 
-### ⚠️ 嵌套叠加（v1.1 已知行为 + 补偿）
+### 嵌套叠加（v1.1 已知行为与补偿）
 
-`*:not(:has(img))...` 对每个匹配元素单独挂 `filter`，嵌套元素会被“祖先 + 自身”叠加多次。叠加对程度型滤镜（blur、brightness 等）表现为“更深”，人眼不易察觉；但对 hue-rotate 会表现为颜色突变，可能造成同一语义元素（如在线状态点）在不同嵌套结构下颜色不一致。
+`*:not(:has(img))...` 对每个匹配元素单独挂 `filter`，嵌套元素会被「祖先 + 自身」叠加多次。叠加对程度型滤镜（blur、brightness 等）表现为效果增强，难以察觉；对 hue-rotate 则表现为颜色突变，可能导致同一语义元素（如在线状态点）在不同嵌套结构下颜色不一致。
 
-**示例**：侧边栏在线状态点（`<span>`）叠在头像容器内。
-- 有头像：容器含 `<img>` → `:has(img)` 豁免 → 状态点只被自身转 **1 次**
-- 无头像：容器不含 img → 容器也被转 → 状态点被转 **2 次**
+**示例**：侧边栏在线状态点（`<span>`）位于头像容器内。
+- 有头像：容器含 `<img>`，被 `:has(img)` 豁免，状态点只被自身旋转 **1 次**。
+- 无头像：容器不含 img，容器同样被旋转，状态点被旋转 **2 次**。
 
-同一颜色 `#34D399` 在两种情况下 hue-rotate 后不同 → 用户观察到“两种绿点”。
+同一颜色 `#34D399` 在两种情况下 hue-rotate 后不同，用户会观察到两种绿色状态点。
 
-**补偿机制**：给需要保持一致的元素添加 `data-mv-force` 属性。`apply()` 在 UI 模式下会调用 `compensateHueRotate()`：
+**补偿机制**：为需要保持一致的元素添加 `data-mv-force` 属性。`apply()` 在 UI 模式下调用 `compensateHueRotate()`：
 
-1. 从 CSS 中解析出 `hue-rotate(X)` 角度
-2. 遍历所有 `[data-mv-force]` 元素，向上数祖先链中实际挂有 filter 的元素数 `k`（通过 `getComputedStyle` 判断）
-3. 将元素自身的 hue-rotate 改为 `(1-k)*X`，使最终总旋转 = `(1-k)*X + k*X = X`
+1. 从 CSS 中解析出 `hue-rotate(X)` 角度。
+2. 遍历所有 `[data-mv-force]` 元素，向上统计祖先链中实际挂有 filter 的元素数 `k`（通过 `getComputedStyle` 判断）。
+3. 将元素自身的 hue-rotate 改为 `(1-k)*X`，使最终总旋转 = `(1-k)*X + k*X = X`。
 
 ```ts
 // cssFilters.ts — compensateHueRotate 核心逻辑
@@ -80,13 +101,13 @@ const compensated = (1 - k) * X
 el.style.setProperty('filter', `${otherParts} hue-rotate(${compensated}deg)`, 'important')
 ```
 
-**动态渲染兜底**：`apply()` 仅在 Layout 挂载时调用一次，而侧边栏 DM 列表等是异步加载的——首次补偿执行时 `[data-mv-force]` 元素可能尚未渲染。为此 `compensateHueRotate()` 会注册一个 `MutationObserver`（childList + subtree），**只在新增节点（含后代）中出现 `[data-mv-force]` 时才触发补偿，并做 120ms 防抖合并**——聊天打字/滚动等无关 DOM 变化不会引发全量重扫。关闭魔视界时 `clearAll()` 会断开 observer、清除防抖定时器与所有补偿内联样式。
+**动态渲染兜底**：`apply()` 仅在 Layout 挂载时调用一次，而侧边栏 DM 列表等为异步加载，首次补偿执行时 `[data-mv-force]` 元素可能尚未渲染。`compensateHueRotate()` 因此注册 `MutationObserver`（childList + subtree），**仅在新增节点（含后代）中出现 `[data-mv-force]` 时触发补偿，并做 120ms 防抖合并**；聊天打字、滚动等无关 DOM 变化不会引发全量重扫。关闭魔视界时，`clearAll()` 断开 observer、清除防抖定时器与所有补偿内联样式。
 
-### 优雅案例：气泡背景拆分（优先于补偿）
+### 气泡背景拆分（优先于补偿）
 
-**问题**：图片消息的气泡同时包含文字与 `<img>`，整个气泡因 `:has(img)` 被豁免 → 气泡背景不随魔视界旋转，与文字消息气泡视觉不一致。
+**问题**：图片消息的气泡同时包含文字与 `<img>`，整个气泡因 `:has(img)` 被豁免，气泡背景不随魔视界旋转，与文字消息气泡的视觉效果不一致。
 
-**优雅解**：与其对整块气泡做补偿（图片会被带着转），不如**把气泡拆成两层 DOM**——背景层独立、不含图片，天然被 `*:not(:has(img))` 选中参与旋转：
+**方案**：不对整块气泡做补偿（图片会被一并旋转），而将气泡拆为两层 DOM：背景层独立、不含图片，由 `*:not(:has(img))` 选中并参与旋转。
 
 ```jsx
 <div className={`relative ${opacity}`}>              {/* 外层：撑尺寸 */}
@@ -96,37 +117,37 @@ el.style.setProperty('filter', `${otherParts} hue-rotate(${compensated}deg)`, 'i
 ```
 
 **要点**：
-- 背景层 `absolute inset-0` 不参与布局，尺寸完全由内容层（父容器）撑起 → 无论内容多高，圆角边框天然对齐，无需同步尺寸
-- 背景层因含 `data-mv-force` 补偿为正好旋转一次；图片在内容层，保持原样清晰
-- 拆层优先于补偿：**先问“能否用 DOM 结构表达意图”，再考虑 JS 补偿**——结构级解法零运行时开销
+- 背景层 `absolute inset-0` 不参与布局，尺寸由内容层（父容器）撑起；无论内容多高，圆角边框均天然对齐，无需同步尺寸。
+- 背景层含 `data-mv-force`，补偿后正好旋转一次；图片位于内容层，保持原样清晰。
+- 拆层优先于补偿：**优先用 DOM 结构表达语义，再考虑 JS 补偿**。结构级解法无运行时开销。
 
-**原则**：`data-mv-force` 是兜底手段，不是首选。能用 DOM 拆分让元素天然符合滤镜选择器语义时，优先拆结构。
+**原则**：`data-mv-force` 是兜底手段，不是首选。能用 DOM 拆分让元素天然符合滤镜选择器语义时，优先拆分结构。
 
-**限制**：补偿只针对可逆的 hue-rotate。blur/sepia/grayscale/invert 等不可逆滤镜不补偿（叠加是魔视界一贯行为，与整体 UI 保持一致）；若 CSS 中无 hue-rotate，补偿函数直接跳过。关闭魔视界时 `clearAll()` 会清除补偿产生的内联样式，不留残留。
+**限制**：补偿只针对可逆的 hue-rotate。blur、sepia、grayscale、invert 等不可逆滤镜不做补偿（叠加是魔视界的一贯行为，与整体 UI 保持一致）；若 CSS 中无 hue-rotate，补偿函数直接跳过。关闭魔视界时，`clearAll()` 清除补偿产生的内联样式，不留残留。
 
-### 为什么不用 JS 遍历（TreeWalker）
+### 与 JS 遍历（TreeWalker）的对比
 
 | 维度 | `:has()` CSS | TreeWalker + MutationObserver |
 |------|-------------|------------------------------|
-| React 兼容性 | 不碰 DOM 结构，虚拟 DOM 无感知 | 改 DOM 可能与 React 重绘产生拉锯 |
-| 动态内容 | 浏览器原生实时生效 | 需 MutationObserver + 重新遍历 |
+| React 兼容性 | 不修改 DOM 结构，虚拟 DOM 无感知 | 修改 DOM 可能与 React 重绘冲突 |
+| 动态内容 | 浏览器原生实时生效 | 需要 MutationObserver + 重新遍历 |
 | 性能 | CSS 引擎处理，零 JS 开销 | 全量遍历 + getComputedStyle + 防抖 |
 | 代码量 | ~10 行 CSS | ~80 行 JS + 状态管理 |
-| 浏览器要求 | Chrome 105+, Safari 15.4+, Firefox 121+ | 全兼容 |
+| 浏览器要求 | Chrome 105+、Safari 15.4+、Firefox 121+ | 覆盖所有浏览器 |
 
 ## 背景图清零说明
 
 清零规则包含 `[style*="background-image"]`（内联样式）、`[class*="avatar"]` / `[class*="Avatar"]`（常见 class 模式）以及 `[data-mv-clean]`（手动标记）。
 
-**局限性**：`[style*="background-image"]` 仅匹配 HTML `style` 属性中的字符串。通过 CSS 类定义的背景图（如 `.card { background-image: url(...) }`）无法命中。如需完整覆盖，可在组件层面对背景图容器添加 `data-mv-clean` 属性。
+**局限性**：`[style*="background-image"]` 仅匹配 HTML `style` 属性中的字符串。通过 CSS 类定义的背景图（如 `.card { background-image: url(...) }`）无法命中。如需完整覆盖，可在组件层为背景图容器添加 `data-mv-clean` 属性。
 
 ## 已知限制
 
-与所有 CSS `filter` 应用一样，魔视界具有以下浏览器固有行为：
-- `filter` 会改变元素的包含块（containing block），可能影响内部 `position: fixed` 元素的定位
-- 每个接受 `filter` 的元素创建堆叠上下文，大量元素时可能增加 GPU 合成层内存
-- 浏览器打印模式下通常禁用 CSS 滤镜
-- React portal 若渲染到 `#root` 之外且容器无 `id` 属性，`[id]` 清零规则可能不覆盖。建议 portal 挂载点添加 `id` 属性
+与所有 CSS `filter` 应用相同，魔视界具有以下浏览器固有行为：
+- `filter` 会改变元素的包含块（containing block），可能影响内部 `position: fixed` 元素的定位。
+- 每个接受 `filter` 的元素创建堆叠上下文；元素数量较多时可能增加 GPU 合成层内存。
+- 浏览器打印模式通常禁用 CSS 滤镜。
+- React portal 若渲染到 `#root` 之外且容器无 `id` 属性，`[id]` 清零规则可能不覆盖。建议为 portal 挂载点添加 `id` 属性。
 
 ## 10 种滤镜函数
 
@@ -147,13 +168,11 @@ el.style.setProperty('filter', `${otherParts} hue-rotate(${compensated}deg)`, 'i
 
 ## 持久化
 
-- **前端**：`localStorage.magic_vision_prefs` — 页面加载时由 Layout 组件在首屏渲染完成后恢复
-- **云端**：`PUT /user/settings` → `ui_prefs.magic_vision` — "应用"按钮独立保存，与主保存按钮解耦
-- **主保存保护**：主"保存设置"按钮同步写 localStorage + 重新 `apply()`，防止 `refreshUser()` 覆盖
-- **恢复时机**：Layout 组件的 `useEffect([], [])`。空依赖数组意味着仅在挂载时执行一次。
-- **关闭立即持久化（v1.1）**：关闭主开关时 `handleToggleEnabled(false)` 立即调用 `persist({...value, enabled: false})`（onChange + localStorage + apply + 后端同步）。此前关闭开关只改组件内 state，而面板（含"应用"按钮）随即隐藏，导致关闭状态从未被保存——刷新后 Layout 从 localStorage 读到旧的 `enabled: true`，效果复活。
+- **云端**：参数保存在 `ui_prefs.effect_params["effect-magic-vision"]`。界面由 `frontend/src/components/appearance/EffectConfigForm.tsx` 按 `config_schema` 渲染；修改立即生效，连续修改由 `AppearanceContext` 合并为一次 `PUT /user/settings` 请求（400 毫秒防抖）。
+- **旧值迁移**：`AppearanceContext` 首次同步用户配置时读取 `ui_prefs.magic_vision`；不存在时读取 `localStorage.magic_vision_prefs`，经 `migrateMagicVision` 转换为 `effect_params["effect-magic-vision"]` 并写回。此前启用的魔视界会调用 `POST /plugins/effect-magic-vision/pref` 启用插件；插件不存在或管理员已关闭时只保留参数。
+- **旧字段**：`ui_prefs.magic_vision` 与 `localStorage.magic_vision_prefs` 仅用于首次迁移读取，不再写入。
 
-## 标记速查
+## 标记说明
 
 | 属性 | 作用 | 典型使用位置 |
 |------|------|-------------|
@@ -164,13 +183,13 @@ el.style.setProperty('filter', `${otherParts} hue-rotate(${compensated}deg)`, 'i
 
 ```
 frontend/src/
-├── utils/cssFilters.ts              ← 核心：类型/滤镜定义/CSS构建/DOM注入/存储
-├── components/MagicVisionFilter.tsx  ← UI：设置页中的魔视界面板
-├── components/Layout.tsx             ← 恢复：首屏后读取 localStorage 应用
-├── main.tsx                          ← 不污染
-└── public/docs/magic-vision.md       ← 本文档
+├── utils/cssFilters.ts               ← 核心：类型/滤镜定义/CSS构建/DOM注入
+├── utils/effects/runtime.ts          ← 调度：按生效插件与参数调用 apply()
+├── components/appearance/EffectConfigForm.tsx  ← UI：按插件 config_schema 渲染参数面板
+├── backend/plugins/effect-magic-vision/effect.json ← 插件声明：runtime、config_schema
+└── docs/magic-vision.md              ← 本文档
 ```
 
-## 后端
+## 后端实现
 
-用户侧无新增表，直接使用 `ui_prefs` JSONB 字段（User 模型已有）。魔视界配置作为 `ui_prefs.magic_vision` 嵌套对象存储。后端 `update_user_settings` 对 `ui_prefs` 做浅合并而非整字段覆盖，避免丢失 `magic_vision`。
+用户侧不新增表，参数保存在 `ui_prefs.effect_params["effect-magic-vision"]`（User 模型已有的 JSONB 字段）。旧 `ui_prefs.magic_vision` 保留读取用于首次迁移。后端 `update_user_settings` 对 `ui_prefs` 做浅合并，保存单个键不会覆盖其他外观键。参数取值范围由 `config_schema` 决定，前端按范围夹紧数值。

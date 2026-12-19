@@ -45,15 +45,19 @@
 
 ## 3. 投递语义
 
-1. 事件到达 → 对该批收件人逐一过决策技能（情景 `world_event`，ctx = `name/title/world_id/group_id` + payload 展平）。
-2. 命中且 `notify=false` → 执行 do（`reply_template` 代发到 `group_id`；`silent` 什么都不发；`call_tool`/`run_script` 同现有分派），**不唤醒**。
+1. 事件到达 → 先查收件人的生效外驻。已外驻的目标写一条 `world_event` 到 `agent_events` 并响铃，
+   不跑决策技能、不代发回复；剩余未外驻目标继续后续步骤。
+2. 对未外驻目标逐一过决策技能（情景 `world_event`，ctx = `name/title/world_id/group_id` + payload 展平）。
+3. 命中且 `notify=false` → 执行 do（`reply_template` 代发到 `group_id`；`silent` 什么都不发；`call_tool`/`run_script` 同现有分派），**不唤醒**。
    世界侧的 `run_script` 走世界沙箱（`skill_sandbox`），不走 AI 那套 per-agent 串行锁。
-3. 命中且 `notify=true` → 执行 do，唤醒本体并把结果作为提示注入（同群消息链路的 `note`）。
+4. 命中且 `notify=true` → 执行 do，唤醒本体并把结果作为提示注入（同群消息链路的 `note`）。
    执行没办成（`success=False`：脚本崩了、工具报错、脚本排队没轮上）时，即使 `notify=false` 也**唤醒本体**——
    `note` 说清哪一步没成，事件不会被静默吃掉。
-4. 未命中：**唤醒本体**（与好友申请、闹钟同一条独立唤醒链路），把事件标题、payload 与
+5. 未命中：**唤醒本体**（与好友申请、闹钟同一条独立唤醒链路），把事件标题、payload 与
    "要不要以后自动处理"的提示一起给它；它可以直接写一条 `world_event` 规则下次自动跑。
-5. 事件不单独落库（审计日志与用量记账仍留痕）；`notify=true` 命中时的执行结果随唤醒提示一起给它。
+6. 平台不为世界事件另建事件表；外驻目标的事件写入外驻事件账本 `agent_events`，平台内置处理仍只留审计日志与用量记账。
+   `emit_event` 返回 `{ok, name, targets, handled, handed_off, woke}`：`handed_off` 是写入外驻账本的条数，
+   `handled` 与 `woke` 只统计未外驻目标。
 
 ## 4. 世界侧怎么发
 
@@ -85,4 +89,6 @@
 3. **怎么发由视界决定**：`targets` 支持按 id 与按**群类型 / AI 类型**选收件人
    （类型定义复用 `group_types.json`：`world_bindings.group_type_slug` /
    `world_agents.group_type_slug`）；不传则默认本世界绑定群里的 AI。
-4. **不单独落库**：事件投递完即结束，需要回看时以审计日志与用量记账为准（后续要界面回放再单独设计）。
+4. **平台不另建事件表**：事件投递完即结束；外驻目标的事件写进外驻事件账本（`agent_events`），
+   平台内置处理以审计日志与用量记账为准（后续要界面回放再单独设计）。
+5. **外驻目标不跑平台规则**：判断权跟着执行位置走；AI 的外驻侧自行处理事件，平台不再代发回复。

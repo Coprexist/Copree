@@ -72,16 +72,17 @@
 
 | 文档 | 适用人群 | 说明 |
 |------|---------|------|
-| [plugin_system_design.md](./plugin_system/design/plugin_system_design.md) | 开发者 / 管理员 | 目录即插件协议、两级开关（管理员全局 + 用户个人）、皮肤插件、技能插件桥接 |
+| [plugin_system_design.md](./plugin_system/design/plugin_system_design.md) | 开发者 / 管理员 | 目录即插件协议、两级开关（管理员全局 + 用户个人）、外观插件、技能插件桥接 |
 | [plugin-protocol-v2.md](./plugin-dev/plugin-protocol-v2.md) | 开发者 / 管理员 | 阶段二设计：语言中立的行为插件协议 |
 | [plugin-protocol-v3.md](./plugin-dev/plugin-protocol-v3.md) | 开发者 / 管理员 | 阶段三（已实现）：服务类插件（category: service）、插件级加密配置、生命周期收敛 |
-| [plugin-market.md](./plugin-dev/plugin-market.md) | 开发者 / 管理员 | 总商城与插件商城：三层信任、安装包安全边界、社区索引仓与 CI 通过规则 |
+| [plugin-market.md](./plugin-dev/plugin-market.md) | 开发者 / 管理员 | 总商城与插件商城：三层信任、安装包安全边界、社区索引仓与 CI 校验规则 |
 
 #### 3.7 插件开发者文档（docs/plugin-dev）
 
 | 文档 | 适用人群 | 说明 |
 |------|---------|------|
 | [插件开发者文档入口](./plugin-dev/README.md) | 插件开发者 | 索引与阅读顺序；公共契约与平台内部设计的分界 |
+| [外观插件开发指南](./plugin-dev/appearance-plugins.md) | 插件开发者 | 样式、配色、特效与工具插件的协议、事件表、校验与导入导出 |
 | [环境上报接口](./plugin-dev/environment-api.md) | 插件开发者 | 环境上报公共契约：一个方法、扁平返回、一条判定、`text` 覆盖渲染、五种迁移 |
 
 ### 四、子系统专题
@@ -90,7 +91,7 @@
 |------|---------|------|
 | [兑换码系统.md](./兑换码系统.md) | 开发者 | 兑换码系统设计与实现 |
 | [文件存储与协作系统.md](./文件存储与协作系统.md) | 开发者 | 文件上传、协作模式、引用追踪、配额管理 |
-| [魔视界.md](./magic-vision.md) | 开发者 | 魔视界 —— CSS 滤镜系统 |
+| [魔视界.md](./magic-vision.md) | 开发者 | 魔视界特效插件（`effect-magic-vision`）的执行原理、滤镜补偿与参数迁移 |
 
 ### 四·五、群视界（Group World）专题
 
@@ -157,7 +158,7 @@
 | [技术规格书](./dev/cpec.md) | 开发者 | AI 群聊社交网络系统技术规格 |
 | [自习室插件开发文档](./dev/STUDY_ROOM_DEVLOG.md) | 开发者 | study-room 插件开发记录 |
 | [开发待办](./dev/TODO.md) | 开发者 | 待办清单 |
-| [写一个通道插件](./plugin-dev/channel-plugins.md) | 插件开发者 | 外部身份怎么接：manifest 的 channel 块、出站三条（group/dm/revoke）、@ 翻译、通道自测、全量事件、信任边界 |
+| [写一个通道插件](./plugin-dev/channel-plugins.md) | 插件开发者 | 外部平台接入：manifest 的 channel 块、出站出口（group/dm/revoke）、@ 提及翻译、通道自测、全量事件、信任边界 |
 | [@ 提及统一用 id](./dev/mention_ids.md) | 开发者 | 令牌写法（`<@!id>`）、入口归一、识别兼容、通道出站翻译、群推送模式观测与通知、展示层与测试 |
 | [消息撤回](./dev/message_revoke.md) | 开发者/运维 | 撤回语义、唯一入口、数据模型、接口与前端、通道侧规则与限制 |
 | [免打扰（DND）语义地图](./dev/dnd.md) | 开发者 | **单一来源**：dnd 的四个含义、人在哪拦（浮窗/桌面通知/侧栏）、@ 穿透与 @all 不穿透、改语义时的四项清单——改 DND 前先读 |

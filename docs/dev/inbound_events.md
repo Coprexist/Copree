@@ -56,10 +56,10 @@ flowchart LR
 | --- | --- | --- |
 | 是什么 | `kind` `content` `message_type` | `kind` 见下表 |
 | 在哪、谁 | `agent_id` `ai_user_id` `conversation_type` `group_id` `session_id` `message_id` | 消息类才有会话定位 |
-| 谁说的 | `sender_type` `sender_id` `actor_name` | `actor_name` 是**平台起名之前**的名字 |
+| 谁说的 | `sender_type` `sender_id` `sender_name` `actor_name` | `sender_name` 是投递点解析后的显示名；`actor_name` 是**平台起名之前**的原始名字 |
 | 链路 | `chain_depth` `force_own_key` `source_public_id` `only_ai_ids` | `only_ai_ids` 表示「只叫这几个」 |
 | 为什么叫醒 | `alarm_id` `trigger_id` `task` `world_id` `name` `title` `payload` `note` | 唤醒类专属 |
-| 好友申请 | `requester_id` `actor_name` `content` | 申请人放在 `actor_name`/`content`，与消息同位置 |
+| 好友申请 | `requester_id` `requester_type` `actor_name` `content` `request_id` | 申请人类型为 `human` 或 `ai`；`request_id` 是申请记录 ID，供 `handle_friend_request` 使用 |
 
 `kind` 与分类：
 
@@ -69,7 +69,7 @@ flowchart LR
 | `dm` | 有人说话 | 是（私信） | 是 |
 | `alarm` `trigger` `world_event` | 平台主动叫醒 | 否 | 是 |
 | `resume` | 平台主动叫醒（窗口轮转） | 是 | **否**（见 §4.2） |
-| `friend_request` | 平台主动叫醒（有人加你） | 否 | 否（v0.1 未接） |
+| `friend_request` | 平台主动叫醒（有人加你） | 否 | 是 |
 
 这张表有可执行版本：`tests/test_inbound_contract.py` 的 `CONTRACT`——键必须等于 `ALL_KINDS`，
 各行的字段并集必须等于 `InboundEvent` 的字段全集。加 kind、加字段、改分发表，任何一处没登记都会红。
@@ -78,21 +78,22 @@ flowchart LR
 
 > 两个出口（进上下文 / 发出去）**至少有一个**用得上。只服务单边的派生值不进这里。
 
-反例：说话人的显示名。它是 `sender_id` 查出来的，不是事件本身带的，所以由渲染器自己查——
-`actor_name` 只放「平台还没起名时的原始名字」（续跑帧上记的那个人）。
+反例：只有界面展示用、两个出口都不读的派生值。说话人的显示名不是这类：内置提示词与外驻载荷都要显示它，
+而渲染器不查库，所以由投递点解析后写入 `sender_name`；`actor_name` 仍只放「平台还没起名时的原始名字」
+（续跑帧上记的那个人）。
 
 ### 2.3 工厂与兼容层
 
 每个投递点调对应工厂，**不再手写 dict**：
 
 ```python
-InboundEvent.message(group_id=..., message_id=..., content=..., sender_id=...)
-InboundEvent.dm(session_id=..., content=..., sender_id=...)
+InboundEvent.message(group_id=..., message_id=..., content=..., sender_id=..., sender_name=...)
+InboundEvent.dm(session_id=..., content=..., sender_id=..., sender_name=..., message_type=...)
 InboundEvent.alarm(agent_id=..., alarm_id=..., task=...)
 InboundEvent.trigger(agent_id=..., trigger_id=..., task=...)
-InboundEvent.world_event(agent_id=..., name=..., title=..., payload=..., note=...)
+InboundEvent.world_event(agent_id=..., world_id=..., name=..., title=..., payload=..., note=...)
 InboundEvent.resume(agent_id=..., conversation_type=..., content=..., actor_name=...)
-InboundEvent.friend_request(agent_id=..., requester_id=..., requester_name=..., message=...)
+InboundEvent.friend_request(agent_id=..., requester_id=..., requester_name=..., message=..., request_id=..., requester_type=...)
 ```
 
 `InboundEvent.from_raw(dict)` 是**唯一入口的兜底**：`message_queue` 出来的每一条都先过它，
@@ -200,7 +201,7 @@ sequenceDiagram
 
 | 项 | 现状 | 为什么留到现在 |
 | --- | --- | --- |
-| 好友申请（`friend_request`） | 形状已统一（吃 `InboundEvent`），但**不走队列**——`friend_service` 同步直接调用；接管判定在它自己的入口（`alarm._process_friend_request_event` 先过 `handoff_wake`） | 它是同步来的，没有「等 worker 空闲」的语义 |
+| 好友申请（`friend_request`） | 形状已统一（吃 `InboundEvent`），**不走队列**——`friend_service.send_friend_request` 创建申请后直接分发；`alarm._process_friend_request_event` 先过 `handoff_wake`，外驻 AI 一律写事件，未外驻 AI 仅在 `auto_respond_friend_request=true` 时进入平台内置处理 | 它是同步来的，没有「等 worker 空闲」的语义 |
 | `resume` 进外驻 | 不转述 | 运行时有自己的进度，转述只会多一种它不认识的事件 |
 | 记忆投递（`delivery_marks`） | 未实现 | 见 `docs/spec/presence-runtime.md` |
 

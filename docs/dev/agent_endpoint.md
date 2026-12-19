@@ -261,6 +261,13 @@ Slack 之所以要 `envelope_id` + ack + 重投，是因为它每条事件独立
 
 好友申请（`friend_request`）已改走接管：`alarm._process_friend_request_event` 先过
 `handoff_wake`，有外驻就只记账、不再由平台自答。判断权跟着执行位置走。
+`auto_respond_friend_request` 只约束未外驻的 AI；已外驻的 AI 无论该开关为何都收到
+`friend_request` 事件。事件载荷带 `request_id` 与 `requester.type`，外驻据此调用
+`handle_friend_request`。
+
+世界事件（`world_event`）按同一口径分流：`world_ai_events.emit_event` 先查生效外驻，
+外驻目标只写事件并响铃，不跑平台决策技能、不代发回复；未外驻目标才进入规则与内置唤醒。
+事件载荷带 `world_id`。
 
 ### 4.2 动作类工具
 
@@ -277,6 +284,12 @@ Slack 之所以要 `envelope_id` + ack + 重投，是因为它每条事件独立
 **工具执行一律留在平台**：`send_message` / `set_alarm` / `memory_*` 全都要落库、触发 sink、算配额、签幂等键（`turn_id:call_id`），放出去等于把审计和安全边界一起让出去。
 
 唯一可以「远端执行」的是增量工具：用户想把自己机器上的能力（跑代码、读本地文件）给自己的 AI 用。因此平台侧工具定义需要一个 `executor: "platform" | "endpoint"` 字段；**schema 一律由 `ToolPlugin.parameters` 映射而来（§2.1），不另写一份**——这就是「工具 schema 单一来源」在接入点的落法。
+
+绑定世界的 AI 在外驻工具面里另外获得世界侧技能：`agent_endpoint.service.allowed_specs` 在平台工具之后
+追加 `world_skill_specs_for_agent` 的结果，世界取作用群绑定与 agent 绑定（作用群优先、去重），
+技能按绑定类型过滤，同名技能只留一份并可带 `world_id` 参数选择世界。执行走
+`ToolRegistry.dispatch` 已有世界技能分支；`tool_scope=none` 与 `blocked` 状态不追加。
+世界 AI（造物主）的设计侧技能不进入外驻工具面。
 
 ### 4.3 记忆（可选）
 
@@ -525,17 +538,17 @@ sequenceDiagram
 | 能力 | 落点 |
 |---|---|
 | 授权 | `agent_endpoints` 表（迁移 `0144`）：一行一次授权，令牌明文只在创建响应里出现一次，库里存 sha256 |
-| 管理 API | `GET /agents/{id}/endpoints`、`POST /agents/{id}/endpoints`、`DELETE /agents/{id}/endpoints/{id}`（`app/routers/agent_endpoint.py`） |
+| 管理 API | `GET /agents/{id}/endpoints`、`POST /agents/{id}/endpoints`、`PATCH /agents/{id}/endpoints/{id}`、`DELETE /agents/{id}/endpoints/{id}`（`app/routers/agent_endpoint.py`）。创建与修改共用同一套校验：名称去除首尾空白后不能为空；作用群必须是这个 AI 已加入的群；`tool_scope` 只接受 `all` / `minimal` / `none`。已撤销的外驻不可修改，返回 `409` |
 | 工具面 | `POST /agent-endpoint/mcp`：`initialize` / `tools/list` / `tools/call` / `ping` / 通知（`app/services/agent_endpoint/mcp.py`） |
 | 事件流 | `agent_events` 表（迁移 `0145`）：接管的 AI 的事件落库，`fetch_events` 按 `after` 取；游标由运行时保存，平台无状态。事件形状的第一层（`InboundEvent`）与外驻这一侧的渲染（`inbound/render/transport.py`）见 [入站事件](./inbound_events.md) |
-| 接管 | 有未撤销的外驻时，平台不跑这一轮：消息（群扇出 / 私信）在候选循环里逐个判，唤醒（闹钟 / 触发器 / 世界事件 / 窗口续跑）统一走 `events.handoff_wake`（`response_worker._process_event` 一处判定在派发之前；泵另有一处） |
-| 准入 | `ToolRegistry.get_allowed_specs`——与平台内同一个 AI 同一条计算路径（状态、通道能力、档位） |
+| 接管 | 有未撤销的外驻时，平台不跑这一轮：消息（群扇出 / 私信）在候选循环里逐个判；唤醒（闹钟 / 触发器 / 世界事件 / 窗口续跑）统一走 `events.handoff_wake`（`response_worker._process_event` 一处判定在派发之前；泵另有一处）；好友申请在 `alarm._process_friend_request_event` 入口判定，世界事件在 `emit_event` 进入决策技能前判定 |
+| 准入 | `ToolRegistry.get_allowed_specs` 的平台工具，加上绑定世界的世界侧技能（`world_skill_specs_for_agent`）；与平台内同一个 AI 同一条计算路径（状态、通道能力、档位，世界技能另按绑定与类型过滤） |
 | 执行 | `ToolRegistry.dispatch`——超时、转后台、状态闸、用量记账都是既有那一套 |
 | 响铃 | `WS /agent-endpoint/ws` + `POST /agent-endpoint/connect-token`（一次性票据，迁移 `0147`；票可绑定单个外驻，迁移 `0148`）；事件提交后由 `work_session` 的提交后钩子推帧（`events.ring_frame` / `connections.py`） |
 | 状态回传 | `POST /agent-endpoint/activity`：`thinking` / `typing` / `idle`，每条 30 秒租约，到期自动收尾并补结束广播（`app/services/agent_endpoint/activity.py`）。内存状态与内置推理共用 `app/ai/activity_state.py`，前端恢复接口读的也是它 |
 | 基础资料 | `services/agent_endpoint/profile.py`：`GET /agent-endpoint/profile`（四组 + `?fields`）、`PATCH`（改名字/简介/状态，转交 `update_agent_config`，因而受 `is_ai_editable` 约束并落审计）、`GET /agent-endpoint/profile/avatar`（字节 + ETag / 304） |
 | 上传通道 | `routers/agent_endpoint_uploads.py`：`POST /agent-endpoint/uploads` 一族，与 `/uploads` 同一份落盘（`services/upload_chunks.py`），认证换成外驻令牌；头像也走它（§4.7） |
-| 界面 | AI 详情页「外驻」页签（`AgentEndpointPanel`）：创建 / 列表 / 撤销、令牌一次性展示、作用群只列这个 AI 实际加入的群 |
+| 界面 | AI 详情页「外驻」页签（`AgentEndpointPanel`）：创建 / 列表 / 编辑 / 撤销、令牌一次性展示、作用群只列这个 AI 实际加入的群。创建与编辑共用 `EndpointFormDialog` 与 `EndpointFields`；设置页「访问令牌」复用同一组组件，并在列表行提供「编辑」与「管理外驻」、在顶部提供「添加外驻」与使用说明 |
 
 工具语义与编码的分界也随之落定：`utils/pure/tool_spec.py` 持有 `ToolSpec` 与
 `openai_definition()` / `mcp_tool()` 两个编码器。按会话做的裁剪（如禁用延迟回复时收掉
@@ -559,6 +572,8 @@ OpenAI 那一份，换一个对外面就会把被禁的能力重新报出去。
   但不该能换掉自己的大脑（§4.6）。
 - **令牌不过期**：撤销是唯一失效方式。它是长期凭证，适合写进配置文件；短期的响铃票据是
   另一套（§2.2）。
+- **配置修改不更换令牌**：名称、作用群与工具范围可以在创建后修改，令牌哈希、展示前缀与
+  创建时间保持不变；修改已撤销的外驻返回 `409`。
 - **响铃先落了出站长连接**：`POST /agent-endpoint/connect-token` 换一次性票据，连
   `WS /agent-endpoint/ws`，事件提交后推一帧指针（§3.4）。运行时用自己的外驻令牌签票
   （票只覆盖它自己那一个外驻），浏览器登录态签票才覆盖名下全部——运行时不需要有登录态。

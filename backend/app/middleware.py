@@ -21,6 +21,7 @@ from app.config import settings
 from app.database import async_session
 from app.services.infrastructure.maintenance import maintenance
 from app.utils.auth import set_current_request_ip
+from app.utils.pure.cache_headers import apply_default_cache_policy
 from app.utils.rate_limit import SlidingWindow
 
 logger = logging.getLogger(__name__)
@@ -127,6 +128,8 @@ async def request_logging_middleware(request: Request, call_next):
     # CSP（世界 HTML 依赖内联脚本，需先做 nonce 体系）、HSTS（后端只见 http，应在 TLS 终结层加）
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "no-referrer"
+    # 接口响应与重定向默认不缓存；显式声明的静态资源缓存（头像/文件）保持原样
+    apply_default_cache_policy(response.status_code, response.headers)
     if request.url.path != "/health":
         client_ip = await resolve_client_ip(request)
         logger.info(

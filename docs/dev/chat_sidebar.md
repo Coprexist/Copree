@@ -96,7 +96,7 @@ resolveSidebarMode({ resident, roomy, visibility, expand, open, listPage })
 
 ## 四、用户偏好
 
-设置页 › 聊天样式 › 「会话列表」（设置页与聊天页共用同一份存法）：
+设置页 › 个性化 › 「显示」页签 › 「会话列表」（设置页与聊天页共用同一份存法）：
 
 | 偏好 | 值 | 存储键 | 默认 |
 |---|---|---|---|

@@ -6,9 +6,9 @@ WORKDIR /app
 RUN npm install -g yarn --force
 
 COPY .yarnrc package.json yarn.lock ./
-# postinstall 会跑 scripts/patch-mdast-autolink.mjs（依赖的 Safari 补丁，见脚本头注释），
-# 补丁脚本必须先于 install 就位——否则 install 直接 MODULE_NOT_FOUND
-COPY scripts ./scripts
+# postinstall 只跑 scripts/patch-mdast-autolink.mjs（依赖的 Safari 补丁，见脚本头注释）。
+# 只复制这一个文件：其它检查脚本变动不会让依赖安装层失效（层失效会重跑数分钟的 yarn install）
+COPY scripts/patch-mdast-autolink.mjs ./scripts/patch-mdast-autolink.mjs
 RUN yarn install --frozen-lockfile
 
 COPY . .

@@ -1118,3 +1118,16 @@ effective 快照。后者留下一笔长期代价：新能力要等这个会话 
 - **第二条私信没有回复，DeepSeek 返回 400**：00:29:48 第二轮请求的历史以 assistant 消息结尾，且缺失 `reasoning_content`；日志错误为 `The reasoning_content in the thinking mode must be passed back to the API`。用原请求体复现 400，为历史 assistant 补空字符串后返回 200。修法见 `docs/dev/chat_template_compat.md` 的「历史思考回传」一节；新增 `app/utils/pure/llm_thinking.py::backfill_reasoning_content`，由 `_build_chat_payload` 在携带 tools、通道支持 thinking、未显式关闭 thinking 且非本地端点时调用。验证：`tests/test_llm_thinking.py` 9 条用例全部通过。
 - **进入会话后的滚动位置在 3 秒内闪动**：语音文稿与图片晚到导致消息高度变化；旧实现只在 React `useLayoutEffect` 中贴底，ResizeObserver 回调到 layout effect 之间隔着一次状态更新，先露出一帧偏移。修法：`frontend/src/components/ChatView.tsx` 在 ResizeObserver 回调内同步设置 `scrollTop = scrollHeight`，并观察滚动容器本身，活动提示条出现或消失时同样贴底；非贴底状态仍按 `measureCompensation` 补偿视口上方的高度差。
   **验证**：`tsc -p tsconfig.json --noEmit`、`scripts/check-scroll-anchoring.mjs`、`scripts/check-ui.mjs` 通过。
+
+## 本轮线上问题修复（2026-12-18：样式切换卡顿与页面切换缺少反馈）
+
+- **现象**：用户切换样式时界面停留在原样式，卡片没有加载状态，等待时间达到数秒；切换页面时地址已变化，旧页面继续显示且没有加载反馈。
+  **根因**：`GET /plugins` 在请求内调用全部 service 插件的 `get_status()`，其中一个插件实时访问外部平台并设置 15 秒超时；前端在点击样式后先写偏好，再等待全量插件列表返回才更新选中态，列表轮询、设置页刷新与多个标签页会并发发起该请求。页面采用组件级 `React.lazy` 加载，路由保留旧页面时不触发 `useNavigation`，项目没有全局导航反馈。
+  **修法**：
+  - 后端新增 `app/services/plugin/status.py` 与 `plugin_status_snapshots` 表：后台任务每 15 秒采集服务实例状态，单实例超时 3 秒，失败保留上一次成功详情并记录错误；PostgreSQL 使用事务级咨询锁保证单一采集者；超过 128 KB 的快照丢弃详情。
+  - `GET /plugins` 改为只读目录、全局开关、用户偏好与外观载荷，不写库、不调用插件代码、不访问外部网络，并支持 `category` 过滤；新增管理员接口 `GET /plugins/service-status` 与 `POST /plugins/service-status/refresh`。
+  - 管理台、实例配置接口与通道卡片改读快照；通道卡片在打开、切换与扫码等待期间调用 `POST /me/agents/{id}/channels/{plugin_id}/refresh-status` 显式采集。
+  - 前端外观上下文改为乐观更新：点击样式后 32 毫秒内切换本地生效状态，卡片显示处理中标记；提交失败时回滚并提示；列表请求合并，提交队列清空后延迟一次校准请求；新增纯函数断言覆盖同类别互斥与默认样式回退。
+  - 页面改用路由级 `route.lazy` 加载；新增 `NavigationFeedback` 组件，导航期间显示顶部进度条，超过 140 毫秒显示「加载中…」提示；侧边栏与移动端导航在悬停、聚焦或触摸时预取目标分包。
+  - 新增 `backend/tests/test_plugin_status.py`，覆盖列表只读、超时与异常隔离、快照大小上限、跨实例采集互斥与状态读取接口。
+  **验证**：后端相关测试 55 项通过；前端 `tsc`、全部检查脚本通过。接口实测：`GET /plugins?category=skin,palette,effect,tool` 16 毫秒，`GET /plugins/service-status` 18 毫秒，`GET /admin/plugins` 16 毫秒，`GET /me/agents/1/channels` 24 毫秒。Chrome 无头验证：点击样式后 32 毫秒切换生效状态与主题属性，提交请求 48–221 毫秒，校准请求 29 毫秒；注入提交失败后恢复原样式并显示失败提示；拦截列表分包时 80 毫秒出现顶部进度条、480 毫秒出现加载提示，放行后进入列表页；连续切换两次后最终状态为第二次选择。
