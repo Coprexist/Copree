@@ -1,12 +1,17 @@
 import { useTheme } from '../context/ThemeContext'
+import { useBubbleInk } from '../context/AppearanceContext'
 
 /**
- * 气泡底色是不是深色：自己发的气泡本身就是深色底（与页面主题无关），别人的跟随页面主题。
+ * 气泡内部配色按深色底还是浅色底：采用当前生效气泡文字色的明暗判定。
  *
- * 表格的 CSS 变量与正文彩色文字都要用它——两处各判一次的时候，深色主题下别人的消息
- * 会出现"表格按深色底、彩色文字按浅色底"的错配（实测：亮红 255 100 100 vs 深红 220 50 50）。
+ * 文字色来自样式 typography，未声明时取默认值（对方 $text-primary，自己 $bubble-ink）；
+ * 颜色无法解析时回退为：自己气泡按深色底，对方气泡跟随页面主题。
+ * 表格的 CSS 变量与正文彩色文字都要用它，避免同一气泡里两套深浅判定。
  */
 export function useBubbleDark(isMine: boolean): boolean {
   const { theme } = useTheme()
+  const ink = useBubbleInk()
+  const declared = ink ? (isMine ? ink.self : ink.face) : null
+  if (declared !== null) return declared
   return isMine || theme === 'dark'
 }

@@ -8,10 +8,12 @@ import { getStatusTextStyle, BG_ELEVATED_LIGHT, BG_ELEVATED_DARK } from '../util
 import { fmtDate, formatMessageTime } from '../utils/time'
 import { useTheme } from '../context/ThemeContext'
 import { Dialog } from './ui'
+import AvatarImage from './ui/AvatarImage'
 import RemarkField from './RemarkField'
 import RemarkName from './RemarkName'
 import { avatarInitial } from '../utils/remark'
 import { useRemark } from '../hooks/useRemarks'
+import { notifyFail, notifyOk } from '../utils/toast'
 
 interface ChannelGroupInfo {
   kind: string
@@ -112,7 +114,7 @@ export default function ProfileCard({ entityType, entityId, entityName, state, a
         navigate(`/chat/dm/${dm.session_id}`)
       }
     } catch (err: any) {
-      alert(err.message || t('error:startDmFailed'))
+      notifyFail(err.message || t('error:startDmFailed'))
     } finally {
       setSending(false)
     }
@@ -131,9 +133,9 @@ export default function ProfileCard({ entityType, entityId, entityName, state, a
       setRequestSent(true)
       setShowAddFriend(false)
       setFriendMessage('')
-      alert(t('search:addFriendSuccess'))
+      notifyOk(t('search:addFriendSuccess'))
     } catch (err: any) {
-      alert(err.message || t('search:addFriendFailed'))
+      notifyFail(err.message || t('search:addFriendFailed'))
     } finally {
       setAddingFriend(false)
     }
@@ -144,7 +146,7 @@ export default function ProfileCard({ entityType, entityId, entityName, state, a
     return (
       <Dialog onClose={onClose} className="flex items-center justify-center">
         <div
-          className="bg-elevated border border-border rounded-dialog p-6 w-full max-w-md mx-4 shadow-2xl shadow-black/30"
+          className="bg-elevated border border-border rounded-dialog p-6 w-full max-w-md mx-4 elev-2xl "
           onClick={(e) => e.stopPropagation()}
         >
           <div className="flex items-center justify-center py-8">
@@ -174,7 +176,7 @@ export default function ProfileCard({ entityType, entityId, entityName, state, a
   return (
     <Dialog onClose={onClose} className="flex items-center justify-center">
       <div
-        className="bg-elevated border border-border rounded-dialog p-6 w-full max-w-md mx-4 shadow-2xl shadow-black/30 pb-[calc(env(safe-area-inset-bottom)+1rem)] md:pb-6"
+        className="bg-elevated border border-border rounded-dialog p-6 w-full max-w-md mx-4 elev-2xl  pb-[calc(env(safe-area-inset-bottom)+1rem)] md:pb-6"
         onClick={(e) => e.stopPropagation()}
       >
         {/* 头部 */}
@@ -186,15 +188,18 @@ export default function ProfileCard({ entityType, entityId, entityName, state, a
               className={`relative w-14 h-14 ${avatarShape} flex items-center justify-center shrink-0 overflow-hidden ${
                 isGroup ? 'bg-elevated' : avatarGradient(entityType, false, true)
               }`}>
-              {avatarUrl ? (
-                <img src={avatarUrl} alt={name} className={`w-full h-full ${avatarShape} object-cover hover:opacity-80 transition-opacity`} />
-              ) : (
-                <div className={`w-full h-full ${avatarShape} flex items-center justify-center ${
-                  isGroup ? 'bg-primary-500/10' : avatarGradient(entityType, false, false)
-                }`}>
-                  <span className="text-xl font-bold text-white">{avatarInitial(remarkValue, name)}</span>
-                </div>
-              )}
+              <AvatarImage
+                src={avatarUrl}
+                alt={name}
+                className={`w-full h-full ${avatarShape} object-cover hover:opacity-80 transition-opacity`}
+                fallback={(
+                  <div className={`w-full h-full ${avatarShape} flex items-center justify-center ${
+                    isGroup ? 'bg-primary-500/10' : avatarGradient(entityType, false, false)
+                  }`}>
+                    <span className="text-xl font-bold text-white">{avatarInitial(remarkValue, name)}</span>
+                  </div>
+                )}
+              />
             </button>
             <div className="min-w-0">
               <h3 className="font-semibold text-textPrimary text-base truncate">
@@ -361,7 +366,7 @@ export default function ProfileCard({ entityType, entityId, entityName, state, a
       {/* 查看大图 */}
       {fullImg && (
         <div className="fixed inset-0 bg-black/90 z-toast flex items-center justify-center" onClick={() => setFullImg(null)}>
-          <img src={fullImg} alt="" className="max-w-[90vw] max-h-[90vh] object-contain" />
+          <AvatarImage src={fullImg} alt="" className="max-w-[90vw] max-h-[90vh] object-contain" />
           <button onClick={() => setFullImg(null)} className="icon-btn icon-btn-lg icon-btn-overlay icon-btn-pill absolute top-4 right-4" aria-label={t('common:close')} title={t('common:close')}>
             <X size={24} />
           </button>

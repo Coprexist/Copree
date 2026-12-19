@@ -241,7 +241,7 @@ export default function AuthSettingsTab() {
     if (!tpl) return null
     return (
       <div className="space-y-3">
-        <div className="text-xs text-gray-500 mb-1">
+        <div className="text-xs text-textMuted mb-1">
           <span className="font-medium">主题：</span>
           {applyPreviewVars(tpl.subject)}
         </div>
@@ -590,7 +590,7 @@ export default function AuthSettingsTab() {
       {/* ── 邮件模板预览弹窗 ── */}
       {showPreview && templates && (
         <Dialog onClose={() =>  setShowPreview(false)} className="flex items-center justify-center">
-          <div className="relative w-full max-w-3xl max-h-[90vh] bg-surface rounded-dialog border border-border shadow-2xl overflow-hidden flex flex-col" onClick={e => e.stopPropagation()}>
+          <div className="relative w-full max-w-3xl max-h-[90vh] bg-surface rounded-dialog border border-border elev-2xl overflow-hidden flex flex-col" onClick={e => e.stopPropagation()}>
             {/* 头部 */}
             <div className="flex items-center justify-between px-5 py-3 border-b border-border shrink-0">
               <h3 className="text-sm font-semibold text-textPrimary">
@@ -662,7 +662,7 @@ export default function AuthSettingsTab() {
               reqVerification ? 'bg-primary-500' : 'bg-border'
             }`}
           >
-            <span className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform ${
+            <span className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white elev-sm transition-transform ${
               reqVerification ? 'translate-x-4' : ''
             }`} />
           </button>

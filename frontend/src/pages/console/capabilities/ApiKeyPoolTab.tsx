@@ -3,7 +3,8 @@ import { api } from '../../../api/client'
 import { useT } from '../../../i18n/I18nContext'
 import { Key, Plus, Trash2, ToggleLeft, ToggleRight, Loader2, BarChart3, X } from 'lucide-react'
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, Legend } from 'recharts'
-import { Button, Dialog, IconButton, Select } from '../../../components/ui'
+import { Button, Dialog, IconButton, Select, confirmAsync } from '../../../components/ui'
+import { notifyFail, notifyOk } from '../../../utils/toast'
 
 interface Pool {
   id: number
@@ -81,12 +82,16 @@ export default function ApiKeyPoolTab() {
   useEffect(() => { loadPool() }, [])
 
   const handleRemove = async (id: number, name: string) => {
-    if (!confirm(t('admin:poolMemberRemoveConfirm').replace('{name}', name))) return
+    const ok = await confirmAsync({
+      message: t('admin:poolMemberRemoveConfirm').replace('{name}', name),
+      danger: true,
+    })
+    if (!ok) return
     try {
       await api.delete(`/admin/config-pool/members/` + id)
       loadPool()
     } catch (err: any) {
-      alert(err?.message || t('admin:deleteFailed'))
+      notifyFail(err?.message || t('admin:deleteFailed'))
     }
   }
 
@@ -96,9 +101,10 @@ export default function ApiKeyPoolTab() {
       const r = await api.post(`/admin/config-pool/members/` + id + '/test', {}) as any
       const lines = [r?.message || (r?.ok ? t('admin:testOk') : t('admin:testFailed'))]
       if (r?.models?.length) lines.push(t('admin:testModels').replace('{n}', String(r.models.length)))
-      alert(lines.join('\n'))
+      if (r?.ok) notifyOk(lines.join('\n'))
+      else notifyFail(lines.join('\n'))
     } catch (err: any) {
-      alert(err?.message || t('admin:testFailed'))
+      notifyFail(err?.message || t('admin:testFailed'))
     } finally {
       setTestingId(null)
     }
@@ -109,7 +115,7 @@ export default function ApiKeyPoolTab() {
       await api.put(`/admin/config-pool/members/` + member.id, { is_active: !member.is_active })
       loadPool()
     } catch (err: any) {
-      alert(err?.message || t('admin:operationFailed'))
+      notifyFail(err?.message || t('admin:operationFailed'))
     }
   }
 
@@ -305,7 +311,7 @@ function AddMemberModal({ onClose, onSaved }: { onClose: () => void; onSaved: ()
   return (
     <Dialog onClose={onClose} className="flex items-center justify-center">
       <div
-        className="bg-elevated border border-border rounded-dialog p-6 w-full max-w-md mx-4 shadow-2xl shadow-black/30"
+        className="bg-elevated border border-border rounded-dialog p-6 w-full max-w-md mx-4 elev-2xl "
         onClick={(e) => e.stopPropagation()}
       >
         <h3 className="text-lg font-semibold mb-1 text-textPrimary flex items-center gap-2">
@@ -394,7 +400,7 @@ function EditMemberModal({ member, onClose, onSaved }: {
   return (
     <Dialog onClose={onClose} className="flex items-center justify-center">
       <div
-        className="bg-elevated border border-border rounded-dialog p-6 w-full max-w-md mx-4 shadow-2xl shadow-black/30"
+        className="bg-elevated border border-border rounded-dialog p-6 w-full max-w-md mx-4 elev-2xl "
         onClick={(e) => e.stopPropagation()}
       >
         <h3 className="text-lg font-semibold mb-1 text-textPrimary flex items-center gap-2">
@@ -467,7 +473,7 @@ function MemberStatsModal({ memberId, onClose }: { memberId: number; onClose: ()
   return (
     <Dialog onClose={onClose} className="flex items-center justify-center overflow-y-auto">
       <div
-        className="bg-elevated border border-border rounded-dialog p-6 w-full max-w-3xl mx-4 my-8 shadow-2xl shadow-black/30 max-h-[90vh] overflow-y-auto"
+        className="bg-elevated border border-border rounded-dialog p-6 w-full max-w-3xl mx-4 my-8 elev-2xl  max-h-[90vh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between mb-4">

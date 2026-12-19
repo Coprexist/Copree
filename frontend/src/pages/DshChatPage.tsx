@@ -12,7 +12,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ArrowLeft, ArrowDown, Bot, Brain, CheckCircle2, ChevronDown, Circle, ImagePlus, Info, MessageSquare, Plus, RefreshCw, Send, Square, Terminal, XCircle, ChevronLeft, Menu } from 'lucide-react'
-import { api, fileDownloadUrl, getApiBaseUrl } from '../api/client'
+import { api, authHeaders, errorMessage, fileDownloadUrl, getApiBaseUrl } from '../api/client'
 import { useT } from '../i18n/I18nContext'
 import { useRailCollapsed } from '../hooks/useRailCollapsed'
 import { DropMask, AttachmentChips } from '../components/AttachmentChips'
@@ -532,7 +532,7 @@ export default function DshChatPage() {
     try {
       setStatus(await api.get<Status>('/admin/dsh/status'))
     } catch (e: any) {
-      setStatus({ detected: false, state: 'offline', detail: e && e.message ? e.message : String(e) })
+      setStatus({ detected: false, state: 'offline', detail: errorMessage(e) })
     }
   }, [])
 
@@ -541,7 +541,7 @@ export default function DshChatPage() {
       const data = await api.get<{ items: SessionItem[] }>('/admin/dsh/sessions')
       setSessions((data.items || []).filter((item) => isViewableSession(item.sessionId)))
     } catch (e: any) {
-      setError(e && e.message ? e.message : String(e))
+      setError(errorMessage(e))
     }
   }, [])
 
@@ -571,7 +571,7 @@ export default function DshChatPage() {
           if (cancelled) return
           if (attempt === 0) { setTimeout(() => load(1), 1500); return }
           setCommands([])
-          const detail = String(e?.detail || e?.message || '')
+          const detail = errorMessage(e)
           setCmdProblem(e?.status === 501 || !detail ? t('tool:dsh.cmd.unavailable') : detail)
         })
     }
@@ -630,11 +630,11 @@ export default function DshChatPage() {
     // 为什么不能只开一次：DSH 的提问/审批是阻塞式的，流悄悄断掉页面就再也收不到请求，人会一直卡着。
     void streamSse({
       url: getApiBaseUrl() + '/admin/dsh/stream?sessionId=' + encodeURIComponent(sessionId),
-      headers: { Authorization: 'Bearer ' + localStorage.getItem('access_token') },
+      headers: authHeaders(),
       signal: controller.signal,
       onRetry: () => setNotice(t('tool:dsh.reconnect')),
       // 只有压根连不上才走到这里（未注册/未同意/鉴权失败）：说清原因，别留一个空白的对话页
-      onError: (e: any) => setError(e && e.message ? e.message : String(e)),
+      onError: (e) => setError(errorMessage(e)),
       onFrame: (frame: any) => {
         // 除了快照与"这一轮结束"，任何一帧都说明这一轮还在跑：让按钮的「排队 / 插队」
         // 跟真实状态走，而不是等下一次 prompt 回来才更新
@@ -694,7 +694,7 @@ export default function DshChatPage() {
       loadSessions()
     } catch (e: any) {
       setBusy(false)
-      setError(e && e.message ? e.message : String(e))
+      setError(errorMessage(e))
     }
   }, [attachSupport, sessionId, sessions, loadSessions])
 
@@ -721,7 +721,7 @@ export default function DshChatPage() {
       if (res.result === 'error') settle('error', res.text || t('tool:dsh.cmd.failed'))
       else settle('ok', res.text || t('tool:dsh.cmd.done'))
     } catch (e: any) {
-      settle('error', e && e.message ? e.message : String(e))
+      settle('error', errorMessage(e))
     }
   }, [sessionId, t])
 
@@ -782,8 +782,8 @@ export default function DshChatPage() {
     try {
       await api.post('/admin/dsh/answer', { id: ask.id, ...payload })
       setAsks((prev) => prev.filter((a) => a.id !== ask.id))
-    } catch (e: any) {
-      setError(e && e.message ? e.message : String(e))
+    } catch (e) {
+      setError(errorMessage(e))
     }
   }
 
@@ -847,7 +847,7 @@ export default function DshChatPage() {
       {/* ═══ 左栏：DSH 会话（放大后的群视界对话同构——会话在左，对话占满其余） ═══ */}
       {!railCollapsed && (
       <aside className="hidden md:flex w-60 shrink-0 flex-col border-r border-border bg-surface">
-        <div className="top-bar flex items-center gap-1.5 px-3 h-14 shrink-0">
+        <div className="top-bar top-bar-nav flex items-center gap-1.5 h-14 shrink-0">
           <MessageSquare size={13} className="text-textMuted shrink-0" />
           <span className="text-xs font-medium text-textSecondary flex-1 truncate">{t('tool:dsh.sessions')}</span>
           <span className="text-3xs text-textMuted shrink-0">{sessions.length}</span>
@@ -902,7 +902,7 @@ export default function DshChatPage() {
           而群视界放大版里这一列就是 bg-surface —— 两处必须同一层白 */}
       <section className="flex-1 min-w-0 flex flex-col bg-surface">
         {/* 顶栏：全站同一个顶部条（.top-bar），与聊天头部等高同阴影 */}
-        <div className="top-bar flex items-center gap-2 px-3 h-14 shrink-0">
+        <div className="top-bar top-bar-nav flex items-center gap-2 h-14 shrink-0">
           {railCollapsed && (
             <button
               onClick={toggleRail}
@@ -1038,7 +1038,7 @@ export default function DshChatPage() {
             </p>
           )}
           <div
-            className="glass-float mx-auto w-full"
+            className="glass-float glass-float--input mx-auto w-full"
             style={{ maxWidth: `calc(var(${CONTENT_W_VAR}) + 32px)` }}
           >
             {/* ui-standard-ignore: 对话输入区（浮层玻璃底内的透明 textarea），边框与底色由浮层承担 */}

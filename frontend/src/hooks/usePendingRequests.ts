@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { emit, on } from '../utils/events'
 import { api } from '../api/client'
 
 /** 轮询兜底周期：别人发来的申请靠它，自己处理完靠广播即时刷新 */
@@ -9,11 +10,9 @@ export const REQUESTS_POLL_MS = 30_000
  * 只靠轮询，处理完最多滞后一个周期；就地广播一次，所有入口共用同一个 hook 一起刷新。
  * 名字不再带"好友"——申请列表里还有入群申请与成员邀请审批。
  */
-export const REQUESTS_CHANGED = 'requests-changed'
-
 /** 任何会改变待处理申请数量的写操作完成后调用（接受/拒绝/撤回/发送/审批）。 */
 export function notifyRequestsChanged(): void {
-  window.dispatchEvent(new Event(REQUESTS_CHANGED))
+  emit('requests:changed')
 }
 
 /** 申请列表条目。kind 决定分区与审批动作，字段口径由后端 /requests/pending 统一给出。 */
@@ -61,11 +60,11 @@ export function usePendingRequests(): number {
     fetchCount()
     const iv = setInterval(fetchCount, REQUESTS_POLL_MS)
     // 轮询是兜底（别人发来时用），本地处理完靠广播即时刷新
-    window.addEventListener(REQUESTS_CHANGED, fetchCount)
+    const off = on('requests:changed', fetchCount)
     return () => {
       mounted = false
       clearInterval(iv)
-      window.removeEventListener(REQUESTS_CHANGED, fetchCount)
+      off()
     }
   }, [])
 

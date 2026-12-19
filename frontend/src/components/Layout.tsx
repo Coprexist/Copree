@@ -1,4 +1,5 @@
-import { useState, useEffect, Suspense } from 'react'
+import { useState, useEffect, Suspense, useMemo } from 'react'
+import { emit, on } from '../utils/events'
 import { Outlet, useLocation } from 'react-router-dom'
 import Sidebar from './Sidebar'
 import MobileNav from './MobileNav'
@@ -7,15 +8,19 @@ import BalancePromptModal from './BalancePromptModal'
 import { useDesktopNotification } from '../hooks/useDesktopNotification'
 import { useNotificationSocket } from '../hooks/useNotificationSocket'
 import NotificationToasts from './NotificationToasts'
+import NavigationFeedback from './NavigationFeedback'
 import { Wrench, X } from 'lucide-react'
 import { showsBottomNav, scrollsInMain } from '../utils/pageRegistry'
-import { loadFromStorage, apply } from '../utils/cssFilters'
 import { isEmbedded } from '../embed/bridge'
 import { useAuth } from '../context/AuthContext'
+import { useAppearance } from '../context/AppearanceContext'
+import { useTheme } from '../context/ThemeContext'
+import { effectiveStylePlugin } from '../utils/appearance/types'
+import { computePageVars } from '../utils/appearance/apply'
+import { pageIdFromPath } from '../utils/appearance/pages'
 import UpdateBanner from './UpdateBanner'
 import AdminReleaseNotesPrompt from './AdminReleaseNotesPrompt'
-import { APP_READY_EVENT, APP_DATA_READY_EVENT } from './EnterTransition'
-import { Dialog } from './ui'
+import { Dialog, PromptHost, ToastHost } from './ui'
 
 /** 嵌入模式（?embed=1）：隐藏本应用侧边栏/移动导航，只渲染对话内容，由宿主提供导航与外壳 */
 const EMBED = isEmbedded()
@@ -33,6 +38,12 @@ export default function Layout() {
   const [imgError, setImgError] = useState(false)
   const location = useLocation()
   const { user } = useAuth()
+  const { plugins: appearancePlugins } = useAppearance()
+  const { theme: uiTheme } = useTheme()
+  // 页面级主题：页面标识写入 [data-page]，页面覆盖变量写到同一节点；theme.css 据此限定页面。
+  const pageId = pageIdFromPath(location.pathname)
+  const activeStyle = effectiveStylePlugin(appearancePlugins)?.style ?? null
+  const pageVars = useMemo(() => computePageVars(pageId, uiTheme, activeStyle), [pageId, uiTheme, activeStyle])
 
   // 告诉过场「主界面画好了」：紫幕上的「正在载入……」据此收尾（见 EnterTransition）。
   // 等两帧：第一帧 React 提交完 DOM，第二帧浏览器真的画出来了。
@@ -42,11 +53,11 @@ export default function Layout() {
     let b = 0
     a = requestAnimationFrame(() => {
       b = requestAnimationFrame(() => {
-        window.dispatchEvent(new Event(APP_READY_EVENT))
+        emit('app:ready')
         // 不是聊天页就没有「首屏数据」可等（新用户会被送去 /setup、控制台也有自己的壳），
         // 立刻放行——否则紫幕要白等到 4 秒的兜底
         if (!/^\/chat(\/|$)/.test(location.pathname)) {
-          window.dispatchEvent(new Event(APP_DATA_READY_EVENT))
+          emit('app:data-ready')
         }
       })
     })
@@ -57,11 +68,6 @@ export default function Layout() {
   }, [])
 
   // 魔视界：首屏渲染完成后恢复 CSS 滤镜
-  useEffect(() => {
-    const p = loadFromStorage()
-    if (p) apply(p)
-  }, [])
-
   useEffect(() => {
     const fetchMsg = async () => {
       try {
@@ -111,15 +117,15 @@ export default function Layout() {
       setSoftOnce(!!d.soft_once)
       if (d.hard_title) setHardText({ title: d.hard_title, body: d.hard_body||'', color: d.hard_color||'#f59e0b', textColor: d.hard_text_color||'#ffffff', image: d.hard_image||'', style: d.hard_style||'popup' })
     }
-    const h1 = async (e?: CustomEvent) => {
+    const h1 = async (detail?: { msg?: any; detail?: string }) => {
       localStorage.setItem('_maint_hard_visible', '1')
       setImgError(false)
       // 优先用事件带的数据（含全量 msg），其次读 API
-      const m = e?.detail?.msg
+      const m = detail?.msg
       if (m?.hard_title) {
         applyHardData(m)
-      } else if (e?.detail?.detail) {
-        setHardText({ title: '服务器维护中', body: e.detail.detail, color: '#f59e0b', textColor: '#ffffff', image: '', style: 'popup' })
+      } else if (detail?.detail) {
+        setHardText({ title: '服务器维护中', body: detail.detail, color: '#f59e0b', textColor: '#ffffff', image: '', style: 'popup' })
       } else await fetchMsg()
       // 用户本会话已手动关闭 → 不强制弹出（503 持续触发时不再打扰）
       if (!sessionStorage.getItem('maint_hard_dismissed')) setMaintenance(true)
@@ -133,12 +139,12 @@ export default function Layout() {
       localStorage.removeItem('_maint_detected')
       setMaintenance(false); setSoftMaintenance(false)
     }
-    const hWs = (e: CustomEvent) => {
-      const { mode, msg } = e.detail
+    const hWs = (payload: { mode: string; msg?: any }) => {
+      const { mode, msg } = payload
       if (mode === 'hard') {
         // 管理员重新开启硬维护 → 强制重新显示（即使本会话曾手动关闭）
         sessionStorage.removeItem('maint_hard_dismissed')
-        h1({ detail: { msg } } as any)
+        void h1({ msg })
       }
       else if (mode === 'soft') {
         // 管理员重新开启软维护 → 清除"本会话已忽略"标记，让提示重新出现
@@ -152,21 +158,19 @@ export default function Layout() {
       // 管理员保存维护文案后：立即刷新权威状态，改完马上能看到（不等 30s 轮询）
       fetchMsg()
     }
-    window.addEventListener('maintenance-mode' as any, h1 as any)
-    window.addEventListener('maintenance-soft' as any, h2 as any)
-    window.addEventListener('maintenance-cleared', hClear)
-    window.addEventListener('ws-maintenance-update' as any, hWs as any)
-    window.addEventListener('maintenance-saved', hSaved)
+    const offs = [
+      on('maintenance:hard', (payload) => { void h1(payload) }),
+      on('maintenance:soft', h2),
+      on('maintenance:cleared', hClear),
+      on('maintenance:ws', hWs),
+      on('maintenance:saved', hSaved),
+    ]
     // 权威状态轮询：修复刷新不恢复 / 非聊天页收不到 WS 广播的问题
     fetchMsg()
     const poll = setInterval(fetchMsg, 30_000)
     return () => {
       clearInterval(poll)
-      window.removeEventListener('maintenance-mode' as any, h1 as any)
-      window.removeEventListener('maintenance-soft' as any, h2 as any)
-      window.removeEventListener('maintenance-cleared', hClear)
-      window.removeEventListener('ws-maintenance-update' as any, hWs as any)
-      window.removeEventListener('maintenance-saved', hSaved)
+      offs.forEach((off) => off())
     }
   }, [])
 
@@ -192,7 +196,7 @@ export default function Layout() {
   // 沉浸界面：悬浮图标切换侧边栏（覆盖式，不挤压世界画面）
   const [sidebarOverlay, setSidebarOverlay] = useState(false)
   const [floatingIconHidden, setFloatingIconHidden] = useState(false)
-  useEffect(() => { setSidebarOverlay(false); setFloatingIconHidden(false) }, [location.pathname])
+  useEffect(() => { setSidebarOverlay(false); setFloatingIconHidden(false); setDrawerOpen(false) }, [location.pathname])
 
   // 世界代码 → 宿主 UI 桥（window.WorldUI，postMessage）：控制侧边栏/悬浮图标
   useEffect(() => {
@@ -212,7 +216,15 @@ export default function Layout() {
   }, [])
 
   return (
-    <div className="flex h-dvh overflow-hidden bg-canvas">
+    <div className="app-shell flex h-dvh overflow-hidden bg-canvas" data-page={pageId ?? undefined} style={pageVars}>
+      {/* 主题场景层：主题 CSS 将 .theme-scene 设为 display: block 后绘制背景与装饰。
+          默认不显示，经典主题下不产生背景绘制。 */}
+      <div className="theme-scene" aria-hidden="true">
+        <div className="theme-scene-layer" />
+        <div className="theme-scene-layer" />
+        <div className="theme-scene-layer" />
+      </div>
+      <NavigationFeedback />
       {/* ── 桌面端侧栏（沉浸界面默认收起；嵌入模式不渲染） ── */}
       {!EMBED && !hideSidebar && (
         <div className="hidden md:block shrink-0">
@@ -228,7 +240,7 @@ export default function Layout() {
             <div className="fixed inset-0 z-overlay" onClick={() => setSidebarOverlay(false)} />
             {/* 覆盖式侧边栏：flex 容器宽度跟随侧边栏（含其内部折叠），收起标签固定在右缘 */}
             <div className="fixed inset-y-0 left-0 z-drawer flex">
-              <div className="h-full shadow-2xl border-r border-border">
+              <div className="h-full elev-2xl border-r border-border">
                 <Sidebar translucent onClose={() => setSidebarOverlay(false)} />
               </div>
               <button
@@ -244,7 +256,7 @@ export default function Layout() {
           // ui-standard-ignore: 贴边竖条把手（侧边栏展开），不是按钮形态
           <button
             onClick={() => setSidebarOverlay(true)}
-            className="fixed left-0 top-1/2 -translate-y-1/2 z-modal flex items-center px-1 py-6 rounded-r-xl bg-surface border border-l-0 border-border text-textMuted hover:text-textPrimary hover:bg-elevated shadow-lg transition-colors"
+            className="fixed left-0 top-1/2 -translate-y-1/2 z-modal flex items-center px-1 py-6 rounded-r-xl bg-surface border border-l-0 border-border text-textMuted hover:text-textPrimary hover:bg-elevated elev-lg transition-colors"
             title="显示侧边栏"
           >
             »
@@ -261,13 +273,15 @@ export default function Layout() {
       )}
 
       {/* ── 移动端抽屉（嵌入模式不渲染） ── */}
+      {/* 关闭时卸载内部 Sidebar 并隐藏容器：搜索框的非空查询与清除按钮不留在 DOM 中 */}
       {!EMBED && (
       <div
+        aria-hidden={!drawerOpen}
         className={`md:hidden fixed inset-y-0 left-0 z-modal w-72 transform transition-transform duration-250 ${
-          drawerOpen ? 'translate-x-0' : '-translate-x-full'
+          drawerOpen ? 'translate-x-0' : '-translate-x-full invisible'
         }`}
       >
-        <Sidebar mobile onClose={() => setDrawerOpen(false)} />
+        {drawerOpen && <Sidebar mobile onClose={() => setDrawerOpen(false)} />}
       </div>
       )}
 
@@ -283,7 +297,7 @@ export default function Layout() {
         {/* pb-nav = 悬浮胶囊占的高度（见 index.css）：内容照常从胶囊下面穿过，滚到底时
             最后一条停在胶囊上沿。只有内容真在 main 里滚的页面才挂（见 scrollsInMain）；
             页面自带滚动容器的，余量归它自己，main 再挂一段就只会把内容盒压矮。 */}
-        <main className={`flex-1 min-h-0 min-w-0 bg-canvas ${hideNav ? 'overflow-hidden' : `overflow-y-auto ${scrollsInMain(location.pathname) ? 'pb-nav' : ''}`}`}>
+        <main className={`app-main flex-1 min-h-0 min-w-0 bg-canvas ${hideNav ? 'overflow-hidden' : `overflow-y-auto ${scrollsInMain(location.pathname) ? 'pb-nav' : ''}`}`}>
           <Suspense fallback={
             <div className="flex items-center justify-center h-64">
               <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary-500" />
@@ -302,6 +316,10 @@ export default function Layout() {
       {/* ── 全局弹窗 ── */}
       <BalancePromptModal />
 
+      {/* 全局轻提示与输入弹窗 */}
+      <ToastHost />
+      <PromptHost />
+
       {/* 站内新消息弹窗（右下角浮层） */}
       <NotificationToasts items={notifications.items} onDismiss={notifications.dismiss} />
 
@@ -317,7 +335,7 @@ export default function Layout() {
       {/* 软维护——弹窗（关闭后本会话不再弹，除非管理员重新开启） */}
       {softMaintenance && !(softOnce && sessionStorage.getItem('maint_soft_done')) && !sessionStorage.getItem('maint_soft_dismissed') && softStyle === 'popup' && (
         <Dialog onClose={() =>  { setSoftMaintenance(false); sessionStorage.setItem('maint_soft_dismissed', '1') } } layer="toast" className="flex items-center justify-center p-4">
-          <div className="bg-surface rounded-card p-5 max-w-xs w-full text-center shadow-xl border border-border/50" onClick={e => e.stopPropagation()}>
+          <div className="bg-surface rounded-card p-5 max-w-xs w-full text-center elev-xl border border-border/50" onClick={e => e.stopPropagation()}>
             <div className="text-sm mb-3">{softText}</div>
             <button onClick={() => { setSoftMaintenance(false); sessionStorage.setItem('maint_soft_dismissed', '1') }}
               className="btn btn-sm font-medium" style={{ backgroundColor: softColor, color: softTextColor }}>知道了</button>
@@ -337,7 +355,7 @@ export default function Layout() {
       {/* 硬维护——弹窗 */}
       {maintenance && hardText.style !== 'banner' && (
         <div className="fixed inset-0 z-toast flex items-center justify-center bg-black/60 p-4">
-          <div className="bg-surface rounded-card p-6 max-w-sm w-full text-center shadow-xl border border-border/50">
+          <div className="bg-surface rounded-card p-6 max-w-sm w-full text-center elev-xl border border-border/50">
             <Wrench size={36} className="mx-auto mb-3" style={{ color: hardText.color }} />
             <h2 className="text-base font-semibold mb-2" style={{ color: hardText.color }}>{hardText.title}</h2>
             <p className="text-sm text-textSecondary mb-4">{hardText.body}</p>

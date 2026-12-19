@@ -235,7 +235,7 @@ export default function ScenarioCard({
       {picking && (
         <Dialog onClose={() => setPicking(false)} className="flex items-center justify-center">
           <div
-            className="bg-elevated border border-border rounded-dialog p-4 w-full max-w-sm mx-4 shadow-2xl shadow-black/30"
+            className="bg-elevated border border-border rounded-dialog p-4 w-full max-w-sm mx-4 elev-2xl "
             onClick={(e) => e.stopPropagation()}
           >
             <h2 className="text-base font-semibold text-textPrimary">{t('apiConfig:scenarioPickTitle')}</h2>

@@ -2,6 +2,7 @@ import { ReactNode, useId } from 'react'
 import { X } from 'lucide-react'
 import IconButton from './IconButton'
 import Dialog from './Dialog'
+import { useT } from '../../i18n/I18nContext'
 
 /**
  * 统一 Modal 弹窗组件（全站唯一弹窗底座）
@@ -58,6 +59,7 @@ export default function Modal({
   mobileFullscreen = false,
 }: ModalProps) {
   const titleId = useId()
+  const t = useT()
 
   if (!open) return null
   const withClose = showClose ?? true
@@ -67,12 +69,13 @@ export default function Modal({
     <Dialog
       onClose={onClose}
       closeOnOverlay={closeOnOverlay}
+      ariaLabelledBy={title ? titleId : undefined}
       backdrop={backdropClassName}
       className={`flex items-center justify-center ${mobileFullscreen ? 'p-0 md:p-4' : 'p-4'}`}
     >
       {/* 卡片 */}
       <div
-        className={`relative w-full ${width || SIZE_CLASS[size]} bg-surface border border-border rounded-dialog shadow-2xl max-h-[85vh] flex flex-col ${
+        className={`relative w-full ${width || SIZE_CLASS[size]} bg-surface border border-border rounded-dialog elev-2xl max-h-[85vh] flex flex-col ${
           mobileFullscreen ? 'max-md:h-[100dvh] max-md:max-h-none max-md:max-w-none max-md:rounded-none max-md:border-0' : ''
         }`}
       >
@@ -81,7 +84,7 @@ export default function Modal({
             <h3 id={title ? titleId : undefined} className="font-semibold text-textPrimary text-sm flex items-center gap-2 min-w-0">
               {title}
             </h3>
-            {withClose && <IconButton icon={<X size={18} />} label="关闭" onClick={onClose} className="-mr-2" />}
+            {withClose && <IconButton icon={<X size={18} />} label={t('common:close')} onClick={onClose} className="-mr-2" />}
           </div>
         )}
         <div className={`px-5 py-4 overflow-y-auto flex-1 ${bodyClassName}`}>{children}</div>

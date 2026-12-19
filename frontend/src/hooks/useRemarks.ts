@@ -6,6 +6,7 @@
  * 写入后就地更新并广播，四个消费者同步——形状与 useChatLists 同源（sync external store）。
  */
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
+import { emit } from '../utils/events'
 import { api } from '../api/client'
 
 export type RemarkTarget = 'group' | 'user'
@@ -77,7 +78,7 @@ export function useRemark(targetType: RemarkTarget, targetId: number): UseRemark
       else store.delete(remarkKey(targetType, targetId))
       notify()
       // 会话列表优先显示备注：存完让它重拉一次（列表不读这个 store）
-      window.dispatchEvent(new CustomEvent('groupListRefresh'))
+      emit('group:list-changed')
     } finally {
       setSaving(false)
     }

@@ -1,9 +1,11 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect } from 'react'
+import { emit, on } from '../utils/events'
 import { useNavigate } from 'react-router-dom'
 import { X, AlertTriangle, Key } from 'lucide-react'
 import { api } from '../api/client'
 import { useT } from '../i18n/I18nContext'
 import { Dialog } from './ui'
+import { notifyFail } from '../utils/toast'
 
 interface BalancePromptData {
   agent_id: number
@@ -11,10 +13,8 @@ interface BalancePromptData {
   session_id: string
 }
 
-export const BALANCE_PROMPT_EVENT = 'balance-prompt'
-
 export function dispatchBalancePrompt(data: BalancePromptData) {
-  window.dispatchEvent(new CustomEvent(BALANCE_PROMPT_EVENT, { detail: data }))
+  emit('balance:prompt', data)
 }
 
 export default function BalancePromptModal() {
@@ -23,14 +23,7 @@ export default function BalancePromptModal() {
   const [prompt, setPrompt] = useState<BalancePromptData | null>(null)
   const [loading, setLoading] = useState(false)
 
-  const handleEvent = useCallback((e: Event) => {
-    setPrompt((e as CustomEvent).detail as BalancePromptData)
-  }, [])
-
-  useEffect(() => {
-    window.addEventListener(BALANCE_PROMPT_EVENT, handleEvent)
-    return () => window.removeEventListener(BALANCE_PROMPT_EVENT, handleEvent)
-  }, [handleEvent])
+  useEffect(() => on('balance:prompt', (data) => setPrompt(data)), [])
 
   const handleConfirm = async () => {
     if (!prompt) return
@@ -39,7 +32,7 @@ export default function BalancePromptModal() {
       await api.post('/dm/continue-with-own-key', { session_id: prompt.session_id })
       navigate(`/chat/dm/${prompt.session_id}`)
     } catch (err: any) {
-      alert(err.message || '操作失败')
+      notifyFail(err.message || '操作失败')
     } finally {
       setLoading(false)
       setPrompt(null)
@@ -55,7 +48,7 @@ export default function BalancePromptModal() {
   return (
     <Dialog onClose={handleCancel} layer="max" className="flex items-center justify-center">
       <div
-        className="bg-elevated border border-border rounded-dialog p-6 w-full max-w-sm mx-4 shadow-2xl shadow-black/30 animate-fade-in"
+        className="bg-elevated border border-border rounded-dialog p-6 w-full max-w-sm mx-4 elev-2xl  animate-fade-in"
         onClick={e => e.stopPropagation()}
       >
         <div className="flex items-start gap-3 mb-4">

@@ -41,7 +41,8 @@ async function fetchRuntimeInfo(): Promise<RuntimeInfo> {
         distribution: typeof data?.distribution === 'string' ? data.distribution : '',
       }
     } catch {
-      cached = EMPTY            // 网络/解析失败：这一次不显示，下次组件挂载再试
+      // 网络或解析失败不写入缓存：本次返回空值，下次组件挂载时重试
+      cached = null
     } finally {
       inflight = null
     }

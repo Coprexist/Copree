@@ -1,11 +1,12 @@
 // OpenCLI：配置 / 授权 AI / 命令 / 日志
 
 import { useState, useEffect } from 'react'
-import { Button, ListPanel, UnderlineTabs } from '../../../components/ui'
+import { Button, ListPanel, UnderlineTabs, confirmAsync } from '../../../components/ui'
 import { api } from '../../../api/client'
 import Toggle from '../../../components/Toggle'
 import { useT, useLang } from '../../../i18n/I18nContext'
 import { fmtDateTime } from '../../../utils/time'
+import { notifyFail, notifyOk } from '../../../utils/toast'
 
 export default function OpenCLITab() {
   const t = useT()
@@ -55,7 +56,7 @@ function OpenCLIConfigSection() {
         default_rate_limit_per_minute: rate,
         timeout_seconds: timeout,
       })
-      alert(t('admin:saveSuccess'))
+      notifyOk(t('admin:saveSuccess'))
     } catch (err) { console.error(err) }
     setSaving(false)
   }
@@ -212,10 +213,10 @@ function OpenCLICommandsSection() {
     setAddingPresets(true)
     try {
       const result = await api.post('/admin/opencli/commands/presets')
-      alert(result.message || t('admin:presetsAddComplete'))
+      notifyOk(result.message || t('admin:presetsAddComplete'))
       load()
     } catch (err: any) {
-      alert(err.message || t('admin:presetsAddFailed'))
+      notifyFail(err.message || t('admin:presetsAddFailed'))
     }
     setAddingPresets(false)
   }
@@ -236,7 +237,11 @@ function OpenCLICommandsSection() {
   }
 
   const handleDelete = async (id: number) => {
-    if (!confirm(t('admin:confirmDeletePoolKey').replace('{name}', ''))) return
+    const ok = await confirmAsync({
+      message: t('admin:confirmDeletePoolKey').replace('{name}', ''),
+      danger: true,
+    })
+    if (!ok) return
     await api.delete(`/admin/opencli/commands/${id}`)
     load()
   }

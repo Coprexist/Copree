@@ -14,10 +14,18 @@
     "guard:check": "node scripts/check-route-guard.mjs",
     "realtime:check": "node scripts/check-realtime-voice.mjs",
     "upload:check": "node scripts/check-upload-progress.mjs",
+    "service:check": "node scripts/check-service-status.mjs",
     "scroll:check": "node scripts/check-scroll-anchoring.mjs",
     "ui:check:update": "node scripts/check-ui.mjs --update",
     "proxy:check": "node scripts/check-proxy-prefixes.mjs",
-    "postinstall": "node scripts/patch-mdast-autolink.mjs"
+    "postinstall": "node scripts/patch-mdast-autolink.mjs",
+    "appearance:check": "node scripts/check-appearance.mjs",
+    "effects:check": "node scripts/check-effects.mjs",
+    "reply:check": "node scripts/check-reply-preview.mjs",
+    "avatar:check": "node scripts/check-avatar.mjs",
+    "pairing:check": "node scripts/check-channel-pairing.mjs",
+    "endpoint:check": "node scripts/check-agent-endpoint.mjs",
+    "dnd:check": "node scripts/check-dnd.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.11.1",

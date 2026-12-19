@@ -9,6 +9,7 @@
  * 后端加一个场景，这里自动多一张卡，不需要改这个文件。
  */
 import { useCallback, useEffect, useState } from 'react'
+import { on } from '../../utils/events'
 import { api, errorText } from '../../api/client'
 import { useT } from '../../i18n/I18nContext'
 import type { ApiKind, ApiProvider } from './types'
@@ -64,9 +65,7 @@ export default function DefaultConfigSection() {
 
   // 厂商 / 配置档在别的页签里改过（新建、删除），这里要跟着变
   useEffect(() => {
-    const onChanged = () => { void load() }
-    window.addEventListener('api-config-changed', onChanged)
-    return () => window.removeEventListener('api-config-changed', onChanged)
+    return on('api-config:changed', () => { void load() })
   }, [load])
 
   const text = (key: string) => SCENARIO_TEXT[key] || { name: key, desc: '' }

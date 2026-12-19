@@ -39,7 +39,7 @@ export const NAV_TONES: Record<NavTone, {
   mint: { from: '#99f6e4', to: '#0d9488', label: 'text-mint-400' },
   accent: { from: '#fde68a', to: '#d97706', label: 'text-accent-400' },
   rose: { from: '#fecdd3', to: '#e11d48', label: 'text-rose-400' },
-  slate: { from: '#e2e8f0', to: '#94a3b8', label: 'text-slate-300' },
+  slate: { from: '#e2e8f0', to: '#94a3b8', label: 'text-textMuted' },
 }
 
 export interface NavItem {
@@ -99,8 +99,8 @@ export const adminNavItem: NavItem = {
 export const navLinkClass = ({ isActive }: { isActive: boolean }) =>
   `flex items-center gap-3 px-3 py-2.5 mx-2 rounded-card text-sm font-medium transition-all duration-200 ${
     isActive
-      ? 'bg-primary-500/15 text-primary-600 dark:text-primary-300'
-      : 'text-textSecondary hover:text-textPrimary hover:bg-elevated'
+      ? 'bg-listActive text-listActiveInk'
+      : 'text-textSecondary hover:text-textPrimary hover:bg-listHover'
   }`
 
 /**
@@ -109,6 +109,6 @@ export const navLinkClass = ({ isActive }: { isActive: boolean }) =>
 export const navIconClass = ({ isActive }: { isActive: boolean }) =>
   `flex items-center justify-center w-10 h-10 rounded-card transition-all duration-200 ${
     isActive
-      ? 'bg-primary-500/15 text-primary-600 dark:text-primary-300'
-      : 'text-textSecondary hover:text-textPrimary hover:bg-elevated'
+      ? 'bg-listActive text-listActiveInk'
+      : 'text-textSecondary hover:text-textPrimary hover:bg-listHover'
   }`

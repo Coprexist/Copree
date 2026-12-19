@@ -5,59 +5,55 @@
  *
  * 用法：
  *   1. 在 pages/ 下创建组件
- *   2. 在此文件 import 并添加到 registerRoutes() 数组
+ *   2. 在此文件 import 并添加到 getProtectedRoutes() 数组
  *   3. App.tsx 自动扫描注册
  *
- * 代码分割：非首屏页面用 React.lazy 延迟加载，减小初始 JS 体积
+ * 代码分割：非首屏页面使用路由级 lazy 加载。导航期间 React Router 进入
+ * loading 状态，Layout 的 NavigationFeedback 据此显示顶部进度条与加载提示。
  */
 import type { RouteObject } from 'react-router-dom'
 import { Navigate } from 'react-router-dom'
-import { lazy, type ComponentType, type ReactNode } from 'react'
+import { type ComponentType, type ReactNode } from 'react'
 import { isEmbedded } from '../embed/bridge'
 import { useAuth } from '../context/AuthContext'
 import LoginPage from '../pages/LoginPage'
 // ChatPage 首屏常用，保持急加载
 import ChatPage from '../pages/ChatPage'
 
-// ── 延迟加载的非首屏页面 ──
-const DMPage = lazy(() => import('../pages/DMPage'))
-const AgentsPage = lazy(() => import('../pages/AgentsPage'))
-const AgentCreatePage = lazy(() => import('../pages/AgentCreatePage'))
-const AgentDetailPage = lazy(() => import('../pages/AgentDetailPage'))
-const SettingsPage = lazy(() => import('../pages/SettingsPage'))
-const MePage = lazy(() => import('../pages/MePage'))
-const StoragePage = lazy(() => import('../pages/StoragePage'))
-const UsagePage = lazy(() => import('../pages/UsagePage'))
-const ConsolePage = lazy(() => import('../pages/console/ConsolePage'))
-const ListPage = lazy(() => import('../pages/ListPage'))
-const SetupPage = lazy(() => import('../pages/SetupPage'))
-const ManualPage = lazy(() => import('../pages/ManualPage'))
-const InstanceSetupPage = lazy(() => import('../pages/InstanceSetupPage'))
-const LocalModelPage = lazy(() => import('../pages/LocalModelPage'))
-const WorldsPage = lazy(() => import('../pages/WorldsPage'))
-const MarketPage = lazy(() => import('../pages/MarketPage'))
-const MarketPublishPage = lazy(() => import('../pages/MarketPublishPage'))
-const WorldDesignPage = lazy(() => import('../pages/WorldDesignPage'))
-const WorldViewPage = lazy(() => import('../pages/WorldViewPage'))
-const StudyRoomPage = lazy(() => import('../pages/StudyRoomPage'))
-const DshChatPage = lazy(() => import('../pages/DshChatPage'))
+type PageModule = { default: ComponentType<any> }
 
-// ── 路由定义类型 ──
-
-export interface RouteDef {
-  /** 路由路径（相对于父路由，不加前导 /） */
-  path?: string
-  /** 页面组件（自动注入，无需 JSX） */
-  Component?: ComponentType<any>
-  /** 如果是重定向，指定目标路径 */
-  redirect?: string
-  /** 仅管理员可见 */
-  adminOnly?: boolean
-  /** 是否为 index 路由 */
-  index?: boolean
-  /** 嵌套子路由 */
-  children?: RouteDef[]
+/**
+ * 路由级懒加载：返回 React Router 的 lazy 处理函数。
+ * 模块解析计入导航加载阶段，useNavigation 因此可以感知并显示切换反馈。
+ */
+export function routeLazy(loader: () => Promise<PageModule>) {
+  return async () => ({ Component: (await loader()).default })
 }
+
+// 页面加载器只定义一次：路由注册与悬停预取共用同一份导入函数，浏览器模块缓存复用结果。
+const loaders = {
+  dm: () => import('../pages/DMPage'),
+  agents: () => import('../pages/AgentsPage'),
+  agentCreate: () => import('../pages/AgentCreatePage'),
+  agentDetail: () => import('../pages/AgentDetailPage'),
+  settings: () => import('../pages/SettingsPage'),
+  me: () => import('../pages/MePage'),
+  storage: () => import('../pages/StoragePage'),
+  usage: () => import('../pages/UsagePage'),
+  console: () => import('../pages/console/ConsolePage'),
+  list: () => import('../pages/ListPage'),
+  setup: () => import('../pages/SetupPage'),
+  manual: () => import('../pages/ManualPage'),
+  instanceSetup: () => import('../pages/InstanceSetupPage'),
+  localModel: () => import('../pages/LocalModelPage'),
+  worlds: () => import('../pages/WorldsPage'),
+  market: () => import('../pages/MarketPage'),
+  marketPublish: () => import('../pages/MarketPublishPage'),
+  worldDesign: () => import('../pages/WorldDesignPage'),
+  worldView: () => import('../pages/WorldViewPage'),
+  study: () => import('../pages/StudyRoomPage'),
+  dsh: () => import('../pages/DshChatPage'),
+} satisfies Record<string, () => Promise<PageModule>>
 
 // ── 内置路由守卫 ──
 
@@ -136,6 +132,40 @@ export function scrollsInMain(pathname: string): boolean {
   return MAIN_SCROLL_PATHS.some((p) => pathname === p || pathname.startsWith(p + '/'))
 }
 
+/** 管理员路由：先解析页面分包，再把页面放进角色守卫。 */
+function adminRoute(loader: () => Promise<PageModule>) {
+  return async () => {
+    const Component = (await loader()).default
+    return {
+      Component: () => (
+        <RequireRole role="admin">
+          <Component />
+        </RequireRole>
+      ),
+    }
+  }
+}
+
+/** 常用入口与目标页面的预取表：悬停或聚焦导航项时提前加载对应分包。 */
+const PRELOAD_PATHS: Array<[RegExp, () => Promise<PageModule>]> = [
+  [/^\/worlds(?:\/|$)/, loaders.worlds],
+  [/^\/list(?:\/|$)/, loaders.list],
+  [/^\/agents(?:\/|$)/, loaders.agents],
+  [/^\/me(?:\/|$)/, loaders.me],
+  [/^\/settings(?:\/|$)/, loaders.settings],
+  [/^\/admin(?:\/|$)/, loaders.console],
+  [/^\/market(?:\/|$)/, loaders.market],
+  [/^\/study(?:\/|$)/, loaders.study],
+  [/^\/manual(?:\/|$)/, loaders.manual],
+]
+
+/** 预取一个站内路径对应的页面分包；没有对应分包时不做任何事。 */
+export function preloadPath(pathname: string): void {
+  const hit = PRELOAD_PATHS.find(([pattern]) => pattern.test(pathname))
+  if (!hit) return
+  void hit[1]().catch(() => { /* 预取失败由正式导航时的加载与错误页处理 */ })
+}
+
 /**
  * 受保护路由（需要登录，放在 ProtectedLayout 下）
  * 返回 RouteObject[] 供 createBrowserRouter 使用
@@ -146,32 +176,31 @@ export function getProtectedRoutes(): RouteObject[] {
     { path: 'chat', element: <ChatPage /> },
     { path: 'chat/gm/:groupId', element: <ChatPage /> },
     { path: 'dm', element: <Navigate to="/chat" replace /> },
-    { path: 'dm/:sessionId', element: <DMPage /> },
+    { path: 'dm/:sessionId', lazy: routeLazy(loaders.dm) },
     { path: 'chat/dm/:sessionId', element: <ChatPage /> },
-    { path: 'list', element: <ListPage /> },
+    { path: 'list', lazy: routeLazy(loaders.list) },
     // 旧地址兜底：改名前的 /friends 还留在书签、历史记录与外部链接里
     { path: 'friends', element: <Navigate to="/list" replace /> },
-    { path: 'agents', element: <AgentsPage /> },
-    { path: 'agents/create', element: <AgentCreatePage /> },
-    { path: 'agents/:id', element: <AgentDetailPage /> },
-    { path: 'me', element: <MePage /> },
-    { path: 'me/usage', element: <UsagePage /> },
-    { path: 'me/storage', element: <StoragePage /> },
-    { path: 'settings', element: <SettingsPage /> },
-    { path: 'setup', element: <SetupPage /> },
-    { path: 'instance-setup', element: <InstanceSetupPage /> },
-    { path: 'local-models', element: <LocalModelPage /> },
+    { path: 'agents', lazy: routeLazy(loaders.agents) },
+    { path: 'agents/create', lazy: routeLazy(loaders.agentCreate) },
+    { path: 'agents/:id', lazy: routeLazy(loaders.agentDetail) },
+    { path: 'me', lazy: routeLazy(loaders.me) },
+    { path: 'me/usage', lazy: routeLazy(loaders.usage) },
+    { path: 'me/storage', lazy: routeLazy(loaders.storage) },
+    { path: 'settings', lazy: routeLazy(loaders.settings) },
+    { path: 'setup', lazy: routeLazy(loaders.setup) },
+    { path: 'instance-setup', lazy: routeLazy(loaders.instanceSetup) },
+    { path: 'local-models', lazy: routeLazy(loaders.localModel) },
     // 群视界
-    { path: 'worlds', element: <WorldsPage /> },
-    { path: 'market', element: <MarketPage /> },
-    { path: 'market/publish', element: <MarketPublishPage /> },
-    { path: 'worlds/:worldId/design', element: <WorldDesignPage /> },
-    { path: 'world-view/:worldId', element: <WorldViewPage /> },
-    { path: 'study', element: <StudyRoomPage /> },
-    { path: 'manual', element: <ManualPage /> },
-    { path: 'manual/admin', element: <ManualPage /> },
-    { path: 'admin', element: <RequireRole role="admin"><ConsolePage /></RequireRole> },
-    // DSH 对话：放大后的群视界对话版式，桥接 DSH 本体会话（管理员）
-    { path: 'dsh', element: <RequireRole role="admin"><DshChatPage /></RequireRole> },
+    { path: 'worlds', lazy: routeLazy(loaders.worlds) },
+    { path: 'market', lazy: routeLazy(loaders.market) },
+    { path: 'market/publish', lazy: routeLazy(loaders.marketPublish) },
+    { path: 'worlds/:worldId/design', lazy: routeLazy(loaders.worldDesign) },
+    { path: 'world-view/:worldId', lazy: routeLazy(loaders.worldView) },
+    { path: 'study', lazy: routeLazy(loaders.study) },
+    { path: 'manual', lazy: routeLazy(loaders.manual) },
+    { path: 'manual/admin', lazy: routeLazy(loaders.manual) },
+    { path: 'admin', lazy: adminRoute(loaders.console) },
+    { path: 'dsh', lazy: adminRoute(loaders.dsh) },
   ]
 }

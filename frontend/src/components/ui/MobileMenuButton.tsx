@@ -24,7 +24,7 @@ export default function MobileMenuButton() {
       icon={<Menu size={18} />}
       label={t('common:menu')}
       onClick={ctx.openDrawer}
-      className="md:hidden -ml-1"
+      className="md:hidden"
     />
   )
 }

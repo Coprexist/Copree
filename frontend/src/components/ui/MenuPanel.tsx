@@ -10,11 +10,11 @@ import { ButtonHTMLAttributes, HTMLAttributes } from 'react'
  * 为什么面板用 surface 而不是 elevated：浅色主题里 elevated 比 surface 更灰，
  * 整块 elevated 在灰底页面上就是"一块灰"，行与选中态也没法再拉开层次；
  * 改成 surface 面板 + elevated（hover）/ primary 淡底（选中），深浅两套主题各有一档对比，
- * 抬起来的感觉交给 1px 细边框 + shadow-xl（菜单档阴影，不再往上堆）。
+ * 抬起来的感觉交给 1px 细边框 + elev-xl（菜单档阴影，不再往上堆）。
  * max-w 是窄屏兜底：右对齐的浮层不至于超出视口被裁一半。
  */
 const MENU_PANEL =
-  'rounded-card border border-border bg-surface shadow-xl overflow-hidden max-w-[calc(100vw-2rem)]'
+  'rounded-card border border-border bg-surface elev-xl overflow-hidden max-w-[calc(100vw-2rem)]'
 
 /** 长句表头（排队提示这类整句说明）：不加大写与字距，长中文句子加了只会发虚 */
 export const MENU_CAPTION = 'px-3 py-1.5 text-3xs text-textMuted border-b border-border'

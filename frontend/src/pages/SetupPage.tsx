@@ -370,9 +370,9 @@ export default function SetupPage() {
             <div className="flex flex-col items-center gap-1 min-w-0">
               <div className={`w-8 h-8 rounded-full flex items-center justify-center text-sm font-bold shrink-0 transition-all duration-300 ${
                 isCompleted
-                  ? 'bg-mint-400 text-white shadow-sm shadow-mint-400/30'
+                  ? 'bg-mint-400 text-white elev-sm '
                   : isCurrent
-                    ? 'bg-primary-500 text-white shadow-sm shadow-primary-500/30 ring-2 ring-primary-500/30'
+                    ? 'bg-primary-500 text-white elev-sm  ring-2 ring-primary-500/30'
                     : 'bg-border text-textMuted'
               }`}>
                 {isCompleted ? <Check size={14} /> : <Icon size={14} />}
@@ -666,7 +666,7 @@ export default function SetupPage() {
               <Button
                 variant="primary"
                 size="md"
-                className="shadow-lg shadow-primary-500/20"
+                className="elev-lg "
                 icon={<Sparkles size={16} />}
                 onClick={() => navigate('/agents/create?returnTo=' + encodeURIComponent('/setup?step=createAI'))}
               >
@@ -838,7 +838,7 @@ export default function SetupPage() {
         {renderStepBar()}
 
         {/* 内容卡片 */}
-        <div className="bg-surface border border-border rounded-dialog p-5 md:p-6 shadow-xl">
+        <div className="bg-surface border border-border rounded-dialog p-5 md:p-6 elev-xl">
           {renderStep()}
 
           {/* 错误提示 */}
@@ -899,7 +899,7 @@ export default function SetupPage() {
             <Button
               variant="success"
               size="lg"
-              className="w-full mt-6 shadow-lg shadow-mint-400/20"
+              className="w-full mt-6 elev-lg "
               onClick={handleNext}
               disabled={saving}
             >

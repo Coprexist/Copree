@@ -79,18 +79,18 @@ export default function WorldViewPage() {
   return (
     <div className="h-dvh flex flex-col bg-black">
       {/* 顶栏（沉浸界面最小化干扰） */}
-      <div className="flex items-center gap-3 px-4 py-1.5 bg-gray-900/95 text-gray-300 text-sm border-b border-gray-800">
-        <button onClick={handleBack} className="inline-flex items-center gap-1 text-gray-400 hover:text-white">
+      <div className="flex items-center gap-3 px-4 py-1.5 bg-surface/95 text-textSecondary text-sm border-b border-border">
+        <button onClick={handleBack} className="inline-flex items-center gap-1 text-textMuted hover:text-textPrimary">
           <ChevronLeft size={14} />
           返回
         </button>
         <span className="font-medium truncate">{title}</span>
         <div className="flex-1" />
-        <span className="text-3xs text-gray-600 hidden sm:inline">WORLD_ID={wid}{groupId ? ` · GROUP_ID=${groupId}` : ''}</span>
+        <span className="text-3xs text-textMuted hidden sm:inline">WORLD_ID={wid}{groupId ? ` · GROUP_ID=${groupId}` : ''}</span>
         {canFullscreen && (
           <button
             onClick={() => { void toggleFullscreen() }}
-            className="inline-flex items-center justify-center w-7 h-7 rounded text-gray-400 hover:text-white hover:bg-white/10 transition-colors"
+            className="inline-flex items-center justify-center w-7 h-7 rounded text-textMuted hover:text-textPrimary hover:bg-elevated transition-colors"
             title={fullscreen ? '退出全屏' : '全屏'}
             aria-label={fullscreen ? '退出全屏' : '全屏'}
           >
@@ -102,7 +102,7 @@ export default function WorldViewPage() {
       {/* 世界渲染区 */}
       <div className="flex-1 relative">
         {notFound ? (
-          <div className="absolute inset-0 flex items-center justify-center text-gray-500 text-sm">
+          <div className="absolute inset-0 flex items-center justify-center text-textMuted text-sm">
             这个世界还没有内容，去设计页让群视界机器人生成一个吧
             <button onClick={() => navigate(`/worlds/${wid}/design`)} className="ml-3 inline-flex items-center gap-1 text-primary-400 hover:underline">
               打开设计页 <ChevronRight size={13} />

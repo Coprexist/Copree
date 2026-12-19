@@ -137,7 +137,7 @@ export function QuestionDialog({ ask, onSubmit, busy }: {
 
   return (
     <Dialog className="flex items-center justify-center p-4">
-      <div className="w-full max-w-lg sm:max-w-xl bg-surface border border-border rounded-dialog shadow-xl overflow-hidden">
+      <div className="w-full max-w-lg sm:max-w-xl bg-surface border border-border rounded-dialog elev-xl overflow-hidden">
         <div className="flex items-center gap-2 px-4 py-2.5 border-b border-border">
           <CheckCircle2 size={14} className="text-primary-400" />
           <span className="text-sm font-medium">{t('tool:dsh.ask.title')}</span>
@@ -247,7 +247,7 @@ export function ApprovalDialog({ approval, onDecide, onTouch, allowNote = true }
       {/* 宽屏适配（用户 2026-09-19 反馈：计划弹窗在宽屏下还是窄窄一条）：
           带正文的（计划 / 代码）在 lg 上放开到 4xl 才够读；只有一句话的确认不用那么宽 */}
       <div
-        className={`w-full bg-surface border border-border rounded-dialog shadow-xl overflow-hidden ${body ? 'max-w-lg sm:max-w-2xl lg:max-w-4xl' : 'max-w-lg sm:max-w-xl'}`}
+        className={`w-full bg-surface border border-border rounded-dialog elev-xl overflow-hidden ${body ? 'max-w-lg sm:max-w-2xl lg:max-w-4xl' : 'max-w-lg sm:max-w-xl'}`}
       >
         <div className="flex items-center gap-2 px-4 py-2.5 border-b border-border">
           {/* 琥珀是项目语义里的「需要你注意」（accent-*，站内 111 处在用）；amber-* 是 Tailwind 默认色板，不在令牌内 */}

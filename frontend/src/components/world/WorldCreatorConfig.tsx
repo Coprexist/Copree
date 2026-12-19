@@ -158,7 +158,7 @@ export default function WorldCreatorConfig({ wid, creator, usageStats, aiMode, o
     <Dialog onClose={onClose} className="flex items-center justify-center p-4">
       {/* 宽屏适配：里面有系统提示词编辑器与强注入段长文，max-w-lg 一条道走到黑太憋屈（用户 2026-09-19 反馈） */}
       <div
-        className="w-full max-w-lg sm:max-w-2xl lg:max-w-4xl bg-surface border border-border rounded-dialog max-h-[85vh] flex flex-col shadow-xl"
+        className="w-full max-w-lg sm:max-w-2xl lg:max-w-4xl bg-surface border border-border rounded-dialog max-h-[85vh] flex flex-col elev-xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* 头部 */}

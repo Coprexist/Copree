@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
+import { emit } from '../utils/events'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { useT } from '../i18n/I18nContext'
@@ -12,7 +13,6 @@ import { AutoHeight, Button, PasswordInput, UnderlineTabs } from '../components/
 import VerificationCodeInput from '../components/VerificationCodeInput'
 import { useLayoutShift } from '../hooks/useLayoutShift'
 import LoginBrand from '../components/LoginBrand'
-import { ENTER_TRANSITION_EVENT } from '../components/EnterTransition'
 
 /**
  * 带左侧图标的单行输入：登录页几个字段共用这一处配方。
@@ -197,13 +197,11 @@ export default function LoginPage() {
       // 与跳转同一个 tick：遮罩首帧和登录页卸载是同一帧，中间没有裸露的一帧。
       const r = submitRef.current?.getBoundingClientRect()
       const b = brandRef.current?.getBoundingClientRect()
-      window.dispatchEvent(new CustomEvent(ENTER_TRANSITION_EVENT, {
-        detail: {
-          rect: r ? { x: r.left, y: r.top, w: r.width, h: r.height } : undefined,
-          brand: b ? { x: b.left, y: b.top, w: b.width, h: b.height } : undefined,
-          variant: mode === 'register' ? 'register' : 'login',
-        },
-      }))
+      emit('enter-transition', {
+        rect: r ? { x: r.left, y: r.top, w: r.width, h: r.height } : undefined,
+        brand: b ? { x: b.left, y: b.top, w: b.width, h: b.height } : undefined,
+        variant: mode === 'register' ? 'register' : 'login',
+      })
       // 过场先画出一帧再跳转。原来是同一 tick 一起走：主界面的挂载（Layout + 侧栏 + 首屏渲染）
       // 和过场的动画挤在同一帧里，这一帧的阻塞会把动画时间线整段吃掉——手机上的观感就是
       // 「刚开始就跳到快结束」。两帧 = 一帧提交样式、一帧真正画出紫幕。
@@ -253,7 +251,7 @@ export default function LoginPage() {
 
         {/* 表单卡片 */}
         <div ref={cardScopeRef} className="w-full max-w-sm">
-          <div className="bg-surface border border-border rounded-dialog p-6 shadow-2xl shadow-black/30">
+          <div className="bg-surface border border-border rounded-dialog p-6 elev-2xl ">
             {/* 登录/注册切换 */}
             <UnderlineTabs
               grow
@@ -488,7 +486,7 @@ export default function LoginPage() {
                   // 只跟 loading：空字段由 required 在提交时拦（浏览器原生提示），
                   // 用 state 推"填完没有"会被自动填充坑成半透明按钮
                   disabled={loading}
-                  className="btn btn-md btn-primary w-full duration-200 hover:shadow-primary-400/30 mt-2"
+                  className="btn btn-md btn-primary w-full duration-200 hover: mt-2"
                 >
                   {loading ? (
                     <span className="inline-flex items-center gap-2">

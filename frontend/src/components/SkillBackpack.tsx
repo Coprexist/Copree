@@ -161,7 +161,7 @@ export default function SkillBackpack({ agentId, className = '' }: Props) {
                     <span className={`text-3xs px-1.5 py-0.5 rounded ${
                       tool.available_in_current_state
                         ? 'bg-mint-100 text-mint-700 dark:bg-mint-900/30 dark:text-mint-400'
-                        : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
+                        : 'bg-elevated text-textMuted'
                     }`}>
                       {tool.available_in_current_state ? t('backpack:availableNow') : t('backpack:unavailableNow')}
                     </span>

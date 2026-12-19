@@ -1,10 +1,11 @@
 import { useState, useEffect, Fragment } from 'react'
-import { api } from '../../../api/client'
+import { api, errorMessage } from '../../../api/client'
 import { useT } from '../../../i18n/I18nContext'
 import { Globe, Link, Plus, Trash2, RefreshCw, Power, Shield, X } from 'lucide-react'
 import ExternalLinkSafe from '../../../components/ExternalLinkSafe'
-import { Button, Dialog, Disclosure, IconButton, SecretInput } from '../../../components/ui'
+import { Button, Dialog, Disclosure, IconButton, SecretInput, confirmAsync } from '../../../components/ui'
 import { parseServerDate } from '../../../utils/time'
+import { notifyFail } from '../../../utils/toast'
 
 interface InstanceInfo {
   instance_id: string
@@ -93,7 +94,7 @@ export default function FederationTab() {
       setPeers(peerList)
       setInstanceForm({ display_name: inst.display_name, public_url: inst.public_url, public_id: inst.public_id || '' })
     } catch (e: any) {
-      setError(e?.message || t('admin:loadFailed'))
+      setError(errorMessage(e) || t('admin:loadFailed'))
     } finally {
       setLoading(false)
     }
@@ -113,17 +114,18 @@ export default function FederationTab() {
       setShowAddPeer(false)
       await loadData()
     } catch (e: any) {
-      setError(e?.message || t('admin:addPeerFailed'))
+      setError(errorMessage(e) || t('admin:addPeerFailed'))
     }
   }
 
   const handleDeletePeer = async (id: number) => {
-    if (!confirm(t('admin:confirmRemovePeer'))) return
+    const ok = await confirmAsync({ message: t('admin:confirmRemovePeer'), danger: true })
+    if (!ok) return
     try {
       await api.delete(`/admin/federation/peers/${id}`)
       await loadData()
     } catch (e: any) {
-      setError(e?.message || t('admin:deletePeerFailed'))
+      setError(errorMessage(e) || t('admin:deletePeerFailed'))
     }
   }
 
@@ -133,7 +135,7 @@ export default function FederationTab() {
       await api.post(`/admin/federation/peers/${id}/connect`)
       await loadData()
     } catch (e: any) {
-      setError(e?.message || t('admin:connectFailed'))
+      setError(errorMessage(e) || t('admin:connectFailed'))
       await loadData()  // 仍然刷新，后端可能更新了状态
     }
   }
@@ -143,7 +145,7 @@ export default function FederationTab() {
       await api.post(`/admin/federation/peers/${id}/disconnect`)
       await loadData()
     } catch (e: any) {
-      setError(e?.message || t('admin:disconnectFailed'))
+      setError(errorMessage(e) || t('admin:disconnectFailed'))
     }
   }
 
@@ -192,7 +194,7 @@ export default function FederationTab() {
       setRotatingPeerId(null)
       await loadData()
     } catch (e: any) {
-      setRotateError(e?.message || t('admin:rotateFailed'))
+      setRotateError(errorMessage(e) || t('admin:rotateFailed'))
     } finally {
       setRotateLoading(false)
     }
@@ -218,7 +220,7 @@ export default function FederationTab() {
         await loadData() // 刷新 github_token_configured
       } catch (e: any) {
         setRegisterState('error')
-        setRegisterResult(e?.response?.data?.detail || t('admin:tokenSaveFailed'))
+        setRegisterResult(errorMessage(e) || t('admin:tokenSaveFailed'))
         return
       }
     }
@@ -243,15 +245,9 @@ export default function FederationTab() {
         setRegisterErrorCode(result.error_code || '')
         setRegisterResult(result.message || t('admin:registerFailed'))
       }
-    } catch (e: any) {
+    } catch (e) {
       setRegisterState('error')
-      const detail = e?.response?.data?.detail
-      if (typeof detail === 'object') {
-        setRegisterErrorCode(detail.error_code || '')
-        setRegisterResult(detail.message || JSON.stringify(detail))
-      } else {
-        setRegisterResult(typeof detail === 'string' ? detail : (e?.message || t('admin:registerFailed')))
-      }
+      setRegisterResult(errorMessage(e) || t('admin:registerFailed'))
     }
   }
 
@@ -278,15 +274,9 @@ export default function FederationTab() {
         setRegisterErrorCode(result.error_code || '')
         setRegisterResult(result.message || t('admin:registerFailed'))
       }
-    } catch (e: any) {
+    } catch (e) {
       setRegisterState('error')
-      const detail = e?.response?.data?.detail
-      if (typeof detail === 'object') {
-        setRegisterErrorCode(detail.error_code || '')
-        setRegisterResult(detail.message || JSON.stringify(detail))
-      } else {
-        setRegisterResult(typeof detail === 'string' ? detail : (e?.message || t('admin:saveOrRegisterFailed')))
-      }
+      setRegisterResult(errorMessage(e) || t('admin:saveOrRegisterFailed'))
     }
   }
 
@@ -300,14 +290,15 @@ export default function FederationTab() {
       setRegisterResult(t('admin:tokenUpdated'))
       await loadData()
     } catch (e: any) {
-      setRegisterResult(e?.response?.data?.detail || t('admin:saveFailed'))
+      setRegisterResult(errorMessage(e) || t('admin:saveFailed'))
     } finally {
       setTokenSaving(false)
     }
   }
 
   const handleRegenerateId = async () => {
-    if (!confirm(t('admin:confirmRegenerateId'))) return
+    const ok = await confirmAsync({ message: t('admin:confirmRegenerateId'), danger: true })
+    if (!ok) return
     try {
       const result = await api.post<{ success: boolean; public_id: string }>('/admin/federation/instance/regenerate-id')
       if (result.public_id) {
@@ -316,7 +307,7 @@ export default function FederationTab() {
         await loadData()
       }
     } catch (e: any) {
-      alert(e?.response?.data?.detail || t('admin:saveFailed'))
+      notifyFail(errorMessage(e) || t('admin:saveFailed'))
     }
   }
 
@@ -332,7 +323,7 @@ export default function FederationTab() {
       setRegisterResult(t('admin:tokenSavedEncrypted'))
       await loadData()
     } catch (e: any) {
-      setRegisterResult(e?.response?.data?.detail || t('admin:saveFailed'))
+      setRegisterResult(errorMessage(e) || t('admin:saveFailed'))
     } finally {
       setTokenSaving(false)
     }
@@ -342,7 +333,7 @@ export default function FederationTab() {
     const map: Record<string, { bg: string; text: string; label: string }> = {
       connected: { bg: 'bg-mint-500/10', text: 'text-mint-400', label: t('admin:connected') },
       connecting: { bg: 'bg-accent-500/10', text: 'text-accent-400', label: t('admin:connecting') },
-      disconnected: { bg: 'bg-slate-500/10', text: 'text-slate-400', label: t('common:disconnected') },
+      disconnected: { bg: 'bg-textMuted/10', text: 'text-textMuted', label: t('common:disconnected') },
       failed: { bg: 'bg-rose-500/10', text: 'text-rose-400', label: t('admin:failed') },
       rotating: { bg: 'bg-primary-500/10', text: 'text-primary-400', label: t('admin:rotating') },
     }
@@ -366,7 +357,7 @@ export default function FederationTab() {
       {/* 风险告知弹窗 */}
       {registerState === 'confirm' && (
         <Dialog onClose={() =>  { setRegisterState('idle'); setDialogToken('') } } className="flex items-center justify-center">
-          <div className="card p-6 max-w-md mx-4 shadow-2xl" onClick={e => e.stopPropagation()}>
+          <div className="card p-6 max-w-md mx-4 elev-2xl" onClick={e => e.stopPropagation()}>
             <h3 className="text-base font-semibold text-textPrimary mb-3">{t('admin:registerNotice')}</h3>
             <div className="text-sm text-textSecondary space-y-2 mb-5">
               <p>{t('admin:registerNoticeText')}</p>
@@ -801,7 +792,7 @@ export default function FederationTab() {
                   <div className={`w-2 h-2 rounded-full shrink-0 ${
                     peer.connection_state === 'connected' ? 'bg-mint-400' :
                     peer.connection_state === 'connecting' ? 'bg-accent-400 animate-pulse' :
-                    'bg-slate-500'
+                    'bg-textMuted'
                   }`} />
                   <div className="min-w-0">
                     <p className="text-sm text-textPrimary font-medium truncate">
@@ -1021,7 +1012,8 @@ function FederatedEntitiesSection() {
   }
 
   const deleteEntity = async (entity: FederatedEntity) => {
-    if (!confirm(t('admin:confirmRemoveEntity'))) return
+    const ok = await confirmAsync({ message: t('admin:confirmRemoveEntity'), danger: true })
+    if (!ok) return
     try {
       await api.delete(`/admin/federation/entities/${entity.id}`)
       await loadEntities()

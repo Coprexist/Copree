@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
-import { Download, X, ArrowLeft, FileIcon, Loader2, AlertTriangle, ZoomIn, ZoomOut, RotateCw, RotateCcw, Share2, Maximize2, Minimize2, Eye, Code2, ChevronDown, BookmarkPlus, Check } from 'lucide-react'
+import { Download, X, ArrowLeft, FileIcon, Loader2, AlertTriangle, ZoomIn, ZoomOut, Scan, Share2, Maximize2, Minimize2, Eye, Code2, ChevronDown, BookmarkPlus, Check } from 'lucide-react'
+import RotateSquareIcon from './ui/RotateSquareIcon'
 import { useT } from '../i18n/I18nContext'
 import { api, fileDownloadUrl } from '../api/client'
 import { formatFileSize } from '../utils/format'
@@ -326,7 +327,7 @@ export default function FilePreviewModal({ fileId, fileName, fileSize, mimeType,
   }
 
   const headerBar = (
-    <div className="top-bar flex items-center gap-2 md:gap-3 px-4 h-14 shrink-0 rounded-t-2xl">
+    <div className="top-bar flex flex-wrap items-center gap-x-2 gap-y-1.5 sm:flex-nowrap sm:gap-3 px-3 sm:px-4 py-1.5 sm:py-0 min-h-14 sm:h-14 shrink-0 rounded-t-2xl">
       <button
         onClick={onClose}
         className="icon-btn-sm -ml-1 text-textSecondary"
@@ -356,9 +357,9 @@ export default function FilePreviewModal({ fileId, fileName, fileSize, mimeType,
 
       {/* 图片缩放与旋转 — 滑块、按钮与手势共用 useImageZoom 的倍率与旋转角 */}
       {isImage && (
-        <div className="flex items-center gap-1.5 sm:gap-2">
+        <div className="order-last basis-full sm:order-none sm:basis-auto flex items-center gap-1.5 sm:gap-2">
           <button onClick={zoom.zoomOut} disabled={zoom.scale <= ZOOM_MIN}
-            className="icon-btn-sm text-textSecondary" title={t('common:zoomOut')}>
+            className="icon-btn-sm shrink-0 text-textSecondary" title={t('common:zoomOut')}>
             <ZoomOut size={14} />
           </button>
 
@@ -369,7 +370,7 @@ export default function FilePreviewModal({ fileId, fileName, fileSize, mimeType,
             onPointerMove={zoom.onSliderMove}
             onPointerUp={zoom.onSliderUp}
             onPointerCancel={zoom.onSliderUp}
-            className="relative w-16 sm:w-24 h-10 -my-2 flex items-center cursor-pointer select-none touch-none"
+            className="relative flex-1 min-w-0 sm:flex-none sm:w-24 h-10 -my-2 flex items-center cursor-pointer select-none touch-none"
           >
             {/* 轨道 */}
             <div className="w-full h-1 rounded-full bg-elevated" />
@@ -382,28 +383,28 @@ export default function FilePreviewModal({ fileId, fileName, fileSize, mimeType,
             {/* 拖拽滑块 */}
             <div
               data-role="zoom-thumb"
-              className="absolute top-1/2 w-3.5 h-3.5 rounded-full bg-primary-500 shadow-sm border-2 border-surface
+              className="absolute top-1/2 w-3.5 h-3.5 rounded-full bg-primary-500 elev-sm border-2 border-surface
                          -translate-x-1/2 -translate-y-1/2 pointer-events-none
-                         transition-shadow duration-100 hover:shadow-md active:shadow-lg"
+                         transition-shadow duration-100 hover-elev-md active-elev-lg"
               style={{ left: `${zoom.pct * 100}%` }}
             />
           </div>
 
-          <span className="text-2xs text-textMuted w-8 sm:w-9 text-center tabular-nums">
+          <span className="text-2xs text-textMuted w-9 shrink-0 text-center tabular-nums">
             {Math.round(zoom.scale * 100)}%
           </span>
           <button onClick={zoom.zoomIn} disabled={zoom.scale >= ZOOM_MAX}
-            className="icon-btn-sm text-textSecondary" title={t('common:zoomIn')}>
+            className="icon-btn-sm shrink-0 text-textSecondary" title={t('common:zoomIn')}>
             <ZoomIn size={14} />
           </button>
           <button onClick={() => zoom.rotateBy(90)}
             className="icon-btn-sm shrink-0 text-textSecondary" title={t('common:rotate')}>
-            <RotateCw size={14} />
+            <RotateSquareIcon size={14} />
           </button>
           <span className="hidden sm:inline-flex">
             <button onClick={zoom.reset}
               className="icon-btn-sm text-textSecondary" title={t('common:resetView')}>
-              <RotateCcw size={14} />
+              <Scan size={14} />
             </button>
           </span>
         </div>
@@ -507,7 +508,7 @@ export default function FilePreviewModal({ fileId, fileName, fileSize, mimeType,
       <Dialog onClose={() =>  { if (!wasResizing.current) onClose() } } className="flex items-center justify-center p-0 md:p-6">
         <div
           ref={modalRef}
-          className={`bg-surface border border-border md:rounded-dialog shadow-2xl shadow-black/30 flex flex-col relative
+          className={`bg-surface border border-border md:rounded-dialog elev-2xl  flex flex-col relative
                         ${isFullscreen ? 'w-full h-full md:w-full md:h-full md:max-h-full' : 'w-full h-full ' + defaultWidth + ' ' + defaultHeight}`}
           style={sizeStyle}
           onClick={(e) => e.stopPropagation()}

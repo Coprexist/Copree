@@ -11,7 +11,7 @@
  */
 import { useSyncExternalStore } from 'react'
 import { api } from '../api/client'
-import { conversationKey, readingKey } from './useReadingConversation'
+import { conversationKey, openedConversationKey } from './useReadingConversation'
 
 export type ChatListsStatus = 'loading' | 'ok' | 'error'
 
@@ -61,6 +61,8 @@ export function getChatLists(): ChatLists {
 }
 
 let inflight: Promise<ChatLists> | null = null
+/** 登出或换号后递增；在途请求回来时据此丢弃旧账号的结果 */
+let generation = 0
 
 /** 失败后按 RETRY_DELAYS_MS 退避重试；到顶就停在 error，不再打后端 */
 function scheduleRetry(): void {
@@ -98,11 +100,13 @@ export function refreshChatLists(): Promise<ChatLists> {
     clearTimeout(retryTimer)
     retryTimer = null
   }
+  const gen = generation
   inflight = Promise.all([
     api.get<any[]>('/groups').catch(() => null),
     api.get<any[]>('/dm/sessions').catch(() => null),
   ])
     .then(([groups, sessions]) => {
+      if (gen !== generation) return state
       // 失败的那一半保持原样：宁可显示旧数据，也别把侧栏清空
       const ok = groups != null && sessions != null
       setState({
@@ -115,8 +119,21 @@ export function refreshChatLists(): Promise<ChatLists> {
       else scheduleRetry()
       return state
     })
-    .finally(() => { inflight = null })
+    .finally(() => { if (gen === generation) inflight = null })
   return inflight
+}
+
+/** 登出或换号：清空会话列表缓存、去重表与重试计时器，防止下一个账号看到上一个账号的会话 */
+export function resetChatLists(): void {
+  generation += 1
+  if (retryTimer !== null) {
+    clearTimeout(retryTimer)
+    retryTimer = null
+  }
+  retryCount = 0
+  inflight = null
+  lastApplied.clear()
+  setState({ groups: [], sessions: [], loaded: false, status: 'loading' })
 }
 
 /** 手动重试（空态上的按钮）：清零退避后立即拉一次 */
@@ -139,10 +156,10 @@ export interface IncomingMessage {
   isOwn?: boolean
 }
 
-/** 新消息就地落到列表上：预览、时间与未读数 +1（当前用户贴在该会话底部时保持 0）。
+/** 新消息就地落到列表上：预览、时间、最后一条消息 id 与未读数 +1。
  *
- *  自己发出的消息不计未读：这条消息的未读只属于接收方。isOwn 由常驻通知连接按当前用户
- *  判定（见 useNotificationSocket）。 */
+ *  当前用户打开且页面可见的会话保持未读为 0；自己发出的消息不计未读，这条消息的未读只属于接收方。
+ *  isOwn 由常驻通知连接按当前用户判定（见 useNotificationSocket）。 */
 export function applyIncomingMessage(ev: IncomingMessage, retried = false): void {
   if (!state.loaded) {
     // 列表还没到（页面刚打开）：等这一次拉取落地再改，否则这条就白丢了。只重试一次
@@ -155,33 +172,53 @@ export function applyIncomingMessage(ev: IncomingMessage, retried = false): void
     if (prev != null && ev.messageId <= prev) return
     lastApplied.set(key, ev.messageId)
   }
-  const reading = readingKey() === key
-  // 正在读这个会话（贴底且页面可见）时未读数由 reading 判定为 0；自己发出的消息只更新预览
-  const bumpUnread = !ev.isOwn && !reading
+  const opened = openedConversationKey() === key
+  // 当前打开且页面可见的会话不累计未读；自己发出的消息只更新预览
+  const bumpUnread = !ev.isOwn && !opened
 
   if (ev.conversationType === 'group') {
     const id = Number(ev.conversationId)
-    if (!state.groups.some((g) => g.id === id)) { refreshChatLists(); return }
+    const target = state.groups.find((g) => g.id === id)
+    if (!target) { refreshChatLists(); return }
+    const prevUnread = Number(target.unread_count) || 0
+    const unread = opened ? 0 : bumpUnread ? prevUnread + 1 : prevUnread
+    const firstUnread = opened
+      ? null
+      : prevUnread === 0 && bumpUnread
+        ? (ev.messageId ?? target.first_unread_message_id ?? null)
+        : (target.first_unread_message_id ?? null)
     setState({ ...state, groups: state.groups.map((g) => g.id === id ? {
       ...g,
       last_message_preview: ev.preview ?? g.last_message_preview,
       last_message_at: ev.at ?? g.last_message_at,
-      unread_count: reading ? 0 : bumpUnread ? (g.unread_count || 0) + 1 : (g.unread_count || 0),
-      has_mention: reading ? false : (g.has_mention || (bumpUnread && ev.mentionedMe === true)),
+      last_message_id: ev.messageId ?? g.last_message_id ?? null,
+      unread_count: unread,
+      first_unread_message_id: firstUnread,
+      has_mention: opened ? false : (g.has_mention || (bumpUnread && ev.mentionedMe === true)),
     } : g) })
     return
   }
   const sid = String(ev.conversationId)
-  if (!state.sessions.some((s) => s.session_id === sid)) { refreshChatLists(); return }
+  const session = state.sessions.find((s) => s.session_id === sid)
+  if (!session) { refreshChatLists(); return }
+  const prevUnread = Number(session.unread_count) || 0
+  const unread = opened ? 0 : bumpUnread ? prevUnread + 1 : prevUnread
+  const firstUnread = opened
+    ? null
+    : prevUnread === 0 && bumpUnread
+      ? (ev.messageId ?? session.first_unread_message_id ?? null)
+      : (session.first_unread_message_id ?? null)
   setState({ ...state, sessions: state.sessions.map((s) => s.session_id === sid ? {
     ...s,
     last_message_preview: ev.preview ?? s.last_message_preview,
     last_message_at: ev.at ?? s.last_message_at,
-    unread_count: reading ? 0 : bumpUnread ? (s.unread_count || 0) + 1 : (s.unread_count || 0),
+    last_message_id: ev.messageId ?? s.last_message_id ?? null,
+    unread_count: unread,
+    first_unread_message_id: firstUnread,
   } : s) })
 }
 
-/** 已读落库成功后把那一项清零（红数泡的来源就是这个 unread_count） */
+/** 本地把会话未读清零：进入会话时与回到底部且页面可见时调用。不等待服务端回传。 */
 export function markConversationRead(type: 'group' | 'dm', id: number | string): void {
   if (type === 'group') {
     const gid = Number(id)
@@ -194,6 +231,72 @@ export function markConversationRead(type: 'group' | 'dm', id: number | string):
   if (!state.sessions.some((s) => s.session_id === sid && (s.unread_count > 0 || s.first_unread_message_id))) return
   setState({ ...state, sessions: state.sessions.map((s) => s.session_id === sid
     ? { ...s, unread_count: 0, first_unread_message_id: null } : s) })
+}
+
+/** 进入会话时的未读快照：区间首尾与未读条数。 */
+export interface UnreadEntrySnapshot {
+  firstUnreadId: number
+  lastUnreadId: number
+  unreadCount: number
+}
+
+/**
+ * 取会话列表中的未读快照，并立即把该项本地未读清零。
+ * 列表尚未加载或会话不在列表中时返回 null；未读快照只在进入会话时取一次。
+ */
+export function openConversationUnread(
+  type: 'group' | 'dm',
+  id: number | string,
+): UnreadEntrySnapshot | null {
+  const item = type === 'group'
+    ? state.groups.find((g) => g.id === Number(id))
+    : state.sessions.find((s) => s.session_id === String(id))
+  if (!item) return null
+  const first = item.first_unread_message_id != null ? Number(item.first_unread_message_id) : null
+  const last = item.last_message_id != null ? Number(item.last_message_id) : null
+  const count = Number(item.unread_count) || 0
+  markConversationRead(type, id)
+  if (first == null || count <= 0) return null
+  return {
+    firstUnreadId: first,
+    lastUnreadId: last != null && last >= first ? last : first,
+    unreadCount: count,
+  }
+}
+
+/** 离开会话时恢复本地未读：只补充尚未被服务端列表反映的未看消息，不覆盖已有的更高未读数。 */
+export function restoreConversationUnread(
+  type: 'group' | 'dm',
+  id: number | string,
+  snapshot: { unreadCount: number; firstUnreadId: number | null; lastMessageId?: number | null },
+): void {
+  const count = Math.max(0, Math.floor(snapshot.unreadCount))
+  if (count <= 0) return
+  if (type === 'group') {
+    const gid = Number(id)
+    const item = state.groups.find((g) => g.id === gid)
+    if (!item) return
+    const existing = Number(item.unread_count) || 0
+    const existingFirst = item.first_unread_message_id != null ? Number(item.first_unread_message_id) : null
+    if (existing >= count && existingFirst != null) return
+    const firstCandidates = [existingFirst, snapshot.firstUnreadId].filter((n): n is number => n != null)
+    const first = firstCandidates.length ? Math.min(...firstCandidates) : null
+    const last = snapshot.lastMessageId ?? item.last_message_id ?? null
+    setState({ ...state, groups: state.groups.map((g) => g.id === gid
+      ? { ...g, unread_count: Math.max(existing, count), first_unread_message_id: first, last_message_id: last } : g) })
+    return
+  }
+  const sid = String(id)
+  const session = state.sessions.find((s) => s.session_id === sid)
+  if (!session) return
+  const existing = Number(session.unread_count) || 0
+  const existingFirst = session.first_unread_message_id != null ? Number(session.first_unread_message_id) : null
+  if (existing >= count && existingFirst != null) return
+  const firstCandidates = [existingFirst, snapshot.firstUnreadId].filter((n): n is number => n != null)
+  const first = firstCandidates.length ? Math.min(...firstCandidates) : null
+  const last = snapshot.lastMessageId ?? session.last_message_id ?? null
+  setState({ ...state, sessions: state.sessions.map((s) => s.session_id === sid
+    ? { ...s, unread_count: Math.max(existing, count), first_unread_message_id: first, last_message_id: last } : s) })
 }
 
 /** 就地改一项（置顶、头像、在线人数这些局部变化，不必为它重拉整张表） */

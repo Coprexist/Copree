@@ -6,6 +6,7 @@
 import { initDemoData, getDemoUser, updateDemoUser, getApiKey, setApiKey,
   getGroups, getGroup, getMembers, getAgents,
   getMessages, addMessage, read, write, blobToBase64 } from './demoStorage'
+import { emit } from '../utils/events'
 
 const API = '/api'
 
@@ -183,9 +184,9 @@ export function setupDemo() {
         const content = p.content || p.text || ''
         if (!content) return
         addMessage(gid, { sender_type: 'human', sender_id: 1, sender_name: 'Demo', content })
-        // 监听 demo_msg_update 让 ChatView 刷新
+        // 通过统一事件表通知 ChatView 刷新
         if (document.visibilityState === 'visible') {
-          window.dispatchEvent(new CustomEvent('CHAT_REFRESH_EVENT', { detail: { type: 'message_sent' } }))
+          emit('chat:refresh', { type: 'message_sent' })
         }
         // AI 回复
         const key = getApiKey()
@@ -198,10 +199,10 @@ export function setupDemo() {
           }).then(r => r.json()).then(d => {
             const reply = d?.choices?.[0]?.message?.content || '（无回复）'
             addMessage(gid, { sender_type: 'agent', sender_id: 2, sender_name: 'AI 助手', content: reply })
-            window.dispatchEvent(new CustomEvent('CHAT_REFRESH_EVENT', { detail: { type: 'message_sent' } }))
+            emit('chat:refresh', { type: 'message_sent' })
           }).catch(e => {
             addMessage(gid, { sender_type: 'system', sender_id: 0, sender_name: '系统', content: `❌ API 请求失败: ${e.message}` })
-            window.dispatchEvent(new CustomEvent('CHAT_REFRESH_EVENT', { detail: { type: 'message_sent' } }))
+            emit('chat:refresh', { type: 'message_sent' })
           }).finally(() => { _processing = false })
         }
       } catch {}

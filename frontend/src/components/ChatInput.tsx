@@ -3,6 +3,8 @@ import { Paperclip, Send, Smile, Square } from 'lucide-react'
 import { MenuPanel, MenuItem, UnderlineTabs } from './ui'
 import { useEmojiPacks } from '../hooks/useEmojiPacks'
 import { faceAssetUrl, faceMarkup } from '../utils/emojiPacks'
+import { isImeComposing, shouldSubmitOnEnter } from '../utils/chatKeys'
+import { clearDraft, loadDraft, saveDraft } from '../utils/draftStorage'
 
 /** 输入框表情面板的显示档位（px）：面板是「挑图」的地方，比正文里的行内表情大得多——
  *  细致的大图按 20px 根本看不清。s 保持原样，后两档按 1.15 / 4 / 6 的比例放大。 */
@@ -34,9 +36,7 @@ export const CHAT_INPUT_MIN_H = 40
 const LINE_H = 23
 const MAX_H = CHAT_INPUT_MIN_H + 3 * LINE_H
 
-/** 草稿落盘上限：粘贴超大文本时宁可不存，也别把 localStorage 配额吃满导致其它功能写不进去 */
-const DRAFT_MAX_CHARS = 100_000
-/** 打字时落盘的防抖窗口：整页刷新最多丢这么久的输入 */
+/** 打字时落盘的防抖窗口：整页刷新最多丢这么久的输入；上限与读写规则见 utils/draftStorage.ts */
 const DRAFT_SAVE_DEBOUNCE_MS = 300
 
 interface ChatInputProps {
@@ -97,24 +97,13 @@ const ChatInputFunc = ({ conversationType, conversationId, t, onSend, onSendFile
   }, [inputHeight, contentH])
 
   // ── 草稿：恢复 + 页面销毁时落盘 ──
-  // 只在卸载时保存是不够的：整页刷新（发版后 chunk 失效触发的 reload、401 跳登录）时
-  // 浏览器直接销毁页面，React 的 cleanup 不会执行，打了一半的字就丢了。
+  // 只在卸载时保存不够：整页刷新（发版后 chunk 失效触发的 reload、401 跳登录）时
+  // 浏览器直接销毁页面，React 的 cleanup 不会执行。草稿按会话隔离，读写规则见 draftStorage。
   useEffect(() => {
-    const key = `draft_${conversationType}_${conversationId}`
-    const saved = localStorage.getItem(key)
+    const saved = loadDraft(conversationType, conversationId)
     if (saved) setValue(saved)
 
-    /** 同步写一次；超长内容不存，避免吃满配额 */
-    const saveNow = () => {
-      const v = valueRef.current.trim()
-      try {
-        if (!v) localStorage.removeItem(key)
-        else if (v.length <= DRAFT_MAX_CHARS) localStorage.setItem(key, v)
-      } catch {
-        /* 配额满时放弃这份草稿，不打断输入 */
-      }
-    }
-
+    const saveNow = () => saveDraft(conversationType, conversationId, valueRef.current)
     // pagehide 比 beforeunload 可靠：移动端与 bfcache 场景都会触发，且不弹确认框
     window.addEventListener('pagehide', saveNow)
     return () => {
@@ -127,15 +116,8 @@ const ChatInputFunc = ({ conversationType, conversationId, t, onSend, onSendFile
   // ── 草稿：输入时防抖落盘 ──
   // 即便下一秒整页刷新，最多只丢 DRAFT_SAVE_DEBOUNCE_MS 内的字。
   useEffect(() => {
-    const key = `draft_${conversationType}_${conversationId}`
     const timer = setTimeout(() => {
-      const v = value.trim()
-      try {
-        if (!v) localStorage.removeItem(key)
-        else if (v.length <= DRAFT_MAX_CHARS) localStorage.setItem(key, v)
-      } catch {
-        /* 配额满时放弃这份草稿，不打断输入 */
-      }
+      saveDraft(conversationType, conversationId, value)
     }, DRAFT_SAVE_DEBOUNCE_MS)
     return () => clearTimeout(timer)
   }, [value, conversationType, conversationId])
@@ -218,14 +200,15 @@ const ChatInputFunc = ({ conversationType, conversationId, t, onSend, onSendFile
     })
   }, [mentionFix, value])
 
-  // 发送
+  // 发送：草稿与输入值一起清掉，发送后不再等防抖回落
   const doSend = useCallback(() => {
     onSend(value.trim())
     setValue('')
+    clearDraft(conversationType, conversationId)
     // 发完把「内容撑出来的高度」清掉：高度 = max(单行, 用户拖出来的, contentH)，
-    // 只清 contentH —— 用户自己拉高的那一截要留着，那是他的选择，不是内容的。
+    // 只清 contentH —— 用户自己拉高的那一截要留着，那是用户的选择，不是内容的。
     setContentH(CHAT_INPUT_MIN_H)
-  }, [value, onSend])
+  }, [value, onSend, conversationType, conversationId])
 
   const handleChange = useCallback((e: React.ChangeEvent<HTMLTextAreaElement>) => {
     const ta = e.target
@@ -242,15 +225,22 @@ const ChatInputFunc = ({ conversationType, conversationId, t, onSend, onSendFile
   }, [detectMention, inputHeight])
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
-    // @mention 导航
+    // @mention 导航。输入法组合态的 Enter/Tab 属于候选词确认，不选人。
     if (mentionActive && mentionFiltered.length > 0) {
       if (e.key === 'ArrowDown') { e.preventDefault(); setMentionIdx(i => (i + 1) % mentionFiltered.length); return }
       if (e.key === 'ArrowUp') { e.preventDefault(); setMentionIdx(i => (i - 1 + mentionFiltered.length) % mentionFiltered.length); return }
-      if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); insertMention(mentionFiltered[mentionIdx].name); return }
+      if ((e.key === 'Enter' || e.key === 'Tab') && !isImeComposing(e.nativeEvent)) {
+        e.preventDefault()
+        insertMention(mentionFiltered[mentionIdx].name)
+        return
+      }
       if (e.key === 'Escape') { e.preventDefault(); setMentionActive(false); return }
     }
-    // Enter 发送
-    if (e.key === 'Enter' && !e.shiftKey) {
+    // Enter 发送：Shift+Enter 换行，组合态 Enter 不发送
+    if (shouldSubmitOnEnter({
+      key: e.key, shiftKey: e.shiftKey, ctrlKey: e.ctrlKey, metaKey: e.metaKey,
+      isComposing: e.nativeEvent.isComposing, keyCode: e.nativeEvent.keyCode,
+    })) {
       e.preventDefault()
       doSend()
     }
@@ -288,7 +278,7 @@ const ChatInputFunc = ({ conversationType, conversationId, t, onSend, onSendFile
 
       {/* 没 @ 到人的提醒：@ 是全字匹配，漏了括号后缀对方根本收不到；给一键补全 */}
       {mentionFix && (
-        <div className="absolute bottom-full left-4 mb-1 flex items-center gap-2 rounded-control border border-border bg-elevated px-3 py-1.5 text-2xs text-textSecondary shadow-lg z-modal">
+        <div className="absolute bottom-full left-4 mb-1 flex items-center gap-2 rounded-control border border-border bg-elevated px-3 py-1.5 text-2xs text-textSecondary elev-lg z-modal">
           <span>{t('chat:mentionHint', { token: mentionFix.token, name: mentionFix.name })}</span>
           <button
             type="button"

@@ -64,8 +64,8 @@ export default function ListPanel({ columns, title, toolbar, children, empty, cl
   )
 }
 
-/** 行的统一样式：分隔线 + 单元格内边距。用了它就别再手写 border-b border-border/50 */
-export const LIST_ROW_CLASS = 'border-b border-border/50'
+/** 行的统一样式：底部分隔线取主题列表分隔线色。用了它就别再手写 border-b border-border/50 */
+export const LIST_ROW_CLASS = 'list-divider-b'
 /** 单元格统一样式 */
 export const LIST_CELL_CLASS = 'py-2 px-3'
 /**

@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, useCallback } from 'react'
+import { emit, on } from '../utils/events'
 import { getWsUrl } from '../utils/platform'
+import { getAccessToken } from '../api/client'
 import { safeParse } from '../utils/result'
 import { useT } from '../i18n/I18nContext'
 import { BASE_TITLE, startTitleFlash, stopTitleFlash } from '../utils/docTitle'
@@ -109,7 +111,7 @@ export function useWebSocket(
 
   /** 建立 WebSocket 连接，返回清理函数 */
   const connect = useCallback(() => {
-    const token = localStorage.getItem('access_token')
+    const token = getAccessToken()
     if (!token) {
       // 没有凭据时重连注定失败。必须把状态收干净：reconnecting 是在
       // scheduleReconnect 里置 true 的，这里若静默返回，横条会一直挂着（曾经的实际故障）。
@@ -146,7 +148,7 @@ export function useWebSocket(
       lastFrameAtRef.current = Date.now()
       // 断线期间的列表变化（新群、别人发的消息）靠这次重拉补齐；
       // 同一时刻的重复调用由 useChatLists 的 inflight 合并成一次往返
-      window.dispatchEvent(new Event('groupListRefresh'))
+      emit('group:list-changed')
 
       // 订阅当前对话
       if (conversationType === 'group') {
@@ -183,12 +185,12 @@ export function useWebSocket(
 
       // v0.1.8: 余额弹窗 → 全局自定义事件（BalancePromptModal 监听）
       if (msg.type === 'balance_prompt' && msg.data) {
-        window.dispatchEvent(new CustomEvent('balance-prompt', { detail: msg.data }))
+        emit('balance:prompt', msg.data)
       }
 
-      // 插件变更广播（管理员开关/重扫）→ 全局事件（AuthContext 监听，皮肤即时回退）
+      // 插件变更广播（管理员开关/重扫）→ 全局事件（AuthContext 监听，主题即时回退）
       if (msg.type === 'plugins_changed') {
-        window.dispatchEvent(new CustomEvent('plugins-changed'))
+        emit('plugins:changed')
       }
 
       // 心跳 ping → 立即回复 pong
@@ -296,6 +298,8 @@ export function useWebSocket(
 
     /** 网络恢复 / 切回前台时立刻探活：比等满退避更贴近真实原因。
      *  连接还活着就什么都不做，避免把正常连接打断。 */
+    let offReachable: (() => void) | null = null
+
     function kick() {
       if (!mountedRef.current || document.visibilityState === 'hidden') return
       const ws = wsRef.current
@@ -315,6 +319,8 @@ export function useWebSocket(
         heartbeatTimer = null
       }
       window.removeEventListener('online', kick)
+      offReachable?.()
+      offReachable = null
       document.removeEventListener('visibilitychange', kick)
       errorTimersRef.current.forEach(clearTimeout)
       errorTimersRef.current.clear()
@@ -324,10 +330,12 @@ export function useWebSocket(
 
     if (!conversationId) return teardown
 
-    const token = localStorage.getItem('access_token')
+    const token = getAccessToken()
     if (!token) return teardown
 
     window.addEventListener('online', kick)
+    // 服务恢复时立即重连，不再等满当前退避间隔
+    offReachable = on('service:reachable', kick)
     document.addEventListener('visibilitychange', kick)
 
     // 心跳：半开连接不会触发 onclose，只能按「多久没收到任何帧」自己判定

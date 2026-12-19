@@ -25,6 +25,7 @@
  *   Pager                分页条（列表不铺开，一次给一页）
  *   Slider / SliderField 滑杆与带标签的滑杆（左侧填充 + 相对拖拽）
  *   confirmAsync / ConfirmDialogHost  确认弹窗
+ *   ToastHost / PromptHost  全局轻提示与输入弹窗宿主
  *   HelpTip              「？」帮助：点一下开小浮层（长说明不再占一行）
  *
  * 视觉规范定义在 index.css 的 @layer components（.btn / .field / .card / .chip /
@@ -32,6 +33,7 @@
  */
 export { default as Button } from './Button'
 export { default as IconButton } from './IconButton'
+export { default as RotateSquareIcon } from './RotateSquareIcon'
 export { default as Input } from './Input'
 export { default as EditableText } from './EditableText'
 export { default as SecretInput } from './SecretInput'
@@ -47,6 +49,7 @@ export { default as Pager, usePaged } from './Pager'
 export { default as Slider, SliderField } from './Slider'
 export { default as Dialog } from './Dialog'
 export { default as EmptyState } from './EmptyState'
+export { default as LoadFailure } from './LoadFailure'
 export { default as ListPanel, LIST_ROW_CLASS, LIST_CELL_CLASS, LIST_CELL_FLEX } from './ListPanel'
 export { default as ExpandPanel } from './ExpandPanel'
 export { default as Disclosure } from './Disclosure'
@@ -60,5 +63,7 @@ export { default as ResizeEdges, type ResizeSide } from './ResizeEdges'
 export { PAGE_WIDTH, type Width } from './pageWidth'
 export { default as PageShell } from './PageShell'
 export { confirmAsync, ConfirmDialogHost } from './ConfirmDialog'
+export { default as ToastHost } from './ToastHost'
+export { default as PromptHost } from './PromptHost'
 export { MenuPanel, MenuItem, MENU_CAPTION, INSET_CARD } from './MenuPanel'
 export { default as HelpTip } from './HelpTip'

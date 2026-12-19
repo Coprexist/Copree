@@ -6,6 +6,7 @@ import { MANUAL_URL } from '../constants'
 import SearchOverlay from './SearchOverlay'
 import { useT } from '../i18n/I18nContext'
 import { mainNavItems, navLinkClass, navIconClass } from '../utils/navRegistry.tsx'
+import { preloadPath } from '../utils/pageRegistry'
 import { formatCredit } from '../utils/credit'
 import { usePendingRequests } from '../hooks/usePendingRequests'
 import { useAppVersion } from '../hooks/useAppVersion'
@@ -33,13 +34,13 @@ export default function Sidebar({ mobile, onClose, translucent }: { mobile?: boo
     <aside
       className={`${
         collapsed ? 'w-16 h-full' : mobile ? 'w-full h-full' : 'w-60 h-full'
-      } ${translucent ? 'bg-surface/70' : 'bg-surface'} border-r border-border flex flex-col transition-all duration-200 shrink-0`}
+      } ${translucent ? 'sidebar-surface-translucent' : 'sidebar-surface'} border-r border-border flex flex-col transition-all duration-200 shrink-0`}
     >
       {/* 头部 */}
       <div className="top-bar h-14 px-4 flex items-center justify-between shrink-0">
         {!collapsed && (
           <div className="flex min-w-0 items-center gap-2">
-            <div className="w-6 h-6 shrink-0 rounded-control flex items-center justify-center shadow shadow-primary-500/30 overflow-hidden">
+            <div className="w-6 h-6 shrink-0 rounded-control flex items-center justify-center elev-sm overflow-hidden">
               <img src="/brand/coprexist-icon.svg" alt="Copree" className="w-full h-full object-contain" />
             </div>
             {/* 品牌名与版本号纵向对齐：并排时版本号一长就被挤到下一行，换行位置还随版本号变，
@@ -113,6 +114,8 @@ export default function Sidebar({ mobile, onClose, translucent }: { mobile?: boo
               to={item.path}
               end={!item.matchSubPaths}
               onClick={() => { onClose?.() }}
+              onMouseEnter={() => preloadPath(item.path)}
+              onFocus={() => preloadPath(item.path)}
               className={navLinkClass}
             >
               <item.icon size={18} />
@@ -123,13 +126,25 @@ export default function Sidebar({ mobile, onClose, translucent }: { mobile?: boo
             </NavLink>
           ))}
 
-          <NavLink to="/settings" onClick={() => { onClose?.() }} className={navLinkClass}>
+          <NavLink
+            to="/settings"
+            onClick={() => { onClose?.() }}
+            onMouseEnter={() => preloadPath('/settings')}
+            onFocus={() => preloadPath('/settings')}
+            className={navLinkClass}
+          >
             <Settings size={18} />
             <span>{t('nav:settings')}</span>
           </NavLink>
 
           {user?.role === 'admin' && (
-            <NavLink to="/admin" onClick={() => { onClose?.() }} className={navLinkClass}>
+            <NavLink
+              to="/admin"
+              onClick={() => { onClose?.() }}
+              onMouseEnter={() => preloadPath('/admin')}
+              onFocus={() => preloadPath('/admin')}
+              className={navLinkClass}
+            >
               <Shield size={18} />
               <span>{t('nav:admin')}</span>
             </NavLink>
@@ -202,7 +217,7 @@ export default function Sidebar({ mobile, onClose, translucent }: { mobile?: boo
         {/* ui-standard-ignore: 与上方 NavLink 导航行同一套外观（整行可点），不是按钮形态 */}
         <button
           onClick={() => setToolsOpen(!toolsOpen)}
-          className={`flex items-center rounded-card text-textSecondary hover:text-textPrimary hover:bg-elevated transition-all duration-200 text-sm ${
+          className={`flex items-center rounded-card text-textSecondary hover:text-textPrimary hover:bg-listHover transition-all duration-200 text-sm ${
             collapsed ? 'justify-center w-10 h-10' : 'gap-3 w-full px-3 py-2.5'
           }`}
           title={t('sidebar:tools')}
@@ -214,12 +229,12 @@ export default function Sidebar({ mobile, onClose, translucent }: { mobile?: boo
           <>
             <div className="fixed inset-0 z-drawer" onClick={() => setToolsOpen(false)} />
             <div
-              className={`absolute bottom-full mb-2 z-modal w-44 rounded-card border border-border bg-surface shadow-2xl py-1.5 ${collapsed ? 'left-0' : 'left-2'}`}
+              className={`absolute bottom-full mb-2 z-modal w-44 rounded-card border border-border bg-surface elev-2xl py-1.5 ${collapsed ? 'left-0' : 'left-2'}`}
             >
               {/* ui-standard-ignore: 浮层菜单行（整行可点），不是按钮形态 */}
               <button
                 onClick={() => { setToolsOpen(false); navigate('/study') }}
-                className="w-full flex items-center gap-3 px-3 py-2 text-sm text-textSecondary hover:text-textPrimary hover:bg-elevated transition-colors"
+                className="w-full flex items-center gap-3 px-3 py-2 text-sm text-textSecondary hover:text-textPrimary hover:bg-listHover transition-colors"
               >
                 <Library size={16} strokeWidth={2} />
                 <span>{t('sidebar:studyRoom')}</span>

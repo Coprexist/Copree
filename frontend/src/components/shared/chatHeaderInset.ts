@@ -17,5 +17,11 @@ export const CHAT_HEADER_INSET = 'calc(3.5rem + 0.5rem + env(safe-area-inset-top
  */
 export const CHAT_HEADER_BAR = 'calc(3.5rem + env(safe-area-inset-top, 0px))'
 
-/** 头部下沿到消息起点之间那段呼吸间距（浮层贴线时要从 INSET 里减掉它） */
-export const CHAT_HEADER_GAP = '0.5rem'
+/** 头部下沿到消息起点之间的呼吸间距，单位 rem。 */
+export const CHAT_HEADER_GAP_REM = 0.5
+
+/** 头部下沿到消息起点之间的呼吸间距，像素值：未读线用它计算被头部遮住的上边界。 */
+export const CHAT_HEADER_GAP_PX = CHAT_HEADER_GAP_REM * 16
+
+/** 头部下沿到消息起点之间的呼吸间距（浮层贴线时要从 INSET 里减掉它） */
+export const CHAT_HEADER_GAP = `${CHAT_HEADER_GAP_REM}rem`

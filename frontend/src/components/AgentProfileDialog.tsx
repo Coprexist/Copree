@@ -4,8 +4,10 @@ import { api } from '../api/client'
 import { useT } from '../i18n/I18nContext'
 import { useScrollEdges, scrollFadeClass } from '../hooks/useScrollEdges'
 import { Dialog, DialogFooter, EditableText, IconButton, PageHeader, SaveButton } from './ui'
+import AvatarImage from './ui/AvatarImage'
 import AvatarEditor from './AvatarEditor'
 import StatusColorPicker from './shared/StatusColorPicker'
+import { notifyFail } from '../utils/toast'
 
 /** 资料弹窗只关心这几项，别把整份 agent 拖进来 */
 export interface AgentProfileData {
@@ -76,7 +78,7 @@ export default function AgentProfileDialog({ agent, onClose, onSaved, onAvatarCh
       })
       onSaved(data)
     } catch (err: any) {
-      alert(err?.message || err?.detail || t('error:saveFailed'))
+      notifyFail(err?.message || err?.detail || t('error:saveFailed'))
     } finally {
       setSaving(false)
     }
@@ -85,7 +87,7 @@ export default function AgentProfileDialog({ agent, onClose, onSaved, onAvatarCh
   return (
     <Dialog onClose={onClose} className="flex items-center justify-center p-4">
       <div
-        className="bg-surface rounded-dialog border border-border w-full max-w-sm shadow-2xl overflow-hidden"
+        className="bg-surface rounded-dialog border border-border w-full max-w-sm elev-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         <PageHeader title={t('agentDetail:editProfileTitle')}>
@@ -101,11 +103,12 @@ export default function AgentProfileDialog({ agent, onClose, onSaved, onAvatarCh
               className="w-20 h-20 rounded-full bg-primary-500/10 grid place-items-center overflow-hidden border-2 border-border transition-opacity hover:opacity-80"
               aria-label={t('agentDetail:changeAvatar')}
             >
-              {avatarUrl ? (
-                <img src={avatarUrl} alt={name} className="w-full h-full object-cover" />
-              ) : (
-                <Bot size={32} className="text-primary-400" />
-              )}
+              <AvatarImage
+                src={avatarUrl}
+                alt={name}
+                className="w-full h-full object-cover"
+                fallback={<Bot size={32} className="text-primary-400" />}
+              />
             </button>
           </div>
 

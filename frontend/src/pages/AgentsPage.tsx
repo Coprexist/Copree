@@ -4,8 +4,10 @@ import { api } from '../api/client'
 import { Bot, Plus, Edit3, History, Power, Download, X, RotateCcw } from 'lucide-react'
 import Toggle from '../components/Toggle'
 import { Button, Dialog, MobileMenuButton, PageHeader, Select, Slider, SecretInput } from '../components/ui'
+import AvatarImage from '../components/ui/AvatarImage'
 import { useT, useLang } from '../i18n/I18nContext'
 import { fmtDate, fmtDateTime } from '../utils/time'
+import { notifyFail } from '../utils/toast'
 
 import {  STATE_CHIP, AI_TYPE_LABEL } from '../constants'
 
@@ -99,7 +101,7 @@ export default function AgentsPage() {
       await api.download(`/agents/${agent.id}/export`, `soul_${agent.name}.json`)
     } catch (err: any) {
       console.error('导出失败:', err)
-      alert(err.message || t('error:exportFailed'))
+      notifyFail(err.message || t('error:exportFailed'))
     }
   }
 
@@ -148,11 +150,12 @@ export default function AgentsPage() {
                   <div className="flex items-center justify-between mb-3">
                     <div className="flex items-center gap-3">
                       <div className="w-10 h-10 rounded-full bg-primary-500/15 flex items-center justify-center overflow-hidden">
-                        {agent.avatar_url ? (
-                          <img src={agent.avatar_url} className="w-10 h-10 rounded-full object-cover" alt={agent.name} />
-                        ) : (
-                          <Bot size={20} className="text-primary-400" />
-                        )}
+                        <AvatarImage
+                          src={agent.avatar_url}
+                          className="w-10 h-10 rounded-full object-cover"
+                          alt={agent.name}
+                          fallback={<Bot size={20} className="text-primary-400" />}
+                        />
                       </div>
                       <div>
                         <h3 className="font-medium text-textPrimary">{agent.name}</h3>
@@ -427,7 +430,7 @@ function EditAgentModal({ agent, onClose, onUpdated }: {
 
   return (
     <Dialog onClose={onClose} className="flex items-center justify-center">
-      <div className="bg-elevated border border-border rounded-dialog p-6 w-full max-w-2xl mx-4 max-h-[90vh] overflow-y-auto shadow-2xl shadow-black/30 pb-[calc(env(safe-area-inset-bottom)+1rem)] md:pb-6" onClick={(e) => e.stopPropagation()}>
+      <div className="bg-elevated border border-border rounded-dialog p-6 w-full max-w-2xl mx-4 max-h-[90vh] overflow-y-auto elev-2xl  pb-[calc(env(safe-area-inset-bottom)+1rem)] md:pb-6" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between mb-4">
           <h2 className="text-lg font-semibold text-textPrimary">{t('agents:editTitle')} {agent.name}</h2>
           <button onClick={onClose} className="icon-btn-sm text-textMuted">
@@ -824,7 +827,7 @@ function HistoryModal({ agent, onClose, onRollback }: {
 
   return (
     <Dialog onClose={onClose} className="flex items-center justify-center">
-      <div className="bg-elevated border border-border rounded-dialog p-6 w-full max-w-xl mx-4 max-h-[80vh] overflow-y-auto shadow-2xl shadow-black/30 pb-[calc(env(safe-area-inset-bottom)+1rem)] md:pb-6" onClick={(e) => e.stopPropagation()}>
+      <div className="bg-elevated border border-border rounded-dialog p-6 w-full max-w-xl mx-4 max-h-[80vh] overflow-y-auto elev-2xl  pb-[calc(env(safe-area-inset-bottom)+1rem)] md:pb-6" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between mb-4">
           <h2 className="text-lg font-semibold text-textPrimary">{agent.name} · {t('agents:configHistory')}</h2>
           <button onClick={onClose} className="icon-btn-sm text-textMuted">
@@ -925,7 +928,7 @@ function StateModal({ agent, onClose, onUpdated }: {
 
   return (
     <Dialog onClose={onClose} className="flex items-center justify-center">
-      <div className="bg-elevated border border-border rounded-dialog p-6 w-full max-w-sm mx-4 shadow-2xl shadow-black/30 pb-[calc(env(safe-area-inset-bottom)+1rem)] md:pb-6" onClick={(e) => e.stopPropagation()}>
+      <div className="bg-elevated border border-border rounded-dialog p-6 w-full max-w-sm mx-4 elev-2xl  pb-[calc(env(safe-area-inset-bottom)+1rem)] md:pb-6" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between mb-4">
           <h2 className="text-lg font-semibold text-textPrimary">{agent.name} · {t('agents:state')}</h2>
           <button onClick={onClose} className="icon-btn-sm text-textMuted">

@@ -471,7 +471,7 @@ export default function CreateAgentPanel({
                     className={`w-full h-full text-left rounded-card border transition-colors duration-300 min-h-[150px] md:min-h-[160px]
                       bg-gradient-to-b ${icon.color}
                       ${isSelected
-                        ? 'border-primary-400/60 shadow-lg shadow-primary-500/10'
+                        ? 'border-primary-400/60 elev-lg '
                         : 'border-border hover:border-primary-500/30'
                       }`}
                   >

@@ -1,10 +1,10 @@
 import { memo, useState, useMemo, useEffect, type ReactNode } from 'react'
+import { emit } from '../utils/events'
 import { useBubbleDark } from '../hooks/useBubbleDark'
 import { FileIcon, Download, Globe, ShieldAlert, MessageSquare, MoreHorizontal } from 'lucide-react'
 import { formatMessageTime } from '../utils/time'
 import { formatFileSize } from '../utils/format'
-import { avatarGradient, avatarShadowColor } from '../utils/avatar'
-import { getChatStyle, chatStyleClasses } from '../utils/providers.tsx'
+import { avatarGradient } from '../utils/avatar'
 import { copyText } from '../utils/clipboard'
 import { isMarkdownFile } from '../utils/mime'
 import { downloadMarkdownAsWord, wordDownloadErrorText } from '../utils/markdownExport'
@@ -18,19 +18,21 @@ import ChannelContent from './ChannelContent'
 import VoiceMessage from './VoiceMessage'
 import { parseChannelContent } from '../utils/channelText'
 import { MenuItem, MenuPanel } from './ui'
+import AvatarImage from './ui/AvatarImage'
 import RemarkName from './RemarkName'
 import { avatarInitial } from '../utils/remark'
 import { useRemark } from '../hooks/useRemarks'
 import { useTimeTick } from '../hooks/useTimeTick'
-// CSS 变量：isMine 直接决定配色（不用 getComputedStyle，性能快）
+import type { ReplyPreview } from '../utils/replyPreview'
+// CSS 变量：isMine 直接决定配色（不用 getComputedStyle，性能快）。
+// 表格配色：浅色气泡走当前主题的 --tw-table-*；深色气泡取深色主题那套，避免亮色表格压在深底上。
 const DARK_VARS = [
   '--b-link-r:255', '--b-link-g:255', '--b-link-b:255', '--b-link-a:0.85',
   '--b-code-r:255', '--b-code-g:255', '--b-code-b:255', '--b-code-a:0.15',
   '--b-pre-r:0',    '--b-pre-g:0',    '--b-pre-b:0',    '--b-pre-a:0.2',
   '--b-hr-r:255',   '--b-hr-g:255',   '--b-hr-b:255',   '--b-hr-a:0.2',
-  '--b-thead-r:55', '--b-thead-g:45', '--b-thead-b:70', '--b-thead-a:1',
-  '--b-zebra-r:48', '--b-zebra-g:40', '--b-zebra-b:60', '--b-zebra-a:0.5',
-  '--b-hover-r:55', '--b-hover-g:45', '--b-hover-b:70', '--b-hover-a:0.8',
+  '--b-thead:var(--tw-table-head-dark)', '--b-zebra:var(--tw-table-zebra-dark)',
+  '--b-hover:var(--tw-table-hover-dark)', '--b-table-border:var(--tw-table-border-dark)',
   '--b-scrollbar-r:255_255_255', '--b-scrollbar-a:0.3',
   /* 气泡彩色文字（深色底用亮色） */
   '--b-text-red:255 100 100', '--b-text-orange:255 180 50', '--b-text-gold:255 215 0',
@@ -40,8 +42,6 @@ const DARK_VARS = [
 
 const LIGHT_VARS = [
   '--b-link-r:initial',
-  '--b-thead-r:237', '--b-thead-g:233', '--b-thead-b:254', '--b-thead-a:1',
-  '--b-zebra-r:243', '--b-zebra-g:240', '--b-zebra-b:255', '--b-zebra-a:1',
   /* 气泡彩色文字（浅色底用标准色） */
   '--b-text-red:220 50 50', '--b-text-orange:220 130 0', '--b-text-gold:180 140 0',
   '--b-text-green:20 150 60', '--b-text-blue:50 100 220', '--b-text-purple:130 80 200',
@@ -84,8 +84,8 @@ interface MessageBubbleProps {
     emoji?: { pack?: string; id?: string; name?: string; size?: 's' | 'm' | 'l' }}> | null
   messageType?: string
   messageId?: number
-  /** 回复引用：image 是被引用那条里的第一张图，显示成小图（纯文字的消息没有） */
-  replyTo?: { id: number; sender: string; content: string; image?: { file_id: number; name?: string } } | null
+  /** 回复引用：image 是被引用那条里的第一张图，显示成小图（纯文字的消息没有）；revoked/missing 显示占位 */
+  replyTo?: ReplyPreview | null
   onAvatarClick?: (type: string, id: number, name: string, state?: string) => void
   onReply?: (messageId: number, senderName: string, content: string) => void
   /** 点引用条跳回被引用的消息：由消息列表提供，消息列表按自身高度表定位（虚拟列表下目标可在渲染窗口外） */
@@ -145,7 +145,6 @@ const MessageBubble = memo(function MessageBubble({
     const timer = setTimeout(() => setWordError(''), 4000)
     return () => clearTimeout(timer)
   }, [wordError])
-  const [avatarBroken, setAvatarBroken] = useState(false)
   // 发送者备注：群里的成员被设过备注时，头像首字与名字都按「备注（原名）」显示
   const { value: senderRemark } = useRemark('user', senderId ?? 0)
 
@@ -267,7 +266,7 @@ const MessageBubble = memo(function MessageBubble({
     a.download = att.name || 'file'
     a.click()
   }
-  /** 把这份 Markdown 附件下载为 Word；失败在气泡内显示原因并自动清除 */
+  /** 把这份 Markdown 附件下载为 Word；失败提示走后端返回的可读原因 */
   const downloadAttachmentAsWord = async (att: { file_id?: number; name?: string }) => {
     if (!att.file_id) return
     setWordError('')
@@ -314,12 +313,14 @@ const MessageBubble = memo(function MessageBubble({
   // 气泡就是那张卡片的外框。两边都画，才是「框里套框」。
   // 撤回已在下面早返回，这里不再判 revoked
   const bareShell = !displayContent && !isTyping && fileAtts.length > 0
+  // 无气泡的纯附件消息没有深色底可依：文字与控件按页面级浅底配色，不再套用深色气泡样式
+  const onDarkBubble = darkBubble && !bareShell
 
   const handleAcceptInvitation = async (invitationId: number) => {
     try {
       await api.post(`/group-invitations/${invitationId}/accept`)
       setInvStatus('accepted')
-      window.dispatchEvent(new CustomEvent('groupListRefresh'))
+      emit('group:list-changed')
     } catch (_) { /* ignore */ }
   }
   const handleRejectInvitation = async (invitationId: number) => {
@@ -331,15 +332,15 @@ const MessageBubble = memo(function MessageBubble({
 
   // 气泡样式拆两层：背景层（上色+圆角边框+阴影，参与魔视界旋转）与内容层（文字颜色+布局）
   // 背景层 absolute inset-0 铺满外层，尺寸由内容层撑起，圆角边框天然对齐。
-  // 外观本身（渐变/边框/投影，含各自的夜间档）都在 index.css 的 .bubble-face / .bubble-self 里，
-  // 这里只挑语义名 + 圆角方向——改气泡长相不用进这个文件。
+  // 外观本身（背景/边框/投影/圆角，含各自的夜间档与样式覆盖）都在 index.css 的 .bubble-face / .bubble-self 里，
+  // 这里只挑语义名——改气泡长相不用进这个文件。系统提示保留独立的浅红样式。
   const bubbleBg = bareShell
     ? ''
     : isMine
-      ? 'bubble-self rounded-dialog rounded-tr-md'
+      ? 'bubble-self'
       : senderType === 'system'
         ? 'bg-rose-50 dark:bg-rose-900/20 rounded-dialog rounded-tl-md border border-rose-200 dark:border-rose-800'
-        : 'bubble-face rounded-dialog rounded-tl-md'
+        : 'bubble-face'
   // 操作球（···）挂在哪：有气泡时是右上/左上的角标，纯媒体（语音、图）没有气泡可依，
   // 就退成"媒体行末尾的操作"，垂直居中落在那 20px 留白里（content 的 pr-5）
   const menuAnchor = bareShell
@@ -347,13 +348,16 @@ const MessageBubble = memo(function MessageBubble({
     : `-top-2 ${isMine ? '-left-2' : '-right-3'}`
   const menuAlign = bareShell || !isMine ? 'right-0' : 'left-0'
   // 有气泡时这颗球是"探出角标"，带一点投影才立得住；无气泡时它只是行尾操作，扁的才对
-  const menuShadow = bareShell ? '' : 'shadow-[0_2px_8px_-3px_rgb(0_0_0/0.3)]'
+  const menuShadow = bareShell ? '' : 'elev-md'
 
-  const bubbleText = isMine
-    ? 'text-bubbleInk'
+  // 气泡正文文字色由样式的排版变量控制；无气泡的媒体行与系统提示保留各自的固定配色。
+  const bubbleText = bareShell
+    ? isMine ? 'text-bubbleInk' : 'text-textPrimary'
     : senderType === 'system'
-      ? 'text-rose-900 dark:text-rose-300'
-      : 'text-textPrimary'
+      ? 'text-rose-900 dark:text-rose-300 text-sm leading-relaxed'
+      : isMine
+        ? 'text-[color:var(--tw-bubble-self-ink)]'
+        : 'text-[color:var(--tw-bubble-face-ink)]'
 
   // 菜单分两层：'msg' 管这条消息（回复/复制/撤回/全部下载），'a:{file_id}' 管某一个附件
   // （下载这一份 / 收进我的文件 / 这一份的文稿）。一条消息发三份文件时，
@@ -380,7 +384,7 @@ const MessageBubble = memo(function MessageBubble({
           ? `w-[22px] h-[22px] rounded-full bg-surface/90 text-primary-500 border border-primary-500/20 dark:border-primary-400/25 flex items-center justify-center hover:bg-primary-500/10 dark:hover:bg-elevated transition-colors ${menuShadow}`
           : variant === 'media'
             ? `w-6 h-6 rounded-control grid place-items-center shrink-0 transition-colors text-textMuted hover:text-textPrimary hover:bg-elevated ${menuShadow}`
-            : 'w-6 h-6 rounded-full bg-surface/90 border border-border text-textMuted grid place-items-center hover:text-textPrimary hover:bg-elevated transition-colors shadow-sm'
+            : 'w-6 h-6 rounded-full bg-surface/90 border border-border text-textMuted grid place-items-center hover:text-textPrimary hover:bg-elevated transition-colors elev-sm'
       }
       title={t('chat:actions')}
     >
@@ -471,10 +475,7 @@ const MessageBubble = memo(function MessageBubble({
   }
 
   // 头像地址坏掉（文件被删、格式不对）时退回首字母渐变，别把浏览器的裂图图标露给用户
-  const hasAvatar = !!senderAvatarUrl && !avatarBroken
-  useEffect(() => setAvatarBroken(false), [senderAvatarUrl])
-  const avatarGradientShadow = avatarShadowColor(senderType)
-  const { gap, mb, avatar: avatarSize, textSize: avatarTextSize } = chatStyleClasses(getChatStyle())
+  const hasAvatar = !!senderAvatarUrl
 
   // 撤回不是"谁说的话"，是"这条没了"的系统提示：居中灰胶囊，不带头像、名字与气泡。
   // 以前它在气泡里按发信人左右对齐，看起来像对方还在说这句话。
@@ -482,7 +483,7 @@ const MessageBubble = memo(function MessageBubble({
   // 这里是撤回的**唯一出口**：下面的气泡代码不必再判 revoked（判了也是死条件）。
   if (revoked) {
     return (
-      <div className={`flex justify-center ${mb} msg-enter`}>
+      <div className="flex justify-center mb-[var(--msg-mb)] msg-enter">
         {/* 名字与后半句分开排：宽度不够时先缩名字（truncate），后半句不缩 */}
         <span className="chip chip-muted select-none max-w-full">
           <span className="min-w-0 truncate">{senderName}</span>
@@ -516,7 +517,7 @@ const MessageBubble = memo(function MessageBubble({
   ].join(' ')
 
   return (<>
-    <div className={`flex ${gap} ${mb} msg-enter group ${isMine ? 'flex-row-reverse' : ''}`}>
+    <div className={`flex gap-[var(--msg-gap)] mb-[var(--msg-mb)] msg-enter group ${isMine ? 'flex-row-reverse' : ''}`}>
       <div className="relative shrink-0">
         {!isMine && (thinking || isTyping) && (
           <div className="absolute -inset-0.5 rounded-full ai-pulse-active" />
@@ -524,16 +525,25 @@ const MessageBubble = memo(function MessageBubble({
         {hasAvatar ? (
           <div
             onClick={() => { if (onAvatarClick && senderType && senderId && senderType !== 'system' && senderType !== 'assistant') onAvatarClick(senderType, senderId, senderName, state) }}
-            className={`relative ${avatarSize} rounded-full overflow-hidden ${senderType !== 'system' && senderType !== 'assistant' ? 'cursor-pointer hover:scale-105 transition-transform' : ''} shadow ${avatarGradientShadow}`}
+            className={`relative w-[var(--avatar-size)] h-[var(--avatar-size)] rounded-full overflow-hidden ${senderType !== 'system' && senderType !== 'assistant' ? 'cursor-pointer hover:scale-105 transition-transform' : ''} elev-sm`}
             title={t('chat:viewProfile').replace('{name}', senderName)}
           >
             <div className={`absolute inset-px rounded-full ${avatarGradient(senderType, isMine, true)}`} />
-            <img src={senderAvatarUrl ?? undefined} alt={senderName} className="relative w-full h-full rounded-full object-cover" loading="lazy" decoding="async" onError={() => setAvatarBroken(true)} />
+            <AvatarImage
+              src={senderAvatarUrl}
+              alt={senderName}
+              className="relative w-full h-full rounded-full object-cover"
+              fallback={(
+                <span className="relative w-full h-full flex items-center justify-center text-[length:var(--avatar-text-size)] font-bold text-white">
+                  {senderType === 'system' ? <ShieldAlert size={16} className="text-white" /> : avatarInitial(senderRemark, senderName)}
+                </span>
+              )}
+            />
           </div>
         ) : (
           <div
             onClick={() => { if (onAvatarClick && senderType && senderId && senderType !== 'system' && senderType !== 'assistant') onAvatarClick(senderType, senderId, senderName, state) }}
-            className={`relative ${avatarSize} rounded-full flex items-center justify-center ${avatarTextSize} font-bold ${avatarGradient(senderType, isMine, false)} ${senderType !== 'system' && senderType !== 'assistant' ? 'cursor-pointer hover:scale-105 transition-transform' : ''} shadow ${avatarGradientShadow} overflow-hidden`}
+            className={`relative w-[var(--avatar-size)] h-[var(--avatar-size)] rounded-full flex items-center justify-center text-[length:var(--avatar-text-size)] font-bold ${avatarGradient(senderType, isMine, false)} ${senderType !== 'system' && senderType !== 'assistant' ? 'cursor-pointer hover:scale-105 transition-transform' : ''} elev-sm overflow-hidden`}
             title={senderType === 'system' ? '系统通知' : thinking ? t('chat:thinking') : isTyping ? t('chat:typing') : t('chat:viewProfile').replace('{name}', senderName)}
           >
             {senderType === 'system' ? <ShieldAlert size={16} className="text-white" />
@@ -572,30 +582,32 @@ const MessageBubble = memo(function MessageBubble({
           <div data-mv-force className={`absolute inset-0 ${bubbleBg}`} aria-hidden="true" />
           {/* 内容层：文字/图片/布局，不参与旋转（图片保持清晰） */}
           {/* 媒体消息右侧留出一点空：操作菜单（···）浮在内容右上角，不留空会压住时长 */}
-          <div className={`bubble-content relative ${bareShell ? (onlyVoice ? '' : 'pr-5') : 'px-2.5 py-2 md:px-4 md:py-2.5'} text-sm leading-relaxed break-words ${bubbleText} ${layoutCls}`} style={tableVars}>
+          <div className={`bubble-content relative ${bareShell ? (onlyVoice ? '' : 'pr-5') : 'px-2.5 py-2 md:px-4 md:py-2.5'} break-words ${bubbleText} ${layoutCls}${darkBubble ? ' bubble-ink-light' : ''}`} style={tableVars}>
           {replyTo != null && (
-            <div className={`flex items-start gap-1.5 mb-1.5 pb-1.5 border-b ${isMine ? 'border-white/20' : 'border-border'} cursor-pointer hover:opacity-80 transition-opacity`}
+            <div className={`flex items-start gap-1.5 mb-1.5 pb-1.5 border-b ${onDarkBubble ? 'border-white/20' : 'border-border'} cursor-pointer hover:opacity-80 transition-opacity`}
               onClick={() => onJumpToMessage?.(replyTo.id)}>
               {/* 引用的样子只有一处实现（shared/QuotedMessage）：竖线、顺序、配色都跟着那边走 */}
               <QuotedMessage
                 sender={replyTo.sender}
                 content={replyTo.content}
                 image={replyTo.image}
-                inverse={isMine}
+                revoked={replyTo.revoked}
+                missing={replyTo.missing}
+                inverse={onDarkBubble}
               />
             </div>
           )}
           {isInvitation && invAtt ? (
-            <InvitationCard invitationId={invAtt.invitation_id!} groupName={invAtt.group_name || ''} inviterName={invAtt.inviter_name || ''} message={undefined} status={currentStatus as 'pending' | 'accepted' | 'rejected'} onAccept={handleAcceptInvitation} onReject={handleRejectInvitation} isMine={isMine} />
+            <InvitationCard invitationId={invAtt.invitation_id!} groupName={invAtt.group_name || ''} inviterName={invAtt.inviter_name || ''} message={undefined} status={currentStatus as 'pending' | 'accepted' | 'rejected'} onAccept={handleAcceptInvitation} onReject={handleRejectInvitation} isMine={darkBubble} />
           ) : isTyping ? (
             <BouncingDots className="text-primary-400 align-middle" />
           ) : channelBlock ? (
-            <ChannelContent data={channelBlock} content={content} isMine={isMine} />
+            <ChannelContent data={channelBlock} content={content} isMine={darkBubble} />
           ) : (
             displayContent ? <MarkdownContent content={displayContent} isMine={isMine} /> : null
           )}
           {fileAtts.length > 0 && (
-            <div className={`${displayContent ? 'mt-2 pt-2 border-t' : ''} flex flex-wrap gap-1.5 ${isMine ? 'border-white/20' : 'border-border'}`}>
+            <div className={`${displayContent ? 'mt-2 pt-2 border-t' : ''} flex flex-wrap gap-1.5 ${onDarkBubble ? 'border-white/20' : 'border-border'}`}>
               {fileAtts.map(att => {
                 const dlUrl = fileDownloadUrl(att.file_id!)
                 const fid = att.file_id!
@@ -637,7 +649,7 @@ const MessageBubble = memo(function MessageBubble({
                       key={fid}
                       fileId={fid}
                       name={fname}
-                      isMine={bareShell ? false : isMine}
+                      isMine={bareShell ? false : darkBubble}
                       transcript={transcripts?.[fid] ?? att.transcript}
                       showTranscript={showTranscript}
                       menuSlot={menuLayer(menuKey, 'media', attachmentMenuItems(att))}
@@ -652,11 +664,11 @@ const MessageBubble = memo(function MessageBubble({
                         {menuLayer(menuKey, 'attach', attachmentMenuItems(att))}
                       </span>
                     )}
-                    {/* ui-standard-ignore: 气泡内文件胶囊（配色随气泡明暗 isMine 切换），不是按钮形态 */}
+                    {/* ui-standard-ignore: 气泡内文件胶囊（配色随气泡明暗切换），不是按钮形态 */}
                     <button onClick={() => setPreviewFile({ file_id: fid, name: fname, size: fsize, mime_type: fmime })}
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-control text-xs transition-colors ${isMine ? 'bg-white/10 hover:bg-white/20 text-white/90' : 'bg-canvas hover:bg-elevated text-textSecondary hover:text-textPrimary border border-border'}`}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-control text-xs transition-colors ${onDarkBubble ? 'bg-white/10 hover:bg-white/20 text-white/90' : 'bg-canvas hover:bg-elevated text-textSecondary hover:text-textPrimary border border-border'}`}
                       title={`${fname} (${formatFileSize(fsize)})`}>
-                      <FileIcon size={12} className={isMine ? 'text-white/80' : fileIconColor(fmime)} />
+                      <FileIcon size={12} className={onDarkBubble ? 'text-white/80' : fileIconColor(fmime)} />
                       <span className="max-w-[100px] truncate">{fname}</span>
                       <span className="text-3xs opacity-60">{formatFileSize(fsize)}</span>
                       <Download size={11} className="opacity-60" />
@@ -677,11 +689,11 @@ const MessageBubble = memo(function MessageBubble({
           {/* 只有元数据的附件：说清「无原文件」——它有名字、但没有原图可打开。
               不做成按钮，因为点开也没有东西；悬停给一句解释就够。 */}
           {missingAtts.length > 0 && (
-            <div className={`${displayContent ? 'mt-2 pt-2 border-t' : ''} flex flex-wrap gap-1.5 ${isMine ? 'border-white/20' : 'border-border'}`}>
+            <div className={`${displayContent ? 'mt-2 pt-2 border-t' : ''} flex flex-wrap gap-1.5 ${onDarkBubble ? 'border-white/20' : 'border-border'}`}>
               {missingAtts.map((att, i) => (
                 <span
                   key={'missing-' + i}
-                  className={`inline-flex items-center gap-1 rounded-control border px-2.5 py-1 text-xs ${isMine ? 'border-white/20 bg-white/5 text-white/70' : 'border-border bg-canvas text-textMuted'}`}
+                  className={`inline-flex items-center gap-1 rounded-control border px-2.5 py-1 text-xs ${onDarkBubble ? 'border-white/20 bg-white/5 text-white/70' : 'border-border bg-canvas text-textMuted'}`}
                   title={t('chat:attachmentNoSourceHint')}
                 >
                   <FileIcon size={12} className="shrink-0 opacity-70" />

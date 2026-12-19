@@ -1,4 +1,5 @@
 import { fileDownloadUrl } from '../../api/client'
+import { useT } from '../../i18n/I18nContext'
 import EmojiText from './EmojiText'
 
 /**
@@ -10,6 +11,7 @@ import EmojiText from './EmojiText'
  *
  * 顺序固定：竖线 → 名字（可带「回复 」前缀）→ 缩略图 → 文字。
  * 名字后面才是内容，与正文同一条规矩；名字不带 @（这里是「谁说的」，不是称呼）。
+ * 被引用消息已撤回或不存在时只显示占位文案，不显示名字、原文与缩略图。
  */
 interface QuotedMessageProps {
   /** 被引用那条的发言人 */
@@ -18,6 +20,10 @@ interface QuotedMessageProps {
   content?: string
   /** 被引用消息里的第一张图，缩略显示 */
   image?: { file_id: number; name?: string }
+  /** 被引用消息已撤回：显示「该消息已撤回」占位 */
+  revoked?: boolean
+  /** 被引用消息不存在：显示「原消息不可用」占位 */
+  missing?: boolean
   /** 深色气泡里（自己发的消息）：配色转白系 */
   inverse?: boolean
   /** 名字前缀：输入框上方用「回复 」，气泡里不写 */
@@ -32,14 +38,29 @@ export default function QuotedMessage({
   sender,
   content,
   image,
+  revoked = false,
+  missing = false,
   inverse = false,
   prefix = '',
   lines = 2,
   thumbClass = 'w-8 h-8',
 }: QuotedMessageProps) {
+  const t = useT()
   const bar = inverse ? 'bg-white/40' : 'bg-primary-400'
   const name = inverse ? 'text-white/80' : 'text-primary-400'
   const text = inverse ? 'text-white/50' : 'text-textMuted'
+
+  if (revoked || missing) {
+    return (
+      <>
+        {/* 竖线：self-stretch 才会被拉到与内容等高（父级是 items-start，h-full 撑不开） */}
+        <div className={`w-0.5 self-stretch min-h-[1.5em] rounded-full shrink-0 ${bar}`} />
+        <div className={`text-2xs leading-relaxed min-w-0 ${lines === 1 ? 'truncate' : 'line-clamp-2'}`}>
+          <span className={text}>{revoked ? t('chat:quotedRevoked') : t('chat:quotedMissing')}</span>
+        </div>
+      </>
+    )
+  }
 
   return (
     <>

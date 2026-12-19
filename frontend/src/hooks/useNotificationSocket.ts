@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { on } from '../utils/events'
 import { useLocation } from 'react-router-dom'
 import { getWsUrl } from '../utils/platform'
+import { getAccessToken } from '../api/client'
 import { safeParse } from '../utils/result'
 import { notifyRequestsChanged } from './usePendingRequests'
-import { CHAT_REFRESH_EVENT } from '../constants'
 import { useAuth } from '../context/AuthContext'
 import { applyIncomingMessage, refreshChatLists, useChatLists } from './useChatLists'
+import { isConversationMuted } from '../utils/dnd'
 
 /**
  * 站内新消息弹窗的全局连接（唯一实现）
@@ -81,13 +83,13 @@ function buildSessionCache(groups: any[], sessions: any[]): SessionCache {
   for (const g of groups || []) {
     cache.groupNames[g.id] = g.name
     cache.groupAvatars[g.id] = g.avatar_url ?? null
-    if (g.dnd_until) cache.mutedGroups.add(g.id)
+    if (isConversationMuted(g)) cache.mutedGroups.add(g.id)
   }
   for (const s of sessions || []) {
     // 对方名字在嵌套的 partner 里（/dm/sessions 的返回形状，与侧栏同一处读法）。
     // 读不到就留空：会话 id（12_106 这种）当名字显示，比不显示还让人困惑
     cache.dmPeers[s.session_id] = s.partner?.name || ''
-    if (s.my_dnd_until) cache.mutedDms.add(s.session_id)
+    if (isConversationMuted(s)) cache.mutedDms.add(s.session_id)
   }
   return cache
 }
@@ -280,7 +282,7 @@ export function useNotificationSocket(): NotificationFeed {
     }
 
     const connect = () => {
-      const token = localStorage.getItem('access_token')
+      const token = getAccessToken()
       if (!token || closed) return
       try {
         ws = new WebSocket(getWsUrl(token))
@@ -313,14 +315,14 @@ export function useNotificationSocket(): NotificationFeed {
 
     // 群/私信列表变了（新建群、新私信）→ 重拉列表并重新登记通知范围
     const onRefresh = () => { refreshChatLists(); subscribe() }
-    window.addEventListener('groupListRefresh', onRefresh)
-    window.addEventListener(CHAT_REFRESH_EVENT, onRefresh)
+    const offList = on('group:list-changed', onRefresh)
+    const offRefresh = on('chat:refresh', onRefresh)
 
     return () => {
       closed = true
       if (retryTimer) clearTimeout(retryTimer)
-      window.removeEventListener('groupListRefresh', onRefresh)
-      window.removeEventListener(CHAT_REFRESH_EVENT, onRefresh)
+      offList()
+      offRefresh()
       ws?.close()
     }
   }, [])

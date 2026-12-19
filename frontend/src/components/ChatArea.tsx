@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, type CSSProperties } from 'react'
+import { emit, on } from '../utils/events'
 import { useNavigate } from 'react-router-dom'
 import { api } from '../api/client'
 import ChatView from './ChatView'
@@ -13,12 +14,11 @@ import ProfileCard from './ProfileCard'
 import SearchOverlay from './SearchOverlay'
 import { Bell, BellOff, UserPlus, Settings, Bot, User, Globe, X, Check, AlertTriangle } from 'lucide-react'
 import { useT } from '../i18n/I18nContext'
-import { APP_DATA_READY_EVENT } from './EnterTransition'
 import { useResizableSidebar } from '../hooks/useResizableSidebar'
 import { useRailCollapsed, RAIL_COLLAPSED_WIDTH as RAIL_W } from '../hooks/useRailCollapsed'
 import { useChatSidebarPrefs, useResidentSidebar, useRoomySidebar } from '../hooks/useChatSidebarLayout'
 import { resolveSidebarMode } from '../utils/chatSidebarMode'
-import { refreshChatLists, useChatLists } from '../hooks/useChatLists'
+import { refreshChatLists, updateGroup, useChatLists } from '../hooks/useChatLists'
 import { isEmbedded } from '../embed/bridge'
 import { Dialog } from './ui'
 
@@ -102,7 +102,7 @@ export default function ChatArea({ groupId, dmSessionId }: ChatAreaProps) {
     api.get('/groups')
       .then(setGroups)
       .catch(console.error)
-      .finally(() => window.dispatchEvent(new Event(APP_DATA_READY_EVENT)))
+      .finally(() => emit('app:data-ready'))
   }, [])
 
   // 首次进入时缓存还是空的：等它到了再接一次。只在本地为空时接，别盖掉在线数、免打扰这些乐观更新
@@ -111,26 +111,17 @@ export default function ChatArea({ groupId, dmSessionId }: ChatAreaProps) {
   }, [lists.groups, groups.length])
 
   // 监听群设置面板发出的邀请事件
-  useEffect(() => {
-    const handler = () => setShowInvite(true)
-    window.addEventListener('open-invite-modal', handler)
-    return () => window.removeEventListener('open-invite-modal', handler)
-  }, [])
+  useEffect(() => on('invite:open', () => setShowInvite(true)), [])
 
   // 监听在线状态变化 → 更新群列表中的 online_count
-  useEffect(() => {
-    const handler = (e: Event) => {
-      const msg = (e as CustomEvent).detail
-      if (!msg?.data?.group_id) return
-      setGroups((prev) => prev.map((g) => {
-        if (g.id !== msg.data.group_id) return g
-        const delta = msg.type === 'user_online' ? 1 : -1
-        return { ...g, online_count: Math.max(0, (g.online_count || 0) + delta) }
-      }))
-    }
-    window.addEventListener('online-count-change', handler)
-    return () => window.removeEventListener('online-count-change', handler)
-  }, [])
+  useEffect(() => on('online-count:changed', (payload) => {
+    if (!payload?.data?.group_id) return
+    setGroups((prev) => prev.map((g) => {
+      if (g.id !== payload.data!.group_id) return g
+      const delta = payload.type === 'user_online' ? 1 : -1
+      return { ...g, online_count: Math.max(0, (g.online_count || 0) + delta) }
+    }))
+  }), [])
 
   const currentGroup = groups.find((g) => g.id === groupId)
 
@@ -194,7 +185,7 @@ export default function ChatArea({ groupId, dmSessionId }: ChatAreaProps) {
             : mode === 'push' || mode === 'rail'
               ? 'relative'
               : mode === 'overlay'
-                ? 'absolute inset-y-0 left-0 z-drawer translate-x-0 shadow-2xl shadow-black/40'
+                ? 'absolute inset-y-0 left-0 z-drawer translate-x-0 elev-2xl '
                 : 'absolute inset-y-0 left-0 -translate-x-full pointer-events-none'
         }`}
         style={fillList ? undefined
@@ -228,17 +219,18 @@ export default function ChatArea({ groupId, dmSessionId }: ChatAreaProps) {
       )}
 
       {/* ── 右侧主区域 ──
-          窄档的列表页整页只有列表（不渲染这里）；桌面的列表页仍然是
-          「列表 + 右侧空态」两栏，和改动前一模一样。 */}
-      {!fillList && !hasActiveConversation ? (
-        <div className="flex flex-1 items-center justify-center bg-canvas relative">
+          窄档的列表页整页只有列表（mode === 'full'），右侧不渲染：否则离屏的 DMChatView
+          仍会挂载 ChatView 与它自己的 MobileScrollbar，和列表的滚动条叠成两条。
+          桌面的列表页仍然是「列表 + 右侧空态」两栏，和改动前一模一样。 */}
+      {fillList ? null : !hasActiveConversation ? (
+        <div className="chat-canvas flex flex-1 items-center justify-center bg-canvas relative">
           <div className="text-center px-4">
             <MessageBubblePlaceholder />
             <p className="mt-4 text-base md:text-lg text-textSecondary font-medium">{t('chat:selectConversation')}</p>
             {groups.length === 0 ? (
               <button
                 onClick={() => setShowCreateGroup(true)}
-                className="btn btn-md btn-primary mt-5 shadow-lg shadow-primary-500/20"
+                className="btn btn-md btn-primary mt-5 elev-lg "
               >
                 {t('chat:createFirstGroup')}
               </button>
@@ -273,14 +265,14 @@ export default function ChatArea({ groupId, dmSessionId }: ChatAreaProps) {
             ) : null}
             status={
               // 状态一律「圆点 + 文案」（ui_system §5）
-              <span className={'inline-flex items-center gap-1 ' + ((currentGroup?.online_count ?? 0) === 0 ? 'text-slate-400' : 'text-mint-400')}>
-                <span className={'w-1.5 h-1.5 rounded-full ' + ((currentGroup?.online_count ?? 0) === 0 ? 'bg-slate-400' : 'bg-mint-400')} />
+              <span className={'inline-flex items-center gap-1 ' + ((currentGroup?.online_count ?? 0) === 0 ? 'text-textMuted' : 'text-mint-400')}>
+                <span className={'w-1.5 h-1.5 rounded-full ' + ((currentGroup?.online_count ?? 0) === 0 ? 'bg-textMuted' : 'bg-mint-400')} />
                 {t('chat:onlineCount')}: {currentGroup?.online_count ?? 0}
               </span>
             }
             actions={<>
               <button onClick={() => setShowInvite(true)} className="icon-btn" title={t('chat:inviteMembers')}>
-                <UserPlus size={16} />
+                <UserPlus size={18} />
               </button>
               <button
                 onClick={async () => {
@@ -289,20 +281,22 @@ export default function ChatArea({ groupId, dmSessionId }: ChatAreaProps) {
                     if (currentGroup.dnd_until) {
                       await api.post('/groups/' + currentGroup.id + '/dnd/cancel')
                       setGroups(prev => prev.map(g => g.id === currentGroup.id ? { ...g, dnd_until: null } : g))
+                      updateGroup(currentGroup.id, { dnd_until: null })
                     } else {
                       await api.post('/groups/' + currentGroup.id + '/dnd', { group_id: currentGroup.id, duration_minutes: null })
                       setGroups(prev => prev.map(g => g.id === currentGroup.id ? { ...g, dnd_until: 'permanent' } : g))
+                      updateGroup(currentGroup.id, { dnd_until: 'permanent' })
                     }
                   } catch { /* 通道对免打扰不该让整条头部失灵 */ }
                 }}
                 className={'icon-btn' + (currentGroup?.dnd_until ? ' is-alert' : '')}
                 title={currentGroup?.dnd_until ? t('chat:unmute') : t('chat:mute')}
               >
-                {currentGroup?.dnd_until ? <BellOff size={16} /> : <Bell size={16} />}
+                {currentGroup?.dnd_until ? <BellOff size={18} /> : <Bell size={18} />}
               </button>
               {currentGroup && (
                 <button onClick={() => setShowSettings(true)} className="icon-btn" title={t('chat:groupSettings')}>
-                  <Settings size={16} />
+                  <Settings size={18} />
                 </button>
               )}
             </>}
@@ -326,7 +320,7 @@ export default function ChatArea({ groupId, dmSessionId }: ChatAreaProps) {
       {showAddFriend && (
         <Dialog onClose={() =>  setShowAddFriend(false)} className="flex items-center justify-center">
           <div
-            className="bg-elevated border border-border rounded-dialog p-6 w-full max-w-md mx-4 shadow-2xl shadow-black/30 pb-[calc(env(safe-area-inset-bottom)+1rem)] md:pb-6"
+            className="bg-elevated border border-border rounded-dialog p-6 w-full max-w-md mx-4 elev-2xl  pb-[calc(env(safe-area-inset-bottom)+1rem)] md:pb-6"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between mb-4">
@@ -479,7 +473,7 @@ function CreateGroupModal({
   return (
     <Dialog onClose={onClose} className="flex items-center justify-center">
       <div
-        className="bg-elevated border border-border rounded-dialog p-6 w-full max-w-md mx-4 shadow-2xl shadow-black/30"
+        className="bg-elevated border border-border rounded-dialog p-6 w-full max-w-md mx-4 elev-2xl "
         onClick={(e) => e.stopPropagation()}
       >
         <h2 className="text-lg font-semibold mb-4 text-textPrimary">{t('chat:createNewGroup')}</h2>
@@ -732,7 +726,7 @@ function InviteMemberModal({
     switch (s) {
       case 'active': return <span className="inline-block w-2 h-2 rounded-full bg-mint-400 shrink-0" title="在线" />
       case 'dnd': return <span className="inline-block w-2 h-2 rounded-full bg-rose-400 shrink-0" title="忙碌" />
-      case 'inactive': return <span className="inline-block w-2 h-2 rounded-full bg-slate-500 shrink-0" title="离线" />
+      case 'inactive': return <span className="inline-block w-2 h-2 rounded-full bg-textMuted shrink-0" title="离线" />
       default: return null
     }
   }
@@ -770,7 +764,7 @@ function InviteMemberModal({
   return (
     <Dialog onClose={onClose} layer="toast" className="flex items-center justify-center">
       <div
-        className="bg-elevated border border-border rounded-dialog p-6 w-full max-w-md mx-4 shadow-2xl shadow-black/30 max-h-[80vh] flex flex-col"
+        className="bg-elevated border border-border rounded-dialog p-6 w-full max-w-md mx-4 elev-2xl  max-h-[80vh] flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
         <h2 className="text-lg font-semibold mb-1 text-textPrimary">{t('chat:inviteMembers')}</h2>

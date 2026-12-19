@@ -1,7 +1,7 @@
 // 用户管理：列表 + 新建 / 重置密码 / CSV 批量导入
 
 import { useState, useEffect, useRef } from 'react'
-import { Button, Modal, PasswordInput } from '../../../components/ui'
+import { Button, Modal, PasswordInput, confirmAsync } from '../../../components/ui'
 import { api } from '../../../api/client'
 import { useT } from '../../../i18n/I18nContext'
 
@@ -250,7 +250,8 @@ export default function UsersTab() {
                     {u.role !== 'admin' ? (
                       <button
                         onClick={async () => {
-                          if (!confirm(t('admin:confirmPromote').replace('{username}', u.username))) return
+                          const ok = await confirmAsync({ message: t('admin:confirmPromote').replace('{username}', u.username) })
+                          if (!ok) return
                           await api.put(`/admin/users/${u.id}/role`, { role: 'admin' })
                           setPage(page)
                         }}
@@ -261,7 +262,8 @@ export default function UsersTab() {
                     ) : (
                       <button
                         onClick={async () => {
-                          if (!confirm(t('admin:confirmDemote').replace('{username}', u.username))) return
+                          const ok = await confirmAsync({ message: t('admin:confirmDemote').replace('{username}', u.username), danger: true })
+                          if (!ok) return
                           await api.put(`/admin/users/${u.id}/role`, { role: 'user' })
                           setPage(page)
                         }}

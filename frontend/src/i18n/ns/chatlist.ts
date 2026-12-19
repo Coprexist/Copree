@@ -10,13 +10,16 @@ import type { TranslationDict } from '../types'
 export const chatlistZh: TranslationDict = {
 
   // ======================== 聊天侧边栏 / ChatSidebar ========================
+  // 'chat' 是会话列表的总称（群聊 + 私信）；群聊分组的标题用 'groups'，不用 'chat' 指代群聊。
   'chat': '聊天',
+  'groups': '群聊',
   'createGroup': '创建群聊',
   'dm': '私信',
   'noGroups': '暂无群聊',
   'noDMs': '暂无私信',
   'noMessages': '暂无消息',
   'atYou': '@你',
+  'unreadDot': '未读',
   'menu': '菜单',
   'searchPlaceholder': '搜索群聊或私信…',
   'createNewGroup': '新建群聊',
@@ -31,12 +34,14 @@ export const chatlistZh: TranslationDict = {
 
 export const chatlistEn: TranslationDict = {
   'chat': 'Chat',
+  'groups': 'Groups',
   'createGroup': 'Create Group',
   'dm': 'DM',
   'noGroups': 'No groups',
   'noDMs': 'No messages',
   'noMessages': 'No messages',
   'atYou': '@you',
+  'unreadDot': 'Unread',
   'menu': 'Menu',
   'searchPlaceholder': 'Search groups or messages...',
   'createNewGroup': 'New Group',
@@ -51,12 +56,14 @@ export const chatlistEn: TranslationDict = {
 
 export const chatlistJa: TranslationDict = {
   'chat': 'チャット',
+  'groups': 'グループ',
   'createGroup': 'グループを作成',
   'dm': 'DM',
   'noGroups': 'グループがありません',
   'noDMs': 'DMがありません',
   'noMessages': 'メッセージがありません',
   'atYou': '@あなた',
+  'unreadDot': '未読',
   'menu': 'メニュー',
   'searchPlaceholder': 'グループまたはDMを検索...',
   'createNewGroup': '新しいグループ',

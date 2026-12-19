@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useT } from '../i18n/I18nContext'
+import { authHeaders } from '../api/client'
 import { isDesktop } from '../utils/platform'
 import { Globe, CheckCircle, XCircle, Loader2, ArrowRight } from 'lucide-react'
 
@@ -32,9 +33,7 @@ export default function InstanceSetupPage() {
     setError('')
     try {
       const res = await fetch(`${trimmed}/api/auth/me`, {
-        headers: {
-          'Authorization': `Bearer ${localStorage.getItem('access_token') || ''}`,
-        },
+        headers: authHeaders(),
       })
       if (res.ok) {
         setTestResult('success')
@@ -75,7 +74,7 @@ export default function InstanceSetupPage() {
   return (
     <div className="h-full flex items-center justify-center bg-canvas">
       <div className="max-w-md w-full px-4">
-        <div className="bg-surface border border-border rounded-dialog p-6 shadow-xl">
+        <div className="bg-surface border border-border rounded-dialog p-6 elev-xl">
           {/* 标题 */}
           <div className="flex items-center gap-2 mb-2">
             <Globe size={20} className="text-primary-400" />

@@ -1,15 +1,19 @@
 import { useState, useEffect } from 'react'
+import { emit } from '../utils/events'
 import { useNavigate } from 'react-router-dom'
-import { api } from '../api/client'
+import { api, errorMessage } from '../api/client'
 import { fetchPendingRequests } from '../hooks/usePendingRequests'
 import { useT } from '../i18n/I18nContext'
 import { getStateDotColor } from '../constants'
 import {  Bell, Pause, BellOff, LogOut, UserX, Shield, ShieldOff, UserPlus, Volume2, Download, Clock, Globe, Loader2, Crown, Pin, Image, Camera, Users, CheckCircle2, MessageSquare, RefreshCw } from 'lucide-react'
 import Toggle from './Toggle'
-import { Button, EditableText, Slider, UnderlineTabs } from './ui'
+import { Button, EditableText, Slider, UnderlineTabs, confirmAsync } from './ui'
+import AvatarImage from './ui/AvatarImage'
 import AvatarPickerModal from './AvatarPickerModal'
 import MemberBadges from './MemberBadges'
 import RemarkField from './RemarkField'
+import { notify, notifyFail } from '../utils/toast'
+import { updateGroup } from '../hooks/useChatLists'
 
 // ── 联邦共享状态（v0.2.0: 群主/AI制作者按群控制联邦共享） ──
 
@@ -63,8 +67,8 @@ function FederationShareSection({ groupId }: { groupId: number }) {
       }
       await loadPeers()
     } catch (e: any) {
-      const msg = e?.response?.data?.detail || (peer.is_shared ? '取消共享失败' : '共享失败')
-      alert(msg)
+      const msg = errorMessage(e) || (peer.is_shared ? '取消共享失败' : '共享失败')
+      notifyFail(msg)
     } finally {
       setToggling(null)
     }
@@ -162,6 +166,7 @@ interface GroupSettings {
   speak_limit_window_seconds: number
   concurrent_ai_limit: number
   my_role: string
+  dnd_until?: string | null
   is_pinned?: boolean
   avatar_mode?: string
   avatar_url?: string | null
@@ -314,7 +319,7 @@ export default function GroupSettingsPanel({ group, onClose, onUpdate, onLeave }
       // 返回响应：打开"群名跟随渠道"时后端会立刻对齐一次群名，界面要拿到那个新名字
       const data = await api.patch(`/groups/${group.id}`, updates)
       onUpdate(updates)
-      window.dispatchEvent(new CustomEvent('groupListRefresh'))
+      emit('group:list-changed')
       return data
     } catch (e: any) {
       setError(e?.detail || t('error:saveFailed'))
@@ -363,7 +368,7 @@ export default function GroupSettingsPanel({ group, onClose, onUpdate, onLeave }
         if (typeof data?.bio === 'string') setBio(data.bio)
         onUpdate({ name: data?.name, bio: data?.bio, name_from_channel: data?.name_from_channel })
       }
-      window.dispatchEvent(new CustomEvent('groupListRefresh'))
+      emit('group:list-changed')
     } catch (e: any) {
       setError(e?.detail || t('error:operationFailed'))
     } finally {
@@ -377,6 +382,8 @@ export default function GroupSettingsPanel({ group, onClose, onUpdate, onLeave }
       await api.post(`/groups/${group.id}/dnd`, { group_id: group.id, duration_minutes: minutes })
       const until = minutes === null ? 'permanent' : new Date(Date.now() + minutes * 60_000).toISOString()
       setDndUntil(until)
+      onUpdate({ dnd_until: until })
+      updateGroup(group.id, { dnd_until: until })
     } catch (e: any) {
       setError(e?.detail || t('error:operationFailed'))
     }
@@ -402,6 +409,8 @@ export default function GroupSettingsPanel({ group, onClose, onUpdate, onLeave }
     try {
       await api.post(`/groups/${group.id}/dnd/cancel`)
       setDndUntil(null)
+      onUpdate({ dnd_until: null })
+      updateGroup(group.id, { dnd_until: null })
     } catch (e: any) {
       setError(e?.detail || t('error:operationFailed'))
     }
@@ -419,7 +428,11 @@ export default function GroupSettingsPanel({ group, onClose, onUpdate, onLeave }
 
   const handleKick = async (m: GroupMember) => {
     if (!group) return
-    if (!confirm(t('groupSettings:confirmKick') + m.name + t('groupSettings:confirmKickEnd'))) return
+    const ok = await confirmAsync({
+      message: t('groupSettings:confirmKick') + m.name + t('groupSettings:confirmKickEnd'),
+      danger: true,
+    })
+    if (!ok) return
     try {
       await api.delete(`/groups/${group.id}/members/${m.type}/${m.id}`)
       setMembers(prev => prev.filter(x => !(x.id === m.id && x.type === m.type)))
@@ -430,7 +443,8 @@ export default function GroupSettingsPanel({ group, onClose, onUpdate, onLeave }
 
   const handleLeave = async () => {
     if (!group) return
-    if (!confirm(t('groupSettings:confirmLeave'))) return
+    const ok = await confirmAsync({ message: t('groupSettings:confirmLeave'), danger: true })
+    if (!ok) return
     try {
       await api.post(`/groups/${group.id}/leave`)
       onLeave()
@@ -441,7 +455,8 @@ export default function GroupSettingsPanel({ group, onClose, onUpdate, onLeave }
 
   const handleDisband = async () => {
     if (!group) return
-    if (!confirm(t('groupSettings:confirmDisband'))) return
+    const ok = await confirmAsync({ message: t('groupSettings:confirmDisband'), danger: true })
+    if (!ok) return
     try {
       await api.delete(`/groups/${group.id}`)
       onLeave()  // 复用退出逻辑：关闭面板 + 刷新列表
@@ -490,10 +505,8 @@ export default function GroupSettingsPanel({ group, onClose, onUpdate, onLeave }
       setAvatarPreview(res.avatar_url)
       setAvatarMode('custom')
       onUpdate({ avatar_url: res.avatar_url, avatar_mode: 'custom' })
-      window.dispatchEvent(new CustomEvent('groupListRefresh'))
-      window.dispatchEvent(new CustomEvent('groupAvatarChanged', {
-        detail: { groupId: group!.id, avatar_url: res.avatar_url, avatar_mode: 'custom' },
-      }))
+      emit('group:list-changed')
+      emit('group:avatar-changed', { groupId: group!.id, avatar_url: res.avatar_url, avatar_mode: 'custom' })
     } finally {
       setUploadingAvatar(false)
     }
@@ -532,7 +545,7 @@ export default function GroupSettingsPanel({ group, onClose, onUpdate, onLeave }
       {/* 点击外部关闭（桌面端） */}
       <div className="absolute inset-0 bg-black/30 hidden md:block" onClick={onClose} />
 
-      <div className="relative w-full md:w-96 max-w-full h-full bg-surface md:border-l border-border shadow-2xl flex flex-col animate-slide-in">
+      <div className="relative w-full md:w-96 max-w-full h-full bg-surface md:border-l border-border elev-2xl flex flex-col animate-slide-in">
         {/* 头部 */}
         <div className="top-bar h-14 px-4 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2">
@@ -734,7 +747,12 @@ export default function GroupSettingsPanel({ group, onClose, onUpdate, onLeave }
                   >
                     <div className="w-10 h-10 mx-auto rounded-control overflow-hidden bg-elevated flex items-center justify-center mb-1.5">
                       {avatarPreview && avatarMode === 'custom' ? (
-                        <img src={avatarPreview} alt="" className="w-full h-full object-cover" />
+                        <AvatarImage
+                          src={avatarPreview}
+                          alt=""
+                          className="w-full h-full object-cover"
+                          fallback={<Image size={18} className="text-textMuted" />}
+                        />
                       ) : (
                         <Image size={18} className="text-textMuted" />
                       )}
@@ -796,10 +814,8 @@ export default function GroupSettingsPanel({ group, onClose, onUpdate, onLeave }
                     try {
                       await api.post(`/groups/${group.id}/pin`, { is_pinned: next })
                       setPinned(next)
-                      window.dispatchEvent(new CustomEvent('groupListRefresh'))
-                      window.dispatchEvent(new CustomEvent('groupPinChanged', {
-                        detail: { groupId: group.id, isPinned: next },
-                      }))
+                      emit('group:list-changed')
+                      emit('group:pin-changed', { groupId: group.id, isPinned: next })
                     } catch { /* ignore */ }
                   }}
                 />
@@ -1024,7 +1040,7 @@ export default function GroupSettingsPanel({ group, onClose, onUpdate, onLeave }
                   <button
                     onClick={() => {
                       if (members.filter(m => m.role === 'admin' || m.role === 'member').length === 0) {
-                        alert(t('groupSettings:noTransferTarget'))
+                        notify(t('groupSettings:noTransferTarget'))
                         return
                       }
                       setTransferModalOpen(true)
@@ -1040,7 +1056,7 @@ export default function GroupSettingsPanel({ group, onClose, onUpdate, onLeave }
                   {transferModalOpen && (
                     <div className="fixed inset-0 z-toast flex items-center justify-center">
                       <div className="absolute inset-0 bg-black/40" onClick={() => setTransferModalOpen(false)} />
-                      <div className="relative card shadow-2xl p-4 w-80 max-w-[90vw]">
+                      <div className="relative card elev-2xl p-4 w-80 max-w-[90vw]">
                         <h3 className="text-sm font-semibold text-textPrimary mb-3">{t('groupSettings:transferOwnerTitle')}</h3>
                         <p className="text-xs text-textMuted mb-3">{t('groupSettings:transferOwnerHint')}</p>
                         <div className="space-y-1 max-h-48 overflow-y-auto mb-3">
@@ -1048,8 +1064,12 @@ export default function GroupSettingsPanel({ group, onClose, onUpdate, onLeave }
                             /* ui-standard-ignore: 转让目标列表行（整行可点），不是按钮形态 */
                             <button
                               key={`${m.type}:${m.id}`}
-                              onClick={() => {
-                                if (confirm(`${t('groupSettings:confirmTransfer')}「${m.name}」？`)) {
+                              onClick={async () => {
+                                const ok = await confirmAsync({
+                                  message: `${t('groupSettings:confirmTransfer')}「${m.name}」？`,
+                                  danger: true,
+                                })
+                                if (ok) {
                                   handleTransferOwner(m.type, m.id)
                                 }
                               }}
@@ -1109,8 +1129,7 @@ export default function GroupSettingsPanel({ group, onClose, onUpdate, onLeave }
                 <button
                   onClick={() => {
                     // 触发父组件的邀请弹窗
-                    const event = new CustomEvent('open-invite-modal')
-                    window.dispatchEvent(event)
+                    emit('invite:open')
                   }}
                   className="btn btn-xs btn-tinted"
                 >

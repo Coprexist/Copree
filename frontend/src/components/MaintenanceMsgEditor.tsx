@@ -1,9 +1,11 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
+import { emit } from '../utils/events'
 import { api, getApiBaseUrl } from '../api/client'
 import { uploadFileAdaptive } from '../utils/upload'
 import { Save, Upload, Pencil, Check, Trash2, X, Image as ImageIcon, AlertTriangle, Lock, Megaphone, Info } from 'lucide-react'
 import { useT } from '../i18n/I18nContext'
 import { Select } from './ui'
+import { promptAsync } from '../utils/promptQueue'
 
 interface MsgData {
   hard_title: string; hard_body: string; hard_color: string; hard_text_color: string
@@ -117,7 +119,7 @@ export default function MaintenanceMsgEditor() {
       await api.put('/admin/maintenance/msg', msgRef.current)
       setState('saved')
       // 通知全局 Layout 立即刷新维护提示（改完马上看到，不等 30s 轮询）
-      window.dispatchEvent(new CustomEvent('maintenance-saved'))
+      emit('maintenance:saved')
       setTimeout(() => {
         if (section === 'both' || section === 'hard') setHardState(s => (s === 'saved' ? 'idle' : s))
         if (section === 'both' || section === 'soft') setSoftState(s => (s === 'saved' ? 'idle' : s))
@@ -174,7 +176,7 @@ export default function MaintenanceMsgEditor() {
       setMsg(toMsgData(r.msg))
       setHardState('idle'); setSoftState('idle')
       setSaveError('')
-      window.dispatchEvent(new CustomEvent('maintenance-saved'))
+      emit('maintenance:saved')
     } catch (e: any) {
       setPresetError(e?.detail || e?.message || '应用预设失败')
     }
@@ -237,7 +239,7 @@ export default function MaintenanceMsgEditor() {
   }
 
   const addImageUrl = async () => {
-    const url = prompt('输入外网图片URL：')
+    const url = await promptAsync({ title: '添加外链', message: '输入外网图片URL：' })
     if (!url) return
     try { await api.post(`/admin/maintenance/images?url=${encodeURIComponent(url)}`); setImages(prev => [url, ...prev.filter(x => x !== url)]); updateMsg({ hard_image: url }) } catch (e: any) { setSaveError(e?.detail || '添加图片失败') }
   }

@@ -1,5 +1,6 @@
 import { useT } from '../i18n/I18nContext'
 import { avatarGradient } from '../utils/avatar'
+import AvatarImage from './ui/AvatarImage'
 
 /** 弹跳三点（与 MessageBubble 共用样式） */
 const BouncingDots = ({ className = '' }: { className?: string }) => (
@@ -39,7 +40,7 @@ export default function ActivityBar({ users }: ActivityBarProps) {
   const shown = overflow ? users.slice(0, MAX - 1) : users.slice(0, MAX)
 
   return (
-    <div className="flex items-center gap-2.5 px-1 pb-1.5 animate-in slide-in-from-bottom-2 duration-200">
+    <div data-effect-typing className="flex items-center gap-2.5 px-1 pb-1.5 animate-in slide-in-from-bottom-2 duration-200">
       {/* 头像堆叠（半遮挡） */}
       <div className="flex -space-x-2.5 shrink-0">
         {shown.map((u) => (
@@ -51,7 +52,12 @@ export default function ActivityBar({ users }: ActivityBarProps) {
             {u.avatarUrl ? (
               <>
                 <div className={`absolute inset-px rounded-full ${avatarGradient(undefined, false, true)}`} />
-                <img src={u.avatarUrl} alt={u.name} className="relative w-full h-full object-cover" loading="lazy" />
+                <AvatarImage
+                  src={u.avatarUrl}
+                  alt={u.name}
+                  className="relative w-full h-full object-cover"
+                  fallback={<span className={`relative w-full h-full flex items-center justify-center text-3xs font-bold ${avatarGradient(undefined, false, false)} text-white`}>{u.name.charAt(0).toUpperCase()}</span>}
+                />
               </>
             ) : (
               <span className={`w-full h-full flex items-center justify-center text-3xs font-bold ${avatarGradient(undefined, false, false)} text-white`}>

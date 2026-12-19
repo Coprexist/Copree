@@ -8,6 +8,7 @@
  * - GitHub 绑定：用户绑定自己的 GitHub 账户，同步时以本人身份推送
  */
 import { useCallback, useEffect, useState } from 'react'
+import { emit, on } from '../utils/events'
 import { useNavigate } from 'react-router-dom'
 import {
   Search, Download, Upload, X, Trash2, Globe, Tag, User, Clock,
@@ -15,7 +16,7 @@ import {
 } from 'lucide-react'
 import { api } from '../api/client'
 import { useT } from '../i18n/I18nContext'
-import { Button, Dialog, IconButton, PageHeader, UnderlineTabs } from '../components/ui'
+import { Button, Dialog, IconButton, PageHeader, UnderlineTabs, confirmAsync } from '../components/ui'
 import MarketGithubTab from '../components/MarketGithubTab'
 import { formatFileSize } from '../utils/format'
 
@@ -137,8 +138,7 @@ export default function MarketPage() {
   // 绑定状态同步：监听其他页面（如“我的”页）的绑定变化
   useEffect(() => {
     const sync = () => loadBind()
-    window.addEventListener('gh-bind-changed', sync)
-    return () => window.removeEventListener('gh-bind-changed', sync)
+    return on('market:github-bind-changed', sync)
   }, [loadBind])
 
   useEffect(() => { loadLocal() }, [loadLocal])
@@ -157,11 +157,12 @@ export default function MarketPage() {
 
   // ── GitHub 绑定：统一到「我的」页绑定；状态跨页同步 ──
   const doUnbind = async () => {
-    if (!confirm('解绑 GitHub 账户？（同步将回退为管理员 token）')) return
+    const ok = await confirmAsync({ message: '解绑 GitHub 账户？（同步将回退为管理员 token）', danger: true })
+    if (!ok) return
     try {
       await api.delete('/market/github/bind')
       setBindState({ bound: false, username: null })
-      window.dispatchEvent(new Event('gh-bind-changed'))
+      emit('market:github-bind-changed')
       setToast('已解绑 GitHub 账户')
       setTimeout(() => setToast(null), 2500)
     } catch (e: any) {
@@ -203,7 +204,8 @@ export default function MarketPage() {
   const doSync = async (item: MarketItem) => {
     // 未绑定 GitHub → 拦截并引导去绑定
     if (!bindState?.bound) {
-      if (confirm('同步到 GitHub 需要先绑定你自己的 GitHub 账户。现在去绑定？')) {
+      const ok = await confirmAsync({ message: '同步到 GitHub 需要先绑定你自己的 GitHub 账户。现在去绑定？' })
+      if (ok) {
         navigate('/me?bind=github')
       }
       return
@@ -275,7 +277,11 @@ export default function MarketPage() {
   }
 
   const doUnpublish = async (item: MarketItem) => {
-    if (!confirm(`下架「${item.title}」？（不影响已导入的世界）`)) return
+    const ok = await confirmAsync({
+      message: `下架「${item.title}」？（不影响已导入的世界）`,
+      danger: true,
+    })
+    if (!ok) return
     try {
       await api.delete(`/market/items/${item.id}`)
       setMsg('已下架')
@@ -713,7 +719,7 @@ export default function MarketPage() {
 
       {/* 居中 toast */}
       {toast && (
-        <div className="fixed top-6 left-1/2 -translate-x-1/2 z-toast flex items-center gap-2 px-4 py-2.5 rounded-card bg-surface border border-border shadow-2xl text-sm text-mint-400">
+        <div className="fixed top-6 left-1/2 -translate-x-1/2 z-toast flex items-center gap-2 px-4 py-2.5 rounded-card bg-surface border border-border elev-2xl text-sm text-mint-400">
           <CheckCircle2 size={16} className="shrink-0" />
           <span className="whitespace-nowrap">{toast}</span>
         </div>
@@ -770,7 +776,7 @@ export default function MarketPage() {
       {/* 实例 GitHub 配置（管理员） */}
       {settingsOpen && (
         <Dialog onClose={() =>  setSettingsOpen(false)} className="flex items-center justify-center p-4">
-          <div className="w-full max-w-lg bg-surface border border-border rounded-dialog max-h-[85vh] overflow-y-auto shadow-xl" onClick={(e) => e.stopPropagation()}>
+          <div className="w-full max-w-lg bg-surface border border-border rounded-dialog max-h-[85vh] overflow-y-auto elev-xl" onClick={(e) => e.stopPropagation()}>
             <div className="sticky top-0 bg-surface border-b border-border px-4 py-3 flex items-center justify-between">
               <span className="text-sm font-semibold text-textPrimary">实例 GitHub 配置</span>
               <IconButton icon={<X size={16} />} label={t('common:close')} size="sm" onClick={() => setSettingsOpen(false)} />

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Loader2, Check, X, RotateCcw, Settings2, Brain, Plug } from 'lucide-react'
 import { api } from '../api/client'
 import { useT } from '../i18n/I18nContext'
-import { Button, Card, Input, Select, SecretInput} from './ui'
+import { Button, Card, Input, Select, SecretInput, confirmAsync } from './ui'
 
 /**
  * 通用配置组卡片（管理员图形化修改任意配置组）
@@ -95,7 +95,11 @@ export default function ConfigGroupCard({ groupKey }: { groupKey: string }) {
   }
 
   const handleReset = async () => {
-    if (!confirm(tr('resetConfirm', { label: tr(group?.label_key) }))) return
+    const ok = await confirmAsync({
+      message: tr('resetConfirm', { label: tr(group?.label_key) }),
+      danger: true,
+    })
+    if (!ok) return
     setSaving(true)
     try {
       await api.delete(`/admin/configs/${groupKey}`)

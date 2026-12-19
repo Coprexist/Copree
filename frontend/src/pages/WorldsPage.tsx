@@ -7,7 +7,7 @@ import { ChevronRight, Store, Trash2, Plus, Eye, MoreHorizontal } from 'lucide-r
 import { useT } from '../i18n/I18nContext'
 import { api } from '../api/client'
 import BindGroupModal from '../components/world/BindGroupModal'
-import { Button, PageShell, IconButton, MenuPanel, MenuItem } from '../components/ui'
+import { Button, PageShell, IconButton, MenuPanel, MenuItem, confirmAsync } from '../components/ui'
 
 interface World {
   id: number
@@ -68,7 +68,8 @@ export default function WorldsPage() {
   }
 
   const deleteWorld = async (world: World) => {
-    if (!confirm(t('tool:world.list.confirmDelete', { name: world.name }))) return
+    const ok = await confirmAsync({ message: t('tool:world.list.confirmDelete', { name: world.name }), danger: true })
+    if (!ok) return
     try {
       await api.delete(`/worlds/${world.id}`)
       setMsg(t('tool:world.list.deleted', { name: world.name }))

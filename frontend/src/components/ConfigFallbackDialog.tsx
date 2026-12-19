@@ -44,7 +44,7 @@ export default function ConfigFallbackDialog({ needs, what, onClose }: {
   return (
     <Dialog onClose={onClose} className="flex items-center justify-center">
       <div
-        className="bg-elevated border border-border rounded-dialog p-6 w-full max-w-sm mx-4 shadow-2xl shadow-black/30"
+        className="bg-elevated border border-border rounded-dialog p-6 w-full max-w-sm mx-4 elev-2xl "
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start gap-2">

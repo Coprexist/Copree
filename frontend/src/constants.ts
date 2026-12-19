@@ -48,7 +48,7 @@ export const STATE_LABELS: Record<string, string> = {
 export const STATE_TAG_COLORS: Record<string, string> = {
   active: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400',
   dnd: 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400',
-  inactive: 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400',
+  inactive: 'bg-elevated text-textSecondary',
   blocked: 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400',
 }
 
@@ -61,20 +61,6 @@ export const AI_TYPE_LABEL: Record<string, { key: string; cls: string }> = {
   resonance: { key: 'aiType:resonance', cls: 'bg-violet-500/10 text-violet-400' },
   general: { key: 'aiType:general', cls: 'bg-primary-500/10 text-primary-400' },
   semi_general: { key: 'aiType:semiGeneral', cls: 'bg-amber-500/10 text-amber-400' },
-}
-
-// ============================================================
-// chat-refresh 事件（ChatView ↔ ChatSidebar 兄弟通信）
-// ============================================================
-
-export const CHAT_REFRESH_EVENT = 'chat-refresh'
-
-export type ChatRefreshEventType = 'message_sent' | 'unread_update' | 'dm_notification'
-
-export interface ChatRefreshDetail {
-  type: ChatRefreshEventType
-  conversation_type?: 'group' | 'dm'
-  conversation_id?: number | string
 }
 
 // ============================================================

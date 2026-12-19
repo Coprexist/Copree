@@ -5,17 +5,20 @@ import { useT, useLang } from '../i18n/I18nContext'
 import { parseServerDate, uiLocale } from '../utils/time'
 import { Users, MessageSquare, UserPlus, Check, X, Search, ArrowLeft, Bot, User, Star } from 'lucide-react'
 import {
-  notifyRequestsChanged, fetchPendingRequests, REQUESTS_CHANGED, REQUESTS_POLL_MS,
+  notifyRequestsChanged, fetchPendingRequests, REQUESTS_POLL_MS,
   type PendingRequest,
 } from '../hooks/usePendingRequests'
+import { on } from '../utils/events'
 import { getStateDotColor } from '../constants'
-import { avatarGradient, avatarShadowColor } from '../utils/avatar'
+import { avatarGradient } from '../utils/avatar'
 import { getStatusTextStyle, BG_CANVAS_LIGHT, BG_CANVAS_DARK } from '../utils/statusColor.tsx'
-import { IconButton, MobileMenuButton, Select, UnderlineTabs } from '../components/ui'
+import { IconButton, MobileMenuButton, Select, UnderlineTabs, confirmAsync } from '../components/ui'
+import AvatarImage from '../components/ui/AvatarImage'
 import { useTheme } from '../context/ThemeContext'
 import RemarkName from '../components/RemarkName'
 import { useRemarkIndex, remarkKey } from '../hooks/useRemarks'
 import { avatarInitial, displayName, sortName } from '../utils/remark'
+import { notifyFail } from '../utils/toast'
 
 interface Friend {
   id: number
@@ -53,11 +56,16 @@ interface FriendRequest {
 function AvatarPic({ url, name, remark, size = 'md' }: { url: string | null | undefined; name: string; remark?: string | null; size?: 'sm' | 'md' | 'lg' }) {
   const sizeClass = size === 'sm' ? 'w-7 h-7 text-3xs' : size === 'lg' ? 'w-12 h-12 text-xl' : 'w-10 h-10 text-lg'
   return (
-    <div className={`${sizeClass} rounded-full shrink-0 overflow-hidden relative ${!url ? `${avatarGradient(undefined, false, false)} flex items-center justify-center shadow ${avatarShadowColor(undefined)}` : ''}`}>
+    <div className={`${sizeClass} rounded-full shrink-0 overflow-hidden relative ${!url ? `${avatarGradient(undefined, false, false)} flex items-center justify-center elev-sm` : ''}`}>
       {url ? (
         <>
           <div className={`absolute inset-px rounded-full ${avatarGradient(undefined, false, true)}`} />
-          <img src={url} alt={name} className="relative w-full h-full rounded-full object-cover" loading="lazy" />
+          <AvatarImage
+            src={url}
+            alt={name}
+            className="relative w-full h-full rounded-full object-cover"
+            fallback={<span className="relative w-full h-full flex items-center justify-center text-white font-bold">{avatarInitial(remark, name)}</span>}
+          />
         </>
       ) : (
         <span className="text-white font-bold">{avatarInitial(remark, name)}</span>
@@ -97,7 +105,7 @@ function RequestRow({
   rejectTitle: string
 }) {
   return (
-    <div className="px-4 py-3.5">
+    <div className="list-row">
       <div className="flex items-center gap-3">
         <AvatarPic url={avatarUrl} name={name || '?'} remark={remark} />
         <div className="flex-1 min-w-0">
@@ -238,10 +246,10 @@ export default function ListPage() {
     if (tab !== 'requests') return
     const reload = () => loadGroupRequests()
     const iv = setInterval(reload, REQUESTS_POLL_MS)
-    window.addEventListener(REQUESTS_CHANGED, reload)
+    const off = on('requests:changed', reload)
     return () => {
       clearInterval(iv)
-      window.removeEventListener(REQUESTS_CHANGED, reload)
+      off()
     }
   }, [tab])
 
@@ -287,7 +295,8 @@ export default function ListPage() {
   const handleAccept = async (requestId: number) => {
     const req = requests.find(r => r.id === requestId)
     if (req && req.direction === 'received' && req.auto_respond_friend_request) {
-      if (!confirm(t('list:autoRespondConfirm'))) {
+      const ok = await confirmAsync({ message: t('list:autoRespondConfirm') })
+      if (!ok) {
         return
       }
     }
@@ -330,7 +339,7 @@ export default function ListPage() {
       notifyRequestsChanged()
     } catch (err: any) {
       console.error('处理群申请失败:', err)
-      alert(err.message || t('list:actionFailed'))
+      notifyFail(err.message || t('list:actionFailed'))
     }
   }
 
@@ -381,9 +390,9 @@ export default function ListPage() {
   ), [searchQuery, showSearch])
 
   return (
-    <div className="h-full flex flex-col bg-canvas">
+    <div className="contacts-surface h-full flex flex-col">
       {/* 头部 */}
-      <div className="top-bar px-4 h-14 flex items-center gap-2 shrink-0">
+      <div className="top-bar top-bar-nav h-14 flex items-center gap-2 shrink-0">
         <MobileMenuButton />
         <h1 className="font-semibold text-textPrimary text-sm flex items-center gap-2">
           <Users size={16} className="text-primary-400 hidden md:inline" />
@@ -392,7 +401,7 @@ export default function ListPage() {
 
         {/* 排序 + 搜索按钮（仅「列表」Tab） */}
         {tab === 'list' && friends.length > 0 && (
-          <div className="ml-auto flex items-center gap-1">
+          <div className="ml-auto top-bar-actions top-bar-actions--edge gap-1">
             {/* 排序下拉：走平台 Select（原生箭头各家长得都不一样，右边距也和全站对不上） */}
             <Select
               fieldSize="sm"
@@ -453,13 +462,13 @@ export default function ListPage() {
               <p className="text-xs mt-1">{t('list:tryOtherKeywords')}</p>
             </div>
           ) : (
-            <div className="divide-y divide-border/50">
+            <div className="list-divide">
               {sortedFriends.map((f) => (
                 // ui-standard-ignore: 好友行整行可点（头像+名字+备注），不是按钮形态
                 <button
                   key={`${f.friend_type}:${f.friend_id}`}
                   onClick={() => handleStartDM(f.friend_id, f.friend_user_id)}
-                  className="w-full flex items-center gap-3 px-4 py-3.5 hover:bg-elevated transition-colors text-left"
+                  className="w-full flex items-center gap-3 list-row hover:bg-listHover transition-colors text-left"
                 >
                   <AvatarPic url={f.avatar_url} name={f.friend_name} remark={remarkOf(f.friend_id)} />
                   <div className="flex-1 min-w-0">
@@ -497,7 +506,7 @@ export default function ListPage() {
               <p className="text-xs mt-1">{t('list:pendingHint')}</p>
             </div>
           ) : (
-            <div className="divide-y divide-border/50">
+            <div className="list-divide">
               {receivedRequests.length > 0 && (
                 <>
                   <SectionHeader label={t('list:receivedRequests')} count={receivedRequests.length} />
@@ -586,19 +595,18 @@ export default function ListPage() {
         <>
           {/* 移动端：全屏 */}
           <div className="md:hidden fixed inset-0 z-modal bg-surface flex flex-col">
-            <div className="top-bar px-4 h-14 flex items-center gap-3 shrink-0">
+            <div className="top-bar top-bar-nav h-14 flex items-center gap-3 shrink-0">
               <IconButton
                 icon={<ArrowLeft size={20} />}
                 label={t('common:back')}
                 size="sm"
-                className="-ml-1"
                 onClick={() => { setShowSearch(false); setSearchQuery('') }}
               />
               <div className="flex-1">
                 {searchBox}
               </div>
             </div>
-            <div className="flex-1 overflow-y-auto divide-y divide-border/50 pb-nav">
+            <div className="flex-1 overflow-y-auto list-divide pb-nav">
               {sortedFriends.length === 0 ? (
                 <div className="flex flex-col items-center justify-center py-20 text-textMuted">
                   <Search size={40} className="mb-3 opacity-30" />
@@ -614,7 +622,7 @@ export default function ListPage() {
                       setSearchQuery('')
                       handleStartDM(f.friend_id, f.friend_user_id)
                     }}
-                    className="w-full flex items-center gap-3 px-4 py-3.5 hover:bg-elevated transition-colors text-left"
+                    className="w-full flex items-center gap-3 list-row hover:bg-listHover transition-colors text-left"
                   >
                     <AvatarPic url={f.avatar_url} name={f.friend_name} remark={remarkOf(f.friend_id)} />
                     <div className="flex-1 min-w-0">
@@ -638,12 +646,12 @@ export default function ListPage() {
               className="absolute top-[4.5rem] left-1/2 -translate-x-1/2 w-full max-w-sm"
               onClick={(e) => e.stopPropagation()}
             >
-              <div className="bg-elevated border border-border rounded-dialog shadow-2xl shadow-black/30 mx-4 overflow-hidden">
+              <div className="bg-elevated border border-border rounded-dialog elev-2xl  mx-4 overflow-hidden">
                 <div className="p-3">
                   {searchBox}
                 </div>
                 {searchQuery.trim() && (
-                  <div className="max-h-64 overflow-y-auto border-t border-border divide-y divide-border/50">
+                  <div className="max-h-64 overflow-y-auto border-t border-border list-divide">
                     {sortedFriends.length === 0 ? (
                       <div className="py-6 text-center text-xs text-textMuted">{t('list:searchEmptyDesktop')}</div>
                     ) : (
@@ -656,7 +664,7 @@ export default function ListPage() {
                             setSearchQuery('')
                             handleStartDM(f.friend_id, f.friend_user_id)
                           }}
-                          className="w-full flex items-center gap-3 px-4 py-3 hover:bg-canvas transition-colors text-left"
+                          className="w-full flex items-center gap-3 list-row hover:bg-listHover transition-colors text-left"
                         >
                           <AvatarPic url={f.avatar_url} name={f.friend_name} remark={remarkOf(f.friend_id)} size="sm" />
                           <div className="flex-1 min-w-0">

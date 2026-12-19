@@ -9,7 +9,7 @@ import Toggle from '../../../components/Toggle'
 import { useT } from '../../../i18n/I18nContext'
 import { LANGUAGES } from '../../../i18n/languages'
 import UpdateCard from '../../../components/UpdateCard'
-import { Button, Card, Input, Select } from '../../../components/ui'
+import { Button, Card, Input, Select, confirmAsync } from '../../../components/ui'
 import { NOTICE_TEXT_CLASS, useNotice } from '../../../hooks/useNotice'
 
 export default function SystemSettingsTab() {
@@ -98,7 +98,7 @@ export default function SystemSettingsTab() {
     setSaving(false)
   }
 
-  const handlePlatformCreditSave = () => {
+  const handlePlatformCreditSave = async () => {
     const old = config?.default_platform_credit || 0
     if (platformCredit === old) return
     if (platformCredit > 0 && !hasActiveKeys) {
@@ -106,14 +106,14 @@ export default function SystemSettingsTab() {
       return
     }
     const delta = platformCredit - old
-    const confirmed = confirm(
-      t('admin:platformCreditConfirm')
+    const ok = await confirmAsync({
+      message: t('admin:platformCreditConfirm')
         .replace('{old}', String(old))
         .replace('{new}', String(platformCredit))
         .replace('{delta}', (delta >= 0 ? '+' : '') + delta)
-        .replace('{userCount}', t('admin:allUsers'))
-    )
-    if (!confirmed) return
+        .replace('{userCount}', t('admin:allUsers')),
+    })
+    if (!ok) return
     handleSave('platform_credit', platformCredit)
   }
 
@@ -200,20 +200,20 @@ export default function SystemSettingsTab() {
           <Button
             size="sm"
             variant="primary"
-            onClick={() => {
+            onClick={async () => {
               const old = config?.default_file_quota_mb ?? 100
               if (fileQuota === old) return
               const delta = fileQuota - old
-              const confirmed = confirm(
-                (fileQuota > old
+              const ok = await confirmAsync({
+                message: (fileQuota > old
                   ? t('admin:fileQuotaIncreaseConfirm')
                   : t('admin:fileQuotaDecreaseConfirm')
                 )
                   .replace('{old}', String(old))
                   .replace('{new}', String(fileQuota))
-                  .replace('{delta}', (delta >= 0 ? '+' : '') + delta)
-              )
-              if (!confirmed) return
+                  .replace('{delta}', (delta >= 0 ? '+' : '') + delta),
+              })
+              if (!ok) return
               handleSave('file_quota', fileQuota)
             }}
             disabled={saveOff || fileQuota === (config?.default_file_quota_mb ?? 100)}
@@ -535,7 +535,11 @@ export default function SystemSettingsTab() {
             variant="accent"
             disabled={bulking}
             onClick={async () => {
-              if (!confirm(t('admin:bulkConcurrencyConfirm', { n: bulkConcurrency }))) return
+              const ok = await confirmAsync({
+                message: t('admin:bulkConcurrencyConfirm', { n: bulkConcurrency }),
+                danger: true,
+              })
+              if (!ok) return
               setBulking(true)
               try {
                 await api.put('/admin/groups/concurrency', { concurrent_ai_limit: bulkConcurrency })

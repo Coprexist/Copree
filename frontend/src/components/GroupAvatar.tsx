@@ -1,5 +1,6 @@
-/** 群聊头像组件：默认图标 / 成员网格 / 自定义图片，含缩略图支持 */
+/** 群聊头像组件：默认图标 / 成员网格 / 自定义图片，含缩略图与失败占位 */
 import { Users } from 'lucide-react'
+import AvatarImage from './ui/AvatarImage'
 
 export interface GroupAvatarData {
   avatar_mode?: string
@@ -8,13 +9,12 @@ export interface GroupAvatarData {
   include_ai_in_avatar?: boolean
 }
 
-/** 添加缩略图参数，动图保持原图 */
-export function thumbUrl(url: string | null | undefined): string | undefined {
-  if (!url) return undefined
-  if (url.includes('/download-avatar/') && !url.endsWith('.gif')) {
-    return url + (url.includes('?') ? '&thumb=1' : '?thumb=1')
-  }
-  return url
+function GroupFallback({ size }: { size: number }) {
+  return (
+    <div className="w-full h-full bg-primary-500/10 flex items-center justify-center">
+      <Users size={size} className="text-primary-400/70" />
+    </div>
+  )
 }
 
 /** 侧边栏群聊头像（w-9 h-9） */
@@ -25,7 +25,7 @@ export function GroupAvatarGroup({ g }: { g: GroupAvatarData }) {
   if (mode === 'custom' && g.avatar_url) {
     return (
       <div className="w-9 h-9 rounded-control overflow-hidden shrink-0 bg-elevated">
-        <img key={g.avatar_url} src={thumbUrl(g.avatar_url) || g.avatar_url || undefined} alt="" className="w-full h-full object-cover" loading="lazy" />
+        <AvatarImage key={g.avatar_url} src={g.avatar_url} alt="" className="w-full h-full object-cover" fallback={<GroupFallback size={14} />} />
       </div>
     )
   }
@@ -50,7 +50,7 @@ export function GroupAvatarGroup({ g }: { g: GroupAvatarData }) {
     <div className="w-9 h-9 rounded-control bg-elevated grid grid-cols-2 grid-rows-2 gap-px overflow-hidden shrink-0">
       {avatars.slice(0, 4).map((url, i) => (
         <div key={i} className="bg-canvas flex items-center justify-center">
-          <img src={thumbUrl(url) || url || undefined} alt="" className="w-full h-full object-cover" loading="lazy" />
+          <AvatarImage src={url} alt="" className="w-full h-full object-cover" fallback={<GroupFallback size={8} />} />
         </div>
       ))}
       {avatars.length < 4 && Array.from({ length: 4 - avatars.length }).map((_, i) => (
@@ -71,11 +71,6 @@ export function GroupAvatarHeader({
   onClick?: () => void
 }) {
   const mode = g.avatar_mode || 'default'
-  const img = (
-    <div className="w-8 h-8 rounded-control overflow-hidden shrink-0 bg-elevated cursor-pointer hover:opacity-80 transition-opacity">
-      <img key={g.avatar_url} src={thumbUrl(g.avatar_url) || g.avatar_url || undefined} alt="" className="w-full h-full object-cover" loading="lazy" />
-    </div>
-  )
   const icon = (
     <div className="w-8 h-8 rounded-control bg-primary-500/10 flex items-center justify-center shrink-0 cursor-pointer hover:opacity-80 transition-opacity">
       <Users size={14} className="text-primary-400/70" />
@@ -84,7 +79,11 @@ export function GroupAvatarHeader({
 
   return (
     <button onClick={onClick} className="shrink-0">
-      {mode === 'custom' && g.avatar_url ? img : icon}
+      {mode === 'custom' && g.avatar_url ? (
+        <div className="w-8 h-8 rounded-control overflow-hidden shrink-0 bg-elevated cursor-pointer hover:opacity-80 transition-opacity">
+          <AvatarImage key={g.avatar_url} src={g.avatar_url} alt="" className="w-full h-full object-cover" fallback={<GroupFallback size={14} />} />
+        </div>
+      ) : icon}
     </button>
   )
 }

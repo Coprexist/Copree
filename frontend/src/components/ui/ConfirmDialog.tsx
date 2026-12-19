@@ -3,6 +3,7 @@ import { AlertTriangle } from 'lucide-react'
 import Modal from './Modal'
 import Button from './Button'
 import { useT } from '../../i18n/I18nContext'
+import { createConfirmQueue } from '../../utils/confirmQueue'
 
 /**
  * 统一确认弹窗（替换原生 confirm()）
@@ -24,47 +25,14 @@ export interface ConfirmOptions {
   key?: string
 }
 
-// 全局确认队列：一次只弹一个；同键请求复用同一个 Promise。
-// 2026-09-18 用户报「点了确定又出现一个，第二个还要等一会儿才自动消失」：
-// 旧实现是**单槽位覆盖式**——后一个请求直接顶掉前一个的 pendingResolver，
-// 前一个 Promise 永远不 resolve，而界面上会依次冒出两个弹窗。
-interface PendingConfirm {
-  key: string
-  options: ConfirmOptions
-  resolve: (v: boolean) => void
-  promise: Promise<boolean>
-}
-
-const queue: PendingConfirm[] = []
-let current: PendingConfirm | null = null
-const listeners = new Set<() => void>()
-
-function notify() {
-  listeners.forEach((fn) => fn())
-}
-
-function next() {
-  current = queue.shift() ?? null
-  notify()
-}
+// 全局确认队列：一次展示一个确认，同键请求复用同一个 Promise。
+// 队列实现与去重键规则在 utils/confirmQueue.ts。
+// 非字符串 message 未显式给 key 时，每个请求使用唯一键，避免只有 title 相同的不同确认被合并。
+const confirmQueue = createConfirmQueue<ConfirmOptions>()
 
 /** 在任意处调用：返回 Promise，用户确认后 resolve(true/false) */
 export function confirmAsync(options: ConfirmOptions): Promise<boolean> {
-  const key = options.key ?? `${options.title ?? ''}|${typeof options.message === 'string' ? options.message : ''}`
-  const dup = current?.key === key ? current : queue.find((p) => p.key === key)
-  if (dup) return dup.promise
-  let resolve!: (v: boolean) => void
-  const promise = new Promise<boolean>((r) => { resolve = r })
-  queue.push({ key, options, resolve, promise })
-  if (!current) next()
-  return promise
-}
-
-function resolveAndClose(value: boolean) {
-  const done = current
-  current = null
-  done?.resolve(value)
-  next()
+  return confirmQueue.request(options)
 }
 
 /** 全局确认弹窗组件（在 App 根部挂一次） */
@@ -73,18 +41,21 @@ export function ConfirmDialogHost() {
   const [, force] = useState(0)
   // 订阅必须放 effect：写在渲染体里会每次渲染都往 Set 塞一个永不摘除的监听（泄漏，StrictMode 下翻倍）
   useEffect(() => {
-    const listener = () => force((n) => n + 1)
-    listeners.add(listener)
-    return () => { listeners.delete(listener) }
+    const unsubscribe = confirmQueue.subscribe(() => force((n) => n + 1))
+    return () => {
+      unsubscribe()
+      // 宿主卸载时将所有 pending 按取消处理（resolve(false)）并清空，调用方不会等待未完成的 Promise
+      confirmQueue.dispose()
+    }
   }, [])
 
-  const options = current?.options
+  const options = confirmQueue.getCurrent()?.options
   if (!options) return null
 
   return (
     <Modal
       open
-      onClose={() => resolveAndClose(false)}
+      onClose={() => confirmQueue.resolveCurrent(false)}
       width="max-w-sm"
       title={
         <span className="flex items-center gap-2">
@@ -94,10 +65,10 @@ export function ConfirmDialogHost() {
       }
       footer={
         <>
-          <Button variant="secondary" onClick={() => resolveAndClose(false)}>
+          <Button variant="secondary" onClick={() => confirmQueue.resolveCurrent(false)}>
             {options.cancelText || t('common:cancel')}
           </Button>
-          <Button variant={options.danger ? 'danger' : 'primary'} onClick={() => resolveAndClose(true)}>
+          <Button variant={options.danger ? 'danger' : 'primary'} onClick={() => confirmQueue.resolveCurrent(true)}>
             {options.confirmText || t('common:confirm')}
           </Button>
         </>

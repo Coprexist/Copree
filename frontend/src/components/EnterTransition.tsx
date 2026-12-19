@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { on } from '../utils/events'
 import type { CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
 import { Loader2 } from 'lucide-react'
@@ -17,7 +18,7 @@ import LoginBrand from './LoginBrand'
  * 四角；圆的 50% 等比缩放永远不变形。所以圆点从按钮高度起步，等比放大到盖住四角。
  *
  * 性能：全程只动 transform 与 opacity，零布局、零重绘；纯色层放大会有伪影，
- * 纯色不会。不碰 blur / shadow / backdrop-filter。
+ * 纯色不会。不碰 blur / elev-sm / backdrop-filter。
  *
  * 时序（非 reduced-motion）：
  *   0 ─ 起幕（画布色，立即不透明）+ 紫点从按钮处放大
@@ -27,12 +28,7 @@ import LoginBrand from './LoginBrand'
  *   +320 ─ 卸载
  * 主界面先就绪也**不会**提前切换，一定等 rythm 走完；没就绪则等它，最多 8s。
  */
-export const ENTER_TRANSITION_EVENT = 'enter-transition'
-/** 主界面首帧画好之后由 Layout 派发 */
-export const APP_READY_EVENT = 'app-ready'
-/** 首屏数据也回来了（ChatArea 拉完群列表）——慢网时靠它把紫幕多挡一会儿，
- *  别让用户看到半成品。等不到就按 DATA_GRACE_MS 放行，不至于把人锁住。 */
-export const APP_DATA_READY_EVENT = 'app-data-ready'
+
 
 /** 圆点的最小直径（px）：按钮再矮也不至于成一个小点 */
 const BASE_MIN = 40
@@ -89,11 +85,11 @@ export default function EnterTransition() {
       ws.forEach((f) => f())
     }
     const onDataReady = () => onDataReadyRef.current?.()
-    window.addEventListener(APP_READY_EVENT, onReady)
-    window.addEventListener(APP_DATA_READY_EVENT, onDataReady)
+    const offReady = on('app:ready', onReady)
+    const offDataReady = on('app:data-ready', onDataReady)
     return () => {
-      window.removeEventListener(APP_READY_EVENT, onReady)
-      window.removeEventListener(APP_DATA_READY_EVENT, onDataReady)
+      offReady()
+      offDataReady()
     }
   }, [])
 
@@ -107,8 +103,7 @@ export default function EnterTransition() {
     }
     const expandMs = REDUCE ? 0 : EXPAND_MS
 
-    const onEnter = (e: Event) => {
-      const detail = (e as CustomEvent<EnterDetail>).detail
+    const onEnter = (detail: EnterDetail) => {
       const r = detail?.rect
       // 量不到按钮位置就不演：宁可没有过场，也不能从屏幕中央冒出来
       if (!r) return
@@ -177,9 +172,9 @@ export default function EnterTransition() {
       })
     }
 
-    window.addEventListener(ENTER_TRANSITION_EVENT, onEnter)
+    const offEnter = on('enter-transition', onEnter)
     return () => {
-      window.removeEventListener(ENTER_TRANSITION_EVENT, onEnter)
+      offEnter()
       clearTimers()
       waitersRef.current = []
     }

@@ -621,7 +621,7 @@ const WorldChatPanel = memo(forwardRef<WorldChatHandle, WorldChatPanelProps>(({ 
             <div className="sticky bottom-3 flex justify-end pointer-events-none z-drawer">
               <button
                 onClick={() => chat.scrollToBottom(true)}
-                className={`pointer-events-auto btn btn-sm shadow-lg ${
+                className={`pointer-events-auto btn btn-sm elev-lg ${
                   chat.unreadCount > 0 ? 'btn-danger animate-bounce' : 'btn-secondary'
                 }`}
                 title="回到底部"

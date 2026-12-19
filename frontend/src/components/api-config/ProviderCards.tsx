@@ -13,7 +13,7 @@ import { useNavigate } from 'react-router-dom'
 import { Check, ChevronDown, MoreHorizontal, Plus } from 'lucide-react'
 import { api, errorText } from '../../api/client'
 import { useT } from '../../i18n/I18nContext'
-import { AutoHeight, Badge, Button, IconButton, MenuItem, MenuPanel, Modal } from '../ui'
+import { AutoHeight, Badge, Button, IconButton, MenuItem, MenuPanel, Modal, confirmAsync } from '../ui'
 import KeyMark from './KeyMark'
 import type { ApiKind, ApiProvider, ApiProfile, BuiltinPreset } from './types'
 
@@ -251,21 +251,30 @@ export default function ProviderCards({
     }
   }
 
-  const removeProvider = (provider: ApiProvider) => {
-    if (!window.confirm(t('apiConfig:deleteProviderConfirm', {
-      name: provider.name, n: provider.profiles.length,
-    }))) return
-    act(() => api.delete('/user/api-config/providers/' + provider.id + '?force=true'))
+  const removeProvider = async (provider: ApiProvider) => {
+    const ok = await confirmAsync({
+      message: t('apiConfig:deleteProviderConfirm', {
+        name: provider.name, n: provider.profiles.length,
+      }),
+      danger: true,
+    })
+    if (!ok) return
+    await act(() => api.delete('/user/api-config/providers/' + provider.id + '?force=true'))
   }
 
-  const restoreProvider = (provider: ApiProvider) => {
-    if (!window.confirm(t('apiConfig:restoreConfirm'))) return
-    act(() => api.post('/user/api-config/providers/' + provider.id + '/restore'))
+  const restoreProvider = async (provider: ApiProvider) => {
+    const ok = await confirmAsync({ message: t('apiConfig:restoreConfirm'), danger: true })
+    if (!ok) return
+    await act(() => api.post('/user/api-config/providers/' + provider.id + '/restore'))
   }
 
-  const removeProfile = (name: string, id: number) => {
-    if (!window.confirm(t('apiConfig:deleteProfileConfirm', { name }))) return
-    act(() => api.delete('/user/api-config/profiles/' + id))
+  const removeProfile = async (name: string, id: number) => {
+    const ok = await confirmAsync({
+      message: t('apiConfig:deleteProfileConfirm', { name }),
+      danger: true,
+    })
+    if (!ok) return
+    await act(() => api.delete('/user/api-config/profiles/' + id))
   }
 
   // 底部：把「还能接入哪些内置厂商」直接铺出来。

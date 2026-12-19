@@ -12,6 +12,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { getVoiceWsUrl } from '../utils/platform'
+import { getAccessToken } from '../api/client'
 import {
   FRAME_AUDIO, FRAME_CLOSED, FRAME_ERROR, FRAME_READY, FRAME_TRANSCRIPT,
   FRAME_USER_TRANSCRIPT, FRAME_USAGE, HANGUP_FRAME, PCM_CHUNK_SAMPLES,
@@ -225,7 +226,7 @@ export function useRealtimeVoice(agentId: number | null) {
 
   const start = useCallback(() => {
     if (agentId === null || activeRef.current) return
-    const token = localStorage.getItem('access_token')
+    const token = getAccessToken()
     if (!token) {
       setState({ ...INITIAL_STATE, status: 'error', errorKey: 'closeUnauthorized' })
       return

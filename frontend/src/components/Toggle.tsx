@@ -59,7 +59,7 @@ const Toggle: React.FC<ToggleProps> = ({ checked, onChange, disabled = false, la
           height: thumb,
           transform: `translate(${checked ? width - thumb - inset : inset}px, -50%)`,
         }}
-        className="pointer-events-none absolute left-0 top-1/2 rounded-full bg-white shadow-[0_1px_2px_rgb(0_0_0_/_0.2),0_2px_6px_rgb(0_0_0_/_0.12)] transition-transform duration-200 ease-[cubic-bezier(0.32,0.72,0,1)]"
+        className="pointer-events-none absolute left-0 top-1/2 rounded-full bg-white elev-sm transition-transform duration-200 ease-[cubic-bezier(0.32,0.72,0,1)]"
       />
     </button>
   )

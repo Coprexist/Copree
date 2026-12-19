@@ -84,13 +84,13 @@ export default function ConsolePage() {
   return (
     <div className="h-full flex flex-col bg-canvas">
       {/* 头部：控制台标题 + 工作区页签（桌面端）+ 手册入口 */}
-      <div className="top-bar px-4 md:px-6 h-14 shrink-0 flex items-center gap-2">
+      <div className="top-bar top-bar-nav top-bar-nav--wide h-14 shrink-0 flex items-center gap-2">
         {mobileView === 'detail' ? (
-          <button onClick={() => setSearchParams({}, { replace: true })} className="icon-btn-sm md:hidden -ml-1 text-textSecondary" title={t('admin:backToList')}>
+          <button onClick={() => setSearchParams({}, { replace: true })} className="icon-btn-sm md:hidden text-textSecondary" title={t('admin:backToList')}>
             <ArrowLeft size={20} />
           </button>
         ) : (
-          <button onClick={() => navigate('/me')} className="icon-btn-sm md:hidden -ml-1 text-textSecondary" title={t('admin:backToMe')}>
+          <button onClick={() => navigate('/me')} className="icon-btn-sm md:hidden text-textSecondary" title={t('admin:backToMe')}>
             <ArrowLeft size={20} />
           </button>
         )}
@@ -109,7 +109,7 @@ export default function ConsolePage() {
           />
         </nav>
 
-        <div className="ml-auto flex items-center gap-2 shrink-0">
+        <div className="ml-auto top-bar-actions top-bar-actions--edge gap-2">
           <Link to={MANUAL_URL} className="hidden sm:inline-flex items-center gap-1 text-xs text-textMuted hover:text-textPrimary transition-colors">
             <BookOpen size={13} /> {t('nav:manual')}
           </Link>
@@ -120,7 +120,7 @@ export default function ConsolePage() {
           <button
             type="button"
             onClick={openFeedback}
-            className="inline-flex items-center gap-1 text-xs text-textMuted hover:text-textPrimary transition-colors"
+            className="icon-btn gap-1 px-3 text-xs"
             title={t('admin:feedbackTitle')}
           >
             <LifeBuoy size={13} />

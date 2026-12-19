@@ -85,9 +85,9 @@ export const commonZh: TranslationDict = {
   'saved': '已保存',
 
   // ======================== 服务可用性状态条 / Service status ========================
-  // 系统面文案：陈述句 + 给数值（第几次重连），不带语气词与劝说
-  'serviceUnavailable': '服务连接中断 · 第 {count} 次重连',
-  'serviceDegraded': '服务降级中 · 第 {count} 次重试',
+  // 系统面文案：陈述当前状态与恢复动作，不展示重试次数
+  'serviceUnavailable': '服务连接中断，正在重新连接…',
+  'serviceDegraded': '服务暂时受限，正在恢复…',
 }
 
 export const commonEn: TranslationDict = {
@@ -162,8 +162,8 @@ export const commonEn: TranslationDict = {
   'uploading': 'Uploading...',
   'apply': 'Apply',
   'saved': 'Saved',
-  'serviceUnavailable': 'Connection lost · retry {count}',
-  'serviceDegraded': 'Service degraded · retry {count}',
+  'serviceUnavailable': 'Connection lost. Reconnecting...',
+  'serviceDegraded': 'Service temporarily limited. Recovering...',
 }
 
 export const commonJa: TranslationDict = {
@@ -238,6 +238,6 @@ export const commonJa: TranslationDict = {
   'uploading': 'アップロード中...',
   'apply': '適用',
   'saved': '保存しました',
-  'serviceUnavailable': '接続が切断されました · {count} 回目の再接続',
-  'serviceDegraded': 'サービス縮退中 · {count} 回目の再試行',
+  'serviceUnavailable': '接続が切断されました。再接続しています…',
+  'serviceDegraded': 'サービスが一時的に制限されています。復旧を待っています…',
 }

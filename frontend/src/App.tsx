@@ -1,13 +1,10 @@
 import { createBrowserRouter, Navigate, useLocation } from 'react-router-dom'
-import { lazy } from 'react'
 import { useAuth } from './context/AuthContext'
 import Layout from './components/Layout'
 import RouteErrorPage from './components/RouteErrorPage'
-import { getPublicRoutes, getProtectedRoutes } from './utils/pageRegistry'
+import { getPublicRoutes, getProtectedRoutes, routeLazy } from './utils/pageRegistry'
 import { readInstanceUrl, resolveLayoutRedirect } from './utils/routeGuard'
 import { initEmbedBridge, setEmbedNavigator, isEmbedded } from './embed/bridge'
-
-const NotFoundPage = lazy(() => import('./pages/NotFoundPage'))
 
 function ProtectedLayout() {
   const { user, loading } = useAuth()
@@ -47,7 +44,7 @@ const _routes = [
         element: <ProtectedLayout />,
         children: getProtectedRoutes(),
       },
-      { path: '*', element: <NotFoundPage /> },
+      { path: '*', lazy: routeLazy(() => import('./pages/NotFoundPage')) },
     ],
   },
 ]

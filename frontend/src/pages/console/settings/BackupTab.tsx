@@ -1,11 +1,11 @@
 // 备份与恢复
 
 import { useState, useEffect, useRef, useCallback } from 'react'
-import { api } from '../../../api/client'
+import { api, authHeaders, errorMessage } from '../../../api/client'
 import { Database, AlertTriangle } from 'lucide-react'
 import { useT } from '../../../i18n/I18nContext'
 import { formatFileSize } from '../../../utils/format'
-import { Button } from '../../../components/ui'
+import { Button, confirmAsync } from '../../../components/ui'
 
 export default function BackupTab() {
   const t = useT()
@@ -30,9 +30,8 @@ export default function BackupTab() {
 
   const loadBackupInfo = useCallback(async () => {
     try {
-      const token = localStorage.getItem('access_token')
       const res = await fetch('/api/admin/backup/info', {
-        headers: { 'Authorization': `Bearer ${token}` },
+        headers: authHeaders(),
       })
       if (res.ok) {
         setBackupInfo(await res.json())
@@ -42,9 +41,8 @@ export default function BackupTab() {
 
   const loadLocalBackups = useCallback(async () => {
     try {
-      const token = localStorage.getItem('access_token')
       const res = await fetch('/api/admin/backups', {
-        headers: { 'Authorization': `Bearer ${token}` },
+        headers: authHeaders(),
       })
       if (res.ok) {
         const data = await res.json()
@@ -56,15 +54,15 @@ export default function BackupTab() {
   useEffect(() => { loadBackupInfo(); loadLocalBackups() }, [loadBackupInfo, loadLocalBackups])
 
   const handleRestoreLocal = async (filename: string) => {
-    if (!confirm(t('admin:restoreWarning'))) return
+    const ok = await confirmAsync({ message: t('admin:restoreWarning'), danger: true })
+    if (!ok) return
     setRestoringLocal(filename)
     setError('')
     setMessage('')
     try {
-      const token = localStorage.getItem('access_token')
       const res = await fetch('/api/admin/backup/restore-local', {
         method: 'POST',
-        headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
+        headers: { ...authHeaders(), 'Content-Type': 'application/json' },
         body: JSON.stringify({ filename }),
       })
       if (!res.ok) {
@@ -74,7 +72,7 @@ export default function BackupTab() {
       const data = await res.json()
       setMessage(data.restart_required ? t('admin:dbRestoreRestart') : t('admin:dbRestoreSuccess'))
     } catch (e: any) {
-      setError(e.message)
+      setError(errorMessage(e))
     } finally {
       setRestoringLocal('')
     }
@@ -91,7 +89,7 @@ export default function BackupTab() {
                          `copree_backup_${new Date().toISOString().slice(0, 10)}${dbExt}`)
       setMessage(t('admin:dbBackupSuccess'))
     } catch (e: any) {
-      setError(e.message)
+      setError(errorMessage(e))
     } finally {
       setDownloading(false)
     }
@@ -107,7 +105,7 @@ export default function BackupTab() {
                          `copree_full_${new Date().toISOString().slice(0, 10)}.tar.gz`)
       setMessage(t('admin:fullBackupSuccess'))
     } catch (e: any) {
-      setError(e.message)
+      setError(errorMessage(e))
     } finally {
       setDownloadingFull(false)
     }
@@ -117,17 +115,17 @@ export default function BackupTab() {
   const handleRestore = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file) return
-    if (!confirm(t('admin:restoreWarning'))) return
+    const ok = await confirmAsync({ message: t('admin:restoreWarning'), danger: true })
+    if (!ok) return
     setRestoring(true)
     setError('')
     setMessage('')
     try {
-      const token = localStorage.getItem('access_token')
       const formData = new FormData()
       formData.append('file', file)
       const res = await fetch('/api/admin/backup/restore', {
         method: 'POST',
-        headers: { 'Authorization': `Bearer ${token}` },
+        headers: authHeaders(),
         body: formData,
       })
       if (!res.ok) {
@@ -137,7 +135,7 @@ export default function BackupTab() {
       const data = await res.json()
       setMessage(data.restart_required ? t('admin:dbRestoreRestart') : t('admin:dbRestoreSuccess'))
     } catch (e: any) {
-      setError(e.message)
+      setError(errorMessage(e))
     } finally {
       setRestoring(false)
       if (fileInputRef.current) fileInputRef.current.value = ''
@@ -148,17 +146,17 @@ export default function BackupTab() {
   const handleFullRestore = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file) return
-    if (!confirm(t('admin:restoreWarning'))) return
+    const ok = await confirmAsync({ message: t('admin:restoreWarning'), danger: true })
+    if (!ok) return
     setRestoringFull(true)
     setError('')
     setMessage('')
     try {
-      const token = localStorage.getItem('access_token')
       const formData = new FormData()
       formData.append('file', file)
       const res = await fetch('/api/admin/backup/full/restore', {
         method: 'POST',
-        headers: { 'Authorization': `Bearer ${token}` },
+        headers: authHeaders(),
         body: formData,
       })
       if (!res.ok) {
@@ -168,7 +166,7 @@ export default function BackupTab() {
       const data = await res.json()
       setMessage(data.restart_required ? t('admin:fullRestoreRestart') : t('admin:fullRestoreSuccess'))
     } catch (e: any) {
-      setError(e.message)
+      setError(errorMessage(e))
     } finally {
       setRestoringFull(false)
       if (fullFileInputRef.current) fullFileInputRef.current.value = ''

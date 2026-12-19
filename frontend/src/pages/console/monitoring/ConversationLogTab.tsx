@@ -6,6 +6,7 @@ import { Settings, Bot, Eye, Loader2, Save, Sliders } from 'lucide-react'
 import Toggle from '../../../components/Toggle'
 import { Button, Slider, UnderlineTabs } from '../../../components/ui'
 import LogBrowser from '../../../components/shared/LogBrowser'
+import { notifyFail } from '../../../utils/toast'
 
 interface GlobalConfig {
   max_conversation_logs: number
@@ -121,7 +122,7 @@ export default function ConversationLogTab() {
         compact_increment_tokens: config.compact_increment_tokens,
       })
       setConfig(updated)
-    } catch (err: any) { alert(err.message) }
+    } catch (err: any) { notifyFail(err.message) }
     finally { setConfigSaving(false) }
   }
 
@@ -137,7 +138,7 @@ export default function ConversationLogTab() {
       if (agentAccess !== null) body.user_can_view_logs = agentAccess
       const updated = await api.put<AgentSettings>(`/admin/conversation-log/agents/${selectedAgentId}/settings`, body)
       setAgentSettings(updated)
-    } catch (err: any) { alert(err.message) }
+    } catch (err: any) { notifyFail(err.message) }
     finally { setAgentSaving(false) }
   }
 

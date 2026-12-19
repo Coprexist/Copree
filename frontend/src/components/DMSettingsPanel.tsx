@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { emit } from '../utils/events'
 import { api } from '../api/client'
 import { useT } from '../i18n/I18nContext'
 import { X, Bell, BellOff, Download, Clock, ArrowLeft, Pin, Heart, Tag } from 'lucide-react'
@@ -122,7 +123,7 @@ export default function DMSettingsPanel({ sessionId, partner, myDndUntil, onClos
       {/* 点击外部关闭（桌面端） */}
       <div className="absolute inset-0 bg-black/30 hidden md:block" onClick={onClose} />
 
-      <div className="relative w-full md:w-80 max-w-full h-full bg-surface md:border-l border-border shadow-2xl flex flex-col animate-slide-in">
+      <div className="relative w-full md:w-80 max-w-full h-full bg-surface md:border-l border-border elev-2xl flex flex-col animate-slide-in">
         {/* 头部 */}
         <div className="top-bar h-14 px-4 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2">
@@ -239,10 +240,8 @@ export default function DMSettingsPanel({ sessionId, partner, myDndUntil, onClos
                   try {
                     await api.post(`/dm/${sessionId}/pin`, { is_pinned: next })
                     setPinned(next)
-                    window.dispatchEvent(new CustomEvent('groupListRefresh'))
-                    window.dispatchEvent(new CustomEvent('groupPinChanged', {
-                      detail: { sessionId, isPinned: next },
-                    }))
+                    emit('group:list-changed')
+                    emit('group:pin-changed', { sessionId, isPinned: next })
                   } catch { /* ignore */ }
                 }}
               />

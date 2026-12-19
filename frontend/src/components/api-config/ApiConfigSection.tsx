@@ -4,6 +4,7 @@
  * 这块只负责"管理"，不负责"这个 AI 用哪套"——后者在 AI 详情的 API 页签（ProfilePicker）。
  */
 import { useT } from '../../i18n/I18nContext'
+import { emit } from '../../utils/events'
 import ProviderCards from './ProviderCards'
 import { useApiDialogs } from './useApiDialogs'
 import type { ApiKind } from './types'
@@ -46,7 +47,7 @@ export default function ApiConfigSection({
         onEditProvider={(id) => openProvider({ id })}
         onNewProfile={(providerId) => openProfile({ providerId })}
         onEditProfile={(id) => openProfile({ id })}
-        onChanged={() => { reloadProviders(); window.dispatchEvent(new Event('api-config-changed')) }}
+        onChanged={() => { reloadProviders(); emit('api-config:changed') }}
       />
     </section>
   )

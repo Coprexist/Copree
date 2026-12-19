@@ -11,7 +11,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { X, Plus, Trash2, Link2, Key, Globe, RefreshCw, Users, BookOpen } from 'lucide-react'
 import { api } from '../api/client'
 import BindGroupModal from './world/BindGroupModal'
-import { Dialog, UnderlineTabs, SecretInput, Select } from './ui'
+import { Dialog, UnderlineTabs, SecretInput, Select, confirmAsync } from './ui'
 
 interface GroupType {
   slug: string
@@ -94,7 +94,11 @@ export default function GroupManagerModal({ worldId, isOwner, onClose }: Props) 
   }
 
   const deleteType = async (t: GroupType) => {
-    if (!confirm(`删除入口类型「${t.name}」？（已绑定的群/AI 将解除类型，群助手保留）`)) return
+    const ok = await confirmAsync({
+      message: `删除入口类型「${t.name}」？（已绑定的群/AI 将解除类型，群助手保留）`,
+      danger: true,
+    })
+    if (!ok) return
     try { await api.delete(`/worlds/${worldId}/group-types/${t.slug}`); load() }
     catch (e: any) { setMsg(`删除失败: ${e?.message || e}`) }
   }
@@ -118,7 +122,11 @@ export default function GroupManagerModal({ worldId, isOwner, onClose }: Props) 
   }
 
   const clearApi = async (agentId: number) => {
-    if (!confirm('清除该群助手的 API？（回落系统默认）')) return
+    const ok = await confirmAsync({
+      message: '清除该群助手的 API？（回落系统默认）',
+      danger: true,
+    })
+    if (!ok) return
     try { await api.delete(`/worlds/${worldId}/assistants/${agentId}/api`); load() }
     catch (e: any) { setMsg(`清除失败: ${e?.message || e}`) }
   }

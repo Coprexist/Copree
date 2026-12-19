@@ -275,7 +275,7 @@ export default function AgentSettingsModal({
     <>
     <div className="fixed inset-0 md:bg-black/70 flex items-start justify-center z-toast md:pt-8 overflow-y-auto bg-surface" onClick={onClose}>
       <div
-        className="bg-elevated border border-border rounded-none md:rounded-dialog p-0 md:p-6 w-full max-w-full md:max-w-4xl lg:max-w-5xl mx-0 md:mx-4 shadow-2xl shadow-black/30 my-0 md:my-4 h-full md:h-auto flex flex-col pb-0 md:pb-6"
+        className="bg-elevated border border-border rounded-none md:rounded-dialog p-0 md:p-6 w-full max-w-full md:max-w-4xl lg:max-w-5xl mx-0 md:mx-4 elev-2xl  my-0 md:my-4 h-full md:h-auto flex flex-col pb-0 md:pb-6"
         onClick={(e) => e.stopPropagation()}
       >
         {/* 移动端头部：直接复用 PageHeader（全站顶端唯一规范），不再手写一条"长得像顶部条"的 div。

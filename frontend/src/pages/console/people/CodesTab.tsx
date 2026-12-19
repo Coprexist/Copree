@@ -5,6 +5,7 @@ import { ChevronDown } from 'lucide-react'
 import { api } from '../../../api/client'
 import { useT, useLang } from '../../../i18n/I18nContext'
 import { fmtDate } from '../../../utils/time'
+import { notifyFail } from '../../../utils/toast'
 
 interface CodeRow {
   code: string
@@ -88,7 +89,7 @@ export default function CodesTab() {
       loadCodes()
     } catch (err: any) {
       console.error('生成兑换码失败:', err)
-      alert(err?.message || err?.detail || t('admin:generateFailed'))
+      notifyFail(err?.message || err?.detail || t('admin:generateFailed'))
     } finally {
       setGenerating(false)
     }

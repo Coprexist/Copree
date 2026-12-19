@@ -43,7 +43,7 @@ export default function WorldPreviewFrame({ wid, previewKey }: { wid: number; pr
     <iframe
       key={previewKey}
       src={`/world/${wid}/preview`}
-      className="w-full h-full bg-white dark:bg-gray-900"
+      className="w-full h-full bg-surface"
       title={t('tool:world.pane.preview')}
       allow="fullscreen"
     />

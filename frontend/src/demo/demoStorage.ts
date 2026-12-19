@@ -3,6 +3,8 @@
  * 增删查改 API 路由映射
  */
 
+import { emit } from '../utils/events'
+
 const DEMO_USER = {
   id: 1, username: 'Demo', role: 'user', is_active: true,
   ai_quota: 99, api_credit: 9999, platform_gifted_credit: 0,
@@ -140,6 +142,6 @@ export function addMessage(gid: number, msg: any) {
   all[gid] = [...(all[gid] || []), m]
   write('demo_messages', all)
   // 触发 UI 刷新
-  window.dispatchEvent(new CustomEvent('demo_msg_update', { detail: { group_id: gid } }))
+  emit('demo:message-updated', { group_id: gid })
   return m
 }

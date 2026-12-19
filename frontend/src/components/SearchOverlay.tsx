@@ -8,8 +8,10 @@ import { useT } from '../i18n/I18nContext'
 import ProfileCard from './ProfileCard'
 import RemarkName from './RemarkName'
 import { MenuPanel } from './ui'
+import AvatarImage from './ui/AvatarImage'
 import { useRemarkIndex, remarkKey } from '../hooks/useRemarks'
 import { avatarInitial } from '../utils/remark'
+import { notifyFail, notifyOk } from '../utils/toast'
 
 interface SearchResult {
   id: number
@@ -116,7 +118,7 @@ export default function SearchOverlay() {
         setQuery('')
       }
     } catch (err: any) {
-      alert(err.message || t('search:sendDMFailed'))
+      notifyFail(err.message || t('search:sendDMFailed'))
     } finally {
       setSendingDM(null)
     }
@@ -134,9 +136,9 @@ export default function SearchOverlay() {
       setRequestedFriends(prev => prev.includes(key) ? prev : [...prev, key])
       setAddFriendTarget(null)
       setFriendMessage('')
-      alert(t('search:addFriendSuccess'))
+      notifyOk(t('search:addFriendSuccess'))
     } catch (err: any) {
-      alert(err.message || t('search:addFriendFailed'))
+      notifyFail(err.message || t('search:addFriendFailed'))
     } finally {
       setAddingFriend(false)
     }
@@ -152,9 +154,9 @@ export default function SearchOverlay() {
         return
       }
       setRequestedGroups(prev => [...prev, group.id])
-      alert(t('search:joinRequested'))
+      notifyOk(t('search:joinRequested'))
     } catch (err: any) {
-      alert(err.message || t('search:joinFailed'))
+      notifyFail(err.message || t('search:joinFailed'))
     } finally {
       setJoiningGroup(null)
     }
@@ -189,7 +191,12 @@ export default function SearchOverlay() {
             {item.avatar_url ? (
               <>
                 <div className={`absolute inset-px rounded-full ${avatarGradient(item.type, false, true)}`} />
-                <img src={item.avatar_url} alt={item.name} className="relative w-full h-full rounded-full object-cover" loading="lazy" />
+                <AvatarImage
+                  src={item.avatar_url}
+                  alt={item.name}
+                  className="relative w-full h-full rounded-full object-cover"
+                  fallback={<span className="relative w-full h-full flex items-center justify-center text-xs font-bold text-white">{avatarInitial(remark, item.name)}</span>}
+                />
               </>
             ) : (
               <div className={`w-full h-full rounded-full flex items-center justify-center ${avatarGradient(item.type, false, false)}`}>
@@ -276,13 +283,16 @@ export default function SearchOverlay() {
     return (
       <div key={`group:${group.id}`} className="flex items-center gap-3 px-3 py-2.5 hover:bg-elevated transition-colors">
         <div className="w-8 h-8 rounded-control shrink-0 overflow-hidden">
-          {group.avatar_url ? (
-            <img src={group.avatar_url} alt={group.name} className="w-full h-full object-cover" loading="lazy" />
-          ) : (
-            <div className="w-full h-full rounded-control bg-gradient-to-bl from-teal-400 to-teal-600 flex items-center justify-center">
-              <span className="text-xs font-bold text-white">{avatarInitial(remark, group.name)}</span>
-            </div>
-          )}
+          <AvatarImage
+            src={group.avatar_url}
+            alt={group.name}
+            className="w-full h-full object-cover"
+            fallback={(
+              <div className="w-full h-full rounded-control bg-gradient-to-bl from-teal-400 to-teal-600 flex items-center justify-center">
+                <span className="text-xs font-bold text-white">{avatarInitial(remark, group.name)}</span>
+              </div>
+            )}
+          />
         </div>
 
         <div className="flex-1 min-w-0">

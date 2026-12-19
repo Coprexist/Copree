@@ -5,6 +5,7 @@ import {
 } from 'lucide-react'
 import EmojiText from './shared/EmojiText'
 import { useT } from '../i18n/I18nContext'
+import AvatarImage from './ui/AvatarImage'
 import type { NotificationItem, NotificationKind } from '../hooks/useNotificationSocket'
 
 /**
@@ -146,15 +147,18 @@ function Toast({ item, onDismiss, onOpen }: {
       onClick={() => onOpen(item)}
       onMouseEnter={() => setHovering(true)}
       onMouseLeave={() => setHovering(false)}
-      className={`pointer-events-auto flex items-start gap-3 p-3 bg-elevated border rounded-dialog shadow-2xl shadow-black/30 animate-slide-in cursor-pointer ${highlighted ? 'border-rose-400/40' : 'border-border'} ${item.to ? 'hover:border-primary-400/40' : ''}`}
+      className={`pointer-events-auto flex items-start gap-3 p-3 bg-elevated border rounded-dialog elev-2xl  animate-slide-in cursor-pointer ${highlighted ? 'border-rose-400/40' : 'border-border'} ${item.to ? 'hover:border-primary-400/40' : ''}`}
     >
-      {item.avatarUrl ? (
-        <img src={item.avatarUrl} alt="" className="w-8 h-8 rounded-full object-cover shrink-0" loading="lazy" />
-      ) : (
-        <span className={`w-8 h-8 rounded-control bg-canvas flex items-center justify-center shrink-0 ${TONE_CLASS[cardTone]}`}>
-          <Icon size={15} />
-        </span>
-      )}
+      <AvatarImage
+        src={item.avatarUrl}
+        alt=""
+        className="w-8 h-8 rounded-full object-cover shrink-0"
+        fallback={(
+          <span className={`w-8 h-8 rounded-control bg-canvas flex items-center justify-center shrink-0 ${TONE_CLASS[cardTone]}`}>
+            <Icon size={15} />
+          </span>
+        )}
+      />
 
       <div className="flex-1 min-w-0">
         <div className="text-sm font-medium text-textPrimary truncate">{title}</div>

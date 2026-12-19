@@ -16,7 +16,7 @@ export default function ExpandPanel({ title, meta, collapseLabel, onCollapse, ch
   children: ReactNode
 }) {
   return (
-    <div className="bg-surface rounded-card border border-primary-500/20 p-4 space-y-3 shadow-lg">
+    <div className="bg-surface rounded-card border border-primary-500/20 p-4 space-y-3 elev-lg">
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-2 flex-wrap min-w-0">
           <p className="text-xs font-semibold text-textPrimary truncate">{title}</p>

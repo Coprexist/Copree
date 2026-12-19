@@ -37,6 +37,8 @@
   --r-control: var(--r-sm);
   --r-card: var(--r-lg);
   --r-dialog: var(--r-lg);
+  /* 聊天输入框的圆角：默认与悬浮玻璃面板同为 22px；主题 CSS 覆盖为与发送按钮一致的数值 */
+  --r-composer: 22px;
   /* 控件高度档位（同样只在这里定义）：xs 24 · sm 32 · md 40 · lg 48
      按钮、单行输入、图标钮共用一套刻度——同一行里的控件天然等高 */
   --ctl-xs: 1.5rem;
@@ -126,11 +128,85 @@
      白字压上去也还清楚（2026-11-14 用户："亮处要暗点"） */
   --tw-bubble-glow: 167 139 250;   /* #A78BFA */
 
+  /* 角色色 — 按钮与焦点环的语义色；样式插件可按主题覆盖 */
+  --tw-action-bg: rgb(var(--tw-primary-500));
+  --tw-action-hover: rgb(var(--tw-primary-600));
+  --tw-action-ink: #fff;
+  --tw-danger-bg: rgb(var(--tw-rose-500));
+  --tw-danger-hover: rgb(var(--tw-rose-600));
+  --tw-danger-ink: #fff;
+  --tw-success-bg: rgb(var(--tw-mint-400));
+  --tw-success-hover: rgb(var(--tw-mint-500));
+  --tw-success-ink: #fff;
+  --tw-accent-bg: rgb(var(--tw-accent-400));
+  --tw-accent-hover: rgb(var(--tw-accent-500));
+  --tw-accent-ink: rgb(var(--tw-text-primary));
+  --tw-focus-ring: rgb(var(--tw-primary-400) / 0.5);
+
+  /* 材质 — 气泡与阴影；样式插件可按主题覆盖 */
+  --tw-bubble-face-bg: linear-gradient(to bottom, rgb(var(--tw-surface)), rgb(var(--tw-surface)) 50%, rgb(var(--tw-elevated)));
+  --tw-bubble-face-border: 1px solid rgb(var(--tw-primary-500) / 0.2);
+  --tw-bubble-face-shadow: inset 0 1px 0 rgb(255 255 255 / 0.9), 0 8px 22px -8px rgb(0 0 0 / 0.32);
+  --tw-bubble-self-bg: linear-gradient(to bottom right, rgb(var(--tw-primary-500)), rgb(var(--tw-primary-500)) 50%, rgb(var(--tw-bubble-glow)));
+  --tw-bubble-self-border: 1px solid rgb(255 255 255 / 0.2);
+  --tw-bubble-self-shadow: 0 4px 18px -8px rgb(var(--tw-primary-500) / 0.45);
+  --tw-bubble-face-radius: var(--r-control) var(--r-dialog) var(--r-dialog) var(--r-dialog);
+  --tw-bubble-self-radius: var(--r-dialog) var(--r-control) var(--r-dialog) var(--r-dialog);
+  --tw-bubble-face-ink-rgb: var(--tw-text-primary);
+  --tw-bubble-self-ink-rgb: var(--tw-bubble-ink);
+  --tw-bubble-face-ink: rgb(var(--tw-bubble-face-ink-rgb));
+  --tw-bubble-self-ink: rgb(var(--tw-bubble-self-ink-rgb));
+  --tw-bubble-font-family: inherit;
+  --tw-bubble-font-size: 0.875rem;
+  --tw-bubble-font-weight: 400;
+  --tw-bubble-line-height: 1.625;
+  --tw-elev-sm: 0 1px 2px 0 rgb(0 0 0 / 0.05);
+  --tw-elev-md: 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);
+  --tw-elev-lg: 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);
+  --tw-elev-xl: 0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1);
+  --tw-elev-2xl: 0 25px 50px -12px rgb(0 0 0 / 0.25);
+
+  /* 消息密度 — 由 html[data-ui-density] 切换 */
+  --msg-gap: 6px;
+  --msg-mb: 20px;
+  --avatar-size: 32px;
+  --avatar-text-size: 0.75rem;
+
   /* 彩色文字适配深/浅背景：加一层极细半透明描边保证可读 */
 
-  /* 滚动条 */
+  /* 滚动条：滑块为 RGB 三元组；轨道为完整颜色或 transparent；圆角默认按宽度取半圆 */
   --tw-scrollbar-thumb: 203 213 225;  /* slate-300 */
   --tw-scrollbar-thumb-hover: 148 163 184; /* slate-400 */
+  --tw-scrollbar-track: transparent;
+  --tw-scrollbar-radius: calc(var(--scrollbar-w) / 2);
+
+  /* 列表：会话列表、通讯录与搜索浮层共用；主题 lists 字段覆盖 */
+  --tw-list-row-px: 0.75rem;
+  --tw-list-row-py: 0.5rem;
+  --tw-list-divider: rgb(var(--tw-border) / 0.5);
+  --tw-list-active-bar-w: 2px;
+
+  /* 主题表面；样式 surfaces 未声明时使用这些默认值 */
+  --tw-sidebar: rgb(var(--tw-surface));
+  --tw-chatlist: rgb(var(--tw-surface));
+  --tw-contacts: rgb(var(--tw-canvas));
+  --tw-list-hover: rgb(var(--tw-elevated));
+  --tw-list-active: rgb(var(--tw-primary-500) / 0.15);
+  --tw-list-active-border: rgb(var(--tw-primary-400));
+  --tw-list-active-ink: rgb(var(--tw-primary-600));
+  /* 表格默认值按浅色与深色各一套；当前主题变量由 :root / .dark 选择 */
+  --tw-table-head-light: rgb(237 233 254);
+  --tw-table-zebra-light: rgb(243 240 255);
+  --tw-table-hover-light: rgb(243 240 255);
+  --tw-table-border-light: rgb(var(--tw-border));
+  --tw-table-head-dark: rgb(55 45 70);
+  --tw-table-zebra-dark: rgb(48 40 60 / 0.5);
+  --tw-table-hover-dark: rgb(55 45 70 / 0.8);
+  --tw-table-border-dark: rgb(var(--tw-border));
+  --tw-table-head: var(--tw-table-head-light);
+  --tw-table-zebra: var(--tw-table-zebra-light);
+  --tw-table-hover: var(--tw-table-hover-light);
+  --tw-table-border: var(--tw-table-border-light);
 }
 
 .dark {
@@ -219,15 +295,46 @@
 
 /* 彩色文字适配深/浅背景：加一层极细半透明描边保证可读 */
 
-/* 滚动条 —— 深色下不能直接取 --tw-border 那一档：5px 的条压在 canvas/surface 上
+  /* 材质 — 深色主题 */
+  --tw-bubble-face-bg: linear-gradient(to bottom, rgb(var(--tw-surface)), rgb(var(--tw-surface)) 50%, rgb(var(--tw-elevated)));
+  --tw-bubble-face-border: 1px solid rgb(var(--tw-primary-400) / 0.25);
+  --tw-bubble-face-shadow: inset 0 1px 0 rgb(255 255 255 / 0.10), 0 4px 16px -4px rgb(255 255 255 / 0.10), 0 14px 32px -14px rgb(255 255 255 / 0.06);
+  --tw-bubble-self-bg: linear-gradient(to bottom, rgb(0 0 0 / 0.12), rgb(255 255 255 / 0.06)), linear-gradient(rgb(var(--tw-bubble)), rgb(var(--tw-bubble)));
+  --tw-bubble-self-border: 1px solid rgb(var(--tw-primary-400) / 0.25);
+  --tw-bubble-self-shadow: inset 0 1px 0 rgb(255 255 255 / 0.16), 0 4px 18px -8px rgb(var(--tw-primary-500) / 0.45);
+
+  /* 滚动条 —— 深色下不能直接取 --tw-border 那一档：5px 的条压在 canvas/surface 上
      等于看不见，得比边框再亮两档才摸得到 */
   --tw-scrollbar-thumb: 74 66 112;  /* #4A4270 */
   --tw-scrollbar-thumb-hover: 102 92 148; /* #665C94 */
 
-  /* Markdown 表格（文档弹窗等未注入 inline 变量的场景；气泡会 inline 覆盖） */
-  --b-thead-r: 55; --b-thead-g: 45; --b-thead-b: 70; --b-thead-a: 1;
-  --b-zebra-r: 48; --b-zebra-g: 40; --b-zebra-b: 60; --b-zebra-a: 0.5;
-  --b-hover-r: 55; --b-hover-g: 45; --b-hover-b: 70; --b-hover-a: 0.8;
+  /* 当前主题的表格变量；深色气泡通过 inline 变量取 --tw-table-*-dark */
+  --tw-list-active-ink: rgb(var(--tw-primary-300));
+  --tw-table-head: var(--tw-table-head-dark);
+  --tw-table-zebra: var(--tw-table-zebra-dark);
+  --tw-table-hover: var(--tw-table-hover-dark);
+  --tw-table-border: var(--tw-table-border-dark);
+}
+
+/* 消息密度：桌面端加大间距与头像，紧凑档在宽度断点下另行覆盖 */
+@media (min-width: 768px) {
+  :root {
+    --msg-gap: 12px;
+    --avatar-size: 36px;
+    --avatar-text-size: 0.875rem;
+  }
+}
+html[data-ui-density="compact"] {
+  --msg-gap: 4px;
+  --msg-mb: 12px;
+  --avatar-size: 24px;
+  --avatar-text-size: 0.75rem;
+}
+@media (min-width: 768px) {
+  html[data-ui-density="compact"] {
+    --msg-gap: 8px;
+    --avatar-size: 28px;
+  }
 }
 
 @layer base {
@@ -339,11 +446,11 @@
 
 /* 自定义滚动条 */
 ::-webkit-scrollbar { width: var(--scrollbar-w); height: var(--scrollbar-w); }
-::-webkit-scrollbar-track { @apply bg-transparent; }
+::-webkit-scrollbar-track { background-color: var(--tw-scrollbar-track); }
 ::-webkit-scrollbar-thumb {
   background-color: rgb(var(--tw-scrollbar-thumb) / 1);
-  /* 滑块高度随内容，圆角只能按宽度的一半给：两端各一个半圆 */
-  border-radius: calc(var(--scrollbar-w) / 2);
+  /* 滑块高度随内容；默认圆角按宽度取半圆，主题可用 thumb_radius 改成方角 */
+  border-radius: var(--tw-scrollbar-radius);
 }
 ::-webkit-scrollbar-thumb:hover {
   background-color: rgb(var(--tw-scrollbar-thumb-hover) / 1);
@@ -358,8 +465,21 @@
 }
 .markdown-table-wrapper::-webkit-scrollbar-thumb {
   background-color: rgb(var(--b-scrollbar-r, var(--tw-scrollbar-thumb)) / var(--b-scrollbar-a, 1));
-  border-radius: calc(var(--scrollbar-w) / 2);
+  border-radius: var(--tw-scrollbar-radius);
 }
+/* Firefox 用标准属性绘制滚动条；该属性在 Chromium 会覆盖 ::-webkit-scrollbar 规则，因此只在 Firefox 生效 */
+@supports (-moz-appearance: none) {
+  html { scrollbar-color: rgb(var(--tw-scrollbar-thumb)) var(--tw-scrollbar-track); }
+}
+/* 列表语义类：会话列表、通讯录与搜索浮层行共用；行内边距取 --tw-list-row-* */
+.list-row { padding: var(--tw-list-row-py) var(--tw-list-row-px); }
+/* 选中行左侧指示条：宽度取 --tw-list-active-bar-w，颜色取 --tw-list-active-border */
+.list-active-bar { border-left: var(--tw-list-active-bar-w) solid transparent; }
+.list-active-bar.is-active { border-left-color: var(--tw-list-active-border); }
+/* 列表分隔线：相邻子项之间画 1px 线，颜色取 --tw-list-divider；transparent 时隐藏 */
+.list-divide > * + * { border-top: 1px solid var(--tw-list-divider); }
+/* 紧凑列表行底部分隔线（ListPanel 表格行使用） */
+.list-divider-b { border-bottom: 1px solid var(--tw-list-divider); }
 .markdown-table-wrapper::-webkit-scrollbar-track {
   background: transparent;
 }
@@ -376,51 +496,35 @@
    底渐变、边框、投影、以及它们各自的夜间档全在这里——调气泡只碰这一处，
    不再在 TSX 里堆 dark: 变体和两套 shadow-[]。 */
 .bubble-face {
-  background-image: linear-gradient(
-    to bottom,
-    rgb(var(--tw-surface)),
-    rgb(var(--tw-surface)) 50%,
-    rgb(var(--tw-elevated))
-  );
-  border: 1px solid rgb(var(--tw-primary-500) / 0.2);
-  /* 顶面一道内高光（光从上面来）+ 朝下的黑投影 */
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.9),
-    0 8px 22px -8px rgb(0 0 0 / 0.32);
-}
-.dark .bubble-face {
-  border-color: rgb(var(--tw-primary-400) / 0.25);
-  /* 夜里黑色投影在深底上等于没有：贴着底边一圈灰白、再远一层更淡，向外渐隐 */
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.10),
-    0 4px 16px -4px rgb(255 255 255 / 0.10),
-    0 14px 32px -14px rgb(255 255 255 / 0.06);
+  background: var(--tw-bubble-face-bg);
+  border: var(--tw-bubble-face-border);
+  box-shadow: var(--tw-bubble-face-shadow);
+  border-radius: var(--tw-bubble-face-radius);
 }
 
 .bubble-self {
-  /* 亮色走 500→glow 的对角渐变（亮的一头落在右下角，正文底色仍是 500，白字才不糊） */
-  background-image: linear-gradient(
-    to bottom right,
-    rgb(var(--tw-primary-500)),
-    rgb(var(--tw-primary-500)) 50%,
-    rgb(var(--tw-bubble-glow))
-  );
-  border: 1px solid rgb(255 255 255 / 0.2);   /* 紫底上压紫边等于没有，日间用白描边 */
-  box-shadow: 0 4px 18px -8px rgb(var(--tw-primary-500) / 0.45);
+  background: var(--tw-bubble-self-bg);
+  border: var(--tw-bubble-self-border);
+  box-shadow: var(--tw-bubble-self-shadow);
+  border-radius: var(--tw-bubble-self-radius);
 }
-.dark .bubble-self {
-  /* 夜里彩渐变会被深底吃掉、发灰：实色紫打底 + 竖向光（顶面压暗、底部提亮） */
-  background-color: rgb(var(--tw-bubble));
-  background-image: linear-gradient(
-    to bottom,
-    rgb(0 0 0 / 0.12),
-    rgb(255 255 255 / 0.06)
-  );
-  border-color: rgb(var(--tw-primary-400) / 0.25);
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.16),
-    0 4px 18px -8px rgb(var(--tw-primary-500) / 0.45);
+
+/* 气泡正文排版：默认值与原先的 text-sm leading-relaxed 一致，由样式 typography 覆盖 */
+.bubble-content {
+  font-family: var(--tw-bubble-font-family);
+  font-size: var(--tw-bubble-font-size);
+  font-weight: var(--tw-bubble-font-weight);
+  line-height: var(--tw-bubble-line-height);
 }
+
+/* 材质阴影档位：替换 Tailwind 的 shadow-*，由样式插件按主题覆盖 */
+.elev-sm { box-shadow: var(--tw-elev-sm); }
+.elev-md { box-shadow: var(--tw-elev-md); }
+.elev-lg { box-shadow: var(--tw-elev-lg); }
+.elev-xl { box-shadow: var(--tw-elev-xl); }
+.elev-2xl { box-shadow: var(--tw-elev-2xl); }
+.hover-elev-md:hover { box-shadow: var(--tw-elev-md); }
+.active-elev-lg:active { box-shadow: var(--tw-elev-lg); }
 
 .bubble-content .katex {
   color: inherit;
@@ -507,9 +611,17 @@
     animation: shimmer 2.5s ease-in-out infinite;
   }
 
-  /* 消息入场动画 */
+  /* 消息入场动画：仅在默认出现特效且未启用减少动效时播放 */
   .msg-enter {
+    animation: none;
+  }
+  html[data-effect-appear="default"] .msg-enter {
     animation: fadeIn 0.3s ease-out;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html[data-effect-appear="default"] .msg-enter {
+      animation: none;
+    }
   }
 
   /* 面板滑入动画 */
@@ -637,6 +749,7 @@
 /* 包装器：窄屏横向滚动 —— 颜色由气泡动态注入 CSS 变量控制 */
 .markdown-table-wrapper {
   @apply w-full overflow-x-auto my-3 rounded-control border border-border;
+  border-color: var(--b-table-border, var(--tw-table-border));
 }
 .markdown-table-wrapper table {
   @apply w-full min-w-full border-collapse text-sm;
@@ -646,21 +759,23 @@
   font-size: inherit;
   line-height: inherit;
 }
-/* 表格颜色——继承自气泡容器的 inline style CSS 变量 */
+/* 表格颜色——主题表面变量提供默认值；气泡内按明暗用 inline 变量覆盖 */
 .markdown-table-wrapper thead {
-  background: rgb(var(--b-thead-r, 237) var(--b-thead-g, 233) var(--b-thead-b, 254) / var(--b-thead-a, 1));
+  background: var(--b-thead, var(--tw-table-head));
 }
 .markdown-table-wrapper thead th {
   @apply px-3 py-2 text-left font-semibold border-b border-border;
+  border-color: var(--b-table-border, var(--tw-table-border));
 }
 .markdown-table-wrapper tbody tr {
   @apply border-b border-border last:border-b-0;
+  border-color: var(--b-table-border, var(--tw-table-border));
 }
 .markdown-table-wrapper tbody tr:nth-child(even) {
-  background: rgb(var(--b-zebra-r, 243) var(--b-zebra-g, 240) var(--b-zebra-b, 255) / var(--b-zebra-a, 1));
+  background: var(--b-zebra, var(--tw-table-zebra));
 }
 .markdown-table-wrapper tbody tr:hover {
-  background: rgb(var(--b-hover-r, 243) var(--b-hover-g, 240) var(--b-hover-b, 255) / var(--b-hover-a, 1));
+  background: var(--b-hover, var(--tw-table-hover));
 }
 
 .markdown-table-wrapper tbody td {
@@ -718,6 +833,17 @@
 .bubble-content pre code.hljs {
   background: rgb(0 0 0 / 0.05);
   background: rgb(var(--b-pre-r, 0 0 0) / var(--b-pre-a, 0.05));
+}
+
+/* 气泡内描边按钮跟随气泡文字色：Mermaid 展开等按钮落在深色己方气泡上时，
+   页面级的 text-secondary 会在浅色主题里变成深底深字。 */
+.bubble-content .btn-outline {
+  color: inherit;
+  border-color: color-mix(in srgb, currentColor 32%, transparent);
+}
+.bubble-content .btn-outline:hover {
+  color: inherit;
+  background: color-mix(in srgb, currentColor 12%, transparent);
 }
 
 /* 分割线 */
@@ -827,12 +953,12 @@
 
 /* 表头 */
 .markdown-table-wrapper thead {
-  background: rgb(var(--b-thead-r, 237) var(--b-thead-g, 233) var(--b-thead-b, 254) / var(--b-thead-a, 1));
+  background: var(--b-thead, var(--tw-table-head));
 }
 
 /* 斑马纹 */
 .markdown-table-wrapper tbody tr:nth-child(even) {
-  background: rgb(var(--b-zebra-r, 243) var(--b-zebra-g, 240) var(--b-zebra-b, 255) / var(--b-zebra-a, 1));
+  background: var(--b-zebra, var(--tw-table-zebra));
 }
 
 .markdown-table-wrapper th[align="right"],
@@ -858,44 +984,44 @@
 .hljs-operator, .hljs-punctuation, .hljs-property, .hljs-params,
 .hljs-function, .hljs-variable, .hljs-selector-pseudo, .hljs-name { color: #0f172a; }
 
-/* 夜间（.dark）与我的气泡（.text-white 深色底）：用主题亮色系 */
-:is(.dark, .bubble-content.text-white) .hljs { color: #e2e8f0; }
-:is(.dark, .bubble-content.text-white) .hljs-comment,
-:is(.dark, .bubble-content.text-white) .hljs-quote { color: #7d8590; font-style: italic; }
-:is(.dark, .bubble-content.text-white) .hljs-keyword,
-:is(.dark, .bubble-content.text-white) .hljs-selector-tag,
-:is(.dark, .bubble-content.text-white) .hljs-subst { color: #a78bfa; }
-:is(.dark, .bubble-content.text-white) .hljs-string,
-:is(.dark, .bubble-content.text-white) .hljs-regexp,
-:is(.dark, .bubble-content.text-white) .hljs-addition { color: #34d399; }
-:is(.dark, .bubble-content.text-white) .hljs-number,
-:is(.dark, .bubble-content.text-white) .hljs-literal,
-:is(.dark, .bubble-content.text-white) .hljs-symbol,
-:is(.dark, .bubble-content.text-white) .hljs-bullet { color: #fbbf24; }
-:is(.dark, .bubble-content.text-white) .hljs-title,
-:is(.dark, .bubble-content.text-white) .hljs-section { color: #818cf8; }
-:is(.dark, .bubble-content.text-white) .hljs-type,
-:is(.dark, .bubble-content.text-white) .hljs-class .hljs-title,
-:is(.dark, .bubble-content.text-white) .hljs-built_in,
-:is(.dark, .bubble-content.text-white) .hljs-builtin-name { color: #2dd4bf; }
-:is(.dark, .bubble-content.text-white) .hljs-attr,
-:is(.dark, .bubble-content.text-white) .hljs-attribute,
-:is(.dark, .bubble-content.text-white) .hljs-variable,
-:is(.dark, .bubble-content.text-white) .hljs-template-variable { color: #22d3ee; }
-:is(.dark, .bubble-content.text-white) .hljs-meta,
-:is(.dark, .bubble-content.text-white) .hljs-selector-id,
-:is(.dark, .bubble-content.text-white) .hljs-selector-class { color: #c4b5fd; }
-:is(.dark, .bubble-content.text-white) .hljs-deletion { color: #f87171; }
-:is(.dark, .bubble-content.text-white) .hljs-link { color: #818cf8; text-decoration: underline; }
+/* 夜间（.dark）与浅色文字气泡（bubble-ink-light）：用主题亮色系 */
+:is(.dark, .bubble-content.bubble-ink-light) .hljs { color: #e2e8f0; }
+:is(.dark, .bubble-content.bubble-ink-light) .hljs-comment,
+:is(.dark, .bubble-content.bubble-ink-light) .hljs-quote { color: #7d8590; font-style: italic; }
+:is(.dark, .bubble-content.bubble-ink-light) .hljs-keyword,
+:is(.dark, .bubble-content.bubble-ink-light) .hljs-selector-tag,
+:is(.dark, .bubble-content.bubble-ink-light) .hljs-subst { color: #a78bfa; }
+:is(.dark, .bubble-content.bubble-ink-light) .hljs-string,
+:is(.dark, .bubble-content.bubble-ink-light) .hljs-regexp,
+:is(.dark, .bubble-content.bubble-ink-light) .hljs-addition { color: #34d399; }
+:is(.dark, .bubble-content.bubble-ink-light) .hljs-number,
+:is(.dark, .bubble-content.bubble-ink-light) .hljs-literal,
+:is(.dark, .bubble-content.bubble-ink-light) .hljs-symbol,
+:is(.dark, .bubble-content.bubble-ink-light) .hljs-bullet { color: #fbbf24; }
+:is(.dark, .bubble-content.bubble-ink-light) .hljs-title,
+:is(.dark, .bubble-content.bubble-ink-light) .hljs-section { color: #818cf8; }
+:is(.dark, .bubble-content.bubble-ink-light) .hljs-type,
+:is(.dark, .bubble-content.bubble-ink-light) .hljs-class .hljs-title,
+:is(.dark, .bubble-content.bubble-ink-light) .hljs-built_in,
+:is(.dark, .bubble-content.bubble-ink-light) .hljs-builtin-name { color: #2dd4bf; }
+:is(.dark, .bubble-content.bubble-ink-light) .hljs-attr,
+:is(.dark, .bubble-content.bubble-ink-light) .hljs-attribute,
+:is(.dark, .bubble-content.bubble-ink-light) .hljs-variable,
+:is(.dark, .bubble-content.bubble-ink-light) .hljs-template-variable { color: #22d3ee; }
+:is(.dark, .bubble-content.bubble-ink-light) .hljs-meta,
+:is(.dark, .bubble-content.bubble-ink-light) .hljs-selector-id,
+:is(.dark, .bubble-content.bubble-ink-light) .hljs-selector-class { color: #c4b5fd; }
+:is(.dark, .bubble-content.bubble-ink-light) .hljs-deletion { color: #f87171; }
+:is(.dark, .bubble-content.bubble-ink-light) .hljs-link { color: #818cf8; text-decoration: underline; }
 /* 补漏：HTML 标签名/结构符（tag/name/punctuation 等）——日间是深色，暗色必须覆盖否则看不清 */
-:is(.dark, .bubble-content.text-white) .hljs-tag,
-:is(.dark, .bubble-content.text-white) .hljs-name,
-:is(.dark, .bubble-content.text-white) .hljs-operator,
-:is(.dark, .bubble-content.text-white) .hljs-punctuation,
-:is(.dark, .bubble-content.text-white) .hljs-property,
-:is(.dark, .bubble-content.text-white) .hljs-params,
-:is(.dark, .bubble-content.text-white) .hljs-function,
-:is(.dark, .bubble-content.text-white) .hljs-selector-pseudo { color: #e2e8f0; }
+:is(.dark, .bubble-content.bubble-ink-light) .hljs-tag,
+:is(.dark, .bubble-content.bubble-ink-light) .hljs-name,
+:is(.dark, .bubble-content.bubble-ink-light) .hljs-operator,
+:is(.dark, .bubble-content.bubble-ink-light) .hljs-punctuation,
+:is(.dark, .bubble-content.bubble-ink-light) .hljs-property,
+:is(.dark, .bubble-content.bubble-ink-light) .hljs-params,
+:is(.dark, .bubble-content.bubble-ink-light) .hljs-function,
+:is(.dark, .bubble-content.bubble-ink-light) .hljs-selector-pseudo { color: #e2e8f0; }
 
 /* react-easy-crop 方形裁剪圆角 */
 .rounded-crop-area {
@@ -969,7 +1095,7 @@
      代价是按住拖动会选中文字——比"想复制却复制不到"划算。 */
 }
 .btn:disabled { opacity: .5; cursor: not-allowed; }
-.btn:focus-visible { outline: 2px solid rgb(var(--tw-primary-400) / .5); outline-offset: 1px; }
+.btn:focus-visible { outline: 2px solid var(--tw-focus-ring); outline-offset: 1px; }
 
 /* 焦点态兜底（2026-11）：只有 .btn / .icon-btn 写了焦点环，其余原生可聚焦元素——会话行、
    设置菜单行、整块可点的卡片这类直接 <button> 的地方——一律吃浏览器默认环。那个默认环在
@@ -982,7 +1108,7 @@
    · offset 取负值内嵌 —— 整行按钮总在 overflow 容器里，外扩的环会被裁掉半边；
      只碰 outline，不碰 box-shadow，会话行的选中态 ring 不受影响。 */
 :where(button, a[href], [role="button"], summary, [tabindex]:not([tabindex="-1"])):focus-visible {
-  outline: 2px solid rgb(var(--tw-primary-400) / .5);
+  outline: 2px solid var(--tw-focus-ring);
   outline-offset: -2px;
 }
 
@@ -994,18 +1120,18 @@
 .btn-lg { --ctl-h: var(--ctl-lg); height: var(--ctl-lg); padding: 0 1.25rem; font-size: 1rem; gap: 0.5rem; }
 
 /* 变体 — hover 一律加深（浅色深一档后对比自然） */
-.btn-primary { background: rgb(var(--tw-primary-500)); color: #fff; }
-.btn-primary:hover { background: rgb(var(--tw-primary-600)); }
-.btn-accent { background: rgb(var(--tw-accent-400)); color: rgb(var(--tw-text-primary)); }
-.btn-accent:hover { background: rgb(var(--tw-accent-500)); }
+.btn-primary { background: var(--tw-action-bg); color: var(--tw-action-ink); }
+.btn-primary:hover { background: var(--tw-action-hover); }
+.btn-accent { background: var(--tw-accent-bg); color: var(--tw-accent-ink); }
+.btn-accent:hover { background: var(--tw-accent-hover); }
 /* 次级按钮＝白底描边（默认就白，才不像一块灰补丁）；hover 才落一档灰 */
 .btn-secondary { background: rgb(var(--tw-surface)); color: rgb(var(--tw-text-secondary));
-  border: 1px solid rgb(var(--tw-border)); box-shadow: 0 1px 2px rgb(0 0 0 / .05); }
+  border: 1px solid rgb(var(--tw-border)); box-shadow: var(--tw-elev-sm); }
 .btn-secondary:hover { background: rgb(var(--tw-elevated)); color: rgb(var(--tw-text-primary)); }
 .btn-ghost { color: rgb(var(--tw-text-secondary)); }
 .btn-ghost:hover { background: rgb(var(--tw-canvas)); color: rgb(var(--tw-text-primary)); }
-.btn-danger { background: rgb(var(--tw-rose-500)); color: #fff; }
-.btn-danger:hover { background: rgb(var(--tw-rose-600)); }
+.btn-danger { background: var(--tw-danger-bg); color: var(--tw-danger-ink); }
+.btn-danger:hover { background: var(--tw-danger-hover); }
 /* 描边次级按钮 —— 列表/工具条里最常见的「白底描边」按钮 */
 .btn-outline { background: transparent; border: 1px solid rgb(var(--tw-border)); color: rgb(var(--tw-text-secondary)); }
 .btn-outline:hover { background: rgb(var(--tw-elevated)); color: rgb(var(--tw-text-primary)); }
@@ -1070,8 +1196,8 @@
 
 /* 实心成功按钮（确认 / 恢复 / 提交这类「正向」动作）。
    以前这类动作各处手写 bg-mint-400 text-white，绿色深浅与 hover 各写一遍。 */
-.btn-success { background: rgb(var(--tw-mint-400)); color: #fff; }
-.btn-success:hover { background: rgb(var(--tw-mint-500)); }
+.btn-success { background: var(--tw-success-bg); color: var(--tw-success-ink); }
+.btn-success:hover { background: var(--tw-success-hover); }
 
 /* 文字按钮（无底、主色、hover 加深）：列表行与卡片里的「查看原文」「重试」「展开」。
    必须写在尺寸档位之后 —— 同权重，靠顺序把 sm/xs 的 padding 与固定高度清掉。 */
@@ -1115,7 +1241,7 @@
 .icon-btn-lg:disabled { opacity: .5; cursor: not-allowed; }
 .icon-btn:focus-visible,
 .icon-btn-sm:focus-visible,
-.icon-btn-lg:focus-visible { outline: 2px solid rgb(var(--tw-primary-400) / .5); outline-offset: 1px; }
+.icon-btn-lg:focus-visible { outline: 2px solid var(--tw-focus-ring); outline-offset: 1px; }
 .icon-btn-sm { width: 1.75rem; height: var(--ctl-sm); }
 .icon-btn-xs { width: var(--ctl-xs); height: var(--ctl-xs); }
 .icon-btn-lg { width: var(--ctl-md); height: var(--ctl-md); }
@@ -1145,6 +1271,130 @@
   background: transparent;
 }
 .icon-btn-quiet:hover { color: rgb(var(--tw-text-primary)); }
+/* ────────────────────────────────────────────────
+   导航顶栏（2026-12）：命中区与边缘对齐的单一来源
+   带 .top-bar-nav 的顶栏，图标按钮占满栏高、最小宽度 48px，首尾图标贴屏幕边缘；
+   右侧动作组用 .top-bar-actions 收纳，--edge 让动作组贴右边缘。
+   图标动作组（--icon-group）：图标间隙记为 G（桌面 22px，小屏 14px）；
+   中间按钮两侧各留 G/2，两端按钮外侧留 G、内侧留 G/2，使左外沿到首图标、图标之间、
+   末图标到右外沿都为 G；两端按钮随图标尺寸加宽（18px 图标时桌面 51px、小屏 39px），图标不再居中。
+   480px 以下：首个子元素的图标按钮（返回/菜单）最小宽度 44px，其余图标按钮最小宽度 32px；
+   栏高仍为 56px，右侧动作间距收紧且左侧返回不缩窄。
+   单页不再手写按钮宽高、负边距或命中区类名；弹窗头部（.top-bar 不带 --nav）不在此范围。
+   ──────────────────────────────────────────────── */
+.top-bar-nav {
+  --top-bar-pad-x: 0.75rem;
+  --top-bar-icon-gap: 1.375rem;
+  padding-left: var(--top-bar-pad-x);
+  padding-right: var(--top-bar-pad-x);
+}
+.top-bar-nav--wide { --top-bar-pad-x: 1rem; }
+@media (min-width: 768px) {
+  .top-bar-nav { --top-bar-pad-x: 1rem; }
+  .top-bar-nav--wide { --top-bar-pad-x: 1.5rem; }
+}
+.top-bar-nav .icon-btn,
+.top-bar-nav .icon-btn-sm,
+.top-bar-nav .icon-btn-lg {
+  width: auto;
+  min-width: 3rem;
+  height: 100%;
+  border-radius: 0;
+}
+.top-bar-nav > .icon-btn:first-child,
+.top-bar-nav > .icon-btn-sm:first-child,
+.top-bar-nav > .icon-btn-lg:first-child { margin-left: calc(-1 * var(--top-bar-pad-x)); }
+.top-bar-nav > .icon-btn:last-child,
+.top-bar-nav > .icon-btn-sm:last-child,
+.top-bar-nav > .icon-btn-lg:last-child { margin-right: calc(-1 * var(--top-bar-pad-x)); }
+.top-bar-nav .icon-btn:focus-visible,
+.top-bar-nav .icon-btn-sm:focus-visible,
+.top-bar-nav .icon-btn-lg:focus-visible { outline-offset: -2px; }
+.top-bar-actions { display: flex; align-items: center; height: 100%; flex-shrink: 0; }
+.top-bar-actions--edge { margin-right: calc(-1 * var(--top-bar-pad-x)); }
+.top-bar-actions > .relative { height: 100%; display: flex; align-items: center; }
+@media (max-width: 480px) {
+  .top-bar-nav { --top-bar-icon-gap: 0.875rem; }
+  .top-bar-nav .icon-btn,
+  .top-bar-nav .icon-btn-sm,
+  .top-bar-nav .icon-btn-lg { min-width: 2rem; }
+  .top-bar-nav > .icon-btn:first-child,
+  .top-bar-nav > .icon-btn-sm:first-child,
+  .top-bar-nav > .icon-btn-lg:first-child { min-width: 2.75rem; }
+}
+/* 图标动作组：中间按钮两侧各留 G/2，两端按钮外侧留 G、内侧留 G/2，命中区延伸到组的左右外沿。 */
+.top-bar-actions--icon-group > .icon-btn,
+.top-bar-actions--icon-group > .icon-btn-sm,
+.top-bar-actions--icon-group > .icon-btn-lg {
+  width: auto;
+  min-width: 0;
+  padding-left: calc(var(--top-bar-icon-gap) / 2);
+  padding-right: calc(var(--top-bar-icon-gap) / 2);
+}
+.top-bar-actions--icon-group > .icon-btn:first-child,
+.top-bar-actions--icon-group > .icon-btn-sm:first-child,
+.top-bar-actions--icon-group > .icon-btn-lg:first-child { padding-left: var(--top-bar-icon-gap); }
+.top-bar-actions--icon-group > .icon-btn:last-child,
+.top-bar-actions--icon-group > .icon-btn-sm:last-child,
+.top-bar-actions--icon-group > .icon-btn-lg:last-child { padding-right: var(--top-bar-icon-gap); }
+.top-bar-actions--icon-group > .icon-btn:only-child,
+.top-bar-actions--icon-group > .icon-btn-sm:only-child,
+.top-bar-actions--icon-group > .icon-btn-lg:only-child {
+  padding-left: var(--top-bar-icon-gap);
+  padding-right: var(--top-bar-icon-gap);
+}
+/* 顶栏图标按钮的开启/警示态：矩形底色保留左右硬边，中段恒色，向上、向下平滑渐隐；整高命中区不留圆角。 */
+.top-bar-nav .icon-btn.is-active:not(.icon-btn-pill) {
+  --top-bar-state-rgb: var(--tw-primary-500);
+  --top-bar-state-ink: var(--tw-primary-400);
+}
+.top-bar-nav .icon-btn.is-alert:not(.icon-btn-pill) {
+  --top-bar-state-rgb: var(--tw-rose-500);
+  --top-bar-state-ink: var(--tw-rose-400);
+}
+.top-bar-nav .icon-btn.is-active:not(.icon-btn-pill),
+.top-bar-nav .icon-btn.is-alert:not(.icon-btn-pill) {
+  border-radius: 0;
+  background: linear-gradient(
+    to bottom,
+    rgb(var(--top-bar-state-rgb) / 0) 0%,
+    rgb(var(--top-bar-state-rgb) / .01) 8%,
+    rgb(var(--top-bar-state-rgb) / .03) 16%,
+    rgb(var(--top-bar-state-rgb) / .06) 25%,
+    rgb(var(--top-bar-state-rgb) / .10) 34%,
+    rgb(var(--top-bar-state-rgb) / .13) 40%,
+    rgb(var(--top-bar-state-rgb) / .14) 44%,
+    rgb(var(--top-bar-state-rgb) / .14) 56%,
+    rgb(var(--top-bar-state-rgb) / .13) 60%,
+    rgb(var(--top-bar-state-rgb) / .10) 66%,
+    rgb(var(--top-bar-state-rgb) / .06) 75%,
+    rgb(var(--top-bar-state-rgb) / .03) 84%,
+    rgb(var(--top-bar-state-rgb) / .01) 92%,
+    rgb(var(--top-bar-state-rgb) / 0) 100%
+  );
+  color: rgb(var(--top-bar-state-ink));
+}
+.top-bar-nav .icon-btn.is-active:not(.icon-btn-pill):hover,
+.top-bar-nav .icon-btn.is-alert:not(.icon-btn-pill):hover {
+  color: rgb(var(--top-bar-state-ink));
+  background: linear-gradient(
+    to bottom,
+    rgb(var(--top-bar-state-rgb) / 0) 0%,
+    rgb(var(--top-bar-state-rgb) / .02) 8%,
+    rgb(var(--top-bar-state-rgb) / .05) 16%,
+    rgb(var(--top-bar-state-rgb) / .09) 25%,
+    rgb(var(--top-bar-state-rgb) / .16) 34%,
+    rgb(var(--top-bar-state-rgb) / .21) 40%,
+    rgb(var(--top-bar-state-rgb) / .22) 44%,
+    rgb(var(--top-bar-state-rgb) / .22) 56%,
+    rgb(var(--top-bar-state-rgb) / .21) 60%,
+    rgb(var(--top-bar-state-rgb) / .16) 66%,
+    rgb(var(--top-bar-state-rgb) / .09) 75%,
+    rgb(var(--top-bar-state-rgb) / .05) 84%,
+    rgb(var(--top-bar-state-rgb) / .02) 92%,
+    rgb(var(--top-bar-state-rgb) / 0) 100%
+  );
+}
 
 /* ────────────────────────────────────────────────
    滚动区两端渐隐
@@ -1191,6 +1441,35 @@
 .top-bar:first-child {
   border-start-start-radius: inherit;
   border-start-end-radius: inherit;
+}
+/* 侧栏表面：translucent 是旧版半透明态，用 color-mix 保持与自定义底色一致 */
+.sidebar-surface { background-color: var(--tw-sidebar); }
+.sidebar-surface-translucent { background-color: color-mix(in srgb, var(--tw-sidebar) 70%, transparent); }
+/* 会话列表与通讯录表面：默认取主题表面变量，主题 CSS 可改为半透明或玻璃效果。 */
+.chatlist-surface { background-color: var(--tw-chatlist); }
+.contacts-surface { background-color: var(--tw-contacts); }
+/* 收起态会话栏：默认选中框与分组线；主题 CSS 可通过 .chatlist-surface.is-rail 与 .chatlist-rail-* 覆盖。 */
+.chatlist-rail-item.is-active { box-shadow: 0 0 0 2px var(--tw-list-active-border); }
+.chatlist-rail-divider { background-color: rgb(var(--tw-border)); }
+
+/* ────────────────────────────────────────────────
+   主题场景层
+   Layout 根节点带 app-shell；场景层固定在内容下方，由主题 CSS 设为 display: block 后显示。
+   z-index: -1 由 app-shell 的 isolation 限定在页面层叠上下文内：位于根背景之上、内容之下，
+   不遮挡弹窗、导航与输入区。主题未声明场景时不产生背景绘制。
+   ──────────────────────────────────────────────── */
+.app-shell { isolation: isolate; }
+.theme-scene {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+}
+.theme-scene-layer { position: absolute; inset: 0; pointer-events: none; }
+@media print {
+  [data-theme] .theme-scene { display: none !important; }
 }
 /* 吸顶变体：滚动容器内部用。必须写在 .top-bar 之后（同权重后写的生效），
    否则会被上面那句 position: relative 盖掉 */
@@ -1635,6 +1914,7 @@ textarea.field.field-noresize { resize: none; }
    这里用接近 surface 的实色压住，不把可读性押在 backdrop-filter 上：
    iPad Safari 上那层模糊偶发不生效，失效时就只剩 6% 透明了。 */
 .glass-float--input {
+  border-radius: var(--r-composer, 22px);
   background: rgb(255 255 255 / .86);
 }
 .dark .glass-float--input {
@@ -1787,7 +2067,45 @@ textarea.field.field-noresize { resize: none; }
   padding-top: calc(var(--header-inset, 0.75rem) + var(--header-strip, 0px));
 }
 
+/* 未读线：主线淡入、看完后淡出，淡色残留线淡入。动画只改变透明度。 */
+@keyframes unread-line-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes unread-line-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+.unread-line-enter { animation: unread-line-in 220ms ease-out both; }
+.unread-line-leave { animation: unread-line-out 300ms ease-in both; }
+.unread-residual-enter { animation: unread-line-in 240ms ease-out both; }
+@media (prefers-reduced-motion: reduce) {
+  .unread-line-enter, .unread-residual-enter { animation: none; }
+  .unread-line-leave { display: none; }
+}
+
 .mermaid-stage > svg { display: block; width: 100%; height: auto; }
 .mermaid-stage-fill > svg { display: block; width: 100%; height: 100%; max-width: none; }
+
+/* 页面切换顶部进度条（NavigationFeedback）：路由模块加载期间显示。
+   只改变位移与宽度，不触发布局动画之外的绘制。 */
+.nav-progress-bar {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -40%;
+  width: 40%;
+  border-radius: 9999px;
+  background: linear-gradient(90deg, rgb(var(--tw-primary-500) / 0), rgb(var(--tw-primary-500)), rgb(var(--tw-primary-400) / 0));
+  animation: nav-progress 1.1s ease-in-out infinite;
+}
+@keyframes nav-progress {
+  0% { left: -40%; width: 40%; }
+  55% { left: 45%; width: 45%; }
+  100% { left: 100%; width: 40%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .nav-progress-bar { animation: none; left: 0; width: 100%; }
+}
 
 

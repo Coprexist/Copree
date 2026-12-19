@@ -59,7 +59,7 @@ function notify() {
 export function loadEmojiPacks(): Promise<void> {
   if (loaded) return Promise.resolve()
   if (!inflight) {
-    inflight = api.get<any>('/plugins')
+    inflight = api.get<any>('/plugins?category=emojipack')
       .then((res: any) => {
         packs = (res?.plugins || [])
           .filter((p: any) => p.category === 'emojipack' && (p.effective ?? p.global_enabled))

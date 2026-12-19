@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useId, memo } from 'react'
+import { emit } from '../utils/events'
 import { Loader2, AlertTriangle, Maximize2, Minimize2, ZoomIn, ZoomOut, Download } from 'lucide-react'
 import CodeRenderer from './shared/CodeRenderer'
 import { useIsDark } from '../hooks/useIsDark'
@@ -221,7 +222,7 @@ function MermaidBlock({ code, compact = false }: MermaidBlockProps) {
   // 而且只有中英两版；现在走 i18n，三语一份模板
   const buildReportMsg = (err: string) => t('tool:mermaid.renderFailed', { error: err, code })
   const dispatchErrorReport = (err: string) => {
-    document.dispatchEvent(new CustomEvent('mermaid-error-report', { detail: { message: buildReportMsg(err) } }))
+    emit('mermaid:report-error', { message: buildReportMsg(err) })
   }
 
   const handleExpand = () => setExpanded(true)

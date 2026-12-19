@@ -35,7 +35,7 @@ export default function StatusColorPicker({ value, onChange, onCommit, className
           onClick={() => onChange(color.value)}
           className={`${SWATCH} ${
             value === color.value
-              ? 'border-primary-400 scale-110 shadow-md'
+              ? 'border-primary-400 scale-110 elev-md'
               : color.value === ''
                 ? 'border-border bg-canvas hover:border-textMuted'
                 : 'border-transparent hover:scale-105'
@@ -48,7 +48,7 @@ export default function StatusColorPicker({ value, onChange, onCommit, className
       ))}
       <label
         className={`${SWATCH} relative overflow-hidden cursor-pointer ${
-          custom ? 'border-primary-400 scale-110 shadow-md' : 'border-border hover:border-primary-400'
+          custom ? 'border-primary-400 scale-110 elev-md' : 'border-border hover:border-primary-400'
         }`}
         style={{ backgroundColor: value || '#6366f1' }}
         title={t('me:statusColorCustom')}

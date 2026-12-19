@@ -1,8 +1,9 @@
-import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react'
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
+import { emit, on } from '../utils/events'
 import { createPortal } from 'react-dom'
 import { useWebSocket, type WebSocketMessage } from '../hooks/useWebSocket'
+import { useServiceStatus } from '../hooks/useServiceStatus'
 import { api } from '../api/client'
-import { firstImageAttachment } from '../utils/mime'
 import { useAuth } from '../context/AuthContext'
 import { parseServerDate } from '../utils/time'
 import MessageBubble from './MessageBubble'
@@ -10,36 +11,24 @@ import { renderMentions, type MentionNames } from '../utils/mentions'
 import ChatInput from './ChatInput'
 import QuotedMessage from './shared/QuotedMessage'
 import NoticeStack, { NOTICE_H, type NoticeItem } from './shared/NoticeStack'
-// 阈值（距底多少算「在底部」）与群视界/DSH 对话同一份来源；本组件有自己的虚拟列表机器，不套整个 hook
-import { BOTTOM_THRESHOLD } from '../hooks/useStickToBottom'
-// 「我正在读这个会话」的唯一真相（侧边栏据此不画红数泡，本组件据此把已读落回后端）
-import { conversationKey, setFollowingConversation, useReadingKey } from '../hooks/useReadingConversation'
-import { getChatLists, markConversationRead, refreshChatLists, subscribeChatLists } from '../hooks/useChatLists'
+// 会话阅读状态：打开状态用于列表隐藏未读，跟随状态用于判断何时同步已读游标
+import { conversationKey, isPageVisible, setFollowingConversation, setOpenedConversation, useFollowingConversationKey } from '../hooks/useReadingConversation'
+import { getChatLists, markConversationRead, openConversationUnread, refreshChatLists, restoreConversationUnread, subscribeChatLists, type UnreadEntrySnapshot } from '../hooks/useChatLists'
+import { useReadCursor } from '../hooks/useReadCursor'
 import ActivityBar, { type ActivityUser } from './ActivityBar'
 import MobileScrollbar from './MobileScrollbar'
 import ProfileCard from './ProfileCard'
-import { EmptyState } from './ui'
-import { Loader2, AlertTriangle, X, ArrowDown, ArrowUp, MessageSquare, Settings, Gamepad2, Globe, WifiOff } from 'lucide-react'
-import { CHAT_REFRESH_EVENT } from '../constants'
+import MessageList, { type MessageListHandle } from './chat/MessageList'
+import { Loader2, AlertTriangle, X, Settings, Gamepad2, Globe, WifiOff } from 'lucide-react'
+import { clearDraft } from '../utils/draftStorage'
+import type { Message } from '../types/chat'
+import { applyMessageRevoked, replyIdToSend, resolveDraftReply, resolveReply, type ReplyPreview } from '../utils/replyPreview'
+import { isOwnUnreadMessage } from '../utils/unreadViewport'
 import { useT } from '../i18n/I18nContext'
 import { tryOpenWorldWindow } from '../utils/worldView'
 import {  onKeyboardChange } from '../utils/tauri'
-import { scrollToInContainer } from '../utils/scroll'
-import {
-  estimateItemHeight, cumulativeHeights, shouldVirtualize, visibleRange,
-  measureCompensation, anchorCompensation, shouldLocateUnread,
-} from '../utils/scrollVirtual'
 import { useAttachmentUpload } from '../hooks/useAttachmentUpload'
 import { AttachmentChips, DropMask } from './AttachmentChips'
-
-// ── 虚拟列表 ──
-// 高度不再靠估：渲染出来的每条用 ResizeObserver 量真实高度（见下面的 measuredRef），
-// 估算只给还没渲染到的部分兜底。图片、字体、代码高亮都是迟到的——它们变高时若这条
-// 在视口上方，就把 scrollTop 补上同样的量，画面不动。
-// 200 条以下直接全渲染：交给浏览器原生滚动，它自带的滚动锚定比自绘更稳。
-
-const VIRTUAL_OVERSCAN = 40   // 窗口外预渲染条数（估算误差缓冲）
-const OVERSCAN_PX = 1200      // 视口上下各多渲染的像素
 
 // 撤回窗口（与后端一致：2 分钟内、只能撤自己的）；这里只是别让人点了必然失败
 const REVOKE_WINDOW_MS = 2 * 60 * 1000
@@ -48,27 +37,6 @@ const REVOKE_WINDOW_MS = 2 * 60 * 1000
 // 给成一个"彻底没下文"的宽限（收到新的 speaking 事件会重新计时），
 // 而不是一个"正常语速"的估计值——估计值小了，界面会在合成中途自己退回「思考中」
 const SPEAKING_STALE_MS = 5 * 60 * 1000
-
-interface Message {
-  id: number
-  group_id?: number
-  session_id?: string
-  sender_type: string
-  sender_id: number
-  sender_name: string | null
-  sender_avatar_url?: string | null
-  content: string
-  reply_to: number | null
-  read_at?: string | null
-  attachments?: Array<{file_id?: number, name?: string, size?: number, mime_type?: string, type?: string, invitation_id?: number, group_name?: string, inviter_name?: string, status?: string}> | null
-  source_public_id?: string | null
-  via?: string | null
-  message_type?: string
-  sender_state?: string | null
-  /** 被撤回了：正文不再显示（后端只回 revoked 标记，不给原文） */
-  revoked?: boolean
-  created_at: string
-}
 
 interface ChatViewProps {
   conversationType: 'group' | 'dm'
@@ -82,14 +50,9 @@ interface ChatViewProps {
 const PAGE_SIZE = 20
 // 一次补齐最多拉多少页：离开一天也就几百条；再多交给触底继续拉，别把首屏拖住
 const CATCH_UP_MAX_PAGES = 50
-// 首屏「首条未读」只有落在最新这么多条里才自动把视口拉过去。
-// 再早的未读不抢视口：刷新后被拽回一周前、中间还补不全的观感就是这么来的
-const AUTO_LOCATE_RECENT = 10
 // 跳到首条未读时，从当前最旧一条向前最多补这么多页（每页 20 条）。补到上限仍未到达时，
 // 停在已加载的最旧一条
 const JUMP_BACKFILL_MAX_PAGES = 20
-// 贴底时已读上报的合并窗口（毫秒）：窗口内的多次触发只发一次，携带最新已读位
-const READ_SYNC_DEBOUNCE_MS = 800
 
 // ── 模块级工具函数 ──
 
@@ -101,48 +64,6 @@ function isMessageForThisConversation(
 ): boolean {
   return (convType === 'group' && (data as any).group_id === convId) ||
          (convType === 'dm' && (data as any).session_id === convId)
-}
-
-/**
- * 上下哨兵：滚到边界就去加载下一页。
- *
- * 游标走 ref（oldestIdRef / newestIdRef）而不是 messages：observer 只在 hasMore / loadingState /
- * 方向变化时重建，不必每来一条消息就重新订阅一次。
- */
-function useSentinel({
-  containerRef, sentinelRef, cursorRef, hasMore, direction, loadingState, loadMessages,
-}: {
-  containerRef: React.RefObject<HTMLDivElement | null>
-  sentinelRef: React.RefObject<HTMLDivElement | null>
-  cursorRef: React.RefObject<number | null>
-  hasMore: boolean
-  direction: 'older' | 'newer'
-  loadingState: 'initial' | 'older' | 'newer' | null
-  loadMessages: (params: {
-    before_id?: number; after_id?: number; mode: 'initial' | 'older' | 'newer'
-  }) => Promise<Message[]>
-}) {
-  useEffect(() => {
-    const sentinel = sentinelRef.current
-    if (!sentinel) return
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries[0].isIntersecting && hasMore && !loadingState) {
-          const cursorId = cursorRef.current
-          if (cursorId) {
-            loadMessages(
-              direction === 'older'
-                ? { before_id: cursorId, mode: 'older' }
-                : { after_id: cursorId, mode: 'newer' }
-            )
-          }
-        }
-      },
-      { root: containerRef.current, threshold: 0.1 }
-    )
-    observer.observe(sentinel)
-    return () => observer.disconnect()
-  }, [hasMore, loadingState, direction, loadMessages, containerRef, sentinelRef, cursorRef])
 }
 
 /** 从 Map state setter 中移除指定 id */
@@ -178,20 +99,24 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
   const { user } = useAuth()
   const userId = user?.id
   const [messages, setMessages] = useState<Message[]>([])
+  const messagesRef = useRef<Message[]>([])
+  messagesRef.current = messages
   const [revokeNotice, setRevokeNotice] = useState<string | null>(null)
-  const [input, setInput] = useState('')
   const [loadingState, setLoadingState] = useState<'initial' | 'older' | 'newer' | null>(null)
+  /** 首屏消息加载失败：显示失败态与重试，不再退回「开始私信」空态 */
+  const [loadFailed, setLoadFailed] = useState(false)
   const [inputHeight, setInputHeight] = useState<number | null>(null)  // 输入框高度（null=自动）
   const [hasMoreBefore, setHasMoreBefore] = useState(false)
   const [hasMoreAfter, setHasMoreAfter] = useState(false)
   const [isAtBottom, setIsAtBottom] = useState(true)
-  const [firstUnreadId, setFirstUnreadId] = useState<number | null>(null)
-  // 打开会话时该会话的未读数（来自后端会话列表的快照），红线与未读通知的计数都读取它。
-  // 标记已读后本地清零，不等待列表回传
-  const [unreadCount, setUnreadCount] = useState(0)
-  // 滚离最新时新到消息的条数（「N 条新消息」按钮）；回到最新后清零
-  const [newMessagesCount, setNewMessagesCount] = useState(0)
-  const [showJumpToUnread, setShowJumpToUnread] = useState(false)
+  // 进入会话时固定的未读快照；未读线只覆盖这段区间，入场后到达的实时消息单独记录
+  const [entryUnread, setEntryUnread] = useState<UnreadEntrySnapshot | null>(null)
+  const entryUnreadRef = useRef<UnreadEntrySnapshot | null>(null)
+  // 会话列表中的未读快照已取完：自动标读等待该状态，避免刷新后列表请求尚未返回时先推进服务端已读位
+  const [unreadSnapshotReady, setUnreadSnapshotReady] = useState(false)
+  // 入场后到达、用户尚未看到的他人消息 id；页面不可见或未贴底时新增
+  const [liveUnseenIds, setLiveUnseenIds] = useState<number[]>([])
+  const liveUnseenRef = useRef<number[]>([])
   const [profileCard, setProfileCard] = useState<{
     type: string; id: number; name: string; state?: string
   } | null>(null)
@@ -242,9 +167,19 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
     return Array.from(map.values())
   }, [thinkingAgents, typingAgents, speakingAgents, humanTyping])
 
+  // 有成员开始输入或思考时派发 typing 事件（结束也派发，运行时只处理 start）
+  const hasActivity = activityUsers.length > 0
+  const hadActivityRef = useRef(false)
+  useEffect(() => {
+    if (hadActivityRef.current === hasActivity) return
+    hadActivityRef.current = hasActivity
+    emit('typing', { phase: hasActivity ? 'start' : 'stop', scope: conversationType === 'dm' ? 'dm' : 'chat' })
+  }, [hasActivity, conversationType])
+
   // 群成员（ChatInput 的 @提及 与成员状态点都用它）
   const [groupMembers, setGroupMembers] = useState<Array<{ type: string; id: number; name: string; state?: string }>>([])
-  const [replyTo, setReplyTo] = useState<{ id: number; sender_name: string; content: string } | null>(null)
+  // 输入框引用草稿只保存目标消息 id；内容、撤回与缺失状态在渲染时从消息列表实时派生
+  const [replyToId, setReplyToId] = useState<number | null>(null)
 
   // 文件附件：上传逻辑与群视界世界对话共用 useAttachmentUpload
   //（图片如何进 LLM 多模态由后端 app/utils/multimodal.py 统一处理）
@@ -253,8 +188,6 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
 
   // Refs
   const textareaRef = useRef<HTMLTextAreaElement>(null)
-  const inputRef = useRef(input)
-  inputRef.current = input // 保持同步，供 effect cleanup 闭包读取最新值
   const containerRef = useRef<HTMLDivElement>(null)
   // 输入区浮在消息之上（和手机端底部菜单同一个做法）：它不再占布局空间，
   // 所以要把自己的高度量出来，垫成消息列表的底部留白，最后一条才滚得出来
@@ -272,22 +205,38 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
     return () => ro.disconnect()
   }, [conversationId, conversationType])
 
-  // ── 虚拟列表状态（窗口化渲染，长对话不卡）──
-  const [scrollTop, setScrollTop] = useState(0)
-  const [viewportH, setViewportH] = useState(600)
-  const topSentinelRef = useRef<HTMLDivElement>(null)
-  const bottomSentinelRef = useRef<HTMLDivElement>(null)
-  const firstUnreadRef = useRef<HTMLElement | null>(null)
-  const prevMessageCount = useRef(0)
-  const isAutoScrolling = useRef(false)
-  // 加载更早历史时的锚点：视口里最上面那条已渲染的消息，以及它在屏幕上的位置
-  const anchorRef = useRef<{ id: number; top: number } | null>(null)
+  // 消息列表的命令入口（定位、回到底部、锚点补偿）；滚动与虚拟窗口状态放在列表组件内部
+  const listRef = useRef<MessageListHandle>(null)
+  // 当前会话身份：异步请求返回时据此丢弃已经切换走的会话响应
+  const activeConversationRef = useRef(conversationKey(conversationType, conversationId))
+  activeConversationRef.current = conversationKey(conversationType, conversationId)
+  // 已成功加载首屏的会话身份：切换会话的那次提交里，自动标读必须等新会话的加载完成
+  const loadedConversationRef = useRef<string | null>(null)
+  // 本会话是否已做过首屏自动标读
+  const autoReadDoneRef = useRef(false)
+  const { markRead } = useReadCursor(conversationType, conversationId)
   const isAtBottomRef = useRef(true)
-  // 贴底状态只有这一个写入口：state 给渲染用，ref 给 rAF 节流之外要同步读的地方用
-  //（滚动监听、ws 回调）。两处各写各的会打架——「看着在底部」和「其实翻走了」同时成立
+  // 贴底状态只有这一个写入口：state 给渲染用，ref 供滚动 rAF 回调之外的同步读取使用。
+  // 两处各写各的会互相覆盖。
   const setAtBottom = useCallback((value: boolean) => {
+    if (isAtBottomRef.current === value) return
     isAtBottomRef.current = value
     setIsAtBottom(value)
+  }, [])
+  /** 记录一条入场后到达且尚未看到的他人消息。重复 id 会被忽略。 */
+  const addLiveUnseen = useCallback((id: number) => {
+    if (liveUnseenRef.current.includes(id)) return
+    liveUnseenRef.current = [...liveUnseenRef.current, id]
+    setLiveUnseenIds(liveUnseenRef.current)
+  }, [])
+  /** 消息列表确认这些实时消息已被看到：从本地未看集合中移除。 */
+  const handleLiveSeen = useCallback((ids: number[]) => {
+    if (ids.length === 0) return
+    const remove = new Set(ids)
+    const next = liveUnseenRef.current.filter((id) => !remove.has(id))
+    if (next.length === liveUnseenRef.current.length) return
+    liveUnseenRef.current = next
+    setLiveUnseenIds(next)
   }, [])
   // 会话边界（最早/最新一条的 id）只有一份真相：按 id 排好序的 messages 的首尾。
   // 这两个 ref 只是它的镜像，**只由下面那个同步 effect 写** —— 供哨兵和渲染之外的地方（断线补漏、
@@ -297,7 +246,6 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
   const newestIdRef = useRef<number | null>(null)
   const oldestIdRef = useRef<number | null>(null)
   const typingRef = useRef(false)                       // 当前是否正在输入中，避免重复发送 typing 消息
-  const showJumpToUnreadRef = useRef(false)              // 避免 scroll 中高频 setState
 
   // messages 是排序后的唯一真相，两端镜像到 ref。分页方向不再自己碰游标。
   useEffect(() => {
@@ -306,48 +254,7 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
     newestIdRef.current = messages[messages.length - 1].id
   }, [messages])
 
-  // 输入框草稿缓存：切换对话时保存旧草稿、恢复新草稿；页面刷新/崩溃后内容不丢
-  useEffect(() => {
-    if (!conversationId) return
-    const draftKey = `draft_${conversationType}_${conversationId}`
-    const draft = localStorage.getItem(draftKey)
-    setInput(draft || '')
-    return () => {
-      if (inputRef.current.trim()) {
-        localStorage.setItem(draftKey, inputRef.current)
-      } else {
-        localStorage.removeItem(draftKey)
-      }
-    }
-  }, [conversationType, conversationId])
-
-  // 输入中自动保存草稿（500ms 防抖，防止崩溃/掉线丢失）
-  useEffect(() => {
-    if (!conversationId) return
-    const draftKey = `draft_${conversationType}_${conversationId}`
-    const timer = setTimeout(() => {
-      if (input.trim()) {
-        localStorage.setItem(draftKey, input)
-      } else {
-        localStorage.removeItem(draftKey)
-      }
-    }, 500)
-    return () => clearTimeout(timer)
-  }, [input, conversationType, conversationId])
-
-  // 页面刷新/关闭时同步保存草稿（beforeunload 是同步事件，cleanup 不保证执行）
-  useEffect(() => {
-    if (!conversationId) return
-    const draftKey = `draft_${conversationType}_${conversationId}`
-    const handleBeforeUnload = () => {
-      if (inputRef.current?.trim()) {
-        localStorage.setItem(draftKey, inputRef.current)
-      }
-    }
-    window.addEventListener('beforeunload', handleBeforeUnload)
-    return () => window.removeEventListener('beforeunload', handleBeforeUnload)
-  }, [conversationType, conversationId])
-
+  // 移动端键盘弹出时滚动到输入框位置（visualViewport API，比 setTimeout 更精确）
   // 移动端键盘弹出时滚动到输入框位置（visualViewport API，比 setTimeout 更精确）
   useEffect(() => {
     if (window.innerWidth >= 768 || !window.visualViewport) return
@@ -372,12 +279,6 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
     pendingTimers.current.add(id)
   }, [])
 
-  // 程序化滚动期间滚动监听要闭嘴（否则会被当成"用户滚走了"）
-  const markAutoScrolling = useCallback((ms = 500) => {
-    isAutoScrolling.current = true
-    schedule(() => { isAutoScrolling.current = false }, ms)
-  }, [schedule])
-
   useEffect(() => {
     const timers = pendingTimers.current
     return () => {
@@ -391,17 +292,30 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
       const m = msg.data
       // 过滤：仅处理当前对话的消息（防止 DM 邀请卡闪现到群聊）
       if (!isMessageForThisConversation(m, conversationType, conversationId)) return
+      const known = messagesRef.current.some((existing) => existing.id === m.id)
       setMessages((prev) => {
         // 去重：防止 WebSocket 与 HTTP fetch 竞态导致同 ID 消息重复
         if (prev.some((existing) => existing.id === m.id)) return prev
         return [...prev, m]
       })
+      if (!known) {
+        // 表现事件延后到新消息提交后派发，运行时才能查到目标行
+        const own = m.sender_type === 'human' && m.sender_id === userId
+        const targetId = m.reply?.id ?? m.reply_to ?? null
+        const mentioned = !!userId && typeof m.content === 'string' && m.content.includes('<@!' + String(userId) + '>')
+        schedule(() => {
+          if (own) emit('message:send', { messageId: m.id })
+          else emit('message:appear', { messageId: m.id, replyTo: targetId })
+          if (mentioned) emit('message:mention', { messageId: m.id })
+          if (targetId != null) emit('message:reply', { messageId: m.id, targetMessageId: targetId })
+        }, 30)
+      }
       if (isAtBottomRef.current) {
         schedule(() => scrollToBottom(true), 50)
-      } else if (!(m.sender_type === 'human' && m.sender_id === userId)) {
-        // 滚离最新时只统计他人发来的消息；自己发出的消息不计入
-        setNewMessagesCount((n) => n + 1)
       }
+      // 页面可见且贴底时，新消息已在视口内，视为已看到；其余情况计入本地未看列表
+      const own = isOwnUnreadMessage(m, conversationType, userId ?? 0)
+      if (!own && !(isAtBottomRef.current && isPageVisible())) addLiveUnseen(m.id)
       // 不做任何列表广播：能收到**所有**会话推送的是常驻通知连接，会话列表由它就地改
       //（见 hooks/useChatLists）。在这里广播一次 = 三个消费者各拉一次列表，白费
       if (m.sender_type === 'ai' && m.sender_id) {
@@ -412,7 +326,9 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
     } else if (msg.type === 'message_revoked') {
       const d = msg.data
       if (!isMessageForThisConversation(d, conversationType, conversationId)) return
-      setMessages((prev) => prev.map((m) => (m.id === d.id ? { ...m, revoked: true, content: '' } : m)))
+      // 先更新被撤回消息与所有引用它的消息的 reply 摘要，再刷新会话列表
+      setMessages((prev) => applyMessageRevoked(prev, d.id))
+      emit('message:revoke', { messageId: d.id })
       // 侧栏那一行预览也得跟着撤：它存的是列表接口给的字符串，不重拉就还挂着原话
       refreshChatLists()
     } else if (msg.type === 'ai_thinking') {
@@ -487,28 +403,34 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
       }
     } else if (msg.type === 'user_online' || msg.type === 'user_offline') {
       // 在线状态变化 → 通知 ChatArea 更新在线人数
-      window.dispatchEvent(new CustomEvent('online-count-change', { detail: msg }))
+      emit('online-count:changed', { type: msg.type, data: (msg as any).data })
     } else if (msg.type === 'state_change') {
       // DM 对方状态变化 → 通知 DMChatView 更新头部状态点
-      window.dispatchEvent(new CustomEvent('dm-partner-state-change', { detail: msg.data }))
+      emit('dm-partner-state:changed', msg.data)
     } else if (msg.type === 'dm_notification' || msg.type === 'unread_update') {
-      window.dispatchEvent(new CustomEvent(CHAT_REFRESH_EVENT, { detail: msg }))
+      emit('chat:refresh', msg as any)
     } else if (msg.type === 'maintenance_update') {
       // 全局广播：维护模式状态变化
-      window.dispatchEvent(new CustomEvent('ws-maintenance-update', { detail: msg }))
+      emit('maintenance:ws', msg as any)
     }
-  }, [conversationType, conversationId, t, schedule, userId])
+  }, [conversationType, conversationId, t, schedule, userId, addLiveUnseen])
 
   const { connected, reconnecting, gaveUp, retryNow, errors, sendMessage, sendTyping, clearErrors } = useWebSocket(
     conversationType, conversationId, { onMessage: handleMessage },
   )
+  // 全局服务状态条已覆盖连接中断时，聊天内不再重复显示实时通道的重连条
+  const serviceStatus = useServiceStatus()
 
   // 获取上传大小限制（缓存 5 分钟）
   useEffect(() => {
     const cached = sessionStorage.getItem('upload_limits')
     if (cached) {
-      const parsed = JSON.parse(cached)
-      if (Date.now() - parsed.ts < 300000) return // 缓存有效
+      try {
+        const parsed = JSON.parse(cached)
+        if (Date.now() - parsed.ts < 300000) return // 缓存有效
+      } catch {
+        /* 损坏的缓存按未缓存处理，重新拉取 */
+      }
     }
     api.get('/user/config/upload-limits').then((limits: any) => {
       sessionStorage.setItem('upload_limits', JSON.stringify({ ...limits, ts: Date.now() }))
@@ -529,36 +451,6 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
   const handleAvatarClick = useCallback((type: string, id: number, name: string, state?: string) => {
     setProfileCard({ type, id, name, state })
   }, [])
-
-  // 消息列表 memo：窗口化渲染（虚拟列表）——只渲染视口附近的消息，
-  // 上下用估算高度占位，解决“对话一多就卡”的 DOM 节点爆炸问题
-  // 被引用的是张图时引用块里多一张缩略图：高度估算要跟着，否则虚拟列表会把滚动位置算偏
-  const replyImageIds = useMemo(
-    () => new Set(messages.filter(m => firstImageAttachment(m.attachments)).map(m => m.id)),
-    [messages],
-  )
-  // 实测高度（message.id → px）：渲染过一次就有真数，估算只给还没渲染到的兜底
-  const measuredRef = useRef<Map<number, number>>(new Map())
-  const [measureVersion, setMeasureVersion] = useState(0)
-  const heights = useMemo(
-    () => messages.map((m) => {
-      const measured = measuredRef.current.get(m.id)
-      return measured ?? estimateItemHeight(m, m.reply_to != null && replyImageIds.has(m.reply_to))
-    }),
-    // measureVersion 是实测表的版本号：它变才重算，measuredRef 本身不是响应式的
-    [messages, replyImageIds, measureVersion],
-  )
-  const cumHeights = useMemo(() => cumulativeHeights(heights), [heights])
-  const totalHeight = cumHeights[cumHeights.length - 1] || 0
-
-  const windowRange = useMemo(() => {
-    if (messages.length === 0) return { s: 0, e: 0 }
-    // 条数少时全渲染：浏览器原生滚动自带滚动锚定，比自绘的稳
-    if (!shouldVirtualize(messages.length)) return { s: 0, e: messages.length }
-    const { start, end } = visibleRange(
-      cumHeights, scrollTop, viewportH, OVERSCAN_PX, VIRTUAL_OVERSCAN)
-    return { s: start, e: end }
-  }, [scrollTop, viewportH, messages.length, cumHeights])
 
   // @令牌 <@!id> 要显示成名字：群聊有成员表，私信没有（也就没有 @）
   const mentionNames = useMemo(
@@ -596,7 +488,9 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
           reason: failed.map((c: any) => c.reason).join('；'),
         }))
       }
-      setMessages((prev) => prev.map((m) => (m.id === messageId ? { ...m, revoked: true, content: '' } : m)))
+      // 本地撤回成功路径先更新消息与引用它的消息的 reply 摘要，再刷新会话列表
+      setMessages((prev) => applyMessageRevoked(prev, messageId))
+      emit('message:revoke', { messageId })
       // 自己撤回时 WS 不会回到自己（私信广播按 exclude_user_id 排除了发起者），列表得自己刷
       refreshChatLists()
     } catch (e: any) {
@@ -607,114 +501,15 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
   // 按 id 直取：窗口里每条都从头 find 一遍是 O(窗口 × 全量)，而每次滚动都会重算一遍
   const messageById = useMemo(() => new Map(messages.map((m) => [m.id, m])), [messages])
 
-  /**
-   * 定位到某条消息。center=true 时将其置于视口中间（点引用条跳回原消息），否则对齐顶部。
-   * 目标不在渲染窗口内（虚拟列表）时，先按高度表滚动到它附近，窗口随之渲染；渲染是异步的，
-   * 元素未出现时每 60ms 重试一次，最多 8 次。切会话时 schedule 安排的定时器会被清掉。
-   */
-  const scrollToMessage = useCallback((messageId: number, center = false) => {
-    const el = containerRef.current
-    if (!el) return
-    const idx = messages.findIndex(m => m.id === messageId)
-    if (idx < 0 || cumHeights[idx] === undefined) return
-    el.scrollTop = Math.max(0, cumHeights[idx] - (center ? el.clientHeight / 2 : 0))
-    let tries = 0
-    const align = () => {
-      const msgEl = el.querySelector(`[data-message-id="${messageId}"]`)
-      if (!msgEl) {
-        if (tries++ < 8) schedule(align, 60)
-        return
-      }
-      markAutoScrolling()
-      // 只滚动消息容器本身（scrollIntoView 会连带滚动外层 main/Layout，把标题栏滚出视口）
-      scrollToInContainer(el, msgEl as HTMLElement, center
-        ? { smooth: true, offset: -el.clientHeight / 2 }
-        : { smooth: true })
-    }
-    align()
-  }, [messages, cumHeights, markAutoScrolling, schedule])
-
-  // 引用条跳转复用同一个定位入口。引用保持稳定，MessageBubble 的 memo 不被每次渲染打断
-  const handleJumpToMessage = useCallback((messageId: number) => scrollToMessage(messageId, true), [scrollToMessage])
-
-  // ── 实测高度 ──
-  // 渲染出来的每条量一次；之后高度再变（图片加载完、字体、代码高亮）也会再报。
-  // 变高时这笔差值要挪到 scrollTop 上：它在视口上方就把下方内容整体推下去了，
-  // 不补的观感就是「停一会儿，自己跳一下」。
-  const observerRef = useRef<ResizeObserver | null>(null)
-  const observedRef = useRef<Map<Element, number>>(new Map())
-  const estimatorRef = useRef<(id: number) => number>(() => 0)
-  estimatorRef.current = (id: number) => {
-    const msg = messageById.get(id)
-    if (!msg) return 0
-    return estimateItemHeight(msg, msg.reply_to != null && replyImageIds.has(msg.reply_to))
-  }
-  // 回调 ref：React 19 在卸载时调用返回的清理函数，元素移出 DOM 就取消观察
-  const registerMeasured = useCallback((id: number, el: HTMLElement | null, isUnread: boolean) => {
-    if (!el) return
-    if (isUnread) firstUnreadRef.current = el
-    observedRef.current.set(el, id)
-    // 进 DOM 时先用估算占位，ResizeObserver 第一次报回来才有基准算差值
-    if (!measuredRef.current.has(id)) measuredRef.current.set(id, estimatorRef.current(id))
-    observerRef.current?.observe(el)
-    return () => {
-      observedRef.current.delete(el)
-      observerRef.current?.unobserve(el)
-      if (isUnread) firstUnreadRef.current = null
-    }
+  // 引用条跳转复用列表组件的定位入口。回调保持稳定，MessageBubble 的 memo 不被每次渲染打断
+  const handleJumpToMessage = useCallback((messageId: number) => {
+    listRef.current?.scrollToMessage(messageId, true)
   }, [])
 
-  useEffect(() => {
-    const container = containerRef.current
-    if (!container) return
-    const observer = new ResizeObserver((entries) => {
-      const containerTop = container.getBoundingClientRect().top
-      // 贴底时内容变高后保持贴底；不贴底时只补偿视口上方的差值，视口内与视口下方不变
-      const stick = isAtBottomRef.current
-      let changed = false
-      let viewportChanged = false
-      for (const entry of entries) {
-        if (entry.target === container) {
-          // 活动提示条出现/消失、窗口缩放会改变滚动容器高度；贴底时同样要补回底部
-          viewportChanged = true
-          continue
-        }
-        const el = entry.target as HTMLElement
-        const id = observedRef.current.get(el)
-        if (id == null) continue
-        const next = Math.round(entry.contentRect.height)
-        const prev = measuredRef.current.get(id)
-        if (prev != null && Math.abs(prev - next) < 1) continue
-        measuredRef.current.set(id, next)
-        changed = true
-        if (stick) continue
-        const shift = measureCompensation(
-          el.getBoundingClientRect().bottom - containerTop, next - (prev ?? next))
-        if (shift) container.scrollTop += shift
-      }
-      // 在 ResizeObserver 回调内同步贴底。高度变化到 React layout effect 执行之间隔着一次
-      // 状态更新，等待它会先露出一帧偏移；语音文稿、图片与活动提示条都是迟到变化。
-      if (stick && (changed || viewportChanged)) {
-        container.scrollTop = container.scrollHeight
-      }
-      if (changed) setMeasureVersion((v) => v + 1)
-    })
-    observerRef.current = observer
-    observer.observe(container)
-    observedRef.current.forEach((_id, el) => observer.observe(el))
-    return () => {
-      observer.disconnect()
-      observerRef.current = null
-    }
+  // 回复某条消息：只记录目标消息 id，引用条内容由消息列表实时派生；稳定回调避免打断气泡 memo
+  const handleReply = useCallback((id: number) => {
+    setReplyToId(id)
   }, [])
-
-  // 贴底时，内容高度变化（实测高度回填、图片与字体迟到加载、输入区变高抬高底部留白）后
-  // 重新贴底。该 effect 在布局阶段运行，重新贴底与重渲染在同一帧完成，不出现中间帧。
-  useLayoutEffect(() => {
-    if (!isAtBottomRef.current) return
-    const el = containerRef.current
-    if (el) el.scrollTop = el.scrollHeight
-  }, [measureVersion, composerH])
 
   // 语音文稿按 file_id 取：文稿的家在 file_metadata（消息负载里不带它），
   // 这样转发、ASR 回填都只改一处，消息快照也不会变成 N 份。一次拿齐缺的那些，拿到就缓存。
@@ -744,66 +539,54 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
       .catch(() => { missing.forEach((id) => transcriptFetchedRef.current.delete(id)) })
   }, [transcriptIds])
 
-  const messageElements = useMemo(() => {
-    const { s, e } = windowRange
-    const items = messages.slice(s, e).map((msg) => {
-      const replyToData = msg.reply_to == null ? undefined : (() => {
-        const quoted = messageById.get(msg.reply_to)
-        if (!quoted) return { id: msg.reply_to, sender: '?', content: '' }
-        return {
-          id: quoted.id,
-          sender: quoted.sender_name || `用户${quoted.sender_id}`,
-          content: renderMentions(quoted.content.slice(0, 80), mentionNames),
-          // 被引用的是图/图+字：把那张图缩成小图带过来，否则引用只剩一句"[图片]"
-          image: firstImageAttachment(quoted.attachments),
-        }
-      })()
-      return (
-        <div
-          key={msg.id}
-          data-message-id={msg.id}
-          ref={(el) => registerMeasured(msg.id, el, msg.id === firstUnreadId)}
-        >
-          {msg.id === firstUnreadId && hasMoreBefore && (
-            <div className="flex items-center gap-2 my-3 select-none">
-              <div className="flex-1 h-px bg-rose-500/30" />
-              <span className="text-3xs font-medium text-rose-400 whitespace-nowrap">
-                {t('chat:newMessagesCount', { count: unreadCount || 1 })}
-              </span>
-              <div className="flex-1 h-px bg-rose-500/30" />
-            </div>
-          )}
-          <MessageBubble
-            senderName={msg.sender_name || `${msg.sender_type}:${msg.sender_id}`}
-            senderAvatarUrl={msg.sender_avatar_url}
-            content={renderMentions(msg.content, mentionNames)}
-            isMine={isOwnMessage(msg)}
-            revoked={msg.revoked}
-            onRevoke={canRevoke(msg) ? handleRevoke : undefined}
-            createdAt={msg.created_at}
-            senderType={msg.sender_type}
-            senderId={msg.sender_id}
-            state={msg.sender_state ?? undefined}
-            sourcePublicId={msg.source_public_id}
-            via={msg.via}
-            attachments={msg.attachments}
-            messageType={msg.message_type}
-            messageId={msg.id}
-            replyTo={replyToData}
-            onAvatarClick={handleAvatarClick}
-            onReply={(id, name, text) => setReplyTo({ id, sender_name: name, content: text.slice(0, 80) })}
-            onJumpToMessage={handleJumpToMessage}
-            transcripts={transcripts}
-          />
-        </div>
-      )
-    })
-    return {
-      beforeH: cumHeights[s],
-      afterH: totalHeight - cumHeights[e],
-      items,
+  // 引用查本地消息的入口：仅在消息列表或成员名变化时重建
+  const replyLookup = useMemo(() => ({
+    findMessage: (id: number) => messageById.get(id),
+    mentionNames,
+  }), [messageById, mentionNames])
+
+  // 引用数据按消息 id 预计算：优先后端 reply 摘要（跨页可用），缺失时回退本地消息列表；
+  // 对象引用不变，MessageBubble 的 memo 才能命中
+  const replyToMap = useMemo(() => {
+    const map = new Map<number, ReplyPreview>()
+    for (const msg of messages) {
+      if (msg.reply_to == null && !msg.reply) continue
+      const preview = resolveReply(msg, replyLookup)
+      if (preview) map.set(msg.id, preview)
     }
-  }, [windowRange, messages, messageById, cumHeights, totalHeight, firstUnreadId, hasMoreBefore, isOwnMessage, handleAvatarClick, mentionNames, canRevoke, handleRevoke, handleJumpToMessage, transcripts, t])
+    return map
+  }, [messages, replyLookup])
+
+  // 输入框引用草稿实时派生：目标撤回时显示「该消息已撤回」，目标缺失时显示「原消息不可用」
+  const replyDraft = useMemo(
+    () => resolveDraftReply(replyToId, replyLookup),
+    [replyToId, replyLookup],
+  )
+
+  const renderMessage = useCallback((msg: Message) => (
+    <MessageBubble
+      senderName={msg.sender_name || `${msg.sender_type}:${msg.sender_id}`}
+      senderAvatarUrl={msg.sender_avatar_url}
+      content={renderMentions(msg.content, mentionNames)}
+      isMine={isOwnMessage(msg)}
+      revoked={msg.revoked}
+      onRevoke={canRevoke(msg) ? handleRevoke : undefined}
+      createdAt={msg.created_at}
+      senderType={msg.sender_type}
+      senderId={msg.sender_id}
+      state={msg.sender_state ?? undefined}
+      sourcePublicId={msg.source_public_id}
+      via={msg.via}
+      attachments={msg.attachments}
+      messageType={msg.message_type}
+      messageId={msg.id}
+      replyTo={replyToMap.get(msg.id)}
+      onAvatarClick={handleAvatarClick}
+      onReply={handleReply}
+      onJumpToMessage={handleJumpToMessage}
+      transcripts={transcripts}
+    />
+  ), [replyToMap, mentionNames, isOwnMessage, canRevoke, handleRevoke, handleAvatarClick, handleReply, handleJumpToMessage, transcripts])
 
   // ============================================================
   // 消息加载器
@@ -815,23 +598,12 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
     mode: 'initial' | 'older' | 'newer'
   }) => {
     const { before_id, after_id, mode } = params
+    const requestKey = conversationKey(conversationType, conversationId)
     // 避免 initial 模式重复设值（调用方已设过）
     if (mode !== 'initial') setLoadingState(mode)
 
-    // 加载旧消息前记一个锚点：视口里最上面那条已渲染的消息，和它在屏幕上的位置。
-    // 不用 scrollHeight 差值——虚拟列表的 scrollHeight 是累计估算值，用估算补估算会越补越偏。
-    if (mode === 'older' && containerRef.current) {
-      const container = containerRef.current
-      const containerTop = container.getBoundingClientRect().top
-      let anchor: { id: number; top: number } | null = null
-      for (const el of container.querySelectorAll<HTMLElement>('[data-message-id]')) {
-        if (el.getBoundingClientRect().bottom > containerTop) {
-          anchor = { id: Number(el.dataset.messageId), top: el.getBoundingClientRect().top }
-          break
-        }
-      }
-      anchorRef.current = anchor
-    }
+    // 加载旧消息前由列表组件记录锚点：视口里最上面那条已渲染消息与它在屏幕上的位置
+    if (mode === 'older') listRef.current?.captureAnchor()
 
     try {
       const queryParams = new URLSearchParams()
@@ -849,8 +621,24 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
           `/dm/${conversationId}/messages?${queryParams.toString()}`
         )
       }
+      // 会话已切换时丢弃旧会话的响应，避免覆盖新会话的消息与加载状态
+      if (activeConversationRef.current !== requestKey) return [] as Message[]
 
       const gotFullPage = fetched.length >= PAGE_SIZE
+      if (mode === 'initial') {
+        loadedConversationRef.current = conversationKey(conversationType, conversationId)
+        // 首屏最新一条作为未读区间上界的兜底：列表接口未返回 last_message_id 时，
+        // 仍能让未读线覆盖首屏已加载的全部未读消息。
+        const latestId = fetched.length > 0 ? fetched[fetched.length - 1].id : null
+        if (latestId != null) {
+          setEntryUnread((prev) => {
+            if (!prev || prev.lastUnreadId >= latestId) return prev
+            const next = { ...prev, lastUnreadId: latestId }
+            entryUnreadRef.current = next
+            return next
+          })
+        }
+      }
 
       setMessages((prev) => {
         if (mode === 'initial') return fetched
@@ -864,31 +652,23 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
 
       if (mode === 'older') {
         setHasMoreBefore(gotFullPage)
-        if (!gotFullPage) setFirstUnreadId(null)
         // 把刚才记的那条消息拉回原来的屏幕位置：新页插在头部，它会被往下推
-        requestAnimationFrame(() => {
-          const container = containerRef.current
-          const anchor = anchorRef.current
-          anchorRef.current = null
-          if (!container || !anchor) return
-          const el = container.querySelector<HTMLElement>(`[data-message-id="${anchor.id}"]`)
-          if (!el) return
-          const shift = anchorCompensation(anchor.top, el.getBoundingClientRect().top)
-          if (shift) container.scrollTop += shift
-        })
+        listRef.current?.restoreAnchor()
       } else if (mode === 'newer') {
         setHasMoreAfter(gotFullPage)
       } else {
         // initial
         setHasMoreBefore(gotFullPage)
         setHasMoreAfter(false)
+        setLoadFailed(false)
       }
       return fetched
     } catch (err) {
       console.error('加载消息失败:', err)
+      if (activeConversationRef.current === requestKey && mode === 'initial') setLoadFailed(true)
       return [] as Message[]
     } finally {
-      setLoadingState(null)
+      if (activeConversationRef.current === requestKey) setLoadingState(null)
     }
   }, [conversationId, conversationType])
 
@@ -911,62 +691,65 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
     return boundary
   }, [loadMessages])
 
+  // 上下哨兵回调：游标只存在 ref 里，列表组件在哨兵进入视口时调用
+  const loadOlder = useCallback(() => {
+    const cursor = oldestIdRef.current
+    if (cursor) void loadMessages({ before_id: cursor, mode: 'older' })
+  }, [loadMessages])
+  const loadNewer = useCallback(() => {
+    const cursor = newestIdRef.current
+    if (cursor) void loadMessages({ after_id: cursor, mode: 'newer' })
+  }, [loadMessages])
+
   // ============================================================
   // 滚动辅助
   // ============================================================
 
   const scrollToBottom = useCallback((smooth = true) => {
-    const el = containerRef.current
-    if (!el) return
-    markAutoScrolling()
-    // 程序化滚动期间滚动监听闭嘴（见 markAutoScrolling），"到没到底"得自己说。
-    // 不说的话：点完"回到底部"状态还停在"翻着往上看"，未读就清不掉
+    listRef.current?.scrollToBottom(smooth)
+    // 程序化滚动期间列表的滚动监听不执行贴底判定，这里同步写入贴底状态
     setAtBottom(true)
-    setNewMessagesCount(0)
-    el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'instant' })
-  }, [markAutoScrolling, setAtBottom])
+  }, [setAtBottom])
 
-  const handleJumpToUnread = useCallback(async () => {
-    if (!firstUnreadId) return
-    // 首条未读可能尚未加载（未读跨越当前这一屏）：从最旧一条向前逐页补到它。
-    // 只加载它之前的一页会在中间留下断层，因此按页连续补齐，页数有上限
+  /** 定位到未读线目标；目标尚未加载时，从最旧一条开始逐页加载到目标所在页。 */
+  const handleLocateUnread = useCallback(async (targetId: number) => {
+    const requestKey = conversationKey(conversationType, conversationId)
     let cursor = oldestIdRef.current
-    let hasTarget = messages.some(m => m.id === firstUnreadId)
+    let hasTarget = messages.some((m) => m.id === targetId)
+    if (hasTarget) {
+      listRef.current?.scrollToUnread(targetId)
+      schedule(() => emit('unread:locate', { messageId: targetId }), 120)
+      return
+    }
     for (let i = 0; !hasTarget && cursor && i < JUMP_BACKFILL_MAX_PAGES; i++) {
       const page = await loadMessages({ before_id: cursor, mode: 'older' })
       if (!page || page.length === 0) break
-      hasTarget = page.some(m => m.id === firstUnreadId)
+      hasTarget = page.some((m) => m.id === targetId)
       cursor = page[0].id
       if (page.length < PAGE_SIZE) break
+      if (activeConversationRef.current !== requestKey) return
     }
-    // 用 schedule 延后定位：等新页渲染与高度测量；切走对话后定时器随 pendingTimers 一起清掉，
-    // 这次定位不再作用到新对话上
-    schedule(() => scrollToMessage(firstUnreadId), 120)
-  }, [firstUnreadId, loadMessages, messages, scrollToMessage, schedule])
+    if (activeConversationRef.current !== requestKey) return
+    // 用 schedule 延后定位，等待新页渲染与高度测量。
+    // 切换会话后，定时器随 pendingTimers 一起清除，这次定位不会作用到新会话。
+    schedule(() => {
+      listRef.current?.scrollToUnread(targetId)
+      schedule(() => emit('unread:locate', { messageId: targetId }), 100)
+    }, 120)
+  }, [conversationId, conversationType, loadMessages, messages, schedule])
 
-  // 未读通知的显示判定：首条未读不在视口内（或尚未加载）时显示。
-  // 初始加载、定位与加载更多页后各重算一次；仅依赖滚动事件时，未发生滚动就不会更新
-  useEffect(() => {
-    const el = containerRef.current
-    if (!firstUnreadId) {
-      showJumpToUnreadRef.current = false
-      setShowJumpToUnread(false)
-      return
-    }
-    if (!el) return
-    const msgEl = el.querySelector(`[data-message-id="${firstUnreadId}"]`)
-    const visible = msgEl ? msgEl.getBoundingClientRect().bottom >= el.getBoundingClientRect().top : false
-    const show = !visible
-    if (show !== showJumpToUnreadRef.current) {
-      showJumpToUnreadRef.current = show
-      setShowJumpToUnread(show)
-    }
-  }, [firstUnreadId, messages.length])
+  const firstUnreadLoaded = useMemo(
+    () => entryUnread != null && messages.some((m) => m.id === entryUnread.firstUnreadId),
+    [entryUnread, messages],
+  )
 
-  // 回到最新后，新消息计数清零（手动滚动到底部同样视为回到最新）
+  // 未读快照指向的消息已不存在且没有更早消息可加载时，清除本次未读快照
   useEffect(() => {
-    if (isAtBottom) setNewMessagesCount(0)
-  }, [isAtBottom])
+    if (loadingState !== null || messages.length === 0 || entryUnread == null) return
+    if (firstUnreadLoaded || hasMoreBefore) return
+    entryUnreadRef.current = null
+    setEntryUnread(null)
+  }, [loadingState, messages.length, entryUnread, firstUnreadLoaded, hasMoreBefore])
 
   // ============================================================
   // 初始加载
@@ -975,8 +758,13 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
   const loadInitialMessages = useCallback(async () => {
     if (!conversationId) return
     if (conversationType === 'group') {
-      const membersData = await api.get(`/groups/${conversationId}/members`)
-      setGroupMembers(membersData)
+      try {
+        const membersData = await api.get(`/groups/${conversationId}/members`)
+        setGroupMembers(membersData)
+      } catch (err) {
+        // 成员表加载失败不阻断消息加载；@ 名称退化为 id
+        console.error('加载群成员失败:', err)
+      }
     }
     await loadMessages({ mode: 'initial' })
     // 首屏不再自动 catchUpFrom 补中间那段：补到的第一条会被当成「首条未读」定位到视口顶部，
@@ -985,6 +773,13 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
     // 现在红线由 loadMessages 按 lastRead 画好（已读位落在这页之前就画本页最旧那条），
     // 想看更早的未读就往上翻（连续分页）或点「跳到首条未读」。
   }, [conversationType, conversationId, loadMessages])
+
+  /** 首屏失败后的重试入口：清除失败态、回到加载态、重新执行初始加载 */
+  const retryInitialMessages = useCallback(() => {
+    setLoadFailed(false)
+    setLoadingState('initial')
+    void loadInitialMessages()
+  }, [loadInitialMessages])
 
   // Tauri 那条"3 秒窗口没开成 → 整页兜底跳转"的待定标记：用户改选标准界面、切走对话后作废
   const immersivePending = useRef(false)
@@ -1029,61 +824,67 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
 
   useEffect(() => {
     if (!conversationId) return
+    const openedKey = conversationKey(conversationType, conversationId)
+    setOpenedConversation(openedKey)
     setThinkingAgents(new Map())
     setTypingAgents(new Map())
     speakingTimers.current.forEach(clearTimeout)
     speakingTimers.current.clear()
     setSpeakingAgents(new Map())
     setMessages([])
+    setReplyToId(null)
+    newestIdRef.current = null
+    oldestIdRef.current = null
     setHasMoreBefore(false)
     setHasMoreAfter(false)
-    setShowJumpToUnread(false)
+    setEntryUnread(null)
+    entryUnreadRef.current = null
+    setUnreadSnapshotReady(false)
+    setLiveUnseenIds([])
+    liveUnseenRef.current = []
     setAtBottom(true)
-    setNewMessagesCount(0)
-    prevMessageCount.current = 0
-    // 未读快照只取一次（来自后端会话列表）：进入后标记已读会清掉列表项，红线与未读计数
-    // 需要保留到本次会话结束，因此取进入这一刻的值。会话列表尚未加载完成（刷新后直接
-    // 进入会话）时，等它加载完成后再取一次，之后不再跟随列表变化
-    const readUnreadSnapshot = (): boolean => {
+    loadedConversationRef.current = null
+    autoReadDoneRef.current = false
+    // 进入会话时取一次未读快照，并立即清掉会话列表中的未读角标。
+    // 列表尚未加载或尚未包含该会话时，等待列表加载后补取一次；快照之后不再随列表变化。
+    const takeUnreadSnapshot = (): boolean => {
       const lists = getChatLists()
       if (!lists.loaded) return false
-      const entry = conversationType === 'group'
-        ? lists.groups.find((g: any) => g.id === Number(conversationId))
-        : lists.sessions.find((s: any) => s.session_id === String(conversationId))
-      const firstUnread = entry?.first_unread_message_id ?? null
-      setFirstUnreadId(firstUnread)
-      setUnreadCount(entry?.unread_count ?? (firstUnread ? 1 : 0))
+      const exists = conversationType === 'group'
+        ? lists.groups.some((g: any) => g.id === Number(conversationId))
+        : lists.sessions.some((s: any) => s.session_id === String(conversationId))
+      if (!exists) return false
+      const snapshot = openConversationUnread(conversationType, conversationId)
+      entryUnreadRef.current = snapshot
+      setEntryUnread(snapshot)
+      setUnreadSnapshotReady(true)
       return true
     }
     let stopUnreadWatch: (() => void) | null = null
-    if (!readUnreadSnapshot()) {
+    if (!takeUnreadSnapshot()) {
       stopUnreadWatch = subscribeChatLists(() => {
-        if (readUnreadSnapshot()) {
+        if (takeUnreadSnapshot()) {
           stopUnreadWatch?.()
           stopUnreadWatch = null
         }
       })
     }
-    // 上一屏没走完的收尾动作不能带进新对话：pendingTimers 清了定时器，但"正在自动滚动"这个
-    // 布尔标记得在这里归零——滚动监听看到它为真就整段 return，留着会让新对话的底部状态不再更新
-    isAutoScrolling.current = false
-    anchorRef.current = null
-    measuredRef.current.clear()      // 实测高度只属于上一个会话，别带进新的一屏
+    // 上一屏未完成的收尾动作不进入新会话：列表组件在会话身份变化时重置滚动与测量状态
     immersivePending.current = false
-    // 世界门属于「当前这个群」：上一屏的绑定状态与弹窗不带进新对话，
-    // 否则切到未绑定世界的群，遮罩还盖着、按钮指向的还是上一个世界
+    // 世界门属于当前群：上一屏的绑定状态与弹窗不进入新会话
     setBoundWorldId(null)
     setWorldModalOpen(false)
+    setLoadFailed(false)
     setLoadingState('initial')
-    // 进入对话时查询当前 AI 思考/输入中状态（组件重建后恢复活动指示器）
+    // 进入对话时查询当前 AI 思考、输入与说话状态，组件重建后恢复活动指示器
     const activityUrl = conversationType === 'group'
       ? `/groups/${conversationId}/activity`
       : `/dm/${conversationId}/activity`
     api.get<Record<string, {name: string; avatar_url: string | null; state?: string}>>(activityUrl).then(active => {
+      if (activeConversationRef.current !== openedKey) return
       const thinking = new Map<number, {name: string; avatarUrl: string | null}>()
       const typing = new Map<number, {name: string; avatarUrl: string | null}>()
-      // 恢复的是三态，不是只有「思考中」：正在合成的语音要恢复成「录音中」，
-      // 否则刷新一次，一个正在说话的人就变回在想
+      // 恢复三种状态，正在合成语音的状态也要恢复为说话中
       Object.entries(active).forEach(([id, info]) => {
         const item = { name: info.name, avatarUrl: info.avatar_url }
         if (info.state === 'speaking') holdSpeaking(Number(id), item)
@@ -1097,7 +898,7 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
     let cancelled = false
     const init = async () => {
       try {
-        // 群视界门：群聊绑定世界 → 全屏弹窗（先不加载消息），选「标准界面」再加载
+        // 群视界门：群聊绑定世界时先显示全屏弹窗，选择标准界面后再加载消息
         if (conversationType === 'group') {
           try {
             const wr = await api.get<{ world_id: number }>(`/worlds/by-entity?entity_type=group&entity_id=${conversationId}`)
@@ -1113,54 +914,35 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
         await loadInitialMessages()
       } catch (err) {
         console.error('初始化失败:', err)
+        if (!cancelled) {
+          setLoadFailed(true)
+          setLoadingState(null)
+        }
       }
     }
     init()
     return () => {
       cancelled = true
       stopUnreadWatch?.()
-    }
-  }, [conversationId, conversationType, loadInitialMessages, setAtBottom])
-
-  // 初始加载后定位（paint 之前执行，无闪烁）。
-  // 判据与位置走同一套高度表：首条未读在最新 AUTO_LOCATE_RECENT 条内时定位到它，否则停在
-  // 最新。定位后 isAtBottomRef 随之成立，内容迟到变高时继续贴底（见下面那条 effect）
-  useLayoutEffect(() => {
-    if (loadingState === null && messages.length > 0 && prevMessageCount.current === 0) {
-      prevMessageCount.current = messages.length
-      const container = containerRef.current
-      if (!container) return
-      const unreadIdx = firstUnreadId ? messages.findIndex(m => m.id === firstUnreadId) : -1
-      if (shouldLocateUnread(unreadIdx, messages.length, AUTO_LOCATE_RECENT)) {
-        setAtBottom(false)
-        const msgEl = container.querySelector(`[data-message-id="${firstUnreadId}"]`)
-        if (msgEl) {
-          markAutoScrolling()
-          // 只滚动消息容器本身，避免 scrollIntoView 连带滚动外层 main/Layout
-          scrollToInContainer(container, msgEl as HTMLElement)
-        } else {
-          // 目标不在初始渲染窗口内（长会话的虚拟列表）：先按高度表跳到它附近，窗口随之渲染
-          container.scrollTop = cumHeights[unreadIdx] ?? 0
-        }
-      } else {
-        // 没有首条未读，或首条未读不在最新 AUTO_LOCATE_RECENT 条内：停在最新
-        setAtBottom(true)
-        if (container.scrollHeight > container.clientHeight) {
-          container.scrollTop = container.scrollHeight
-        }
+      setOpenedConversation(null)
+      // 离开会话时恢复本地未读：入场后未看到的消息计入未读；
+      // 页面从未可见导致入场未读未自动标读时，入场未读一并恢复。
+      const live = liveUnseenRef.current
+      const entry = entryUnreadRef.current
+      const entryPending = entry != null && !autoReadDoneRef.current
+      if (entryPending || live.length > 0) {
+        const firstCandidates = [
+          entryPending ? entry.firstUnreadId : null,
+          live.length > 0 ? live[0] : null,
+        ].filter((n): n is number => n != null)
+        restoreConversationUnread(conversationType, conversationId, {
+          unreadCount: (entryPending ? entry.unreadCount : 0) + live.length,
+          firstUnreadId: firstCandidates.length > 0 ? Math.min(...firstCandidates) : null,
+          lastMessageId: newestIdRef.current,
+        })
       }
     }
-  }, [loadingState, messages, firstUnreadId, markAutoScrolling, cumHeights])
-
-  // 上下哨兵：加载更早/更新的分页（游标在 ref 里，见 useSentinel 的注释）
-  useSentinel({
-    containerRef, sentinelRef: topSentinelRef, cursorRef: oldestIdRef,
-    hasMore: hasMoreBefore, direction: 'older', loadingState, loadMessages,
-  })
-  useSentinel({
-    containerRef, sentinelRef: bottomSentinelRef, cursorRef: newestIdRef,
-    hasMore: hasMoreAfter, direction: 'newer', loadingState, loadMessages,
-  })
+  }, [conversationId, conversationType, loadInitialMessages, setAtBottom])
 
   // 断线重连：把掉线期间漏掉的消息补上（WS 只推「此刻之后」的，掉线那一段没人补，
   // 不补的话列表就永久断成两截）。首次连接不算重连——那条路由初始加载负责。
@@ -1175,50 +957,10 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
   }, [connected, catchUpFrom])
 
   // ============================================================
-  // 滚动监听：isAtBottom + showJumpToUnread（使用 rAF 节流 DOM 查询）
-  // ============================================================
-
-  useEffect(() => {
-    const container = containerRef.current
-    if (!container) return
-    let rafId = 0
-    const handleScroll = () => {
-      if (isAutoScrolling.current) return
-      if (rafId) return // 上一帧的 DOM 查询尚未执行，跳过
-      rafId = requestAnimationFrame(() => {
-        rafId = 0
-        const { scrollTop: st, scrollHeight, clientHeight } = container
-        // 虚拟列表：跟踪滚动位置与视口高度（值变化才触发渲染）
-        setViewportH(clientHeight)
-        setScrollTop(prev => (Math.abs(prev - st) > 1 ? st : prev))
-        const atBottom = scrollHeight - st - clientHeight < BOTTOM_THRESHOLD
-        setAtBottom(atBottom)
-
-        if (firstUnreadId) {
-          const msgEl = container.querySelector(`[data-message-id="${firstUnreadId}"]`)
-          const visible = msgEl
-            ? msgEl.getBoundingClientRect().bottom >= container.getBoundingClientRect().top
-            : false
-          // 仅值变化时才触发渲染
-          if (visible !== showJumpToUnreadRef.current) {
-            showJumpToUnreadRef.current = !visible
-            setShowJumpToUnread(!visible)
-          }
-        }
-      })
-    }
-    container.addEventListener('scroll', handleScroll, { passive: true })
-    return () => {
-      container.removeEventListener('scroll', handleScroll)
-      if (rafId) cancelAnimationFrame(rafId)
-    }
-  }, [firstUnreadId])
-
-  // ============================================================
   // 未读：贴底 = 正在读
   // ============================================================
 
-  // 上报「我贴在这个会话底部」：侧边栏据此不画红数泡——是判定，不是等后端回传再抹掉
+  // 上报贴底跟随的会话。只有贴底且页面可见时，已读游标才推进到最新一条。
   useEffect(() => {
     if (!conversationId || !isAtBottom) {
       setFollowingConversation(null)
@@ -1228,55 +970,46 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
     return () => setFollowingConversation(null)
   }, [conversationType, conversationId, isAtBottom])
 
-  const reading = useReadingKey() === conversationKey(conversationType, conversationId)
-  // 定时器到点时读它：0.8 秒窗口内滚离底部（或在未读处停下）就不该再标已读
-  const readingRef = useRef(reading)
-  readingRef.current = reading
+  const reading = useFollowingConversationKey() === conversationKey(conversationType, conversationId)
 
-  const syncRead = useCallback(() => {
-    if (!conversationId) return
-    const url = conversationType === 'group'
-      ? `/groups/${conversationId}/read`
-      : `/dm/${conversationId}/read`
-    // 已读位取当前已加载的最新一条：后端将它记为最后已读位置，未读从此之后计算
-    const lastReadId = newestIdRef.current
-    api.post(url, lastReadId ? { last_read_message_id: lastReadId } : undefined)
-      // 落库成功才清本地那一项：反过来的话，读失败时侧栏会假装读过了
-      .then(() => markConversationRead(conversationType, conversationId))
-      .catch(() => {})
-  }, [conversationType, conversationId])
-
-  // 正在读时把已读上报到后端。进入会话（停在最新时）、滚回底部、收到新消息与标签页切回
-  // 前台都落在 reading 或最新一条消息的变化上。READ_SYNC_DEBOUNCE_MS 内的多次触发合并为
-  // 一次，位置取最新
-  const newestId = messages.length > 0 ? messages[messages.length - 1].id : null
-  const readTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  // 贴底且页面可见时，入场后到达的未看消息全部视为已看到，本地列表未读同时清零
   useEffect(() => {
-    if (!reading || !newestId) return
-    if (readTimerRef.current) return
-    readTimerRef.current = setTimeout(() => {
-      readTimerRef.current = null
-      // 窗口内滚离底部（含停在未读处）时不推进已读位：已读位只记在到达最新时
-      if (readingRef.current) syncRead()
-    }, READ_SYNC_DEBOUNCE_MS)
-    return () => {
-      // 切会话或依赖变化时取消尚未发出的那一次：它对应上一刻的判断，不跨会话补发
-      if (readTimerRef.current) {
-        clearTimeout(readTimerRef.current)
-        readTimerRef.current = null
-      }
+    if (!reading) return
+    if (liveUnseenRef.current.length > 0) {
+      liveUnseenRef.current = []
+      setLiveUnseenIds([])
     }
-  }, [reading, newestId, syncRead])
+    markConversationRead(conversationType, conversationId)
+  }, [reading, liveUnseenIds.length, conversationType, conversationId])
 
-  // 点「标为已读」：已读位推进到最新，同时清掉本地未读快照（红线与未读通知一并消失）
-  const markUnreadAsRead = useCallback(() => {
-    if (!conversationId) return
-    setFirstUnreadId(null)
-    setUnreadCount(0)
-    setShowJumpToUnread(false)
-    showJumpToUnreadRef.current = false
-    syncRead()
-  }, [conversationId, syncRead])
+  // 贴底跟随期间收到新消息或回到最新时，把已读游标延迟上报到最新一条；
+  // 合并窗口内的多次触发只发送一个请求，目标取最大消息 id。
+  const newestId = messages.length > 0 ? messages[messages.length - 1].id : null
+  useEffect(() => {
+    if (!reading || newestId == null) return
+    markRead(newestId)
+  }, [reading, newestId, markRead])
+
+  // 打开会话即标读：页面可见且首屏加载完成后，把本人已读位推进到当前最新一条，
+  // 不要求先滚到底部。页面不可见时不标，切回前台时补一次；之后的新消息仍由贴底逻辑标记。
+  // 未读快照与未读线保留到本次会话结束，供回看时定位。
+  useEffect(() => {
+    if (!conversationId || loadingState !== null || messages.length === 0 || loadFailed) return
+    if (!unreadSnapshotReady) return
+    if (loadedConversationRef.current !== conversationKey(conversationType, conversationId)) return
+    if (autoReadDoneRef.current) return
+    const mark = () => {
+      if (autoReadDoneRef.current || !isPageVisible()) return
+      autoReadDoneRef.current = true
+      document.removeEventListener('visibilitychange', mark)
+      const target = newestIdRef.current
+      if (target != null) markRead(target, true)
+    }
+    mark()
+    if (autoReadDoneRef.current) return
+    document.addEventListener('visibilitychange', mark)
+    return () => document.removeEventListener('visibilitychange', mark)
+  }, [conversationId, conversationType, loadingState, messages.length, loadFailed, unreadSnapshotReady, markRead])
 
   // ============================================================
   // Mermaid 错误报告
@@ -1284,16 +1017,11 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
   // 用 ref 存 handleSend，避免每次渲染重建事件监听
   const handleSendRef = useRef<typeof handleSend>(null as any)
   // handleSendRef.current 在后面 handleSend 定义后赋值
-  useEffect(() => {
-    const handler = (e: Event) => {
-      const detail = (e as CustomEvent).detail
-      if (detail?.message) {
-        handleSendRef.current(detail.message)
-      }
+  useEffect(() => on('mermaid:report-error', (payload) => {
+    if (payload?.message) {
+      handleSendRef.current(payload.message)
     }
-    document.addEventListener('mermaid-error-report', handler)
-    return () => document.removeEventListener('mermaid-error-report', handler)
-  }, [])
+  }), [])
 
   // ============================================================
   // @提及逻辑（仅群聊）
@@ -1316,17 +1044,17 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
     if (attachments.uploading || attachments.hasError) return
 
     const readyAttachments = attachments.ready
-    sendMessage(text.trim(), replyTo?.id, readyAttachments.length > 0 ? readyAttachments : undefined)
-    setInput('')
-    setReplyTo(null)
+    // 引用目标已撤回或不存在时自动去掉该 reply_to，正文仍正常发送
+    sendMessage(text.trim(), replyIdToSend(replyDraft), readyAttachments.length > 0 ? readyAttachments : undefined)
+    setReplyToId(null)
     // 发送后清除输入中状态
     if (typingRef.current) {
       typingRef.current = false
       sendTyping(false)
     }
-    localStorage.removeItem(`draft_${conversationType}_${conversationId}`)
+    clearDraft(conversationType, conversationId)
     attachments.clear()
-    window.dispatchEvent(new CustomEvent(CHAT_REFRESH_EVENT, { detail: { type: 'message_sent' } }))
+    emit('chat:refresh', { type: 'message_sent' })
   }
   // 故意在 render 里赋值（不放进 effect）：mermaid 错误事件可能在本轮 effect 跑完前就到，
   // 走 effect 同步会在那之前拿到 null
@@ -1342,15 +1070,16 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
   // 但消息顶部要给它让出高度：WORLD_STRIP_H 就是这条的高度
   const showWorldStrip = conversationType === 'group' && boundWorldId != null && !worldModalOpen
   // 顶部提示条：统一交给 NoticeStack 排（order 小的在上）。重连比世界入口更急，所以压在它上面；
-  // 它的总高度由下面 --header-strip 让给消息区，条浮着、消息不会钻到条底下
+  // 它的总高度由下面 --header-strip 让给消息区，条浮着、消息不会钻到条底下。
+  // 全局服务状态条可见时由它说明连接问题；实时通道单独断开（HTTP 正常）时仍由本组件提示
   const notices: NoticeItem[] = []
-  if (reconnecting) {
+  if (reconnecting && !serviceStatus.visible) {
     notices.push({
       id: 'reconnecting', order: 10, tone: 'accent',
       icon: <Loader2 size={12} className="animate-spin" />,
       text: t('chat:reconnecting'),
     })
-  } else if (gaveUp) {
+  } else if (gaveUp && !serviceStatus.visible) {
     // 自动重连到上限后必须给出口：否则用户面对的是一个永远不动的「正在重连」
     notices.push({
       id: 'reconnect-failed', order: 10, tone: 'accent',
@@ -1369,7 +1098,7 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
   }
   const worldGate = worldModalOpen && boundWorldId != null && conversationType === 'group' ? (
     <div className="absolute inset-0 z-toast flex items-center justify-center bg-black/70 backdrop-blur-sm">
-      <div className="w-full max-w-md mx-4 max-h-full overflow-y-auto bg-surface rounded-dialog border border-primary-500/30 shadow-2xl p-8 text-center">
+      <div className="w-full max-w-md mx-4 max-h-full overflow-y-auto bg-surface rounded-dialog border border-primary-500/30 elev-2xl p-8 text-center">
         <div className="mb-4"><Globe size={48} className="mx-auto text-primary-400" /></div>
         <h2 className="text-lg font-semibold text-textPrimary">{t('chat:worldGateTitle')}</h2>
         <p className="text-sm text-textMuted mt-2 mb-7">{t('chat:worldGateSubtitle')}</p>
@@ -1410,7 +1139,7 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
           {errors.map((err) => (
             <div
               key={err.timestamp}
-              className="flex items-start gap-2 bg-rose-500/10 border border-rose-500/20 text-rose-400 rounded-card px-3 py-2 text-sm shadow-lg shadow-black/20"
+              className="flex items-start gap-2 bg-rose-500/10 border border-rose-500/20 text-rose-400 rounded-card px-3 py-2 text-sm elev-lg "
             >
               <AlertTriangle size={14} className="shrink-0 mt-0.5" />
               <span className="flex-1">{err.message}</span>
@@ -1425,33 +1154,13 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
       {/* 撤回提示：通道侧没撤掉这类"半成功"必须让人看见，不能假装全撤了 */}
       {revokeNotice && (
         <div className="absolute right-4 z-modal max-w-sm" style={{ top: 'calc(var(--header-inset, 0px) + 0.75rem)' }}>
-          <div className="flex items-start gap-2 bg-amber-500/10 border border-amber-500/20 text-amber-500 rounded-card px-3 py-2 text-sm shadow-lg shadow-black/20">
+          <div className="flex items-start gap-2 bg-amber-500/10 border border-amber-500/20 text-amber-500 rounded-card px-3 py-2 text-sm elev-lg ">
             <AlertTriangle size={14} className="shrink-0 mt-0.5" />
             <span className="flex-1">{revokeNotice}</span>
             <button onClick={() => setRevokeNotice(null)} className="shrink-0 text-amber-500/60 hover:text-amber-500">
               <X size={14} />
             </button>
           </div>
-        </div>
-      )}
-
-      {/* ↑ 未读通知：首条未读不在视口内（或还没加载）时出现，带未读条数。
-          顶部有浮起的头部，这颗必须落在它下沿，不能用 top-3 */}
-      {showJumpToUnread && firstUnreadId && (
-        <div
-          className="absolute right-4 z-drawer flex items-center gap-1.5"
-          style={{ top: 'calc(var(--header-inset, 0px) + 0.5rem)' }}
-        >
-          <button
-            onClick={handleJumpToUnread}
-            className="btn btn-sm btn-primary shadow-lg shadow-primary-500/30 backdrop-blur-sm"
-          >
-            <ArrowUp size={14} />
-            {t('chat:newMessagesCount', { count: unreadCount || 1 })}
-          </button>
-          <button onClick={markUnreadAsRead} className="btn btn-sm btn-secondary backdrop-blur-sm">
-            {t('chat:markRead')}
-          </button>
         </div>
       )}
 
@@ -1475,69 +1184,28 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
         {...attachments.zoneProps('list')}
       >
         <DropMask {...attachments.dropState('list')} label={t('chat:dropToAdd')} />
-        <div
-          ref={containerRef}
-          className="absolute inset-0 overflow-y-auto px-2 md:px-4 bg-canvas chat-scroll"
-          // 上一条注释里的 ②：滚动条读这个属性算轨道底边
-          data-composer-inset={composerH}
-        >
-          {/* 顶部哨兵（加载更旧消息的触发器） */}
-          <div ref={topSentinelRef} className="h-1" />
-
-          {/* 顶部加载指示器 */}
-          {loadingState === 'older' && (
-            <div className="flex items-center justify-center py-3">
-              <Loader2 className="animate-spin text-textMuted" size={16} />
-            </div>
-          )}
-
-          {/* 无更多旧消息提示 */}
-          {!hasMoreBefore && messages.length > 0 && (
-            <div className="text-center text-3xs text-textMuted py-2 select-none">
-              {t('chat:beginningOfChat')}
-            </div>
-          )}
-
-          {/* 初始加载 */}
-          {loadingState === 'initial' ? (
-            <div className="flex items-center justify-center h-full">
-              <Loader2 className="animate-spin text-textMuted" size={24} />
-            </div>
-          ) : messages.length === 0 ? (
-            <EmptyState icon={MessageSquare} title={conversationType === 'dm' ? '开始私信' : '开始群聊'} description={conversationType === 'dm' ? '给对方发送第一条消息吧' : '在群里发送第一条消息吧'} />
-          ) : (
-            <div style={{ paddingTop: messageElements.beforeH, paddingBottom: messageElements.afterH }}>
-              {messageElements.items}
-            </div>
-          )}
-
-          {/* 底部加载指示器 */}
-          {loadingState === 'newer' && (
-            <div className="flex items-center justify-center py-3">
-              <Loader2 className="animate-spin text-textMuted" size={16} />
-            </div>
-          )}
-
-          {/* 底部哨兵（加载更新消息的触发器） */}
-          <div ref={bottomSentinelRef} className="h-1" />
-        </div>
-
-        {/* ↓ 回到底部浮动按钮 —— 必须挂在消息区里：挂到面板根上，bottom-* 量的是
-            整块面板（含输入区），按钮就会落进输入框里 */}
-        {!isAtBottom && messages.length > 0 && (
-          <div className="absolute right-4 z-drawer" style={{ bottom: composerH + 16 }}>
-            {newMessagesCount > 0 ? (
-              <button onClick={() => scrollToBottom(true)} className="btn btn-sm btn-secondary shadow-lg">
-                {t('chat:newMessagesCount', { count: newMessagesCount })}
-                <ArrowDown size={14} />
-              </button>
-            ) : (
-              <button onClick={() => scrollToBottom(true)} className="float-btn" title={t('chat:scrollToBottom')}>
-                <ArrowDown size={16} />
-              </button>
-            )}
-          </div>
-        )}
+        <MessageList
+          ref={listRef}
+          conversationKey={`${conversationType}:${conversationId}`}
+          conversationType={conversationType}
+          messages={messages}
+          renderMessage={renderMessage}
+          entryUnread={entryUnread}
+          liveUnseenIds={liveUnseenIds}
+          userId={userId ?? 0}
+          hasMoreBefore={hasMoreBefore}
+          hasMoreAfter={hasMoreAfter}
+          loadingState={loadingState}
+          loadFailed={loadFailed}
+          onRetryInitial={retryInitialMessages}
+          onLoadOlder={loadOlder}
+          onLoadNewer={loadNewer}
+          onAtBottomChange={setAtBottom}
+          onLiveSeen={handleLiveSeen}
+          onLocateUnread={handleLocateUnread}
+          composerH={composerH}
+          containerRef={containerRef}
+        />
       </div>
 
       {/* 输入区浮在消息之上：不占布局空间，消息从它底下滚过去（和手机端底部菜单同一个做法）。
@@ -1558,18 +1226,20 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
         {/* 附件预览列表（与群视界世界对话共用同一组件） */}
         <AttachmentChips items={attachments.items} onRemove={attachments.remove} errorText={t('chat:uploadFailed')} />
 
-        {replyTo && (
+        {replyDraft && (
           <div className="flex items-center gap-2 px-3 py-1.5 rounded-t-xl border border-border bg-surface/50">
-            {/* 与气泡里的引用同一份实现：竖线、名字在前、缩略图跟名字后面 */}
+            {/* 与气泡里的引用同一份实现：竖线、名字在前、缩略图跟名字后面；撤回/缺失只显示占位文案 */}
             <QuotedMessage
-              sender={replyTo.sender_name}
-              content={replyTo.content}
-              image={firstImageAttachment(messageById.get(replyTo.id)?.attachments)}
+              sender={replyDraft.sender}
+              content={replyDraft.content}
+              image={replyDraft.image}
+              revoked={replyDraft.revoked}
+              missing={replyDraft.missing}
               prefix="回复 "
               lines={1}
               thumbClass="w-7 h-7"
             />
-            <button onClick={() => setReplyTo(null)} className="icon-btn icon-btn-sm shrink-0">
+            <button onClick={() => setReplyToId(null)} className="icon-btn icon-btn-sm shrink-0">
               <X size={14} />
             </button>
           </div>

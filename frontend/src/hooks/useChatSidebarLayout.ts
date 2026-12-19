@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
+import { emit, on } from '../utils/events'
 import { useMediaQuery } from './useMediaQuery'
 import type { SidebarExpand, SidebarVisibility } from '../utils/chatSidebarMode'
 
 const VIS_KEY = 'chat_sidebar_visibility'
 const EXPAND_KEY = 'chat_sidebar_expand'
-const PREFS_EVENT = 'chat-sidebar-prefs'
 
 /** 有没有第二栏的分界：>=768 放得下一条 52px 头像列；更窄只有抽屉 */
 export const RESIDENT_QUERY = '(min-width: 768px)'
@@ -44,12 +44,12 @@ export function useChatSidebarPrefs() {
   const setVisibility = useCallback((v: SidebarVisibility) => {
     setVisibilityState(v)
     try { localStorage.setItem(VIS_KEY, v) } catch { /* 隐私模式写不了，内存里生效即可 */ }
-    window.dispatchEvent(new Event(PREFS_EVENT))
+    emit('chat-sidebar:prefs-changed')
   }, [])
   const setExpand = useCallback((v: SidebarExpand) => {
     setExpandState(v)
     try { localStorage.setItem(EXPAND_KEY, v) } catch { /* 同上 */ }
-    window.dispatchEvent(new Event(PREFS_EVENT))
+    emit('chat-sidebar:prefs-changed')
   }, [])
 
   // 设置页与聊天页是两个组件实例：同页靠自定义事件，跨标签页靠 storage 事件
@@ -58,10 +58,10 @@ export function useChatSidebarPrefs() {
       setVisibilityState(read<SidebarVisibility>(VIS_KEY, ['auto', 'always', 'never'], 'auto'))
       setExpandState(read<SidebarExpand>(EXPAND_KEY, ['auto', 'overlay', 'push'], 'auto'))
     }
-    window.addEventListener(PREFS_EVENT, sync)
+    const off = on('chat-sidebar:prefs-changed', sync)
     window.addEventListener('storage', sync)
     return () => {
-      window.removeEventListener(PREFS_EVENT, sync)
+      off()
       window.removeEventListener('storage', sync)
     }
   }, [])

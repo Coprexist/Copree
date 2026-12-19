@@ -3,6 +3,7 @@ import { useNavigate, useLocation } from 'react-router-dom'
 import type { LucideIcon } from 'lucide-react'
 import { useT } from '../i18n/I18nContext'
 import { mainNavItems, NAV_TONES, type NavItem, type NavTone } from '../utils/navRegistry.tsx'
+import { preloadPath } from '../utils/pageRegistry'
 import { usePendingRequests } from '../hooks/usePendingRequests'
 
 interface MobileNavProps {
@@ -86,6 +87,9 @@ export default function MobileNav({ closeDrawer }: MobileNavProps) {
               <button
                 key={item.path}
                 onClick={() => { closeDrawer?.(); navigate(item.path) }}
+                onTouchStart={() => preloadPath(item.path)}
+                onMouseEnter={() => preloadPath(item.path)}
+                onFocus={() => preloadPath(item.path)}
                 className="group flex-1 flex flex-col items-center justify-center gap-1 pt-1.5 pb-1 rounded-2xl transition-colors duration-200 min-w-0 active:bg-elevated/30"
               >
                 {/* 不给选中项加容器：渐变色由图标线条自己承担，跟微信/QQ 一样只换图标颜色 */}

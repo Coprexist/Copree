@@ -31,9 +31,9 @@ interface Props {
 export default function ChatHeader({ onBack, backTitle, avatar, title, chips, status, actions }: Props) {
   return (
     <div data-float="top" className="absolute inset-x-0 top-0 z-20" style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}>
-      <div className="top-bar h-14 px-3 md:px-4 flex items-center gap-2">
+      <div className="top-bar top-bar-nav h-14 flex items-center gap-2">
         {onBack && (
-          <button onClick={onBack} className="icon-btn -ml-1.5" title={backTitle}>
+          <button onClick={onBack} className="icon-btn -mr-1" title={backTitle}>
             <ArrowLeft size={18} />
           </button>
         )}
@@ -45,7 +45,7 @@ export default function ChatHeader({ onBack, backTitle, avatar, title, chips, st
           </div>
           {status && <div className="text-3xs text-textMuted truncate">{status}</div>}
         </div>
-        {actions && <div className="shrink-0 flex items-center gap-0.5">{actions}</div>}
+        {actions && <div className="top-bar-actions top-bar-actions--edge top-bar-actions--icon-group">{actions}</div>}
       </div>
     </div>
   )

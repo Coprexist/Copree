@@ -1,9 +1,10 @@
 import { useState, useEffect, useMemo } from 'react'
+import { emit } from '../utils/events'
 import { Search, Send, X, FileIcon, Loader2, Check, Users, MessageSquare } from 'lucide-react'
 import { api } from '../api/client'
 import { useT } from '../i18n/I18nContext'
-import { CHAT_REFRESH_EVENT } from '../constants'
 import { Dialog } from './ui'
+import AvatarImage from './ui/AvatarImage'
 
 interface ForwardTarget {
   type: 'group' | 'dm'
@@ -114,7 +115,7 @@ export default function ForwardFileModal({ file, onClose }: ForwardFileModalProp
     setResult({ ok: succeeded, fail: failed })
 
     // 通知聊天界面刷新
-    window.dispatchEvent(new CustomEvent(CHAT_REFRESH_EVENT))
+    emit('chat:refresh')
 
     // 短暂显示结果后关闭
     if (failed === 0) {
@@ -159,13 +160,16 @@ export default function ForwardFileModal({ file, onClose }: ForwardFileModalProp
                 </div>
                 {/* 头像占位 */}
                 <div className="w-6 h-6 rounded-full bg-primary-500/10 flex items-center justify-center shrink-0">
-                  {item.avatar_url ? (
-                    <img src={item.avatar_url} className="w-6 h-6 rounded-full object-cover" alt="" loading="lazy" />
-                  ) : (
-                    <span className="text-3xs font-medium text-primary-400">
-                      {item.name.slice(0, 1)}
-                    </span>
-                  )}
+                  <AvatarImage
+                    src={item.avatar_url}
+                    className="w-6 h-6 rounded-full object-cover"
+                    alt=""
+                    fallback={(
+                      <span className="text-3xs font-medium text-primary-400">
+                        {item.name.slice(0, 1)}
+                      </span>
+                    )}
+                  />
                 </div>
                 <span className="text-sm truncate flex-1">{item.name}</span>
               </button>
@@ -179,7 +183,7 @@ export default function ForwardFileModal({ file, onClose }: ForwardFileModalProp
   return (
     <Dialog onClose={onClose} className="flex items-center justify-center p-4">
       <div
-        className="bg-surface border border-border rounded-dialog shadow-2xl shadow-black/30 w-full max-w-sm max-h-[80vh] flex flex-col"
+        className="bg-surface border border-border rounded-dialog elev-2xl  w-full max-w-sm max-h-[80vh] flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
         {/* 头部 */}

@@ -177,7 +177,7 @@ export default function AvatarPickerModal({
         onClick={onClose}
       >
         <div
-          className="relative card shadow-2xl w-80 max-w-[90vw] p-5"
+          className="relative card elev-2xl w-80 max-w-[90vw] p-5"
           onClick={(e) => e.stopPropagation()}
         >
           {/* 标题栏 */}

@@ -4,41 +4,13 @@
  * 桌面端从 localStorage 读取实例地址拼 API 路径，Web 端保持 '/api' 相对路径
  */
 import { type Result, success, failure } from '../utils/result'
+import { emit } from '../utils/events'
 import { saveBlob } from '../utils/download'
+import { getAccessToken, getApiBaseUrl, isEmbeddedMode } from './baseUrl'
+import { resolveRequestTimeoutMs } from './requestPolicy'
+import { reportReachable, reportUnavailable } from '../utils/serviceStatus'
 
-/** 嵌入模式检测（与 embed/bridge 的 isEmbedded 同规则；此处独立实现避免循环依赖） */
-function isEmbeddedMode(): boolean {
-  try {
-    return typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('embed')
-  } catch {
-    return false
-  }
-}
-
-/** 嵌入模式下的 API 前缀（宿主 DSH 通过同源代理提供） */
-const EMBED_API_PREFIX = '/copree-api'
-
-function getApiBaseUrl(): string {
-  // 嵌入模式（DSH iframe）：走宿主同源代理前缀
-  if (isEmbeddedMode()) return EMBED_API_PREFIX
-  // 桌面端：从 localStorage 读取实例地址
-  const stored = localStorage.getItem('instance_url')
-  if (stored) {
-    return stored.replace(/\/+$/, '') + '/api'
-  }
-  // Web 端：使用默认值
-  return '/api'
-}
-
-/**
- * 附件下载地址。<img>/<a> 带不上 Authorization 头，token 只能走 query；
- * 嵌入模式与桌面端的 base 差异也在这里收敛，组件里不再手拼 /api。
- */
-function fileDownloadUrl(fileId: number): string {
-  return `${getApiBaseUrl()}/fs/download/${fileId}?token=${localStorage.getItem('access_token') || ''}`
-}
-
-export { getApiBaseUrl, fileDownloadUrl }
+export { getApiBaseUrl, fileDownloadUrl, getAccessToken } from './baseUrl'
 
 /**
  * 当前登录态的鉴权头 —— 全站唯一来源。
@@ -47,7 +19,7 @@ export { getApiBaseUrl, fileDownloadUrl }
  * 分片上传曾把模板字符串写进单引号，Authorization 变成字面量「`Bearer ${token}`」，
  * 所有分片请求返回 401，超过直传阈值的文件无法上传。 */
 export function authHeaders(): Record<string, string> {
-  const token = localStorage.getItem('access_token')
+  const token = getAccessToken()
   return token ? { Authorization: `Bearer ${token}` } : {}
 }
 
@@ -105,15 +77,29 @@ class ApiError extends Error {
   }
 }
 
+/** 统一错误文案提取：ApiError 取 detail，其它 Error 取 message，非 Error 值取 String。 */
+export function errorMessage(error: unknown): string {
+  if (error instanceof ApiError) return error.detail || error.message
+  if (error instanceof Error) return error.message
+  return String(error)
+}
+
+/** 请求选项：标准 RequestInit 加统一的超时声明 */
+export interface RequestOptions extends RequestInit {
+  /** 本次请求超时毫秒数；省略时 GET/HEAD 取默认值、其它方法不设上限；0 关闭超时 */
+  timeoutMs?: number
+}
+
 async function request<T = any>(
   path: string,
-  options: RequestInit = {},
+  options: RequestOptions = {},
 ): Promise<T> {
-  const body = options.body
+  const { timeoutMs, signal: callerSignal, ...init } = options
+  const body = init.body
   const isFormData = body instanceof FormData
 
   const headers: Record<string, string> = {
-    ...(options.headers as Record<string, string>),
+    ...(init.headers as Record<string, string>),
     ...authHeaders(),
   }
   // FormData 让浏览器自动设置 Content-Type（含 boundary），不要手动盖
@@ -121,18 +107,38 @@ async function request<T = any>(
     headers['Content-Type'] = 'application/json'
   }
 
+  // 显式传入的 signal 优先；否则按方法套统一超时，中止即视为请求超时
+  const timeout = resolveRequestTimeoutMs(init.method, timeoutMs)
+  let signal: AbortSignal | undefined = callerSignal ?? undefined
+  let timeoutTimer: ReturnType<typeof setTimeout> | undefined
+  if (!signal && timeout > 0) {
+    const controller = new AbortController()
+    timeoutTimer = setTimeout(() => controller.abort(), timeout)
+    signal = controller.signal
+  }
+
   let res: Response
   try {
     res = await fetch(`${getApiBaseUrl()}${path}`, {
-      ...options,
+      // 接口数据随会话状态变化，不复用浏览器的 HTTP 缓存
+      cache: 'no-store',
+      ...init,
+      signal,
       headers,
     })
   } catch {
+    // 调用方中止或超时中止：记为请求超时，不记作服务不可达
+    if (signal?.aborted) throw new ApiError('请求超时', 0)
     // fetch 抛错 = 请求没到达边缘代理（断网，或代理本身也挂了）。
-    // 与 503 兜底走同一条状态条：用户看到重试次数，服务恢复后自动消失。
-    window.dispatchEvent(new CustomEvent('service-unavailable', { detail: { retryAfter: 10 } }))
+    // 上报连接状态；是否显示由 utils/serviceStatus 的延迟与恢复规则决定。
+    reportUnavailable('unreachable')
     throw new ApiError('服务连接中断', 0)
+  } finally {
+    if (timeoutTimer !== undefined) clearTimeout(timeoutTimer)
   }
+
+  // 收到非 503 的 HTTP 响应说明后端可达：清掉连接中断/降级状态，不必等下一次探测
+  if (res.status !== 503) reportReachable()
 
   // 401 且不是登录请求 → token 过期/无效（嵌入模式通知宿主，独立模式跳登录页）
   if (res.status === 401 && !path.endsWith('/auth/login') && !path.endsWith('/auth/register')) {
@@ -143,7 +149,7 @@ async function request<T = any>(
   // 软维护提示（API 正常但带维护头）
   if (res.headers.get('X-Maintenance') === 'true') {
     localStorage.setItem('_maint_detected', '1')
-    window.dispatchEvent(new CustomEvent('maintenance-soft'))
+    emit('maintenance:soft')
   }
 
   if (res.status === 503) {
@@ -154,23 +160,23 @@ async function request<T = any>(
     if (body?.code === 'SERVICE_UNAVAILABLE') {
       // 后端不可达（边缘代理兜底）。与管理员维护是两件事，走独立状态条：
       // 复用维护弹窗会让人以为「有人在维护」，实际是服务自己挂了。
-      window.dispatchEvent(new CustomEvent('service-unavailable', {
-        detail: { retryAfter: Number(body.retry_after) || 10 },
-      }))
+      reportUnavailable('unreachable', body.retry_after)
       throw new ApiError(errorText(body.detail, '服务暂时不可用'), 503)
     }
     if (body?.code === 'DEGRADED') {
       // 后端可达但依赖未就绪（典型：数据库还没回来）。与「连接中断」分开，
       // 让用户知道不是网络问题，重试同样按 Retry-After 节奏进行。
       const retryAfterHeader = Number(res.headers.get('Retry-After'))
-      window.dispatchEvent(new CustomEvent('service-unavailable', {
-        detail: { retryAfter: Number.isFinite(retryAfterHeader) && retryAfterHeader > 0 ? retryAfterHeader : 10, degraded: true },
-      }))
+      reportUnavailable(
+        'degraded',
+        Number.isFinite(retryAfterHeader) && retryAfterHeader > 0 ? retryAfterHeader : 10,
+      )
       throw new ApiError(errorText(body.detail, '服务降级中'), 503)
     }
     if (body?.maintenance) {
       localStorage.setItem('_maint_detected', '1')
-      window.dispatchEvent(new CustomEvent('maintenance-mode', { detail: body }))
+      reportReachable()
+      emit('maintenance:hard', body)
       throw new ApiError(errorText(body.detail, '服务器维护中'), 503)
     }
   }
@@ -181,7 +187,7 @@ async function request<T = any>(
   if (res.status !== 503 && res.headers.get('X-Maintenance') !== 'true' && localStorage.getItem('_maint_hard_visible')) {
     localStorage.removeItem('_maint_hard_visible')
     localStorage.removeItem('_maint_detected')
-    window.dispatchEvent(new CustomEvent('maintenance-cleared'))
+    emit('maintenance:cleared')
   }
 
   // 安全解析 JSON：处理空 body / 非 JSON 响应
@@ -241,8 +247,14 @@ async function uploadFile(
         if (event.lengthComputable && event.total > 0) onProgress(event.loaded, event.total)
       }
     }
-    xhr.onload = () => resolve({ status: xhr.status, text: xhr.responseText })
-    xhr.onerror = () => reject(new ApiError('服务连接中断', 0))
+    xhr.onload = () => {
+      if (xhr.status !== 503) reportReachable()
+      resolve({ status: xhr.status, text: xhr.responseText })
+    }
+    xhr.onerror = () => {
+      reportUnavailable('unreachable')
+      reject(new ApiError('服务连接中断', 0))
+    }
     xhr.onabort = () => reject(new ApiError('上传已取消', 0))
     xhr.send(formData)
   })
@@ -278,7 +290,7 @@ async function uploadFile(
 /** Result 风格的请求封装（不抛异常，返回 Result<T, ApiError>） */
 async function safeRequest<T = any>(
   path: string,
-  options: RequestInit = {},
+  options: RequestOptions = {},
 ): Promise<Result<T, ApiError>> {
   try {
     const data = await request<T>(path, options)
@@ -310,11 +322,18 @@ async function downloadFile(path: string, fallbackName: string,
                             init: { method?: string; body?: any } = {}): Promise<void> {
   const headers: Record<string, string> = authHeaders()
   if (init.body !== undefined) headers['Content-Type'] = 'application/json'
-  const res = await fetch(`${getApiBaseUrl()}${path}`, {
-    method: init.method || 'GET',
-    headers,
-    body: init.body === undefined ? undefined : JSON.stringify(init.body),
-  })
+  let res: Response
+  try {
+    res = await fetch(`${getApiBaseUrl()}${path}`, {
+      method: init.method || 'GET',
+      headers,
+      body: init.body === undefined ? undefined : JSON.stringify(init.body),
+    })
+  } catch {
+    reportUnavailable('unreachable')
+    throw new ApiError('服务连接中断', 0)
+  }
+  if (res.status !== 503) reportReachable()
   if (res.status === 401) { handleUnauthorized(path); throw new ApiError('Unauthorized', 401) }
   if (!res.ok) {
     let detail: unknown
@@ -325,7 +344,7 @@ async function downloadFile(path: string, fallbackName: string,
 }
 
 export const api = {
-  get: <T = any>(path: string) => request<T>(path),
+  get: <T = any>(path: string, init?: RequestOptions) => request<T>(path, init),
   post: <T = any>(path: string, body?: any) =>
     request<T>(path, { method: 'POST', body: jsonBody(body) }),
   put: <T = any>(path: string, body?: any) =>
@@ -339,7 +358,7 @@ export const api = {
   download: downloadFile,
   // Result 风格 API（不抛异常）
   safe: {
-    get: <T = any>(path: string) => safeRequest<T>(path),
+    get: <T = any>(path: string, init?: RequestOptions) => safeRequest<T>(path, init),
     post: <T = any>(path: string, body?: any) =>
       safeRequest<T>(path, { method: 'POST', body: jsonBody(body) }),
     put: <T = any>(path: string, body?: any) =>

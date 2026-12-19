@@ -3,6 +3,7 @@ import { Bot, Camera, Download, X } from 'lucide-react'
 import { useT } from '../i18n/I18nContext'
 import { Button, Dialog, DialogFooter, IconButton, PageHeader } from './ui'
 import AvatarPickerModal from './AvatarPickerModal'
+import AvatarImage from './ui/AvatarImage'
 
 interface AvatarEditorProps {
   /** 当前头像地址（没有就显示占位图标） */
@@ -84,13 +85,13 @@ export default function AvatarEditor({ url, onUpload, onClose, title }: AvatarEd
       <div
         className={`relative bg-surface flex flex-col overflow-hidden ${touch
           ? 'w-full h-full'
-          : 'w-[420px] max-w-[92vw] h-auto rounded-dialog border border-border shadow-2xl'}`}
+          : 'w-[420px] max-w-[92vw] h-auto rounded-dialog border border-border elev-2xl'}`}
         onClick={(e) => e.stopPropagation()}
       >
         {/* 相框铺满整层（不止图片区）：顶栏之下到按钮底下都是同一张模糊图，
             所以图片区、操作条之间不会出现"又是灰又是白"的分界 */}
         {preview && (
-          <img
+          <AvatarImage
             src={preview}
             alt=""
             aria-hidden
@@ -105,11 +106,11 @@ export default function AvatarEditor({ url, onUpload, onClose, title }: AvatarEd
             正方形取宽高的较小边，剩下的留白由背后的模糊图接管 */}
         <div ref={boxRef} className="relative flex-1 min-h-0 grid place-items-center overflow-hidden">
           <div
-            className={side ? 'overflow-hidden shadow-lg' : 'w-full aspect-square overflow-hidden shadow-lg'}
+            className={side ? 'overflow-hidden elev-lg' : 'w-full aspect-square overflow-hidden elev-lg'}
             style={side ? { width: side, height: side } : undefined}
           >
             {preview
-              ? <img src={preview} alt="" className="w-full h-full object-cover" />
+              ? <AvatarImage src={preview} alt="" className="w-full h-full object-cover" fallback={<div className="w-full h-full grid place-items-center"><Bot size={64} className="text-primary-400" /></div>} />
               : <div className="w-full h-full grid place-items-center"><Bot size={64} className="text-primary-400" /></div>}
           </div>
         </div>

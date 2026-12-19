@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react'
 import { api } from '../api/client'
 import { useT } from '../i18n/I18nContext'
 import { Plus, Trash2, Check, Loader2, Settings, Server, Star, Globe, Download, RefreshCw } from 'lucide-react'
-import { Badge, Button, Card, EmptyState, IconButton, Select } from './ui'
+import { Badge, Button, Card, EmptyState, IconButton, Select, confirmAsync } from './ui'
 
 interface ModelOption { value: string; label: string }
 
@@ -212,7 +212,8 @@ export default function ProviderPresetSelector() {
   }
 
   const handleDelete = async (name: string) => {
-    if (!confirm(t('admin:confirmDeleteProvider'))) return
+    const ok = await confirmAsync({ message: t('admin:confirmDeleteProvider'), danger: true })
+    if (!ok) return
     try {
       await api.delete(`/admin/provider-presets/${encodeURIComponent(name)}`)
       await load()

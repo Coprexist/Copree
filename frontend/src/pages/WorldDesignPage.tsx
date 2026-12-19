@@ -20,8 +20,9 @@ import WorldPreviewFrame, { WorldPreviewActions } from '../components/world/Worl
 import { getCodeLang, isMarkdownFile } from '../utils/mime'
 import { useResizableSidebar } from '../hooks/useResizableSidebar'
 import { useElementWidth } from '../hooks/useElementWidth'
-import { Button, Dialog, IconButton, Input, MenuPanel, MenuItem, UnderlineTabs } from '../components/ui'
+import { Button, Dialog, IconButton, Input, MenuPanel, MenuItem, UnderlineTabs, confirmAsync } from '../components/ui'
 import { useT } from '../i18n/I18nContext'
+import { promptAsync } from '../utils/promptQueue'
 
 /**
  * 一次性的"进场"过渡：先落在未入场态，下一帧再翻到入场态。
@@ -340,7 +341,10 @@ export default function WorldDesignPage() {
   }
 
   const createFile = async () => {
-    const name = prompt(t('tool:world.editor.newFilePrompt'))
+    const name = await promptAsync({
+      title: t('tool:world.files.new'),
+      message: t('tool:world.editor.newFilePrompt'),
+    })
     if (!name) return
     try {
       await api.put(`/worlds/${wid}/files`, { path: name, content: '' })
@@ -378,9 +382,13 @@ export default function WorldDesignPage() {
       setMobileView('file')  // 上传完自动打开文件（移动端）
       return
     }
-    // 桌面端：prompt 输入目标路径（默认当前选中文件所在目录）
+    // 桌面端：弹窗输入目标路径（默认当前选中文件所在目录）
     const dir = currentFile?.includes('/') ? currentFile.slice(0, currentFile.lastIndexOf('/') + 1) : ''
-    const target = prompt(t('tool:world.editor.uploadPathPrompt', { dir: dir || '/' }), dir + f.name)
+    const target = await promptAsync({
+      title: t('tool:world.files.upload'),
+      message: t('tool:world.editor.uploadPathPrompt', { dir: dir || '/' }),
+      defaultValue: dir + f.name,
+    })
     if (!target) return
     await uploadFile(f, target)
   }
@@ -403,7 +411,8 @@ export default function WorldDesignPage() {
 
   // ── 删除（AI 侧已有 file_delete 工具，这里补前端入口） ──
   const deleteFile = useCallback(async (path: string) => {
-    if (!confirm(t('tool:world.editor.confirmDelete', { path }))) return
+    const ok = await confirmAsync({ message: t('tool:world.editor.confirmDelete', { path }), danger: true })
+    if (!ok) return
     try {
       await api.delete(`/worlds/${wid}/files?path=${encodeURIComponent(path)}`)
       if (currentFile === path) setCurrentFile('')
@@ -855,7 +864,7 @@ export default function WorldDesignPage() {
       {!isMobile && <div ref={containerRef} className="flex flex-col h-full">
         {/* 世界标题栏：只留一行。原来"文件/预览 + 接口文档 + 下载/导入/发布"摊在标题里，
             窄窗口下世界名会被挤没；全收进 ⋯ 后标题栏从两行降到一行 */}
-        <div className="flex items-center gap-2 px-3 h-12 bg-surface border-b border-border shrink-0">
+        <div className="top-bar-nav flex items-center gap-2 h-12 bg-surface border-b border-border shrink-0">
           <button onClick={() => navigate('/worlds')} className="icon-btn-sm shrink-0" title={t('tool:world.top.back')} aria-label={t('tool:world.top.back')}>
             <ChevronLeft size={16} />
           </button>
@@ -885,7 +894,7 @@ export default function WorldDesignPage() {
           >
             <Settings size={12} /> {t('tool:world.top.config')}
           </button>
-          <div className="relative shrink-0">
+          <div className="relative shrink-0 top-bar-actions top-bar-actions--edge">
             <button onClick={() => setTopMenuOpen((v) => !v)} className="icon-btn-sm" title={t('tool:world.top.more')} aria-label={t('tool:world.top.more')}>
               <MoreHorizontal size={16} />
             </button>
@@ -1113,7 +1122,7 @@ export default function WorldDesignPage() {
       {/* 接口文档查看（程序员用）——手机全屏，桌面居中双栏 */}
       {docsOpen && (
         <Dialog onClose={() =>  setDocsOpen(false)} layer="toast" className="flex md:items-center justify-center">
-          <div className="w-full md:max-w-4xl bg-surface md:border md:border-border md:rounded-dialog md:border-b-0 h-full md:h-auto md:max-h-[85vh] flex flex-col shadow-xl overflow-hidden" onClick={(e) => e.stopPropagation()}>
+          <div className="w-full md:max-w-4xl bg-surface md:border md:border-border md:rounded-dialog md:border-b-0 h-full md:h-auto md:max-h-[85vh] flex flex-col elev-xl overflow-hidden" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between px-4 py-3 border-b border-border shrink-0">
               <div className="flex items-center gap-2 min-w-0">
                 <BookOpen size={15} className="text-primary-400 shrink-0" />
@@ -1175,7 +1184,7 @@ export default function WorldDesignPage() {
       {/* 下载类型弹窗（md / docx）——手机底部抽屉，桌面居中 */}
       {downloadTarget && (
         <div className="fixed inset-0 z-toast bg-black/60 flex items-end md:items-center justify-center" onClick={() => setDownloadTarget(null)}>
-          <div className="w-full md:max-w-xs bg-surface border-t md:border border-border md:rounded-dialog rounded-none p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
+          <div className="w-full md:max-w-xs bg-surface border-t md:border border-border md:rounded-dialog rounded-none p-5 elev-xl" onClick={(e) => e.stopPropagation()}>
             <div className="text-sm font-semibold text-textPrimary mb-1">{downloadTarget.title}</div>
             <div className="text-3xs text-textMuted mb-3">
               {downloadTarget.scope === 'section' ? t('tool:world.docs.currentSection', { title: docsSections.find((s) => s.id === docsActive)?.title || docsActive || t('tool:world.docs.title') }) : t('tool:world.docs.allSections')}
@@ -1209,7 +1218,7 @@ export default function WorldDesignPage() {
       {/* 世界包下载（含/不含数据文件） */}
       {worldZipOpen && (
         <Dialog onClose={() =>  setWorldZipOpen(false)} layer="toast" className="flex items-center justify-center p-4">
-          <div className="w-full max-w-xs bg-surface border border-border rounded-dialog p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
+          <div className="w-full max-w-xs bg-surface border border-border rounded-dialog p-5 elev-xl" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center gap-2 mb-1">
               <Download size={15} className="text-primary-400" />
               <span className="text-sm font-semibold text-textPrimary">{t('tool:world.top.export')}</span>
@@ -1241,7 +1250,7 @@ export default function WorldDesignPage() {
       {/* 世界包导入（选择策略 → 选文件） */}
       {worldImportOpen && (
         <Dialog onClose={() =>  setWorldImportOpen(false)} layer="toast" className="flex items-center justify-center p-4">
-          <div className="w-full max-w-xs bg-surface border border-border rounded-dialog p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
+          <div className="w-full max-w-xs bg-surface border border-border rounded-dialog p-5 elev-xl" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center gap-2 mb-1">
               <FolderInput size={15} className="text-primary-400" />
               <span className="text-sm font-semibold text-textPrimary">{t('tool:world.top.import')}</span>
@@ -1284,7 +1293,7 @@ export default function WorldDesignPage() {
       {previewOpen && (
         <Dialog layer="modal" onClose={() => setPreviewOpen(false)} className="flex items-center justify-center p-4">
           <div
-            className="w-full max-w-5xl h-[80vh] bg-surface border border-border rounded-dialog shadow-xl overflow-hidden flex flex-col"
+            className="w-full max-w-5xl h-[80vh] bg-surface border border-border rounded-dialog elev-xl overflow-hidden flex flex-col"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center gap-2 px-4 py-2.5 border-b border-border shrink-0">
@@ -1306,7 +1315,7 @@ export default function WorldDesignPage() {
       {/* 会话改名弹窗（左栏会话列表的 ⋯ 里触发）：留空 = 清除命名，列表回落到会话编号 */}
       {renaming && (
         <Dialog className="flex items-center justify-center p-4" onClose={() => setRenaming(null)}>
-          <div className="w-full max-w-sm bg-surface border border-border rounded-dialog shadow-xl p-4 space-y-3" onClick={(e) => e.stopPropagation()}>
+          <div className="w-full max-w-sm bg-surface border border-border rounded-dialog elev-xl p-4 space-y-3" onClick={(e) => e.stopPropagation()}>
             <div className="text-sm font-semibold text-textPrimary">{t('tool:world.session.renameTitle')}</div>
             <Input
               autoFocus

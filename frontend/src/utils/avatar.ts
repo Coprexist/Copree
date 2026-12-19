@@ -31,8 +31,3 @@ export function avatarGradient(
 /** 内层渐变缩进尺寸——比外层小 1px，防抗锯齿溢出 */
 export const AVATAR_GRADIENT_INSET = 'inset-px'
 
-/** 头像阴影色：自己与他人同色（白色底上紫色投影不会脏），系统仍走红 */
-export function avatarShadowColor(senderType: string | undefined): string {
-  if (senderType === 'system') return 'shadow-rose-400/15'
-  return 'shadow-primary-500/15'
-}

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { api, getApiBaseUrl } from '../api/client'
+import { api, authHeaders, errorMessage, getApiBaseUrl } from '../api/client'
 import { useT } from '../i18n/I18nContext'
 import { Button, HelpTip, Input, SecretInput} from './ui'
 
@@ -58,11 +58,6 @@ interface Form {
 
 const EMPTY_FORM: Form = { provider: '', base_url: '', api_key: '', voice_id: '', model: '' }
 
-function errorOf(e: unknown): string {
-  const any = e as { detail?: string; message?: string }
-  return any?.detail || any?.message || String(e)
-}
-
 /**
  * @param embedded 嵌进「设置 → API 厂商 → 语音 API」时用：外层已经有卡片和标题，
  *   这里不再自己套一层 card（两层卡会看出"框里还有框"），标题也由外层给。
@@ -112,7 +107,7 @@ export default function AgentVoicePanel({ agentId, embedded = false }: { agentId
       setRtProfileId(current.realtime_profile_id ?? null)
       setRtVoice(current.realtime_voice || '')
     } catch (e) {
-      setNotice({ ok: false, text: errorOf(e) })
+      setNotice({ ok: false, text: errorMessage(e) })
     } finally {
       setLoading(false)
     }
@@ -164,7 +159,7 @@ export default function AgentVoicePanel({ agentId, embedded = false }: { agentId
       setRtVoice(next.realtime_voice || '')
       setRtNotice(t('agentDetail:voiceCallSaved'))
     } catch (e) {
-      setRtNotice(errorOf(e))
+      setRtNotice(errorMessage(e))
     } finally {
       setRtSaving(false)
     }
@@ -212,7 +207,7 @@ export default function AgentVoicePanel({ agentId, embedded = false }: { agentId
           }
         : { ok: true, text: t('agentDetail:voiceSaved') })
     } catch (e) {
-      setNotice({ ok: false, text: errorOf(e) })
+      setNotice({ ok: false, text: errorMessage(e) })
     } finally {
       setSaving(false)
     }
@@ -229,7 +224,7 @@ export default function AgentVoicePanel({ agentId, embedded = false }: { agentId
         text: next.probe_message || (next.probe_ok ? t('agentDetail:voiceProbeOk') : t('agentDetail:voiceProbeFail')),
       })
     } catch (e) {
-      setNotice({ ok: false, text: errorOf(e) })
+      setNotice({ ok: false, text: errorMessage(e) })
     } finally {
       setTesting(false)
     }
@@ -239,10 +234,9 @@ export default function AgentVoicePanel({ agentId, embedded = false }: { agentId
     setPreviewing(true)
     setNotice(null)
     try {
-      const token = localStorage.getItem('access_token') || ''
       const res = await fetch(`${getApiBaseUrl()}/agents/${agentId}/voice/preview`, {
         method: 'POST',
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        headers: authHeaders(),
       })
       if (!res.ok) {
         let detail = `HTTP ${res.status}`
@@ -260,7 +254,7 @@ export default function AgentVoicePanel({ agentId, embedded = false }: { agentId
       // 用户点了"试听"就是要听，直接放
       setTimeout(() => { void audioRef.current?.play().catch(() => undefined) }, 50)
     } catch (e) {
-      setNotice({ ok: false, text: errorOf(e) })
+      setNotice({ ok: false, text: errorMessage(e) })
     } finally {
       setPreviewing(false)
     }

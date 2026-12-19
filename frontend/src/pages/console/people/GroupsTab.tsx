@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react'
 import { api } from '../../../api/client'
 import { useT } from '../../../i18n/I18nContext'
+import { confirmAsync } from '../../../components/ui'
 
 export default function GroupsTab() {
   const t = useT()
@@ -37,7 +38,7 @@ export default function GroupsTab() {
               <td className="py-2 px-3">
                 <button
                   onClick={async () => {
-                    if (confirm(t('admin:confirmDismissGroup'))) {
+                    if (await confirmAsync({ message: t('admin:confirmDismissGroup'), danger: true })) {
                       await api.delete(`/admin/groups/${g.id}`)
                       const newData = await api.get('/admin/groups')
                       setData(newData)

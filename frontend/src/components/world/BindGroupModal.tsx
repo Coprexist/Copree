@@ -149,7 +149,7 @@ export default function BindGroupModal({ worldId, initialTypeSlug, initialTab = 
 
   return (
     <Dialog onClose={onClose} className="flex items-center justify-center p-4">
-      <div className="w-full max-w-md bg-surface border border-border rounded-dialog max-h-[85vh] flex flex-col shadow-xl" onClick={(e) => e.stopPropagation()}>
+      <div className="w-full max-w-md bg-surface border border-border rounded-dialog max-h-[85vh] flex flex-col elev-xl" onClick={(e) => e.stopPropagation()}>
         {/* 头部 */}
         <div className="flex items-center justify-between p-4 pb-2 shrink-0">
           <div className="flex items-center gap-2">

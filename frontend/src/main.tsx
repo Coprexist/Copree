@@ -4,12 +4,14 @@ import { RouterProvider } from 'react-router-dom'
 import { router, createDemoRouter } from './App'
 import { AuthProvider } from './context/AuthContext'
 import { ThemeProvider } from './context/ThemeContext'
+import { AppearanceProvider } from './context/AppearanceContext'
 import { I18nProvider } from './i18n/I18nContext'
 import ErrorBoundary from './components/ErrorBoundary'
 import ServiceStatusBanner from './components/ServiceStatusBanner'
 import { ConfirmDialogHost } from './components/ui'
 import EnterTransition from './components/EnterTransition'
 import { setupDemo } from './demo/demoSetup'
+import { bootstrapAppearance } from './utils/appearance/storage'
 import './index.css'
 import 'katex/dist/katex.min.css'
 // mhchem 化学式扩展（\ce / \pu）——side-effect 注册到 katex 实例，须在渲染前加载；
@@ -28,6 +30,8 @@ window.addEventListener('vite:preloadError', (event) => {
   window.location.reload()
 })
 
+bootstrapAppearance()
+
 const isDemo = window.location.pathname.includes('/Copree/') || window.location.hostname === 'coprexist.github.io'
 
 if (isDemo) {
@@ -41,10 +45,12 @@ if (isDemo) {
         <ThemeProvider>
           <AuthProvider>
             <I18nProvider>
-              <RouterProvider router={demoRouter} />
-              <ServiceStatusBanner />
-              <ConfirmDialogHost />
-              <EnterTransition />
+              <AppearanceProvider>
+                <RouterProvider router={demoRouter} />
+                <ServiceStatusBanner />
+                <ConfirmDialogHost />
+                <EnterTransition />
+              </AppearanceProvider>
             </I18nProvider>
           </AuthProvider>
         </ThemeProvider>
@@ -58,10 +64,12 @@ if (isDemo) {
         <ThemeProvider>
           <AuthProvider>
             <I18nProvider>
-              <RouterProvider router={router} />
-              <ServiceStatusBanner />
-              <ConfirmDialogHost />
-              <EnterTransition />
+              <AppearanceProvider>
+                <RouterProvider router={router} />
+                <ServiceStatusBanner />
+                <ConfirmDialogHost />
+                <EnterTransition />
+              </AppearanceProvider>
             </I18nProvider>
           </AuthProvider>
         </ThemeProvider>

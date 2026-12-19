@@ -41,7 +41,7 @@ export default function CodeRenderer({ className, children, inline }: any) {
       // 预览、mermaid 源码这三个没有外层 <pre> 的场景直接调用，必须自包含。
       // markdown 里 react-markdown 会再包一层 <pre>，那一层由 index.css 的
       // .bubble-content pre 归成透明：两层都画底色时，pre 的方角会在圆角外露一圈。
-      className={`hljs block overflow-x-auto whitespace-pre rounded-control bg-black/5 dark:bg-white/5 p-5 text-xs text-gray-900 dark:text-gray-100 ${className || ''}`}
+      className={`hljs block overflow-x-auto whitespace-pre rounded-control bg-black/5 dark:bg-white/5 p-5 text-xs text-textPrimary ${className || ''}`}
       dangerouslySetInnerHTML={{ __html: html ?? code }}
     />
   )

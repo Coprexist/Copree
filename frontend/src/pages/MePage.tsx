@@ -1,9 +1,11 @@
 import { useRef, useState, useEffect } from 'react'
+import { emit } from '../utils/events'
 import { Link, useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { useT, useLang } from '../i18n/I18nContext'
 import { api } from '../api/client'
-import { Button, Dialog, DialogFooter, EditableText, IconButton, PageHeader, PageShell, SaveButton, SecretInput } from '../components/ui'
+import { Button, Dialog, DialogFooter, EditableText, IconButton, PageHeader, PageShell, SaveButton, SecretInput, confirmAsync } from '../components/ui'
+import AvatarImage from '../components/ui/AvatarImage'
 import { scrollFadeClass, useScrollEdges } from '../hooks/useScrollEdges'
 import ExternalLinkSafe from '../components/ExternalLinkSafe'
 import { AI_TYPE_LABEL } from '../constants'
@@ -21,7 +23,8 @@ import {
   FileText, HardDrive, Users, MessageSquare, Github, QrCode
 } from 'lucide-react'
 import AvatarEditor from '../components/AvatarEditor'
-import { avatarGradient, avatarShadowColor } from '../utils/avatar'
+import { avatarGradient } from '../utils/avatar'
+import { notifyFail } from '../utils/toast'
 
 interface AgentBrief {
   id: number
@@ -138,7 +141,7 @@ export default function MePage() {
     try {
       const r = await api.post<{ bound: boolean; username: string }>('/market/github/bind', { token: ghToken.trim() })
       setGhBind(r); setShowBindGithub(false); setGhToken('')
-      window.dispatchEvent(new Event('gh-bind-changed'))  // 通知商城页同步
+      emit('market:github-bind-changed')  // 通知商城页同步
     } catch (e: any) {
       setGhError(e?.message || String(e))
     } finally {
@@ -147,11 +150,12 @@ export default function MePage() {
   }
 
   const doUnbindGithub = async () => {
-    if (!confirm('解绑 GitHub 账户？（商城同步将回退为管理员 token）')) return
+    const ok = await confirmAsync({ message: '解绑 GitHub 账户？（商城同步将回退为管理员 token）', danger: true })
+    if (!ok) return
     try {
       await api.delete('/market/github/bind')
       setGhBind({ bound: false, username: null })
-      window.dispatchEvent(new Event('gh-bind-changed'))  // 通知商城页同步
+      emit('market:github-bind-changed')  // 通知商城页同步
     } catch { /* ignore */ }
   }
 
@@ -287,11 +291,12 @@ export default function MePage() {
   }
 
   const handleRemoveEmail = async () => {
-    if (!confirm(t('auth:removeEmail') + '?')) return
+    const ok = await confirmAsync({ message: t('auth:removeEmail') + '?', danger: true })
+    if (!ok) return
     try {
       await removeEmail()
     } catch (err: any) {
-      alert(err.message || t('common:error'))
+      notifyFail(err.message || t('common:error'))
     }
   }
 
@@ -334,7 +339,7 @@ export default function MePage() {
       await refreshUser?.()
       setShowEditProfile(false)
     } catch (err: any) {
-      alert(err.message || t('error:saveFailed'))
+      notifyFail(err.message || t('error:saveFailed'))
     } finally { setEditSaving(false) }
   }
 
@@ -355,12 +360,17 @@ export default function MePage() {
               className="block rounded-full transition-opacity hover:opacity-80"
             >
               {user.avatar_url ? (
-                <div className="relative w-16 h-16 rounded-full overflow-hidden shadow shadow-primary-500/25">
+                <div className="relative w-16 h-16 rounded-full overflow-hidden elev-sm">
                   <div className="absolute inset-px rounded-full bg-gradient-to-br from-primary-500 to-primary-700/30" />
-                  <img src={user.avatar_url} className="relative w-full h-full rounded-full object-cover" />
+                  <AvatarImage
+                    src={user.avatar_url}
+                    alt=""
+                    className="relative w-full h-full rounded-full object-cover"
+                    fallback={<span className="relative w-full h-full flex items-center justify-center"><User size={28} className="text-white" /></span>}
+                  />
                 </div>
               ) : (
-                <div className="w-16 h-16 rounded-full bg-gradient-to-br from-primary-500 to-primary-700 flex items-center justify-center shadow shadow-primary-500/25">
+                <div className="w-16 h-16 rounded-full bg-gradient-to-br from-primary-500 to-primary-700 flex items-center justify-center elev-sm">
                   <User size={28} className="text-white" />
                 </div>
               )}
@@ -498,13 +508,16 @@ export default function MePage() {
           <div className="space-y-2">
             {accounts.map(a => (
               <div key={a.instance} className="flex items-center gap-3 bg-canvas rounded-card border border-border px-3 py-2.5">
-                {a.avatar ? (
-                  <img src={a.avatar} className="w-9 h-9 rounded-full object-cover shrink-0" />
-                ) : (
-                  <div className="w-9 h-9 rounded-full bg-gradient-to-br from-primary-500 to-primary-700 flex items-center justify-center shrink-0">
-                    <QrCode size={15} className="text-white" />
-                  </div>
-                )}
+                <AvatarImage
+                  src={a.avatar}
+                  alt=""
+                  className="w-9 h-9 rounded-full object-cover shrink-0"
+                  fallback={(
+                    <div className="w-9 h-9 rounded-full bg-gradient-to-br from-primary-500 to-primary-700 flex items-center justify-center shrink-0">
+                      <QrCode size={15} className="text-white" />
+                    </div>
+                  )}
+                />
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2 min-w-0">
                     <span className="text-sm text-textPrimary truncate">
@@ -553,12 +566,17 @@ export default function MePage() {
                 className="card card-interactive shrink-0 w-28 p-3 text-center"
               >
                 {a.avatar_url ? (
-                  <div className={`relative w-10 h-10 rounded-full mx-auto mb-1.5 shadow overflow-hidden ${avatarShadowColor('ai')}`}>
+                  <div className={`relative w-10 h-10 rounded-full mx-auto mb-1.5 elev-sm overflow-hidden`}>
                     <div className={`absolute inset-px rounded-full ${avatarGradient('ai', false, true)}`} />
-                    <img src={a.avatar_url} className="relative w-full h-full rounded-full object-cover" />
+                    <AvatarImage
+                      src={a.avatar_url}
+                      alt=""
+                      className="relative w-full h-full rounded-full object-cover"
+                      fallback={<span className="relative w-full h-full flex items-center justify-center"><Bot size={18} className="text-white" /></span>}
+                    />
                   </div>
                 ) : (
-                  <div className={`w-10 h-10 rounded-full flex items-center justify-center mx-auto mb-1.5 shadow ${avatarGradient('ai', false, false)} ${avatarShadowColor('ai')}`}>
+                  <div className={`w-10 h-10 rounded-full flex items-center justify-center mx-auto mb-1.5 elev-sm ${avatarGradient('ai', false, false)}`}>
                     <Bot size={18} className="text-white" />
                   </div>
                 )}
@@ -675,19 +693,17 @@ export default function MePage() {
 
       {/* ====== 管理员入口 ====== */}
       {user.role === 'admin' && (
-        <div className="bg-surface rounded-dialog border border-border">
-          <Link
-            to="/admin"
-            className="flex items-center gap-3 px-5 py-3 hover:bg-elevated transition-colors"
-          >
-            <Shield size={16} className="text-accent-400 shrink-0" />
-            <div className="flex-1 min-w-0">
-              <div className="text-sm text-textPrimary">{t('me:managementSection')}</div>
-              <div className="text-xs text-textMuted">{t('me:managementDesc')}</div>
-            </div>
-            <ChevronRight size={14} className="text-textMuted shrink-0" />
-          </Link>
-        </div>
+        <Link
+          to="/admin"
+          className="bg-surface rounded-dialog border border-border flex items-center gap-3 px-5 py-3 hover:bg-elevated transition-colors"
+        >
+          <Shield size={16} className="text-accent-400 shrink-0" />
+          <div className="flex-1 min-w-0">
+            <div className="text-sm text-textPrimary">{t('me:managementSection')}</div>
+            <div className="text-xs text-textMuted">{t('me:managementDesc')}</div>
+          </div>
+          <ChevronRight size={14} className="text-textMuted shrink-0" />
+        </Link>
       )}
 
       {/* ====== 设置入口 ====== */}
@@ -716,7 +732,7 @@ export default function MePage() {
       {/* ====== 扫码登录弹窗（重新登录拉不回来时才有） ====== */}
       {qrAccount && (
         <Dialog onClose={() => { setQrAccount(null); setQrPng('') }} className="flex items-center justify-center p-4">
-          <div className="bg-surface border border-border rounded-dialog p-6 w-full max-w-xs shadow-2xl text-center" onClick={e => e.stopPropagation()}>
+          <div className="bg-surface border border-border rounded-dialog p-6 w-full max-w-xs elev-2xl text-center" onClick={e => e.stopPropagation()}>
             <h3 className="text-sm font-semibold text-textPrimary mb-1 flex items-center justify-center gap-2">
               <QrCode size={15} className="text-primary-400" /> {t('me:channelAccountQrTitle')}
             </h3>
@@ -745,7 +761,7 @@ export default function MePage() {
       {showEditProfile && (
         <Dialog onClose={() =>  setShowEditProfile(false)} className="flex items-center justify-center">
           <div
-            className="bg-surface rounded-dialog border border-border w-full max-w-sm mx-4 shadow-2xl overflow-hidden"
+            className="bg-surface rounded-dialog border border-border w-full max-w-sm mx-4 elev-2xl overflow-hidden"
             onClick={e => e.stopPropagation()}
           >
             {/* 头/尾与「AI 本体设置」同一套：头部 top-bar 阴影、内容区两端渐隐、底部 modal-footer */}
@@ -761,11 +777,12 @@ export default function MePage() {
                   aria-label={t('me:changeAvatar')}
                   className="w-20 h-20 rounded-full bg-primary-500/10 grid place-items-center overflow-hidden border-2 border-border transition-opacity hover:opacity-80"
                 >
-                  {editAvatarUrl ? (
-                    <img src={editAvatarUrl} className="w-full h-full object-cover" />
-                  ) : (
-                    <User size={32} className="text-primary-400" />
-                  )}
+                  <AvatarImage
+                    src={editAvatarUrl}
+                    alt=""
+                    className="w-full h-full object-cover"
+                    fallback={<User size={32} className="text-primary-400" />}
+                  />
                 </button>
               </div>
               <div>
@@ -837,7 +854,7 @@ export default function MePage() {
       {/* v0.2.0 邮箱绑定弹窗 */}
       {showBindEmail && (
         <Dialog onClose={() =>  setShowBindEmail(false)} className="flex items-center justify-center p-4">
-          <div className="bg-surface border border-border rounded-dialog p-6 w-full max-w-sm shadow-2xl" onClick={e => e.stopPropagation()}>
+          <div className="bg-surface border border-border rounded-dialog p-6 w-full max-w-sm elev-2xl" onClick={e => e.stopPropagation()}>
             <h3 className="text-lg font-semibold text-textPrimary mb-4">{t('auth:bindEmailTitle')}</h3>
             <div className="space-y-3">
               <div>
@@ -893,7 +910,7 @@ export default function MePage() {
       {/* GitHub 绑定弹窗 */}
       {showBindGithub && (
         <Dialog onClose={() =>  setShowBindGithub(false)} className="flex items-center justify-center p-4">
-          <div className="bg-surface border border-border rounded-dialog p-6 w-full max-w-sm shadow-2xl" onClick={e => e.stopPropagation()}>
+          <div className="bg-surface border border-border rounded-dialog p-6 w-full max-w-sm elev-2xl" onClick={e => e.stopPropagation()}>
             <h3 className="text-lg font-semibold text-textPrimary mb-1">绑定 GitHub 账户</h3>
             <p className="text-xs text-textMuted mb-4">用于世界商城同步——以你的身份推送到 Copree-Community。Token 加密存储，仅本实例可见。</p>
             <div className="space-y-3">

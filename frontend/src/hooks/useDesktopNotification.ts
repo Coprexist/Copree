@@ -15,33 +15,17 @@
  * 两边各自 setInterval 会以 800ms/1000ms 互相覆盖（详见该模块注释）。
  */
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
-import { CHAT_REFRESH_EVENT } from '../constants'
+import { on } from '../utils/events'
 import { useT } from '../i18n/I18nContext'
 import { refreshChatLists, useChatLists } from './useChatLists'
 import { setCountVisible, setUnreadCount, startTitleFlash, stopTitleFlash } from '../utils/docTitle'
+import { totalUnread } from '../utils/dnd'
 
 const STORAGE_KEY = 'notifications_enabled'
 
-/** 会话列表 → 总未读数：免打扰只挡常规消息，被点名到个人的那条照算 */
+/** 会话列表 → 总未读数：与侧栏同一口径，免打扰会话只亮红点，不计入合计 */
 function countUnread(groups: any[], sessions: any[]): number {
-  let total = 0
-  for (const g of groups || []) {
-    if (g.dnd_until) {
-      // 免打扰群不整段跳过：被点名时记 1（语义是"有一处找你"，不是这个群的未读数，
-      // 所以不把几十条闲聊一起算进来）。这是**有意的产品口径**——@ 穿透免打扰、
-      // @all 不穿透，与站内浮窗一致；看到"免打扰群怎么还会显示 1"别当成 bug 改掉。
-      // 依据：后端 has_mention 只认点名到个人的令牌/名字，@all 不算。
-      if (g.has_mention) total += 1
-      continue
-    }
-    if (g.unread_count > 0) total += g.unread_count
-  }
-  for (const s of sessions || []) {
-    // 当前用户对这段私信的免打扰
-    if (s.my_dnd_until) continue
-    if (s.unread_count > 0) total += s.unread_count
-  }
-  return total
+  return totalUnread(groups) + totalUnread(sessions)
 }
 
 export function useDesktopNotification() {
@@ -104,16 +88,12 @@ export function useDesktopNotification() {
   }, [])
 
   // 会话列表本身可能变了（自己发过消息、建了新会话）→ 重拉一次
-  useEffect(() => {
-    const handler = (e: Event) => {
-      const type = (e as CustomEvent).detail?.type
-      if (type === 'dm_notification' || type === 'unread_update' || type === 'message_sent') {
-        refreshChatLists()
-      }
+  useEffect(() => on('chat:refresh', (payload) => {
+    const type = payload?.type
+    if (type === 'dm_notification' || type === 'unread_update' || type === 'message_sent') {
+      refreshChatLists()
     }
-    window.addEventListener(CHAT_REFRESH_EVENT, handler)
-    return () => window.removeEventListener(CHAT_REFRESH_EVENT, handler)
-  }, [])
+  }), [])
 
   // enabled 变化时刷新标题
   useEffect(() => {

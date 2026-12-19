@@ -9,6 +9,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { BookOpen, RefreshCw, Save, CheckCircle2 } from 'lucide-react'
 import { api } from '../../../api/client'
+import { confirmAsync } from '../../../components/ui'
 
 interface SectionRow {
   id: string
@@ -56,7 +57,11 @@ export default function ApiDocSectionsTab() {
   }
 
   const syncFromDocs = async () => {
-    if (!confirm('从文档同步将用 md 文件覆盖 DB 快照（含删除文档中已不存在的分区），确认？')) return
+    const ok = await confirmAsync({
+      message: '从文档同步将用 md 文件覆盖 DB 快照（含删除文档中已不存在的分区），确认？',
+      danger: true,
+    })
+    if (!ok) return
     setSyncing(true)
     setMsg('')
     try {

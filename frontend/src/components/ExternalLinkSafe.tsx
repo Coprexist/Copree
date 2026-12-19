@@ -55,7 +55,7 @@ export default function ExternalLinkSafe({ href, children, className, skipConfir
       {showConfirm && (
         <Dialog onClose={() =>  setShowConfirm(false)} className="flex items-center justify-center">
           <div
-            className="bg-surface rounded-dialog border border-border w-full max-w-sm mx-4 shadow-2xl"
+            className="bg-surface rounded-dialog border border-border w-full max-w-sm mx-4 elev-2xl"
             onClick={e => e.stopPropagation()}
           >
             <div className="p-5">

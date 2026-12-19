@@ -44,7 +44,7 @@ export default function PageShell({
   children,
 }: PageShellProps) {
   return (
-    <div className="h-full flex flex-col bg-canvas">
+    <div className="page-canvas h-full flex flex-col bg-canvas">
       {/* 一级页自动带手机端菜单键：其他主页面（群视界、我的）原来没有 ☰，
           只能回聊天页才打得开侧栏；有返回键的二级页不注入，交给 onBack */}
       <PageHeader

@@ -322,7 +322,7 @@ export default function OutlineNav({
       <button
         type="button"
         onClick={() => setSheetOpen(true)}
-        className="btn btn-sm btn-secondary xl:hidden fixed right-4 bottom-[calc(var(--safe-bottom)+0.75rem)] md:bottom-6 z-overlay shadow-lg"
+        className="btn btn-sm btn-secondary xl:hidden fixed right-4 bottom-[calc(var(--safe-bottom)+0.75rem)] md:bottom-6 z-overlay elev-lg"
       >
         <ListTree size={14} className="text-primary-400" />
         {t('outline:open')}

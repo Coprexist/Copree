@@ -24,7 +24,8 @@ import SoulImportDialog from '../components/agent-create/SoulImportDialog'
 import { compactDraftOnLeave, createDraft, patchDraft, type CreationDraft } from '../components/agent-create/creationApi'
 import { api } from '../api/client'
 import { useT } from '../i18n/I18nContext'
-import { CHAT_REFRESH_EVENT } from '../constants'
+import { notifyFail } from '../utils/toast'
+import { emit } from '../utils/events'
 
 export default function AgentCreatePage() {
   const t = useT()
@@ -88,11 +89,11 @@ export default function AgentCreatePage() {
         await api.post('/chat-import/apply', payload)
       } catch (err: any) {
         // AI 已经建好了，只是历史没落地：把它说出来，别让用户以为导进去了
-        window.alert(t('modal:importApplyFailed').replace('{err}', err?.message || ''))
+        notifyFail(t('modal:importApplyFailed').replace('{err}', err?.message || ''))
       }
     }
     // 新 AI 会带一条私聊开场，导入的历史也进了那个会话，侧栏要重拉列表
-    window.dispatchEvent(new CustomEvent(CHAT_REFRESH_EVENT))
+    emit('chat:refresh')
     backToList()
   }
 
