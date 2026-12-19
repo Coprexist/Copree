@@ -3,15 +3,19 @@ SMTP 邮件发送服务
 使用 aiosmtplib 异步发送验证码邮件
 v0.2.0: 多 SMTP 容灾 + 自定义邮件模板
 """
+import base64
+import hashlib
 import logging
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
+from cryptography.fernet import Fernet
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
+from app.config import settings
 from app.models.system_settings import SystemSettings
 from app.services.infrastructure.system_settings_service import get_settings
 from app.repositories.infra_repo import InfraRepository, SQLAlchemyInfraRepository
-from app.utils.crypto import decrypt_api_key, encrypt_api_key
+from app.utils.crypto import APIKeyDecryptError, decrypt_api_key, encrypt_api_key
 
 logger = logging.getLogger(__name__)
 
@@ -216,6 +220,90 @@ class SafeDict(dict):
         return '{' + key + '}'
 
 
+def _decrypt_smtp_password_with_mode(encrypted: str) -> tuple[str, bool]:
+    """解密 SMTP 密码，返回 (明文, 是否使用了旧版 JWT 密钥)。
+
+    早期版本在未设置 ENCRYPTION_KEY 时用 JWT_SECRET_KEY 加密 SMTP 授权码。2026-12-14 保存的
+    SMTP 配置即属于这种情况。当前 ENCRYPTION_KEY 解不开时回退旧密钥，调用方据此决定是否迁移。
+    """
+    try:
+        return decrypt_api_key(encrypted), False
+    except APIKeyDecryptError:
+        try:
+            legacy_key = base64.urlsafe_b64encode(
+                hashlib.sha256(settings.jwt_secret_key.encode()).digest()
+            )
+            return Fernet(legacy_key).decrypt(encrypted.encode()).decode(), True
+        except Exception:
+            raise APIKeyDecryptError("SMTP 密码无法解密，请在管理后台重新填写授权码")
+
+
+def decrypt_smtp_password(encrypted: str) -> str:
+    """解密 SMTP 密码：先试当前 ENCRYPTION_KEY，再试旧版默认的 JWT_SECRET_KEY。"""
+    return _decrypt_smtp_password_with_mode(encrypted)[0]
+
+
+async def migrate_legacy_smtp_passwords() -> int:
+    """把旧版 JWT_SECRET_KEY 加密的 SMTP 授权码重加密为当前 ENCRYPTION_KEY 并写回。
+
+    启动时执行，返回迁移的配置条数。当前密钥已可解或两种密钥都解不开的配置保持原样；
+    后者由调用方在发送与测试时返回「请重新填写授权码」。
+    """
+    import copy
+    import json
+    from sqlalchemy import select, update
+    from app.database import async_session
+    from app.models.system_settings import SystemSettings
+
+    async with async_session() as db:
+        row = (await db.execute(
+            select(SystemSettings).where(SystemSettings.id == 1)
+        )).scalars().first()
+        if not row or not row.smtp_config:
+            return 0
+        raw = row.smtp_config
+        if isinstance(raw, str):
+            try:
+                raw = json.loads(raw)
+            except ValueError:
+                return 0
+        if isinstance(raw, dict):
+            configs = [raw]
+        elif isinstance(raw, list):
+            configs = raw
+        else:
+            return 0
+
+        new_configs = copy.deepcopy(configs)
+        migrated = 0
+        for cfg in new_configs:
+            if not isinstance(cfg, dict):
+                continue
+            encrypted = cfg.get("password_encrypted")
+            if not encrypted:
+                continue
+            try:
+                plain, used_legacy = _decrypt_smtp_password_with_mode(encrypted)
+            except APIKeyDecryptError:
+                logger.warning(
+                    "SMTP 配置 (%s) 的密码无法用当前或旧密钥解密，需要重新填写授权码",
+                    cfg.get("host"),
+                )
+                continue
+            if used_legacy:
+                cfg["password_encrypted"] = encrypt_api_key(plain)
+                migrated += 1
+
+        if migrated:
+            await db.execute(
+                update(SystemSettings)
+                .where(SystemSettings.id == 1)
+                .values(smtp_config=new_configs)
+            )
+            await db.commit()
+        return migrated
+
+
 async def _get_smtp_configs(db: AsyncSession) -> list[dict]:
     db = _ensure_repo(db)
     """读取全部 SMTP 配置列表（密码解密）。未配置返回空列表。
@@ -244,16 +332,21 @@ async def _get_smtp_configs(db: AsyncSession) -> list[dict]:
         return []
 
     result = []
-    for cfg in smtp_raw:
+    for index, cfg in enumerate(smtp_raw):
         if not isinstance(cfg, dict):
             continue
         cfg = dict(cfg)  # 浅拷贝，避免修改 DB 中的原始值
-        # 解密密码
+        # 解密密码；解不开时记录明确原因，避免用空密码连接 SMTP 后只报 535
         if cfg.get("password_encrypted"):
             try:
-                cfg["password"] = decrypt_api_key(cfg.pop("password_encrypted"))
-            except Exception:
+                cfg["password"] = decrypt_smtp_password(cfg.pop("password_encrypted"))
+            except Exception as e:
                 cfg["password"] = ""
+                cfg["password_error"] = str(e)
+                logger.warning(
+                    "SMTP 配置 #%s (%s) 的密码无法解密：%s",
+                    index, cfg.get("host"), e,
+                )
         else:
             cfg["password"] = cfg.get("password", "")
         # 确保兼容字段存在
@@ -407,6 +500,11 @@ async def send_verification_code_email(
         if not cfg.get("is_active", True):
             continue
         tried += 1
+        if cfg.get("password_error"):
+            err_msg = f"SMTP #{i} ({cfg.get('host')}): {cfg['password_error']}"
+            logger.warning(f"发送验证码邮件跳过 ({err_msg})，尝试下一个配置...")
+            errors.append(err_msg)
+            continue
         try:
             await _send_with_config(cfg, to_email, code, template)
             logger.info(f"验证码邮件已发送至 {to_email} (purpose={purpose}, smtp=#{i} {cfg.get('host')})")

@@ -2203,10 +2203,11 @@ async def test_smtp(
         if isinstance(raw, list) and raw:
             raw = raw[0]
         if isinstance(raw, dict) and raw.get("password_encrypted"):
+            from app.services.infrastructure.email_service import decrypt_smtp_password
             try:
-                password = decrypt_api_key(raw["password_encrypted"])
-            except Exception:
-                pass
+                password = decrypt_smtp_password(raw["password_encrypted"])
+            except Exception as e:
+                return {"success": False, "message": str(e)}
 
     config = {
         "host": req.host,
@@ -2328,13 +2329,14 @@ async def test_smtp_by_index(
     if not isinstance(cfg, dict) or not cfg.get("host"):
         raise HTTPException(status_code=404, detail=f"配置 #{index} 无效")
 
-    # 解密密码
+    # 解密密码；失败时直接返回原因，避免用空密码测试后只得到 535
     password = ""
     if cfg.get("password_encrypted"):
+        from app.services.infrastructure.email_service import decrypt_smtp_password
         try:
-            password = decrypt_api_key(cfg["password_encrypted"])
-        except Exception:
-            pass
+            password = decrypt_smtp_password(cfg["password_encrypted"])
+        except Exception as e:
+            return {"success": False, "message": str(e), "index": index}
 
     # 请求体可覆盖密码（用于测试时临时填写）
     if password_override and password_override.password and password_override.password.strip():

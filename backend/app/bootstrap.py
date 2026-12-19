@@ -183,6 +183,15 @@ async def _startup_db() -> None:
     except Exception as e:
         logger.warning(f"[WARN] 加载 DB 配置覆盖失败（使用 env 配置）: {e}")
 
+    # 旧版 SMTP 授权码用 JWT_SECRET_KEY 加密；升级到独立 ENCRYPTION_KEY 后启动时自动迁移
+    try:
+        from app.services.infrastructure.email_service import migrate_legacy_smtp_passwords
+        migrated = await migrate_legacy_smtp_passwords()
+        if migrated:
+            logger.info("[OK] SMTP 授权码已迁移到当前加密密钥（%s 条）", migrated)
+    except Exception as e:
+        logger.warning(f"[WARN] SMTP 授权码迁移失败（发送时会回退旧密钥）: {e}")
+
     # 启动时将 last_active_at=NULL 标记为当前时间（服务器重启前在线的用户）
     from sqlalchemy import update as sa_update, func
     from app.models.user import User as UserModel
