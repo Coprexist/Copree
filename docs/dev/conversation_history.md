@@ -164,24 +164,31 @@ messages、**不落库**、随轮消失（决策技能那条没人被唤醒时�
 
 ### 4.2 附件怎么进上下文
 
-附件（图片 / 文件 / 文档）走两层，渲染层在 `app/utils/multimodal.py`，正文编排与抽取在
-`app/services/content/attachment_content.py` 与 `app/services/content/document_text.py`：
+附件（图片 / 文件 / 文档）走两层，渲染层在 `app/utils/multimodal.py`，详情编排在
+`app/services/content/attachment_detail.py`，抽取在 `app/services/content/document_text.py`：
 
 - **形态**：账本条目里是**段行**——`- 图片 1〔file_id=613〕` / `- 文件 1 名（大小）〔file_id=N〕`——群聊与私信同一口径
   （装配点 `chat/entry.py`；两边只各自负责查名字与折正文）。这是「这条消息带了个文件」的长期记录，
   每轮可见。
-- **内容**：**本轮所有带图消息**都注入真实图片（范围见 §7.1）；文本文件（`text/*`、
-  `.md/.txt/.json`…）与文档附件（`.docx/.pptx/.xlsx/.pdf`）只在**本轮最新一条带可读附件的用户消息**里内联正文。
-  文本与文档均截取前 3000 字；文档块写明格式、页数/张数/工作表数与全文总字数，并给出
-  `attachment_read(file_id=N, start_line=…, end_line=…)` 分页提示；超过 64 KB 的文本文件只留名字与「太大没有内联」。
-  解析失败、旧格式（`.doc/.ppt/.xls`）或超限时，内联块给出具体原因。
-  历史消息两者都不带：图在进账本时已经渲染成图片段（它是尾部动态内容，不是缓存断点，见 §7）；
-  本轮较早的附件消息只保留文件段。旧消息要读内容靠 `expand_message`（文本与文档附件返回前 1500 字正文）或
-  `attachment_read`（按 file_id 分页读取当前会话可见消息附件的全文）。
+- **文档详情**（`RENDER_VERSION=4` 起）：文档附件进入账本时，文件段下方写入「索引 + 摘要」：
+  格式、页数/幻灯片数/工作表数、全文总字数、表格/图表/图片数量、标题或分页或工作表结构、
+  图片 id（`img_1`、`img_2`……）与所在页，以及 `attachment_read(file_id=N)`、
+  `attachment_render(file_id=N, pages=[页号])`、`attachment_render(file_id=N, images=["img_1"])`
+  读取提示。索引与摘要由抽取器按固定规则生成，不调用模型；旧格式（`.doc` / `.ppt` / `.xls`）
+  经 LibreOffice 可选组件转换后读取，组件不可用时写明原因。解析失败与超限同样写入可读原因。
+- **文本附件**：2000 字以内且不超过 64 KB 时全文写在文件段下方；超过时只写前 300 字摘要、
+  总字数与 `attachment_read` 提示。
+- **图片**：**本轮所有带图消息**仍注入真实图片（范围见 §7.1）；历史消息只保留图片段与
+  `file_id`，需要时用 `attachment_render` 按 `file_id` 查看，或按图片 id 查看文档内嵌图片。
+- **不再内联文档全文**：当前轮与历史消息都只带索引摘要；全文按需用 `attachment_read`
+  分页读取，页图与内嵌图片用 `attachment_render` 查看（一次最多 4 张）。
 
-文档正文只出现在当前轮次尾部，不进入 system 前缀，也不写入历史账本。抽取结果缓存在
-`file_metadata.document_text` / `document_meta`，同一份字节与同一 `EXTRACTOR_VERSION` 保持相同输出；
-文件字节被覆盖写入时缓存清空。完整格式、限制与工具面见 [文档读取](./document_reading.md)。
+文档索引摘要写入账本条目字节，之后不再变化；抽取结果缓存在 `file_metadata.document_text` /
+`document_meta`，同一份字节与同一 `EXTRACTOR_VERSION` 保持相同输出；文件字节被覆盖写入时
+正文、元数据与页图缓存一起清空。compact 重写时，保留的消息按当前版本重渲染，摘要条目末尾
+附「【本会话文件索引】」：被压缩掉的旧文档仍可按 `file_id` 定位并读取。群视界世界对话的历史
+同步带 `〔msg_id=N〕`、附件 `file_id` 与文档索引摘要；世界 compact 摘要同样附会话文件索引。
+完整格式、限制与工具面见 [文档读取](./document_reading.md)。
 
 **形态层从 2026-12-01 起从「正文标记」改成「段行」**：形态不再写在正文里，而是消息块的结构（下一节）。
 
@@ -243,7 +250,7 @@ messages、**不落库**、随轮消失（决策技能那条没人被唤醒时�
 | 文字 | `- 文字：<正文>` | `content` |
 | 语音 | `- 语音 <时长>：<文稿>` | audio 附件 + `file_metadata.transcript` |
 | 图片 | `- 图片 [编号]` | image 附件 |
-| 文件 | `- 文件 [编号] <名>（<大小>）` | 其余附件 |
+| 文件 | `- 文件 [编号] <名>（<大小>）〔file_id=N〕`，下方缩进文档索引摘要或文本附件摘要 | 其余附件 |
 | 表情 | `- 表情 [编号]：<名>` | 表情附件元数据 |
 
 - **回复段恒第一**（它说的是"这条在回什么"），其余段保持消息里的出现顺序；
@@ -304,14 +311,15 @@ messages、**不落库**、随轮消失（决策技能那条没人被唤醒时�
 每个会话构建请求时顺手**只读**检查一次（`ai/llm._render_migration_notice`，挂在
 一次性事件的同一出口上）：账本里还有没有 `kind=message` 且
 `flags.get("render_version", 0) < RENDER_VERSION` 的条目。有就投一条账本条目
-（`kind=notice`、`ref=render:v3`，`migration_notice` 先看账本里有没有这个 ref，有就不再产生；
+（`kind=notice`、`ref=render:v4`，`migration_notice` 先看账本里有没有这个 ref，有就不再产生；
 升级时 ref 跟着版本号变）：
 
 ```text
-【格式变更通知 · render v1→v3】消息块的排版升级了：形态从正文挪进结构（段行），
-附件段的尾巴带上 〔file_id=N〕。之前的历史仍是旧排版，能正常理解，不必因此改变行为。
-旧排版里的图片和文件没有编号；要按编号取图或转发（file_fetch / send_file 的 file_ids），
-先调一次 compress_context：compact 会把保留的历史按新排版重写，之后每个附件段都带编号。
+【格式变更通知 · render v1→v4】消息块升级为 v4：附件段带 〔file_id=N〕，
+文档与文本附件的索引摘要写入附件段下方。之前的历史仍是旧排版，能正常理解，不必因此改变行为；
+旧排版里的图片和文件没有编号，文档也没有持久索引；要按编号取图或转发
+（file_fetch / send_file 的 file_ids）或补索引，先调一次 compress_context：
+compact 会把保留的历史按新排版重写。
 ```
 
 **只建议，不逼**——旧排版可读，不为格式单独烧一轮。例外是取旧附件：那条例外要立刻用，

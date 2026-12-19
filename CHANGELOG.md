@@ -32,12 +32,28 @@
 
 ### ✨ 新增
 
+- 消息附件中的 Word、PowerPoint、Excel、PDF 与旧格式 .doc/.ppt/.xls 文档在首次进入会话账本时写入索引与摘要（格式、页/表结构、标题、图片 id 与读取提示）；AI 用 `attachment_read` 分页读取全文，用 `attachment_render` 按页或图片 id 获取页面截图与内嵌图片，一次最多 4 张。
+
+- 管理控制台「设置 → 文档处理」新增 LibreOffice 可选组件管理，显示来源、版本与占用，支持安装、卸载、停用与启用；Docker 镜像默认预装 LibreOffice 与中文字体，源码与桌面部署按需安装。
+
+- `search_messages` 与群视界 `get_group_messages` 返回消息 id 与附件清单（序号、`file_id`、文件名、大小、类型）；`search_messages` 支持按附件文件名匹配。
+
 - 文档正文抽取与缓存：`file_metadata` 新增 `document_text`（Text）与 `document_meta`（JSON，迁移 `0164`）；平台统一抽取 `.docx`、`.pptx`、`.xlsx`、`.pdf` 正文并懒解析缓存，失败与不支持结果同样缓存。旧格式 `.doc`、`.ppt`、`.xls` 返回另存为新格式的提示。限制为单文件 20 MB、抽取正文 2,000,000 字、Office 包 2000 个成员与解压后 200 MB，xlsx 每表最多输出 500 行、50 列。解析依赖新增 `python-pptx`、`openpyxl`、`pypdf`。
 
 - 主站聊天读取文档附件：群聊与私信在本轮最新一条带可读附件的用户消息中内联前 3000 字正文，并给出 `attachment_read(file_id=N, start_line=…, end_line=…)` 分页提示；解析失败、旧格式或超限时内联具体原因。本轮较早的附件消息与历史消息只保留文件段。新增主站工具 `attachment_read`，按 `file_id` 或 `message_id + indexes` 读取当前会话可见消息附件的正文并按行分页，跨会话与撤回消息的附件拒绝读取。`file_read` 读取 AI 文件空间中的文档走同一抽取服务并支持 `start_line` / `end_line` 分页，不按字符数截断。`expand_message` 展开文档附件时返回前 1500 字正文。
 
 - 群视界世界对话支持文档附件：输入框与拖拽上传开放非图片文件；当前消息补齐文件段并内联最新一条带可读附件的正文，历史消息只保留文件段；新增世界工具 `attachment_read`（`file` 段，只读白名单），按当前世界与当前会话（`session_id`）限定可读附件并按行分页。
 
+
+### 🐛 修复
+
+- 旧版 `.doc`、`.ppt`、`.xls` 不再返回另存提示；安装 LibreOffice 组件后可转换读取，组件缺失时给出安装提示。docx、pptx、xlsx、pdf 文本读取与 PDF 页图不受组件影响。
+
+### 🔧 变更
+
+- 文档与文本附件不再在本轮临时内联或截取前 3000 字：索引摘要写入账本，后续轮次持续可见；compact 摘要附带会话文件索引。`RENDER_VERSION` 升为 4，旧账本条目保持原字节，compact 时重渲染保留的消息。
+
+- 群视界世界历史消息带 `〔msg_id=N〕`，图片与文件附件段带 `〔file_id=N〕` 与文档索引摘要；世界工具图片在整批工具消息之后注入，模型不接受图片时移除附图并重试一次。
 
 ## [v1.0.0-preview.11] - 2026-12-16
 ### 🐛 修复
