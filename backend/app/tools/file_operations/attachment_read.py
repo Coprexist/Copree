@@ -22,8 +22,8 @@ class AttachmentRead(ToolPlugin):
     name = "attachment_read"
     description = (
         "读取当前会话消息附件的正文（文本文件与 Word / PowerPoint / Excel / PDF 文档）。"
-        "上下文里的附件段形如 `- 文件 报告.docx（13.9 KB）〔file_id=613〕`，最新消息仅内联前 3000 字；"
-        "读取完整正文或后续内容时使用本工具按 file_id 分页读取。"
+        "上下文里的附件段形如 `- 文件 报告.docx（13.9 KB）〔file_id=613〕`，下方带文档索引与摘要；"
+        "读取完整正文或后续内容时使用本工具按 file_id 分页读取；查看页面截图或内嵌图片用 attachment_render。"
         "file_id 必须属于当前会话的可见消息；也可以给 message_id + indexes 按消息里的编号取"
         "（编号与附件段一致，从 1 起）。返回按行切片：start_line（从 1 起，默认 1）、"
         "end_line（包含，默认读到末尾）；根据 total_lines 与 end_line 判断是否继续读取。"

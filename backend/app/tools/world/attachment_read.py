@@ -57,8 +57,9 @@ class AttachmentRead(WorldToolPlugin):
     segment = "file"
     description = (
         "读取当前世界会话消息附件的正文（文本文件与 Word / PowerPoint / Excel / PDF 文档）。"
-        "历史消息里的附件显示为 `- 文件 名字（大小）〔file_id=N〕`，最新消息仅内联前 3000 字；"
+        "历史消息里的附件显示为 `- 文件 名字（大小）〔file_id=N〕`，下方带文档索引与摘要；"
         "读取完整正文或后续内容时使用本工具按 file_id 分页读取（file_id 必须属于当前世界会话的可见消息），"
+        "查看页面截图或内嵌图片用 attachment_render；"
         "也可以给 message_id + indexes 按消息里的编号取。"
         "返回按行切片：start_line（从 1 起，默认 1）、end_line（包含，默认读到末尾）；"
         "根据 total_lines 与 end_line 判断是否继续读取。"
