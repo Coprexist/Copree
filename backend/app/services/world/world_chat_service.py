@@ -1037,9 +1037,54 @@ async def _inject_pending_user_messages(
     worker.confirm_inserts(insert_items)
 
 
+def _normalize_tool_images(raw_images) -> list[dict]:
+    """工具结果里的 images → [{url, label}]；只接受可注入的图片地址。"""
+    if not isinstance(raw_images, list):
+        return []
+    items: list[dict] = []
+    for raw in raw_images:
+        if isinstance(raw, str):
+            url, label = raw, ""
+        elif isinstance(raw, dict):
+            url = str(raw.get("url") or "")
+            label = str(raw.get("label") or "")
+        else:
+            continue
+        if not url.startswith(("data:image/", "http://", "https://")):
+            continue
+        items.append({"url": url, "label": label})
+    return items
+
+
+def _inject_world_tool_images(messages: list, items: list[dict]) -> int:
+    """把工具返回的图片注入为附图消息；同一批工具结果之后追加，保持 tool_calls 配对完整。"""
+    kept = [item for item in (items or []) if item.get("url")][:4]
+    if not kept:
+        return 0
+    names = "、".join(
+        f"第{i}张 {item['label']}" if item.get("label") else f"第{i}张"
+        for i, item in enumerate(kept, start=1)
+    )
+    parts: list[dict] = [{
+        "type": "text",
+        "text": f"【工具附图】世界工具返回 {len(kept)} 张画面，按顺序：{names}。"
+                "这些是工具给的截图，不是用户发的。",
+    }]
+    parts.extend(
+        {"type": "image_url", "image_url": {"url": item["url"]}} for item in kept
+    )
+    messages.append({"role": "user", "content": parts})
+    messages.append({
+        "role": "system",
+        "content": image_note(len(kept), source="工具刚返回的画面"),
+    })
+    return len(kept)
+
+
 async def _run_one_tool_call(
     world_repo: WorldRepository, world, world_id: int, sid_db: str | None,
     acc: dict, turn_state: dict, messages: list, budget_error: str | None = None,
+    tool_images: list[dict] | None = None,
 ):
     """执行单个工具调用：执行 → 摘要/详情 → 注入 AI 上下文 → 落库 → 状态事件。
 
@@ -1096,6 +1141,10 @@ async def _run_one_tool_call(
             result = {"success": False, "error": str(e)[:500]}
         # 用户点同意时写的理由/补充要求必须进 AI 上下文（feedback 为空时原样返回）
         result = with_user_note(result, feedback)
+    if isinstance(result, dict) and tool_images is not None:
+        raw_images = result.pop("images", None)
+        if raw_images:
+            tool_images.extend(_normalize_tool_images(raw_images))
     summary = tool_result_summary(acc["name"], result)
     # 卡片详情（UI 专用）：和 summary 一起算好，随事件下发 + 落库；不进 LLM 上下文
     detail = tool_result_detail(acc["name"], acc["arguments"], result)
@@ -1144,10 +1193,16 @@ async def _execute_tool_round(
     """
     names = [acc.get("name") for acc in tool_call_acc.values()]
     write_round = is_write_round(names)
+    pending_images: list[dict] = []
     for idx, acc in sorted(tool_call_acc.items()):
         err = round_budget_error(acc.get("name") or "", turn_state, write_budget, read_budget)
-        async for line in _run_one_tool_call(world_repo, world, world_id, sid_db, acc, turn_state, messages, budget_error=err):
+        async for line in _run_one_tool_call(
+            world_repo, world, world_id, sid_db, acc, turn_state, messages,
+            budget_error=err, tool_images=pending_images,
+        ):
             yield line
+    if pending_images:
+        _inject_world_tool_images(messages, pending_images)
     key = "write_rounds" if write_round else "read_rounds"
     turn_state[key] = int(turn_state.get(key, 0)) + 1
 
@@ -1707,6 +1762,54 @@ async def _stream_first_round(
     out["tool_calls"] = tool_call_acc
 
 
+async def _stream_llm_with_vision_fallback(
+    world_id: int, turn_id: str, round_no, model: str, thinking: bool,
+    api_base: str, api_key: str | None, messages: list, tools, cfg: dict,
+    out: dict,
+):
+    """工具轮 LLM 调用：对端拒绝图片时剥掉附图重试一次，并在消息里说明看不到图片。"""
+    from app.utils.multimodal import (
+        is_vision_unsupported_error, messages_have_images, strip_image_parts,
+    )
+
+    had_images = messages_have_images(messages)
+    buffered: list[str] = []
+    streaming = False
+    async for event in _stream_llm_once(
+        world_id, turn_id, round_no, model, thinking, api_base, api_key,
+        messages, tools, cfg, out=out,
+    ):
+        if streaming:
+            buffered.append(event)
+            continue
+        if event.startswith("data: [ERROR]"):
+            buffered.append(event)
+            streaming = True
+            continue
+        yield event
+    if not buffered:
+        return
+    if (had_images and not out.get("content") and not out.get("tool_calls")
+            and is_vision_unsupported_error("".join(buffered))):
+        new_messages, _removed = strip_image_parts(messages)
+        messages[:] = new_messages
+        messages.append({
+            "role": "system",
+            "content": "【系统提示】当前模型不支持查看图片，工具附图已移除；"
+                       "请依据工具返回的文字说明与图片 id 回答，不要猜测图片内容。",
+        })
+        out.clear()
+        logger.warning(f"🌐 世界 #{world_id} 当前模型不支持图片，已移除工具附图并重试")
+        async for event in _stream_llm_once(
+            world_id, turn_id, round_no, model, thinking, api_base, api_key,
+            messages, tools, cfg, out=out,
+        ):
+            yield event
+        return
+    for event in buffered:
+        yield event
+
+
 async def _run_tool_loop(
     world_repo: WorldRepository, ctx: dict, world_id: int, turn_id: str,
     tool_call_acc: dict, turn_state: dict,
@@ -1830,7 +1933,7 @@ async def _run_tool_loop(
                 )})
             # 2026-08-13：工具轮流式化——逐 chunk 转发正文/思考（之前等整次调用结束一次性出）
             out: dict = {}
-            async for event in _stream_llm_once(
+            async for event in _stream_llm_with_vision_fallback(
                 world_id, turn_id, _r + 1, model, thinking, api_base, api_key,
                 messages, tools_for_world, cfg, out=out,
             ):
@@ -1887,7 +1990,7 @@ async def _run_tool_loop(
             _log_llm_request(world_id, turn_id, "final", model, thinking, messages)
             # 2026-08-13：收尾轮流式化（之前等整次结束一次性出）
             out_f: dict = {}
-            async for event in _stream_llm_once(
+            async for event in _stream_llm_with_vision_fallback(
                 world_id, turn_id, "final", model, thinking, api_base, api_key,
                 messages, tools_for_world, cfg, out=out_f,
             ):

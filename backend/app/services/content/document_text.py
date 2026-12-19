@@ -825,9 +825,15 @@ def extract_document(
 
 
 def clear_document_cache(row) -> None:
-    """文件字节被覆盖写入后调用：旧正文立即作废，下次读取重新抽取。"""
+    """文件字节被覆盖写入后调用：旧正文与渲染缓存立即作废，下次读取重新抽取。"""
     row.document_text = None
     row.document_meta = None
+    try:
+        from app.services.content.document_render import clear_render_cache
+
+        clear_render_cache(getattr(row, "id", None))
+    except Exception:  # noqa: BLE001 —— 缓存清理失败不影响文件写入
+        pass
 
 
 def _meta_dict(raw) -> dict | None:

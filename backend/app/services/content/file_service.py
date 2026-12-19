@@ -880,6 +880,9 @@ async def delete_file(
     physical_path = disk_path(metadata.path)
     if os.path.exists(physical_path):
         os.remove(physical_path)
+    from app.services.content.document_render import clear_render_cache
+
+    clear_render_cache(metadata.id)
     await db.delete(metadata)
     await db.flush()
     logger.info(f"文件已物理删除: {metadata.path} by {requester_type}:{requester_id}")
@@ -994,6 +997,9 @@ async def cleanup_orphaned_files(db: AsyncSession, retention_days: int = 7):
             physical_path = disk_path(meta.path)
             if os.path.exists(physical_path):
                 os.remove(physical_path)
+            from app.services.content.document_render import clear_render_cache
+
+            clear_render_cache(meta.id)
             await db.delete(meta)
             deleted += 1
 
@@ -1070,6 +1076,9 @@ async def reclaim_unsent_attachments(db: AsyncSession, *, now: datetime | None =
                 # 删不掉就留到下一轮：行和字节必须一起走，别留下指着空路径的活行
                 logger.warning(f"回收附件失败，留待下一轮: {meta.path}: {e}")
                 continue
+        from app.services.content.document_render import clear_render_cache
+
+        clear_render_cache(meta.id)
         await db.delete(meta)
         removed += 1
     if removed:
