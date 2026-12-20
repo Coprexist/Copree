@@ -87,6 +87,49 @@ async def _run_serialized(agent, coro, conversation=None):
             await unmark_agent_running(agent.id, conversation)
 
 
+async def _record_without_wake(
+    db, agent_id: int, conv_type: str, context_ref: str,
+    title: str, actor_name: str, summary: str = "", *, resume: bool = False,
+) -> None:
+    """唤醒判定未通过：只记录有人找过，不占执行窗口；续跑则撤销挂起的刺激。"""
+    from app.services.agent.state_stack_service import dismiss_stimulus, record_stimulus
+    try:
+        if resume:
+            await dismiss_stimulus(db, agent_id, context_ref)
+        else:
+            await record_stimulus(
+                db, agent_id, conv_type, context_ref,
+                title=title, actor_name=actor_name, summary=summary,
+            )
+    except Exception as e:
+        logger.warning(f"会话刺激记录失败（非致命）: {e}")
+
+
+async def _release_woken_frame(
+    db, agent_id: int, frame_id: str | None, reason: str,
+) -> None:
+    """本轮没有实际开跑时回收唤醒；帧已出链时是幂等的。"""
+    if not frame_id:
+        return
+    try:
+        from app.services.agent.state_stack_service import release_wake
+        await release_wake(db, agent_id, frame_id, reason=reason)
+    except Exception as e:
+        logger.warning(f"回收未开跑的唤醒失败（非致命）: {e}")
+
+
+async def _release_wake_on_error(agent_id: int, context_ref: str, reason: str) -> None:
+    """事件处理异常时按会话兜底回收唤醒（新开 work_session，避免复用已脏的事务）。"""
+    if not agent_id:
+        return
+    try:
+        from app.services.agent.state_stack_service import release_wake_for_context
+        async with work_session() as cleanup_db:
+            await release_wake_for_context(cleanup_db, agent_id, context_ref, reason=reason)
+    except Exception as e:
+        logger.warning(f"异常后回收唤醒失败（非致命）: {e}")
+
+
 # ============================================================
 # 主循环
 # ============================================================
@@ -380,7 +423,7 @@ async def _process_resume_event(db, event: InboundEvent):
     if event.conversation_type == "dm":
         await _trigger_dm_ai_reply(
             db, agent, event.session_id or "", event.content, 0,
-            chain_depth=0, resume=True,
+            chain_depth=0, resume=True, sender_name=event.actor_name or "对方",
         )
         return
 
@@ -475,6 +518,9 @@ async def _process_dm_event(db, event: InboundEvent):
     agent_avatar = agent.avatar_url
     try:
         await _handle_dm_event(db, agent, event)
+    except Exception:
+        await _release_wake_on_error(agent_id, session_id, "DM 事件处理异常")
+        raise
     finally:
         if message_id is not None:
             await _finish_dm_thinking(
@@ -486,7 +532,7 @@ async def _process_dm_event(db, event: InboundEvent):
 
 
 async def _handle_dm_event(db, agent, event: InboundEvent):
-    """在目标与外驻归属确认后处理一条私信事件：维护会话帧并触发本轮回复。"""
+    """在目标与外驻归属确认后处理一条私信事件：记录会话帧并触发本轮回复。"""
     session_id = event.session_id
     message_id = event.message_id
     content = event.content
@@ -502,29 +548,20 @@ async def _handle_dm_event(db, agent, event: InboundEvent):
     except Exception as e:
         logger.warning(f"中断残留帧清理失败（非致命）: {e}")
 
-    # ── 2026-08-09: 聊天即情景——自动维护会话帧（无论是否真正回复，先记录「有人找过」）──
-    stimulus = None
-    try:
-        from app.services.agent.state_stack_service import attach_stimulus
-        sender_name = await display_name(db, sender_id)
-        stimulus = await attach_stimulus(
+    sender_name = "对方"
+    if sender_id:
+        try:
+            sender_name = await display_name(db, sender_id)
+        except Exception:
+            sender_name = f"用户{sender_id}"
+
+    # DM 链条深度限制：只记录有人找过，不唤醒、不占窗口
+    if chain_depth > 10:
+        await _record_without_wake(
             db, agent.id, "dm", session_id,
             title=sender_name, actor_name=sender_name, summary=content,
         )
-    except Exception as e:
-        logger.warning(f"DM 会话帧维护失败（非致命）: {e}")
-
-    # 别处有人找：只摆帧、记未读，**不烧这一轮**（frame_turn_lifecycle §7.3）。
-    # 他就在这一段里时 attach_stimulus 返回的就是当前帧（active）；否则返回挂起帧。
-    # 漏了这条判定会出现：拿「别处」的上下文构建一轮、却扣当前帧的步数，
-    # 几个会话的刺激就把当前帧耗光，之后谁都动不了（2026-11-25 线上）。
-    if stimulus and stimulus.get("status") != "active":
         await db.commit()
-        logger.info(f"AI {agent.name}: 私信不在当前帧，只记未读，不唤起本轮")
-        return
-
-    # DM 链条深度限制
-    if chain_depth > 10:
         logger.info(f"DM {session_id} 对话链深度 {chain_depth} > 10，停止")
         return
 
@@ -541,7 +578,7 @@ async def _handle_dm_event(db, agent, event: InboundEvent):
         },
     }))
 
-    # 简化的 DM 回复触发（不需要群聊那样的 DND/意愿检查）
+    # 私信没有群聊式的 DND / 意愿判定；是否唤醒由回复链路的阻塞与占用检查决定。
     try:
         await _trigger_dm_ai_reply(
             db, agent, session_id, content, message_id,
@@ -549,6 +586,7 @@ async def _handle_dm_event(db, agent, event: InboundEvent):
             sender_id=sender_id,
             force_own_key=force_own_key,
             attachments=event.attachments,
+            sender_name=sender_name,
         )
     finally:
         # 收尾兜底：这一轮没赶上的忙时私信自己排一轮（与群聊侧同一套口径）
@@ -776,6 +814,10 @@ async def _process_group_event(db, event: InboundEvent):
                             )
                     except Exception as e:
                         logger.error(f"AI {aid} 触发异常 (group={group_id}): {e}", exc_info=True)
+                        cleanup_agent_id = agent_id_by_user.get(int(aid))
+                        if cleanup_agent_id is not None:
+                            await _release_wake_on_error(
+                                cleanup_agent_id, f"group:{group_id}", "触发过程异常")
                     finally:
                         chat_chain_manager.release_claim(aid, group_id)
                         # 收尾兜底：这一轮没赶上的忙时消息自己排一轮（claim 已放开，不会再被挡）
@@ -1047,35 +1089,17 @@ async def _maybe_trigger_ai_reply(
         except Exception as e:
             logger.warning(f"中断残留帧清理失败（非致命）: {e}")
 
-    # ── 2026-08-09: 聊天即情景——群聊触发时维护会话帧（即使 DND/意愿不回复也记录「有人找过」）──
-    # resume（窗口轮转）跳过这一段：**额度只由刺激恢复**，这一轮的额度早在挂帧时就赋好了，
-    # 这里再调一次 new_stimulus 等于同一句话续两次命（frame_turn_lifecycle §4.1）。
-    stimulus = None
-    sender_name = "群成员"
-    if resume:
-        sender_name = actor_name or sender_name
-    else:
+    # 会话帧只记录「有人找过」；是否唤醒由统一决策判定，判定通过后才占用执行窗口。
+    sender_name = actor_name or "群成员"
+    if not resume and sender_id is not None:
         try:
-            from app.services.agent.state_stack_service import attach_stimulus
             from app.models.user import User as UserModel
-            if sender_id is not None:
-                srow = await db.execute(select(UserModel.username).where(UserModel.id == sender_id))
-                sender_name = srow.scalar_one_or_none() or f"用户{sender_id}"
-            stimulus = await attach_stimulus(
-                db, resolved_agent_id, "group_chat", f"group:{group_id}",
-                title=(group.name if group and getattr(group, "name", None) else f"群{group_id}"),
-                actor_name=sender_name, summary=content,
-            )
-        except Exception as e:
-            logger.warning(f"群会话帧维护失败（非致命）: {e}")
-
-    # 别处有人找：只摆帧、记未读，不烧这一轮（frame_turn_lifecycle §7.3）。
-    # 他就在这一段里时返回的才是 active 帧；否则是挂起帧。漏了这条判定，
-    # 群消息会拿群上下文构建一轮、却扣当前帧（别的会话）的步数（2026-11-25 线上）。
-    if stimulus and stimulus.get("status") != "active":
-        await db.commit()
-        logger.info(f"AI {agent.name}: 群 {group_id} 不在当前帧，只记未读，不唤起本轮")
-        return
+            srow = await db.execute(select(UserModel.username).where(UserModel.id == sender_id))
+            sender_name = srow.scalar_one_or_none() or f"用户{sender_id}"
+        except Exception:
+            pass
+    group_title = group.name if group and getattr(group, "name", None) else f"群{group_id}"
+    context_ref = f"group:{group_id}"
 
     logger.info(f"🔍 检查 AI {agent.name}(id={resolved_agent_id}, user_id={agent.user_id}), state={agent.state}")
 
@@ -1108,6 +1132,10 @@ async def _maybe_trigger_ai_reply(
                     await send_group_reply(db, group_id, agent.user_id or 0, dec["reply"])
                 except Exception:
                     pass
+            await _record_without_wake(
+                db, resolved_agent_id, "group_chat", context_ref,
+                title=group_title, actor_name=sender_name, summary=content, resume=resume,
+            )
             logger.info(f"🎲 AI {agent.name}(id={resolved_agent_id}) 决策技能命中，程序化处理（不唤醒 LLM）")
             return
         decision_note = dec.get("note") or ""
@@ -1115,13 +1143,17 @@ async def _maybe_trigger_ai_reply(
         logger.warning(f"🎲 AI {agent.name} 决策引擎异常: {e}")
 
     # 群视界触发模式拦截：mention_only 时非 @ 消息不唤醒 LLM 本体
-    # （会话帧维护已在上方完成，「有人找过」照常记录；世界程序感知通道不受影响）
+    # （会话帧只记录「有人找过」；世界程序感知通道不受影响）
     if world_trigger_mode == "mention_only" and not is_mentioned and not is_at_all and not is_announcement:
         if decision_note:
             # 技能没办成（或 notify=true）而这条又唤不醒它：账本是它一定会看到的地方，
             # 不进账本它就永远以为技能还在替它看着
             from app.services.world.decision_skill import leave_ledger_notice
             await leave_ledger_notice(db, resolved_agent_id, group_id, decision_note)
+        await _record_without_wake(
+            db, resolved_agent_id, "group_chat", context_ref,
+            title=group_title, actor_name=sender_name, summary=content, resume=resume,
+        )
         logger.info(f"🔕 群 {group_id} 群视界 mention_only，非 @ 消息不触发 {agent.name}(id={resolved_agent_id})")
         return
     # v2.0.6: 检查发送者是否为特别关心好友
@@ -1154,14 +1186,19 @@ async def _maybe_trigger_ai_reply(
         chain_depth=chain_depth,
         message_id=trigger_message_id,
     )
+    # 唤醒判定与回复决策共用这一份 DND / 提及 / 静音 / 屏蔽口径，不另写一套。
     decision = await decide_action(db, agent, ctx)
     logger.info(f"🔍 AI {agent.name}(id={resolved_agent_id}): decision={decision.action_type.value}, "
                 f"priority={decision.priority}, reason={decision.reason}")
 
     if not decision.should_act:
-        # 处理 DND 暂存消息
-        if decision.details.get("store_pending"):
+        # 处理 DND 暂存消息；续跑没有新的消息 id，不往 pending 表写 0
+        if decision.details.get("store_pending") and not resume and trigger_message_id:
             await chat_api.store_pending(db, resolved_agent_id, group_id, trigger_message_id)
+        await _record_without_wake(
+            db, resolved_agent_id, "group_chat", context_ref,
+            title=group_title, actor_name=sender_name, summary=content, resume=resume,
+        )
         return
 
     # 记录意愿（如果决策中有）
@@ -1178,6 +1215,17 @@ async def _maybe_trigger_ai_reply(
     # 按会话问「这个群忙吗」：不带会话会把「AI 在别的群跑」也当成忙——消息进缓冲后
     # 兜底重排只在这个群自己跑完时才触发，那条消息就要等到下次有人在这个群说话
     if await is_agent_running(agent.id, ("group", group_id)):
+        if resume:
+            logger.info(f"AI {agent.name}: 群 {group_id} 续跑通知重复，跳过")
+            return
+        try:
+            from app.services.agent.state_stack_service import attach_stimulus
+            await attach_stimulus(
+                db, resolved_agent_id, "group_chat", context_ref,
+                title=group_title, actor_name=sender_name, summary=content,
+            )
+        except Exception as e:
+            logger.warning(f"群会话帧维护失败（非致命）: {e}")
         await add_pending_interrupt(agent.id, {
             "type": "user_message",
             "content": content,
@@ -1189,6 +1237,10 @@ async def _maybe_trigger_ai_reply(
 
     # 4.5. 速率限制检查（只挡真正要起一轮 LLM 的请求）
     if not _check_rate_limit(resolved_agent_id):
+        await _record_without_wake(
+            db, resolved_agent_id, "group_chat", context_ref,
+            title=group_title, actor_name=sender_name, summary=content, resume=resume,
+        )
         logger.info(f"AI {agent.name}(id={resolved_agent_id}) 速率限制，跳过")
         return
 
@@ -1212,7 +1264,33 @@ async def _maybe_trigger_ai_reply(
     if not provider_info.get("usable"):
         logger.warning(f"AI {agent.name}({agent.id}) 无 API Key，发送系统通知")
         await _send_system_error(db, agent, "no_api_key", "", "group", group_id, None)
+        await _record_without_wake(
+            db, resolved_agent_id, "group_chat", context_ref,
+            title=group_title, actor_name=sender_name, summary=content, resume=resume,
+        )
         return
+
+    # 5.2 统一唤醒门已通过：这里才占用执行窗口；窗口被占则挂帧记未读，交给泵续跑。
+    woken_frame_id: str | None = None
+    stimulus = None
+    if resume:
+        from app.services.agent.state_stack_service import wake_parked_frame
+        stimulus = await wake_parked_frame(db, resolved_agent_id, context_ref)
+    else:
+        try:
+            from app.services.agent.state_stack_service import attach_stimulus
+            stimulus = await attach_stimulus(
+                db, resolved_agent_id, "group_chat", context_ref,
+                title=group_title, actor_name=sender_name, summary=content,
+            )
+        except Exception as e:
+            logger.warning(f"群会话帧维护失败（非致命）: {e}")
+    if not stimulus or stimulus.get("status") != "active":
+        await db.commit()
+        if not resume and stimulus:
+            logger.info(f"AI {agent.name}: 群 {group_id} 窗口被占，只挂帧记未读")
+        return
+    woken_frame_id = str(stimulus.get("id") or "") or None
 
     # 5.5. 中断标记：如果 AI 之前在忙，记录中断
     try:
@@ -1469,6 +1547,7 @@ async def _maybe_trigger_ai_reply(
 
     # 10. 标记未读消息已处理
     await chat_api.mark_pending_read(db, resolved_agent_id, group_id)
+    await _release_woken_frame(db, resolved_agent_id, woken_frame_id, "本轮未实际开跑")
     await db.commit()
 
 
@@ -1487,6 +1566,7 @@ async def _trigger_dm_ai_reply(
     force_own_key: bool = False,
     resume: bool = False,
     attachments: tuple | None = None,
+    sender_name: str | None = None,
 ):
     """触发 AI 对私信的自动回复
 
@@ -1502,9 +1582,20 @@ async def _trigger_dm_ai_reply(
     agent_state = agent.state
     agent_avatar = agent.avatar_url
     agent_ai_type = agent.ai_type
+    if not sender_name:
+        sender_name = "对方"
+        if sender_id:
+            try:
+                sender_name = await display_name(db, sender_id)
+            except Exception:
+                sender_name = f"用户{sender_id}"
 
     # 状态检查
     if agent_state == "blocked":
+        await _record_without_wake(
+            db, agent_id, "dm", session_id,
+            title=sender_name, actor_name=sender_name, summary=content, resume=resume,
+        )
         logger.info(f"AI {agent_name}({agent_id}) 状态为 blocked，跳过 DM 回复")
         return
 
@@ -1512,17 +1603,26 @@ async def _trigger_dm_ai_reply(
     # 顺序要紧：忙时注入这条路径不会调用 LLM，却会占掉限流槽位；消息注入后会在当前这一轮
     # 结束时被重排成单独一轮（_requeue_leftover_dm_interrupts），那一轮往往在同一毫秒内到达，
     # 于是被判成刷屏直接丢掉——表现出来就是「给 AI 发了私信，它永远不回」。
-    if resume:
-        # 续跑只可能由「窗口空出来」触发；这时还忙说明这条通知重复了，直接跳过
-        return
     if await is_agent_running(agent_id, ("dm", session_id)):
+        if resume:
+            # 续跑只可能由「窗口空出来」触发；这时还忙说明这条通知重复了，直接跳过
+            logger.info(f"AI {agent_name}({agent_id}): 私信 {session_id} 续跑通知重复，跳过")
+            return
+        try:
+            from app.services.agent.state_stack_service import attach_stimulus
+            await attach_stimulus(
+                db, agent_id, "dm", session_id,
+                title=sender_name, actor_name=sender_name, summary=content,
+            )
+        except Exception as e:
+            logger.warning(f"DM 会话帧维护失败（非致命）: {e}")
         await add_pending_interrupt(agent_id, {
             "type": "user_message",
             "content": content,
             "message_id": trigger_message_id,
             "session_id": session_id,
             "sender_id": sender_id,
-            "sender_name": await display_name(db, sender_id),
+            "sender_name": sender_name,
             "attachments": attachments,
         })
         logger.info(f"AI {agent_name}({agent_id}) 正忙，DM 中断消息已注入")
@@ -1530,6 +1630,10 @@ async def _trigger_dm_ai_reply(
 
     # 速率限制（只挡真正要起一轮 LLM 的请求）
     if not _check_rate_limit(agent_id):
+        await _record_without_wake(
+            db, agent_id, "dm", session_id,
+            title=sender_name, actor_name=sender_name, summary=content, resume=resume,
+        )
         logger.info(f"AI {agent_name}({agent_id}) 速率限制，跳过 DM 回复")
         return
 
@@ -1559,7 +1663,33 @@ async def _trigger_dm_ai_reply(
     if not provider_info.get("usable"):
         logger.warning(f"AI {agent_name}({agent_id}) 无 API Key，发送 DM 系统通知")
         await _send_system_error(db, agent, "no_api_key", "", "dm", None, session_id)
+        await _record_without_wake(
+            db, agent_id, "dm", session_id,
+            title=sender_name, actor_name=sender_name, summary=content, resume=resume,
+        )
         return
+
+    # 唤醒判定已通过：这里才占用执行窗口；窗口被占则挂帧记未读，交给泵续跑。
+    woken_frame_id: str | None = None
+    stimulus = None
+    if resume:
+        from app.services.agent.state_stack_service import wake_parked_frame
+        stimulus = await wake_parked_frame(db, agent_id, session_id)
+    else:
+        try:
+            from app.services.agent.state_stack_service import attach_stimulus
+            stimulus = await attach_stimulus(
+                db, agent_id, "dm", session_id,
+                title=sender_name, actor_name=sender_name, summary=content,
+            )
+        except Exception as e:
+            logger.warning(f"DM 会话帧维护失败（非致命）: {e}")
+    if not stimulus or stimulus.get("status") != "active":
+        await db.commit()
+        if not resume and stimulus:
+            logger.info(f"AI {agent_name}({agent_id}): 私信 {session_id} 窗口被占，只挂帧记未读")
+        return
+    woken_frame_id = str(stimulus.get("id") or "") or None
 
     # 中断标记：如果 AI 之前在忙，记录中断
     try:
@@ -1685,6 +1815,7 @@ async def _trigger_dm_ai_reply(
         )
     logger.info(f"✅ AI {agent_name}: DM 回复完成")
 
+    await _release_woken_frame(db, agent_id, woken_frame_id, "本轮未实际开跑")
     # 提交工作区变更（中断标记、任务保存等）
     await db.commit()
 

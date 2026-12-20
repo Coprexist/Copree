@@ -79,12 +79,13 @@ def test_messages_do_not_switch_frames():
 
     系统只把帧摆进状态链、记一条未读；去不去由 AI 自己 pop。这条一旦破，世界帧又会
     被群消息拖走——而单测跑在「直接调 ensure_active_frame」上，测不出调用方错了。
+    唤醒判定通过走 attach_stimulus；不唤醒只记录走 record_stimulus，两者都不切帧。
     """
     offenders = []
     for rel in ("ai/response_worker.py", "routers/dm.py", "tools/chat_social/send_dm.py"):
         text = read_text(APP / rel)
         if "ensure_active_frame" in text:
             offenders.append(f"{rel}: 消息路径还在调 ensure_active_frame")
-        if "attach_stimulus" not in text:
-            offenders.append(f"{rel}: 消息路径没走 attach_stimulus")
+        if "attach_stimulus" not in text and "record_stimulus" not in text:
+            offenders.append(f"{rel}: 消息路径没走刺激入口 attach_stimulus / record_stimulus")
     assert not offenders, chr(10).join(offenders)

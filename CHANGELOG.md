@@ -33,6 +33,8 @@
 
 - 会话未读状态只由前端本地推算，服务端已读位、实时消息与会话列表快照不一致时，角标可能残留或重复累计。私信与群聊的 `POST /read` 在事务内返回 `unread_count`、`first_unread_message_id`、`last_read_message_id` 与 `last_message_id`；前端 `useReadCursor` 用快照覆盖会话列表未读，本地最后消息 id 大于快照 `last_message_id` 时丢弃过期快照，响应缺少快照或请求失败时重拉列表。打开会话的自动标读请求不携带 `last_read_message_id`，由服务端推进到请求时的最大消息 id；实时消息按 id 与会话最后消息比较，同一条消息不重复累计未读。
 
+- 免打扰下的非 @ 群消息会先唤醒状态帧并占住执行窗口，随后决策返回不回复，帧停在 active + running，其他会话的私信只记未读、AI 不再回复。群聊改为先按 `decide_action` 做唤醒判定，不唤醒时只调用 `record_stimulus` 记录有人找过，不占窗口；唤醒后未实际开跑由 `release_wake` 回收；续跑使用 `wake_parked_frame` 并保留步数额度，判定不唤醒时调用 `dismiss_stimulus` 清掉未读，私信续跑只在确实正忙时跳过。
+
 ### ♻️ 重构
 
 - 会话已读状态的纯逻辑集中到 `frontend/src/utils/chatReadState.ts`：消息 id 边界、已读快照解析与覆盖判据、实时消息关系与已读目标合并；`ChatView` 用 `messageIdBounds` 维护分页游标与首屏未读上界，`useChatLists` 用 `findConversation`、`patchConversation` 统一群聊与私信列表项更新。`app/chat/unread.py` 的 `dm_read_state` 与 `group_read_state` 共用快照字段组装。
@@ -41,9 +43,13 @@
 
 - 新增 `frontend/scripts/check-read-state.mjs` 断言表与 `backend/tests/test_message_pagination.py`；`test_unread_positions.py` 与 `test_dm_mark_read.py` 覆盖已读接口快照、相同 `created_at` 下的 `before_id`/`after_id` 分页及好友申请通过流程。
 
+- 新增 `backend/tests/test_wake_gate.py`，覆盖免打扰非 @ 群消息不占窗口、免打扰 @ 仍通过统一决策、记录不唤醒、未开跑唤醒回收与轮转保留步数；`test_dm_ai_trigger.py` 增加限额拒绝只记录不占窗口的断言。
+
 ### 📝 文档与工程
 
 - 新增 `docs/dev/read_state.md` 说明未读口径、已读接口契约、前端更新规则与回归测试；`docs/dev/ui_system.md` 同步已读状态说明，`AGENTS.md` 增加会话已读状态检查项。
+
+- 新增 `docs/dev/wake_gate.md` 说明唤醒判定、记录刺激与占用执行窗口的分工；`docs/dev/frame_turn_lifecycle.md` 补充唤醒门前置与回收、续跑规则。
 
 ## [v1.0.0-preview.15] - 2026-12-20
 ### 🐛 修复

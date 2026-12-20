@@ -1585,15 +1585,81 @@ async def ensure_active_frame(
     await _save(db, agent_id, stack)
 
 
+async def _window_room(
+    db: AsyncSession, agent_id: int, stack: list[dict], frame: dict,
+) -> tuple[bool, dict | None]:
+    """窗口内是否还有空位；返回 (有空位, 链)。窗口与 due_frames 共用同一份链口径。"""
+    window_chain = await _load_chain(db, agent_id)
+    if window_chain is None:
+        window_ids = [
+            str(f.get("id") or "")
+            for f in reversed(running(stack))
+        ][:state_chain.DEFAULT_MAX_ACTIVE]
+        max_active = state_chain.DEFAULT_MAX_ACTIVE
+    else:
+        window_ids = state_chain.executing_frames(window_chain)
+        max_active = int(window_chain.get("max_active") or state_chain.DEFAULT_MAX_ACTIVE)
+    occupied = [
+        f for f in running(stack)
+        if f.get("id") != frame.get("id")
+        and str(f.get("id") or "") in window_ids
+        and turn.ensure_fields(f).get("turn_state") == turn.RUNNING
+    ]
+    return len(occupied) < max_active, window_chain
+
+
+async def record_stimulus(
+    db: AsyncSession, agent_id: int,
+    conv_type: str, context_ref: str,
+    title: str, actor_name: str, summary: str = "",
+) -> dict:
+    """记录一次外部消息：更新会话帧与最后刺激，**不唤醒、不占执行窗口**。
+
+    唤醒判定未通过时调用（免打扰且非 @、屏蔽、静音、意愿不足等）。帧保持挂起，
+    未读、步数与 turn_state 不变，窗口泵不会因为这条记录把帧拉起来。消息本身仍在
+    会话历史与 pending 消息里；下一次真正唤醒时照常看到。
+    """
+    db = _ensure_repo(db)
+    if conv_type not in ("dm", "group_chat"):
+        return {}
+    stack = await _get_stack(db, agent_id)
+    conv_label = "私信" if conv_type == "dm" else "群"
+    label = f"{conv_label}「{title}」"
+    now = datetime.now(timezone.utc).isoformat()
+    frame = frame_of(stack, context_ref)
+    if frame is None:
+        frame = make_state_frame(
+            type_=conv_type, context_ref=context_ref, label=label,
+            why=f"{actor_name}在{conv_label}「{title}」里找你",
+            doing=f"{conv_label}「{title}」里有人在等你",
+            status="suspended",
+        )
+        stack.append(frame)
+    else:
+        running_frame = is_running(frame)
+        if not running_frame:
+            frame["status"] = "suspended"
+            frame["why"] = f"收到{actor_name}的消息"
+            frame["doing"] = f"在{conv_label}「{title}」中回复{actor_name}"
+        frame["label"] = label
+    frame["last_stimulus"] = {
+        "actor": actor_name, "summary": (summary or "")[:200], "at": now,
+    }
+    touch(frame)
+    await _save(db, agent_id, stack)
+    return frame
+
+
 async def attach_stimulus(
     db: AsyncSession, agent_id: int,
     conv_type: str, context_ref: str,
     title: str, actor_name: str, summary: str = "",
 ) -> dict:
-    """外界在某个会话里找他：摆帧 + 决定此刻要不要唤醒（**空闲即唤醒，忙才只挂帧**）。
+    """已通过唤醒判定：把帧摆进链并尝试占用执行窗口。
 
-    与 ensure_active_frame 的分界（docs/dev/frame_turn_lifecycle.md §7.3）：
-    那个是「他自己切帧/进世界」；这个是「外界找他」。
+    调用方先完成唤醒判定（与回复决策共用同一份 DND / 提及口径）；未通过时调用
+    record_stimulus 只记录，不占窗口。与 ensure_active_frame 的分界
+    （docs/dev/frame_turn_lifecycle.md §7.3）：那个是「他自己切帧/进世界」，这个是「外界找他」。
 
     - **空闲**（没有一轮在跑）：挂帧就是唤醒——这一帧直接成为当前帧，调用方照常跑这一轮；
     - **忙**（已有帧在 running）：只挂到链上对应位置、记未读并告知，**不拉起**——能拉起
@@ -1612,6 +1678,9 @@ async def attach_stimulus(
     label = f"{conv_label}「{title}」"
     now = datetime.now(timezone.utc).isoformat()
     limit = await _agent_step_limit(db, agent_id)
+    stimulus = {
+        "actor": actor_name, "summary": (summary or "")[:200], "at": now,
+    }
 
     frame = frame_of(stack, context_ref)
     if frame is not None and prev is not None and frame.get("id") == prev.get("id"):
@@ -1623,6 +1692,7 @@ async def attach_stimulus(
         # 这一帧原来是不是挂起等着了（读晚了就永远判成「正在跑」，未读一直挂着）。
         was_running = turn.ensure_fields(frame).get("turn_state") == turn.RUNNING
         turn.new_stimulus(frame, limit)
+        frame["last_stimulus"] = stimulus
         if not was_running:
             frame["status"] = "active"
             frame["unread"] = 0
@@ -1643,29 +1713,14 @@ async def attach_stimulus(
         if not frame.get("doing"):
             frame["doing"] = f"{conv_label}「{title}」里有人在等你"
     turn.new_stimulus(frame, limit)     # 刺激落在这一帧：步数额度恢复（§4.1）
+    frame["last_stimulus"] = stimulus
 
     # 「窗口满」= 窗口内已经有 max_active 帧在跑。不是「有没有另一帧在 running」——
     # 那个写法等于把窗口写死成 1，max_active 调大也拉不起第二帧。
     # 链上挂着别的会话的帧、却没有任何轮在跑时窗口是空的，照样唤醒——
     # 2026-11-25 线上就是把「链上有帧」误判成忙，群消息全被压成未读、永远不回复。
-    window_chain = await _load_chain(db, agent_id)
-    if window_chain is None:
-        # 老 AI 还没建链：按数组顺序现算窗口（只读；真正的链由随后的 _save 建）
-        window_ids = [
-            str(f.get("id") or "")
-            for f in reversed(running(stack))
-        ][:state_chain.DEFAULT_MAX_ACTIVE]
-        max_active = state_chain.DEFAULT_MAX_ACTIVE
-    else:
-        window_ids = state_chain.executing_frames(window_chain)
-        max_active = int(window_chain.get("max_active") or state_chain.DEFAULT_MAX_ACTIVE)
-    occupied = [
-        f for f in running(stack)
-        if f.get("id") != frame.get("id")
-        and str(f.get("id") or "") in window_ids
-        and turn.ensure_fields(f).get("turn_state") == turn.RUNNING
-    ]
-    if len(occupied) < max_active:
+    has_room, window_chain = await _window_room(db, agent_id, stack, frame)
+    if has_room:
         # 空闲：挂帧就是唤醒——链上没有一轮在跑，这一帧直接成为当前帧。
         # 唤醒就该把未读认领掉：这一轮正在处理它们，摘要里再挂「有 N 条未读」只会误导
         # （2026-11-25：群 81 已经在跑，unread 还写着 32）。
@@ -1681,13 +1736,10 @@ async def attach_stimulus(
     turn.suspend(frame)
     frame["unread"] = int(frame.get("unread") or 0) + 1
     frame["waiting_since"] = frame.get("waiting_since") or now
-    frame["last_stimulus"] = {
-        "actor": actor_name, "summary": (summary or "")[:200], "at": now,
-    }
 
     # 帧上链，但**不夺链尾**：链尾是正在跑的那一帧，这条只是挂上链等着。
     # 先挂链并把链尾还给原来那帧，再交给 _save 兜底对账（它只 append 没节点的帧）
-    chain = await _ensure_chain(db, agent_id, stack)
+    chain = window_chain if window_chain is not None else await _ensure_chain(db, agent_id, stack)
     await _chain_attach(db, agent_id, chain, str(frame.get("id") or ""))
     if prev is not None:
         prev_node = state_chain.node_of_frame(chain, str(prev.get("id") or ""))
@@ -1699,6 +1751,87 @@ async def attach_stimulus(
         f"Agent({agent_id}) 收到别处刺激：{label}（未读 {frame.get('unread')} 条）"
         f"，窗口被占（[{(prev or {}).get('id')}] 在跑），只挂帧记未读")
     return frame
+
+
+async def wake_parked_frame(db: AsyncSession, agent_id: int, context_ref: str) -> dict:
+    """窗口轮转：把链上等待的帧唤醒为当前帧，不重置步数额度（§4.1）。
+
+    与 attach_stimulus 的区分：这里处理的是已经挂着未读的帧，泵按链序轮到它，
+    不重复发刺激。窗口仍被占时原样返回，调用方看到 status != active 就不开跑。
+    """
+    db = _ensure_repo(db)
+    stack = await _get_stack(db, agent_id)
+    frame = frame_of(stack, context_ref)
+    if frame is None or not is_running(frame):
+        return {}
+    turn.ensure_fields(frame)
+    if frame["turn_state"] == turn.RUNNING:
+        return frame
+    has_room, _chain = await _window_room(db, agent_id, stack, frame)
+    if not has_room:
+        return frame
+    frame["status"] = "active"
+    frame["unread"] = 0
+    frame["waiting_since"] = ""
+    turn.resume(frame)
+    touch(frame)
+    await _save(db, agent_id, stack)
+    logger.info(f"Agent({agent_id}) 窗口轮转唤醒：{frame.get('label') or context_ref}")
+    return frame
+
+
+async def dismiss_stimulus(db: AsyncSession, agent_id: int, context_ref: str) -> bool:
+    """续跑时判定不该唤醒：清掉未读与未完成的轮，避免泵重复拉起同一帧。"""
+    stack = await _get_stack(db, agent_id)
+    frame = frame_of(stack, context_ref)
+    if frame is None or not is_running(frame):
+        return False
+    turn.ensure_fields(frame)
+    if frame["turn_state"] == turn.RUNNING:
+        return False
+    frame["unread"] = 0
+    frame["waiting_since"] = ""
+    frame["turn_state"] = turn.CLOSED
+    if frame.get("status") == "active":
+        frame["status"] = "suspended"
+    await _save(db, agent_id, stack)
+    return True
+
+
+async def release_wake(
+    db: AsyncSession, agent_id: int, frame_id: str, *, reason: str = "",
+) -> bool:
+    """回收一次没有实际开跑的唤醒：帧回到挂起、未读清零，释放执行窗口。"""
+    stack = await _get_stack(db, agent_id)
+    frame = by_id(stack, frame_id)
+    if frame is None or not is_running(frame):
+        return False
+    turn.ensure_fields(frame)
+    if frame["turn_state"] != turn.RUNNING:
+        return False
+    frame["turn_state"] = turn.CLOSED
+    frame["status"] = "suspended"
+    frame["unread"] = 0
+    frame["waiting_since"] = ""
+    await _save(db, agent_id, stack)
+    logger.info(
+        f"Agent({agent_id}) 回收未开跑的唤醒：{frame.get('label') or frame_id}"
+        + (f"（{reason}）" if reason else ""))
+    return True
+
+
+async def release_wake_for_context(
+    db: AsyncSession, agent_id: int, context_ref: str, *, reason: str = "",
+) -> bool:
+    """按会话回收还没开跑却被标成 running 的帧；已出链或未唤醒时不是它的责任。"""
+    stack = await _get_stack(db, agent_id)
+    frame = frame_of(stack, context_ref)
+    if frame is None:
+        return False
+    turn.ensure_fields(frame)
+    if frame["turn_state"] != turn.RUNNING:
+        return False
+    return await release_wake(db, agent_id, str(frame.get("id") or ""), reason=reason)
 
 
 async def touch_active_frame(db: AsyncSession, agent_id: int) -> None:

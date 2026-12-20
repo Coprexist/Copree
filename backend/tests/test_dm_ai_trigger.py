@@ -111,7 +111,10 @@ async def test_exhausted_quota_neither_wakes_nor_charges(migrated_db):
         assert (await _quota_state(db))["receive"]["daily_count"] == 1, "被拒的轮次不该再计数"
         stack = (await db.execute(text(
             "SELECT state_stack FROM agents WHERE id = 25"))).scalar() or []
-        assert any(f.get("context_ref") == sid for f in stack), "被限额拦下时没有记「有人找过」"
+        frame = next((f for f in stack if f.get("context_ref") == sid), None)
+        assert frame is not None, "被限额拦下时没有记「有人找过」"
+        assert frame.get("turn_state") != "running", "只记录有人找过，不该唤醒或占执行窗口"
+        assert int(frame.get("unread") or 0) == 0, "不唤醒的只记录最后刺激，不挂未读"
 
 
 async def test_human_without_key_is_refused_and_told(migrated_db):
