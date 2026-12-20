@@ -30,6 +30,11 @@
 
 ## [未发布]
 
+## [v1.0.0-preview.14] - 2026-12-20
+### 🐛 修复
+
+- 桌面安装包启动器在创建主窗口时报 Tcl 版本冲突（`have 8.6.15, need exactly 8.6.12`）：`Copree.spec` 把随包 Python 运行时（3.12.16）作为 datas 交给 PyInstaller，PyInstaller 对目录中的二进制做依赖分析，把运行时版本的 `tcl86t.dll`、`tk86t.dll` 与 `python312.dll` 写进 `_internal` 根目录，而 `_tcl_data` 来自打包解释器的 Tcl 8.6.12。Windows 与 Linux 改为在 PyInstaller 完成后把运行时原样复制到 `_internal/python`，macOS 沿用 `Contents/Frameworks/python` 注入；Windows 与 Linux 的构建校验新增 `scripts/check_bundle.py`，检查根目录 Tcl 库与 `_tcl_data/init.tcl` 版本一致、随包运行时的 Python 库未混入根目录。
+
 ## [v1.0.0-preview.13] - 2026-12-19
 ### 🐛 修复
 
