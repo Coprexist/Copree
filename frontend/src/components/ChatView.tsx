@@ -238,7 +238,7 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
     liveUnseenRef.current = next
     setLiveUnseenIds(next)
   }, [])
-  // 会话边界（最早/最新一条的 id）只有一份真相：按 id 排好序的 messages 的首尾。
+  // 会话边界（最早/最新一条的 id）只有一份真相：messages 中 id 的最小值与最大值。
   // 这两个 ref 只是它的镜像，**只由下面那个同步 effect 写** —— 供哨兵和渲染之外的地方（断线补漏、
   // 卸载时存已读位）同步读取。
   // 以前是每个分页各自改游标：往上翻一页会把 newest 拽成那一页的末条（「会话最新」直接退到一周前），
@@ -247,11 +247,18 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
   const oldestIdRef = useRef<number | null>(null)
   const typingRef = useRef(false)                       // 当前是否正在输入中，避免重复发送 typing 消息
 
-  // messages 是排序后的唯一真相，两端镜像到 ref。分页方向不再自己碰游标。
+  // 两端 id 取消息集合的最小值与最大值，不依赖数组首尾：相同 created_at 的消息在展示顺序里
+  // 可能不按 id 排列，已读位与分页游标必须指向 id 上真正最旧/最新的一条。
   useEffect(() => {
     if (messages.length === 0) return
-    oldestIdRef.current = messages[0].id
-    newestIdRef.current = messages[messages.length - 1].id
+    let oldest = messages[0].id
+    let newest = oldest
+    for (const m of messages) {
+      if (m.id < oldest) oldest = m.id
+      if (m.id > newest) newest = m.id
+    }
+    oldestIdRef.current = oldest
+    newestIdRef.current = newest
   }, [messages])
 
   // 移动端键盘弹出时滚动到输入框位置（visualViewport API，比 setTimeout 更精确）
@@ -984,7 +991,9 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
 
   // 贴底跟随期间收到新消息或回到最新时，把已读游标延迟上报到最新一条；
   // 合并窗口内的多次触发只发送一个请求，目标取最大消息 id。
-  const newestId = messages.length > 0 ? messages[messages.length - 1].id : null
+  const newestId = messages.length > 0
+    ? messages.reduce((max, m) => (m.id > max ? m.id : max), 0)
+    : null
   useEffect(() => {
     if (!reading || newestId == null) return
     markRead(newestId)

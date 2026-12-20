@@ -116,6 +116,49 @@ async def test_reading_messages_does_not_mark_read(migrated_db):
     assert pos is None, "读取动作不该推进已读位"
 
 
+async def test_tied_created_at_orders_by_id_and_clears_unread(migrated_db):
+    """相同 created_at 的消息以 id 兜底排序；最新消息在末尾，标读才能覆盖全部未读。
+
+    好友申请通过时注入的附言与通过通知共用申请时间；只按 created_at 排序时数据库可以
+    先返回旧消息，前端按数组末项推进已读位，最新一条永远留在未读里。
+    """
+    from app.chat.dm import get_dm_messages, mark_dm_read
+    from app.chat.unread import dm_unread_map
+    from app.database import async_session
+    from db_reset import clear
+
+    async with async_session() as db:
+        await clear(db, "dm_messages", "dm_sessions", "users")
+        await db.execute(text(
+            "INSERT INTO users (id, username, password_hash, type, role, is_active) VALUES "
+            "(1, '人类', 'x', 'human', 'user', true), "
+            "(41, '浮生', 'x', 'ai', 'user', true)"
+        ))
+        await db.execute(text(
+            "INSERT INTO dm_sessions (session_id, user1_id, user2_id) VALUES ('1_41', 1, 41)"
+        ))
+        await db.execute(text(
+            "INSERT INTO dm_messages (session_id, sender_id, content, message_type, read_at, created_at) VALUES "
+            "('1_41', 1, '喜欢我', 'normal', NULL, '2026-12-19 13:31:26.802308'), "
+            "('1_41', 41, '好友申请已通过', 'normal', NULL, '2026-12-19 13:31:26.802308'), "
+            "('1_41', 41, '还在吗', 'normal', NULL, '2026-12-19 13:31:26.802308')"
+        ))
+        await db.commit()
+
+    async with async_session() as db:
+        messages = await get_dm_messages(db, "1_41", 1)
+    ids = [message["id"] for message in messages]
+    assert ids == sorted(ids), ids
+    assert messages[-1]["content"] == "还在吗", messages[-1]
+
+    async with async_session() as db:
+        await mark_dm_read(db, "1_41", 1, last_read_message_id=ids[-1])
+        await db.commit()
+    async with async_session() as db:
+        unread = await dm_unread_map(db, ["1_41"], 1)
+    assert unread["1_41"]["unread_count"] == 0, unread
+
+
 async def test_endpoint_clears_the_sidebar_badge(migrated_db):
     """贴底时前端只发这一个请求：红数泡的来源（/dm/sessions 的 unread_count）要归零"""
     await _seed()

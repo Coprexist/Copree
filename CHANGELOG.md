@@ -29,6 +29,16 @@
 >
 
 ## [未发布]
+
+## [v1.0.0-preview.15] - 2026-12-20
+### 🐛 修复
+
+- 桌面安装包启动后登录接口 `GET /api/auth/me` 返回 500（`ModuleNotFoundError: No module named 'wave'`），SMTP 迁移告警 `No module named 'email.mime'`：后端以 `_MEIPASS/app` 下的源码文件运行，`Copree.spec` 只把 `backend/app` 作为 datas 复制，没有分析后端模块的导入，`wave`、`email.mime` 以及 `lxml`、`PyMuPDF` 等后端依赖未进入产物。`Copree.spec` 把 `backend` 与 `backend/app/_vendor` 加入 `pathex`，把 `app` 下全部模块列入 `hiddenimports`；`scripts/check_bundle.py` 按平台定位运行时目录。
+
+- 私信侧栏未读角标在进入会话后反复回到 1：好友申请附言与通过通知共享同一个 `created_at`，私信消息查询只按 `created_at` 排序，较旧的消息可能排在数组末尾，前端据此把已读位停在旧消息上，最新一条始终未读。`app/chat/dm.py` 的排序增加 `DMMessage.id` 兜底（`before_id` 与 `after_id` 游标一致）；`ChatView` 取消息 id 最大值作为已读目标、最小值作为分页边界；`test_dm_mark_read.py` 增加相同时间戳消息的回归用例。
+
+- macOS 启动器的随包 Python 运行时改放 `Contents/MacOS/python`：原先注入到 `Contents/Frameworks/python` 会占用 PyInstaller bootloader 加载 Python 共享库的路径，启动器在 `dlopen` 阶段报 `Failed to load Python shared library`。`host._bundled_interpreter_candidates()` 优先检查随包运行时目录，再检查裸解释器路径。
+
 ### 🔧 变更
 
 - 桌面启动器在 Windows 上端口绑定失败后不再执行连接探测：移除 `_port_in_use` 与把 WSAEACCES 改判为端口占用的分支，`_port_error_message` 按错误码输出说明。WSAEACCES（10013）的说明同时包含「已被占用」与「系统保留/禁止访问」两种原因；`check_launcher.py` 增加该错误码的断言。
@@ -39,11 +49,13 @@
 
 ### 📝 文档与工程
 
-- 桌面产物改为在 PyInstaller 完成后由 `scripts/inject_runtime.py` 把 `runtime/python` 原样复制到 `_MEIPASS/python`，Windows、Linux、macOS 共用同一注入步骤；`Copree.spec` 只负责 PyInstaller 配置。macOS 的 `Verify GUI bundle` 同时运行 `scripts/check_bundle.py`。
+- 桌面产物改为在 PyInstaller 完成后由 `scripts/inject_runtime.py` 把 `runtime/python` 原样复制到产物：Windows 与 Linux 为 `_MEIPASS/python`，macOS 为 `Contents/MacOS/python`；`Copree.spec` 只负责 PyInstaller 配置。macOS 的 `Verify GUI bundle` 同时运行 `scripts/check_bundle.py`。
 
-- `scripts/check_bundle.py` 加载产物根目录的 `_tkinter` 扩展，在 `TCL_LIBRARY` 指向产物内 `_tcl_data` 后初始化 Tcl 解释器，核对 `info patchlevel` 与 `init.tcl` 要求的版本、`info library` 所在目录；同时检查 Tcl 共享库存在，以及随包运行时的 Python 共享库未与根目录同名。
+- `scripts/check_bundle.py` 加载产物内的 `_tkinter` 扩展（Windows 在根目录，Linux 与 macOS 在 `python3.x/lib-dynload`），在 `TCL_LIBRARY` 指向产物内 `_tcl_data` 后初始化 Tcl 解释器，核对 `info patchlevel` 与 `init.tcl` 要求的版本、`info library` 所在目录；同时检查 Tcl 共享库存在，以及随包运行时的 Python 共享库未与根目录同名。
 
 - `release.py verify --site` 要求响应为包含 `current` / `latest` 的 JSON；`--site` 取不到、返回网页或响应结构不符时将该检查记为失败，并说明该参数应指向已部署的 Copree 实例。`docs/dev/release.md` 的命令示例改用实例地址，并补充 `RELEASE_DISPATCH_TOKEN` 的轮换命令与 Tag Gate 失败时的 error 输出。
+
+- 三平台构建在 `Verify GUI bundle` 阶段运行 `Copree --backend-smoke`：冻结产物在无界面模式下导入 `server_core` 与 `app` 下全部业务模块，并验证登录导入链 `auth_scheme_of` 与二维码生成；任一模块导入失败时构建失败。
 
 ### 📦 依赖更新
 

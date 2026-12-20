@@ -99,7 +99,7 @@ AI 原本就有独立目录 `data/agents/{agent_id}/`（代码里一直叫它"AI
 | 构建号 | 20261201 |
 | 归档形态 | `install_only_stripped`：不含测试套件、头文件、静态库与调试符号，标准库与扩展模块齐全 |
 | 仓库内落位 | `runtime/python/`（`.gitignore` 排除） |
-| 产物内落位 | `_MEIPASS/python/`；onedir 布局下 `_MEIPASS` 即 Windows 的 `_internal` |
+| 产物内落位 | Windows 与 Linux：`_MEIPASS/python/`；macOS：`Contents/MacOS/python/`（`_MEIPASS/python` 是 PyInstaller 加载 Python 共享库的路径） |
 | 校验 | 四平台 SHA256 锁在脚本常量里 |
 | 平台 | `windows-x64` / `linux-x64` / `macos-arm64` / `macos-x64` |
 
@@ -118,7 +118,8 @@ AI 原本就有独立目录 `data/agents/{agent_id}/`（代码里一直叫它"AI
 | 平台 | 产物内路径 |
 |---|---|
 | Windows | `_MEIPASS/python/python.exe` |
-| Linux / macOS | `_MEIPASS/python/bin/python3` |
+| Linux | `_MEIPASS/python/bin/python3` |
+| macOS | `Contents/MacOS/python/bin/python3` |
 
 运行时缺失时打包照常完成。`run_script` 在启动期不注册，日志留一行原因；调用方不会遇到
 导入失败，也不会出现以 exe 充当解释器的情况。环境变量 `COPREE_PYTHON` 可覆盖解释器路径，

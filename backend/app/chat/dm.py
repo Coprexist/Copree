@@ -764,12 +764,12 @@ async def _get_messages(db: AsyncSession, session_id: str, limit: int = 50,
     query = select(DMMessage).where(DMMessage.session_id == session_id)
     if before_id:
         query = query.where(DMMessage.id < before_id)
-        query = query.order_by(DMMessage.created_at.desc())
+        query = query.order_by(DMMessage.created_at.desc(), DMMessage.id.desc())
     elif after_id:
         query = query.where(DMMessage.id > after_id)
-        query = query.order_by(DMMessage.created_at.asc())
+        query = query.order_by(DMMessage.created_at.asc(), DMMessage.id.asc())
     else:
-        query = query.order_by(DMMessage.created_at.desc())
+        query = query.order_by(DMMessage.created_at.desc(), DMMessage.id.desc())
     query = query.limit(limit)
 
     result = await db.execute(query)

@@ -142,12 +142,14 @@ def _bundled_interpreter_candidates() -> list[Path]:
     roots += [exe_dir, exe_dir / "_internal"]
     names = ["python.exe", "python3.exe"] if os.name == "nt" else ["python3", "python"]
     out: list[Path] = []
+    # 优先检查随包运行时目录：Windows/Linux 是 _MEIPASS/python，macOS 是
+    # Contents/MacOS/python。macOS 的 _MEIPASS/python 是 PyInstaller bootloader 加载
+    # Python 共享库的路径，不能当解释器；裸的 root/python 候选因此放在运行时目录之后。
+    for root in roots:
+        out.append(root / "python" / ("python.exe" if os.name == "nt" else "bin/python3"))
     for root in roots:
         for name in names:
             out.append(root / name)
-        # 正式布局：scripts/python_runtime.py 把运行时放到 runtime/python，
-        # PyInstaller 的 datas 再把它铺到 _MEIPASS/python（Windows 是 python.exe，其余是 bin/python3）
-        out.append(root / "python" / ("python.exe" if os.name == "nt" else "bin/python3"))
     return out
 
 
