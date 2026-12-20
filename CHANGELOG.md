@@ -29,6 +29,25 @@
 >
 
 ## [未发布]
+### 🔧 变更
+
+- 桌面启动器在 Windows 上端口绑定失败后不再执行连接探测：移除 `_port_in_use` 与把 WSAEACCES 改判为端口占用的分支，`_port_error_message` 按错误码输出说明。WSAEACCES（10013）的说明同时包含「已被占用」与「系统保留/禁止访问」两种原因；`check_launcher.py` 增加该错误码的断言。
+
+### 🧹 清理
+
+- 删除主仓遗留的 `Copree.spec`。启动器代码与打包配置由 `Copree-Releases` 维护，主仓副本缺少 `gui_app` 等条目，且与发布仓的运行时处理不一致。
+
+### 📝 文档与工程
+
+- 桌面产物改为在 PyInstaller 完成后由 `scripts/inject_runtime.py` 把 `runtime/python` 原样复制到 `_MEIPASS/python`，Windows、Linux、macOS 共用同一注入步骤；`Copree.spec` 只负责 PyInstaller 配置。macOS 的 `Verify GUI bundle` 同时运行 `scripts/check_bundle.py`。
+
+- `scripts/check_bundle.py` 加载产物根目录的 `_tkinter` 扩展，在 `TCL_LIBRARY` 指向产物内 `_tcl_data` 后初始化 Tcl 解释器，核对 `info patchlevel` 与 `init.tcl` 要求的版本、`info library` 所在目录；同时检查 Tcl 共享库存在，以及随包运行时的 Python 共享库未与根目录同名。
+
+- `release.py verify --site` 要求响应为包含 `current` / `latest` 的 JSON；`--site` 取不到、返回网页或响应结构不符时将该检查记为失败，并说明该参数应指向已部署的 Copree 实例。`docs/dev/release.md` 的命令示例改用实例地址，并补充 `RELEASE_DISPATCH_TOKEN` 的轮换命令与 Tag Gate 失败时的 error 输出。
+
+### 📦 依赖更新
+
+- 桌面启动器依赖锁定为 `customtkinter==5.2.2`、`darkdetect==0.8.0`、`pystray==0.19.5`、`Pillow==11.1.0`、`pyinstaller==6.22.3`、`pyinstaller-hooks-contrib==2026.11`。此前 `gui-requirements.txt` 只写最低版本，CI 解析到 customtkinter 6.0.0，与本地界面验收使用的 5.2.2 不一致。
 
 ## [v1.0.0-preview.14] - 2026-12-20
 ### 🐛 修复

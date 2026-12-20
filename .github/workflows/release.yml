@@ -44,16 +44,25 @@ jobs:
       - name: 通知发布仓构建三平台
         env:
           TOKEN: ${{ secrets.RELEASE_DISPATCH_TOKEN }}
+          VERSION: ${{ steps.version.outputs.version }}
         shell: bash
         run: |
           set -euo pipefail
           if [ -z "${TOKEN:-}" ]; then
-            echo "::error::缺少 RELEASE_DISPATCH_TOKEN：需要一个能对 Coprexist/Copree-Releases 发起 repository_dispatch 的 PAT"
+            echo "::error::缺少 RELEASE_DISPATCH_TOKEN：需要一个能对 Coprexist/Copree-Releases 发起 repository_dispatch 的 PAT；轮换方法见 docs/dev/release.md"
             exit 1
           fi
-          curl -fsS -X POST \
+          payload=$(python3 -c 'import json, os; print(json.dumps({"event_type": "release", "client_payload": {"tag": "v" + os.environ["VERSION"]}}))')
+          body=$(mktemp)
+          trap 'rm -f "$body"' EXIT
+          code=$(curl -sS -o "$body" -w '%{http_code}' -X POST \
             -H "Authorization: Bearer $TOKEN" \
             -H "Accept: application/vnd.github+json" \
             https://api.github.com/repos/Coprexist/Copree-Releases/dispatches \
-            -d "{\"event_type\":\"release\",\"client_payload\":{\"tag\":\"v${{ steps.version.outputs.version }}\"}}"
-          echo "已通知发布仓构建 v${{ steps.version.outputs.version }}"
+            -d "$payload") || code="000"
+          if [ "$code" != "204" ]; then
+            echo "::error title=通知发布仓失败（HTTP $code）::RELEASE_DISPATCH_TOKEN 鉴权失败或权限不足。先运行 python scripts/release.py resume 完成本次发布，再按 docs/dev/release.md 轮换 secret。"
+            cat "$body" >&2
+            exit 1
+          fi
+          echo "已通知发布仓构建 v${VERSION}"

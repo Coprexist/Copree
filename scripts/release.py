@@ -296,6 +296,39 @@ def _get_json(url: str, *, api: bool = False) -> dict | list:
         return json.loads(resp.read().decode())
 
 
+def _check_site(site: str, version: str, problems: list[str]) -> None:
+    """核对已部署的 Copree 实例的 update-status 响应。"""
+    url = site.rstrip("/") + "/api/system/update-status"
+    try:
+        payload = _get_json(url)
+    except urllib.error.URLError as exc:
+        message = f"站点 update-status 取不到：{url}（{exc}）"
+        print(f"{_BAD} {message}")
+        problems.append(message)
+        return
+    except ValueError:
+        message = (
+            f"站点 update-status 返回的不是 JSON：{url}。"
+            "--site 应指向已部署的 Copree 实例；官网 coprexist.com 是静态站，不提供该接口。"
+        )
+        print(f"{_BAD} {message}")
+        problems.append(message)
+        return
+    if not isinstance(payload, dict) or "current" not in payload or "latest" not in payload:
+        message = f"站点 update-status 返回结构缺少 current / latest：{url}"
+        print(f"{_BAD} {message}")
+        problems.append(message)
+        return
+    current = payload.get("current")
+    latest = payload.get("latest")
+    print(f"{_OK} 站点 update-status：当前 {current} / 最新 {latest}")
+    if latest != version:
+        print(
+            f"{_WARN} 站点 latest 不是 {version}（服务端缓存 TTL 1 小时；"
+            "可在管理面板执行立即检查）"
+        )
+
+
 def cmd_verify(args: argparse.Namespace) -> int:
     version = args.version or read_version()
     tag = f"v{version}"
@@ -331,13 +364,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
         print(f"{_BAD} latest 指向 {latest.get('tag_name')}")
 
     if args.site:
-        try:
-            payload = _get_json(args.site.rstrip("/") + "/api/system/update-status")
-        except (urllib.error.URLError, ValueError) as e:
-            print(f"{_WARN} 站点 update-status 取不到：{e}")
-        else:
-            print(f"{_WARN if payload else _BAD} 站点 update-status：当前 "
-                  f"{payload.get('current')} / 最新 {payload.get('latest')}")
+        _check_site(args.site, version, problems)
 
     if problems:
         print("\n还没齐：")
@@ -351,11 +378,11 @@ def cmd_verify(args: argparse.Namespace) -> int:
 def cmd_resume(args: argparse.Namespace) -> int:
     """对当前版本重新发起一次发布仓构建。
 
-    为什么要有它：推 tag 之后主仓的 Release Tag Gate 会用 RELEASE_DISPATCH_TOKEN 通知
-    发布仓。那个 secret 只能写不能读，过期或轮换之后**没有任何地方会报错**——tag 推上去了，
-    构建请求没发出去，Actions 里只有一条红。重跑那条 workflow 只会再失败一次（token 没变），
-    所以最短的补救路径就是这条命令：直接调发布仓的 repository_dispatch，不必记 API 与
-    payload 的结构。
+    推 tag 之后主仓的 Release Tag Gate 会用 RELEASE_DISPATCH_TOKEN 通知发布仓。secret 只能
+    写不能读，过期或轮换之后 Tag Gate 的 dispatch 步骤会失败，构建请求没有发出。重跑那条
+    workflow 只会再失败一次（token 没变），最短的补救路径是这条命令：直接调发布仓的
+    repository_dispatch，不必记 API 与 payload 的结构。secret 的轮换方法见
+    docs/dev/release.md。
 
     发布仓还有一条定时轮询做兜底，但它依赖 GitHub 的 schedule 调度——实测可能长时间不触发
     （2026-12-02 连续多个 cron 点都没跑），所以不能把它当成发版的唯一保障。
@@ -410,7 +437,7 @@ def main() -> int:
 
     verify = sub.add_parser("verify", parents=[common], help="发布后核对产物、latest 与站点版本")
     verify.add_argument("--repo", default=RELEASE_REPO, help=f"发布仓（默认 {RELEASE_REPO}）")
-    verify.add_argument("--site", help="站点地址，如 https://coprexist.com（可选）")
+    verify.add_argument("--site", help="已部署的 Copree 实例地址，如 http://127.0.0.1:5228（可选）")
     verify.set_defaults(func=cmd_verify)
 
     resume = sub.add_parser("resume", parents=[common], help="对当前版本重新发起发布仓构建（补发用）")

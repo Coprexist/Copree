@@ -17,7 +17,8 @@
 
     python scripts/release.py archive            # 把 [未发布] 归档成 ## [vX] - 日期
     python scripts/release.py tag --push         # 打注释 tag 并推主仓
-    python scripts/release.py verify --site https://coprexist.com   # 发布后核对
+    python scripts/release.py verify                       # 发布后核对产物与 latest
+    python scripts/release.py verify --site <Copree 实例地址>   # 可选：同时核对站点更新提示
     python scripts/release.py resume             # dispatch 失败时补发一次发布仓构建
     python scripts/release.py version            # 只打印 app_version（CI 与脚本取用）
 
@@ -138,10 +139,10 @@ GitHub 会自动停掉 `schedule`，需要去 Actions 页重新启用。
 
 1. Release 里有**三个**平台的产物，且都不是 0 字节；
 2. `latest` 指向新 tag（stable 渠道会跳过 draft / prerelease）；
-3. 站点 `GET /api/system/update-status` 报告的新版本就是它（服务端缓存 TTL 1 小时，不必立刻刷）；
+3. 已部署的 Copree 实例 `GET /api/system/update-status` 报告的新版本就是它（服务端缓存 TTL 1 小时，不必立刻刷）。`--site` 只接受 Copree 实例；官网静态站 `coprexist.com` 不提供该接口，返回网页 HTML。
 4. README 的下载链接用的是 `/releases/latest`，不是写死版本号。
 
-`verify` 覆盖前三项；第四项靠人看一眼。
+`verify` 在未指定 `--site` 时覆盖前两项，指定 `--site` 后同时覆盖第三项；第四项靠人看一眼。
 
 ## 红了怎么读
 
@@ -151,7 +152,8 @@ GitHub 会自动停掉 `schedule`，需要去 Actions 页重新启用。
 | 发布仓构建红在 `UnicodeEncodeError` | Windows 控制台是 cp1252，print 中文炸 | 打包脚本已给 stdout/stderr 套 UTF-8；新增 print 别绕过那一层 |
 | 产物 0 字节或缺平台 | 某平台打包步骤失败但 Release 仍创建 | 看那个 job 的 failed step，修好后删 Release 重发 |
 | `latest` 没换 | Release 还是 draft/prerelease，或发布失败 | 确认已 publish；stable 渠道会跳过 prerelease |
-| 打了 tag 但没有构建 | dispatch token 失效（Tag Gate 红在 `curl: 401`） | `python scripts/release.py resume`；不要等兜底轮询（见上文实测） |
+| 打了 tag 但没有构建 | dispatch token 失效（Tag Gate 的 dispatch 步骤报 HTTP 401） | 先用 `python scripts/release.py resume` 完成本次发布；再轮换 secret：`gh secret set RELEASE_DISPATCH_TOKEN -R Coprexist/Copree --body <新 PAT>`，PAT 需对 `Coprexist/Copree-Releases` 有 `contents: write` 权限。不要等兜底轮询（见上文实测） |
+| 站点 update-status 返回网页 HTML | `--site` 指向了官网静态站 `coprexist.com` 或其他非 Copree 地址 | 改为已部署的 Copree 实例地址 |
 | 站点仍报旧版本 | 服务端 1 小时 TTL 缓存 | 等，或「管理面板 → 通用 → 立即检查」（有 120 秒节流） |
 
 ## 不要做的事
