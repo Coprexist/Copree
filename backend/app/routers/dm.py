@@ -21,6 +21,7 @@ from app.chat.dm import (
     set_dm_dnd,
     cancel_dm_dnd,
 )
+from app.chat.unread import dm_read_state
 
 logger = logging.getLogger(__name__)
 
@@ -169,8 +170,10 @@ async def mark_dm_read_endpoint(
 ):
     """推进当前用户在该私信会话中的已读位（与群聊 /groups/{id}/read 对称）。
 
-    body.last_read_message_id 不传时取会话当前最大消息 id。
+    body.last_read_message_id 不传时把已读位推进到请求时的会话最大消息 id。
     传入的消息不属于该会话时返回 400。
+    返回本次新标记 read_at 的对方消息条数，以及服务端事务内计算的最新已读状态：
+    unread_count、first_unread_message_id、last_read_message_id 与 last_message_id。
     """
     try:
         read_count = await mark_dm_read(
@@ -181,7 +184,8 @@ async def mark_dm_read_endpoint(
         )
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
-    return {"ok": True, "read_count": read_count}
+    state = await dm_read_state(db, session_id, current_user["user_id"])
+    return {"ok": True, "read_count": read_count, **state}
 
 
 @router.post("/dm/{session_id}/messages", status_code=status.HTTP_201_CREATED)

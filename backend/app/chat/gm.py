@@ -569,7 +569,7 @@ async def get_gm_messages(
 
     if after_time:
         query = query.where(Message.created_at > after_time)
-        query = query.order_by(desc(Message.created_at))
+        query = query.order_by(desc(Message.created_at), desc(Message.id))
     elif before_id:
         # 贴着游标往前一页（游标方向 = 翻旧消息）：必须按 id 倒序，取的才是「紧贴游标的 20 条」。
         # 少了这个 order_by，SQL 给的是物理顺序（≈最早的一批），于是翻到顶加载出来的是几个月前
@@ -1324,7 +1324,8 @@ async def get_unread_info(
         Message.id > (read_pos or 0),
         ~((Message.sender_type == "human") & (Message.sender_id == user_id)),
     )
-    unread_result = await db.execute(unread_query.order_by(Message.created_at.desc()))
+    # 同时间戳消息以 id 兜底：最近未读与前端按 id 计算的未读区间使用同一顺序。
+    unread_result = await db.execute(unread_query.order_by(Message.created_at.desc(), Message.id.desc()))
     unread_messages = unread_result.scalars().all()
 
     unread_count = unread_info["unread_count"]

@@ -29,6 +29,7 @@ node scripts/check-agent-endpoint.mjs   # 外驻 MCP 地址与生效外驻判定
 node scripts/check-service-status.mjs
 node scripts/check-request-policy.mjs
 node scripts/check-unread-viewport.mjs
+node scripts/check-read-state.mjs   # 已读快照、消息边界与实时消息关系
 node scripts/check-dnd.mjs          # 免打扰到期判定、红点与未读合计口径
 node scripts/check-scroll-anchoring.mjs
 node scripts/check-chat-input.mjs
@@ -103,6 +104,11 @@ en 少一个键、ja 少一个 `{count}` 都不会崩、不会报错，只在某
 主线移动或消失时，淡色残留线保留移动前的位置。未读提示只在未读线目标消息不在消息区可见范围内时出现：线在消息区可见范围上方时显示「距未读线还有 N 条消息」，
 N 按消息区可见范围边缘与线目标的消息索引差计算，最小为 1；线在下方时显示「下方有未读消息」，不显示条数；首条未读未加载时显示「上方有未读消息」。
 滚动回调不读 DOM 矩形，也不写 React 状态；`useUnreadLine` 在滚动停止 120 毫秒后结算一次。消息区可见范围以消息滚动容器为基准，由 scrollTop 与 clientHeight 扣除顶部悬浮头部、提示条与底部悬浮输入区得到；消息可见高度达到自身高度与消息区可见高度较小值的一半（长消息按覆盖消息区一半以上计算）并停留满 500 毫秒后离开可见范围才打勾，消息区位于底部时停留满 500 毫秒即打勾。未读提示胶囊右侧提供清空按钮 ×：点击后本次入场未读区间全部标为已看，收起提示与主线并保留残留线，不滚动消息区；切换会话后重置。改动这些规则前运行这道闸。
+
+前端有一条 **会话已读状态闸**（`frontend/scripts/check-read-state.mjs`）：
+已读状态纯逻辑（`utils/chatReadState.ts`）按断言表钉住消息 id 边界、服务端已读快照解析、过期快照拒绝、实时消息新旧分类与已读目标合并。
+消息 id 边界取有效消息的最小值与最大值，负数的临时消息不参与；实时消息 id 小于会话最后消息 id 时忽略，等于时只更新预览、不增加未读。
+已读接口返回 `unread_count`、`first_unread_message_id`、`last_read_message_id` 与 `last_message_id` 权威快照；完整契约见 `docs/dev/read_state.md`。改动这些规则前运行这道闸。
 
 前端有一条 **免打扰与未读呈现闸**（`frontend/scripts/check-dnd.mjs`）：
 免打扰判定（`utils/dnd.ts`）按到期时间判断，字段非空不等于生效；群看 `dnd_until`，私信看 `my_dnd_until`。

@@ -32,6 +32,7 @@ from app.chat.gm import (
     get_unread_info,
     mark_group_read,
 )
+from app.chat.unread import group_read_state
 from app.chat.delivery import (
     set_group_dnd,
     cancel_group_dnd,
@@ -751,8 +752,10 @@ async def mark_read(
 ):
     """推进当前用户在该群的已读位。
 
-    body.last_read_message_id 不传时取该群当前最大消息 id。
+    body.last_read_message_id 不传时把已读位推进到请求时的群内最大消息 id。
     传入的消息不属于该群时返回 400。
+    返回是否更新成功，以及服务端事务内计算的最新已读状态：
+    unread_count、first_unread_message_id、last_read_message_id 与 last_message_id。
     """
     try:
         updated = await mark_group_read(
@@ -763,7 +766,8 @@ async def mark_read(
         )
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
-    return {"ok": True, "updated": updated}
+    state = await group_read_state(db, group_id, current_user["user_id"])
+    return {"ok": True, "updated": updated, **state}
 
 
 # ---------- 联邦共享控制（v0.2.0: 群主/AI制作者按群控制） ----------

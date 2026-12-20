@@ -144,7 +144,13 @@ async def test_group_read_endpoint_partial_monotonic_and_validation(migrated_db)
         read = await client.post(
             "/groups/100/read", json={"last_read_message_id": ids[2]}, headers=headers,
         )
-        assert read.status_code == 200 and read.json() == {"ok": True, "updated": True}, read.text
+        assert read.status_code == 200, read.text
+        read_body = read.json()
+        assert read_body["ok"] is True and read_body["updated"] is True, read_body
+        assert read_body["unread_count"] == 1, read_body
+        assert read_body["first_unread_message_id"] == ids[3], read_body
+        assert read_body["last_read_message_id"] == ids[2], read_body
+        assert read_body["last_message_id"] == ids[3], read_body
 
         partial = await client.get("/groups/100/unread", headers=headers)
         body = partial.json()
@@ -169,7 +175,13 @@ async def test_group_read_endpoint_partial_monotonic_and_validation(migrated_db)
 
         # 不传 body 时推进到该群当前最大消息 id
         full = await client.post("/groups/100/read", headers=headers)
-        assert full.status_code == 200 and full.json()["updated"] is True
+        assert full.status_code == 200, full.text
+        full_body = full.json()
+        assert full_body["updated"] is True, full_body
+        assert full_body["unread_count"] == 0, full_body
+        assert full_body["first_unread_message_id"] is None, full_body
+        assert full_body["last_read_message_id"] == ids[3], full_body
+        assert full_body["last_message_id"] == ids[3], full_body
         after_full = await client.get("/groups/100/unread", headers=headers)
         assert after_full.json()["unread_count"] == 0
         assert after_full.json()["first_unread_message_id"] is None
@@ -266,7 +278,12 @@ async def test_dm_read_endpoint_partial_monotonic_and_validation(migrated_db):
             "/dm/1_41/read", json={"last_read_message_id": ids[3]}, headers=headers,
         )
         assert read.status_code == 200, read.text
-        assert read.json() == {"ok": True, "read_count": 2}
+        read_body = read.json()
+        assert read_body["ok"] is True and read_body["read_count"] == 2, read_body
+        assert read_body["unread_count"] == 1, read_body
+        assert read_body["first_unread_message_id"] == ids[4], read_body
+        assert read_body["last_read_message_id"] == ids[3], read_body
+        assert read_body["last_message_id"] == ids[4], read_body
 
         sessions = (await client.get("/dm/sessions", headers=headers)).json()
         s = next(x for x in sessions if x["session_id"] == "1_41")
@@ -292,7 +309,12 @@ async def test_dm_read_endpoint_partial_monotonic_and_validation(migrated_db):
         # 不传 body 时推进到该会话当前最大消息 id
         full = await client.post("/dm/1_41/read", headers=headers)
         assert full.status_code == 200
-        assert full.json()["ok"] is True and full.json()["read_count"] == 1
+        full_body = full.json()
+        assert full_body["ok"] is True and full_body["read_count"] == 1, full_body
+        assert full_body["unread_count"] == 0, full_body
+        assert full_body["first_unread_message_id"] is None, full_body
+        assert full_body["last_read_message_id"] == ids[4], full_body
+        assert full_body["last_message_id"] == ids[4], full_body
         sessions = (await client.get("/dm/sessions", headers=headers)).json()
         s = next(x for x in sessions if x["session_id"] == "1_41")
         assert s["unread_count"] == 0

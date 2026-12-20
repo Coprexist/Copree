@@ -24,9 +24,10 @@ import { clearDraft } from '../utils/draftStorage'
 import type { Message } from '../types/chat'
 import { applyMessageRevoked, replyIdToSend, resolveDraftReply, resolveReply, type ReplyPreview } from '../utils/replyPreview'
 import { isOwnUnreadMessage } from '../utils/unreadViewport'
+import { messageIdBounds } from '../utils/chatReadState'
 import { useT } from '../i18n/I18nContext'
 import { tryOpenWorldWindow } from '../utils/worldView'
-import {  onKeyboardChange } from '../utils/tauri'
+import { onKeyboardChange } from '../utils/tauri'
 import { useAttachmentUpload } from '../hooks/useAttachmentUpload'
 import { AttachmentChips, DropMask } from './AttachmentChips'
 
@@ -238,30 +239,21 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
     liveUnseenRef.current = next
     setLiveUnseenIds(next)
   }, [])
-  // 会话边界（最早/最新一条的 id）只有一份真相：messages 中 id 的最小值与最大值。
-  // 这两个 ref 只是它的镜像，**只由下面那个同步 effect 写** —— 供哨兵和渲染之外的地方（断线补漏、
-  // 卸载时存已读位）同步读取。
-  // 以前是每个分页各自改游标：往上翻一页会把 newest 拽成那一页的末条（「会话最新」直接退到一周前），
-  // 于是断线补漏从一周前开始补、卸载时 lastRead 也写成一周前——下次进来又照着它定位。
+  // 会话边界（最早/最新一条的 id）只有一份来源：messageIdBounds 对有效消息 id 取最小与最大值。
+  // 这两个 ref 只是它的镜像，只由下面这个同步 effect 写，供哨兵、断线补漏与离开会话收尾同步读取。
+  // 以前每个分页各自改游标：往上翻一页会把 newest 拽成那一页的末条，断线补漏与卸载时的已读位
+  // 也跟着退到旧位置。
+  const messageBounds = useMemo(() => messageIdBounds(messages), [messages])
   const newestIdRef = useRef<number | null>(null)
   const oldestIdRef = useRef<number | null>(null)
   const typingRef = useRef(false)                       // 当前是否正在输入中，避免重复发送 typing 消息
 
-  // 两端 id 取消息集合的最小值与最大值，不依赖数组首尾：相同 created_at 的消息在展示顺序里
-  // 可能不按 id 排列，已读位与分页游标必须指向 id 上真正最旧/最新的一条。
+  // 分页游标、断线补漏起点与会话最新消息共用同一份边界。
   useEffect(() => {
-    if (messages.length === 0) return
-    let oldest = messages[0].id
-    let newest = oldest
-    for (const m of messages) {
-      if (m.id < oldest) oldest = m.id
-      if (m.id > newest) newest = m.id
-    }
-    oldestIdRef.current = oldest
-    newestIdRef.current = newest
-  }, [messages])
+    oldestIdRef.current = messageBounds.oldestId
+    newestIdRef.current = messageBounds.newestId
+  }, [messageBounds])
 
-  // 移动端键盘弹出时滚动到输入框位置（visualViewport API，比 setTimeout 更精确）
   // 移动端键盘弹出时滚动到输入框位置（visualViewport API，比 setTimeout 更精确）
   useEffect(() => {
     if (window.innerWidth >= 768 || !window.visualViewport) return
@@ -635,8 +627,8 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
       if (mode === 'initial') {
         loadedConversationRef.current = conversationKey(conversationType, conversationId)
         // 首屏最新一条作为未读区间上界的兜底：列表接口未返回 last_message_id 时，
-        // 仍能让未读线覆盖首屏已加载的全部未读消息。
-        const latestId = fetched.length > 0 ? fetched[fetched.length - 1].id : null
+        // 仍能让未读线覆盖首屏已加载的全部未读消息。取 id 最大值，不依赖数组末项。
+        const latestId = messageIdBounds(fetched).newestId
         if (latestId != null) {
           setEntryUnread((prev) => {
             if (!prev || prev.lastUnreadId >= latestId) return prev
@@ -932,8 +924,9 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
       cancelled = true
       stopUnreadWatch?.()
       setOpenedConversation(null)
-      // 离开会话时恢复本地未读：入场后未看到的消息计入未读；
-      // 页面从未可见导致入场未读未自动标读时，入场未读一并恢复。
+      // 离开会话时恢复本地未读，只处理服务端尚未确认的部分：页面始终不可见导致入场未读
+      // 没有自动标读，或入场后未看到且尚未上报已读的实时消息。已经上报的已读由服务端快照校正；
+      // 上报失败或响应缺少快照时，useReadCursor 重拉会话列表。
       const live = liveUnseenRef.current
       const entry = entryUnreadRef.current
       const entryPending = entry != null && !autoReadDoneRef.current
@@ -989,18 +982,17 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
     markConversationRead(conversationType, conversationId)
   }, [reading, liveUnseenIds.length, conversationType, conversationId])
 
-  // 贴底跟随期间收到新消息或回到最新时，把已读游标延迟上报到最新一条；
-  // 合并窗口内的多次触发只发送一个请求，目标取最大消息 id。
-  const newestId = messages.length > 0
-    ? messages.reduce((max, m) => (m.id > max ? m.id : max), 0)
-    : null
+  // 贴底跟随期间收到新消息或回到最新时，把已读游标延迟上报到客户端已知最新一条；
+  // 合并窗口内的多次触发只发送一个请求，目标取最大消息 id；服务端已确认的更大已读位会跳过本次上报。
+  const newestId = messageBounds.newestId
   useEffect(() => {
     if (!reading || newestId == null) return
     markRead(newestId)
   }, [reading, newestId, markRead])
 
-  // 打开会话即标读：页面可见且首屏加载完成后，把本人已读位推进到当前最新一条，
-  // 不要求先滚到底部。页面不可见时不标，切回前台时补一次；之后的新消息仍由贴底逻辑标记。
+  // 打开会话即标读：页面可见且首屏加载完成后，请求服务端把本人已读位推进到请求时的最新一条，
+  // 不要求先滚到底部，也不依赖客户端已加载消息的末项。页面不可见时不标，切回前台时补一次；
+  // 之后的新消息仍由贴底逻辑上报。成功响应的权威快照会覆盖会话列表未读。
   // 未读快照与未读线保留到本次会话结束，供回看时定位。
   useEffect(() => {
     if (!conversationId || loadingState !== null || messages.length === 0 || loadFailed) return
@@ -1011,8 +1003,7 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
       if (autoReadDoneRef.current || !isPageVisible()) return
       autoReadDoneRef.current = true
       document.removeEventListener('visibilitychange', mark)
-      const target = newestIdRef.current
-      if (target != null) markRead(target, true)
+      markRead(null, true)
     }
     mark()
     if (autoReadDoneRef.current) return

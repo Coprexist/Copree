@@ -169,7 +169,13 @@ async def test_endpoint_clears_the_sidebar_badge(migrated_db):
         assert before.json()[0]["unread_count"] == 2, before.text
 
         read = await client.post("/dm/1_41/read", headers=_token(1, "人类"))
-        assert read.status_code == 200 and read.json()["read_count"] == 2, read.text
+        assert read.status_code == 200, read.text
+        read_body = read.json()
+        assert read_body["read_count"] == 2, read_body
+        assert read_body["unread_count"] == 0, read_body
+        assert read_body["first_unread_message_id"] is None, read_body
+        assert read_body["last_read_message_id"] == read_body["last_message_id"], read_body
+        assert read_body["last_message_id"] is not None, read_body
 
         after = await client.get("/dm/sessions", headers=_token(1, "人类"))
         assert after.json()[0]["unread_count"] == 0, after.text
@@ -185,3 +191,69 @@ async def test_endpoint_rejects_outsiders(migrated_db):
     async with _client("198.18.0.32") as client:
         r = await client.post("/dm/1_41/read", headers=_token(99, "路人"))
     assert r.status_code == 400 and "无权" in r.json()["detail"], r.text
+
+
+async def test_friend_request_accept_clears_tied_timestamp_unread(migrated_db):
+    """好友申请通过流程：附言与通过通知共用申请时间，打开会话后未读归零。
+
+    发起方向收件方发送附言，收件方通过后向发起方发送「好友申请已通过」。
+    两条消息 created_at 相同，发起方的未读只有最新那条通过通知。标读不传目标时，
+    服务端把已读位推进到请求时的会话最大消息 id，返回快照与侧栏列表都应清零。
+    """
+    from app.database import async_session
+    from db_reset import clear
+
+    async with async_session() as db:
+        await clear(db, "dm_messages", "dm_sessions", "friendships", "friendship_requests", "users")
+        await db.execute(text(
+            "INSERT INTO users (id, username, password_hash, type, role, is_active) VALUES "
+            "(1, '青柠', 'x', 'human', 'user', true), "
+            "(41, '浮生', 'x', 'human', 'user', true)"
+        ))
+        await db.commit()
+
+    async with _client("198.18.0.41") as client:
+        created = await client.post(
+            "/friends/requests",
+            json={"target_type": "human", "target_id": 41, "message": "喜欢我"},
+            headers=_token(1, "青柠"),
+        )
+        assert created.status_code == 201, created.text
+        request_id = created.json()["request_id"]
+
+        accepted = await client.post(
+            f"/friends/requests/{request_id}/accept", headers=_token(41, "浮生"),
+        )
+        assert accepted.status_code == 200, accepted.text
+
+        messages = (await client.get("/dm/1_41/messages", headers=_token(1, "青柠"))).json()
+        assert [m["id"] for m in messages] == sorted(m["id"] for m in messages), messages
+        assert [m["content"] for m in messages] == ["喜欢我", "🤝 好友申请已通过"], messages
+        assert messages[0]["created_at"] == messages[1]["created_at"], "两条消息共用申请时间"
+        notice_id = messages[-1]["id"]
+
+        sessions = (await client.get("/dm/sessions", headers=_token(1, "青柠"))).json()
+        session = next(s for s in sessions if s["session_id"] == "1_41")
+        assert session["unread_count"] == 1, session
+        assert session["first_unread_message_id"] == notice_id, session
+        assert session["last_message_id"] == notice_id, session
+
+        read = await client.post("/dm/1_41/read", headers=_token(1, "青柠"))
+        assert read.status_code == 200, read.text
+        body = read.json()
+        assert body["unread_count"] == 0, body
+        assert body["first_unread_message_id"] is None, body
+        assert body["last_read_message_id"] == notice_id, body
+        assert body["last_message_id"] == notice_id, body
+
+        sessions = (await client.get("/dm/sessions", headers=_token(1, "青柠"))).json()
+        session = next(s for s in sessions if s["session_id"] == "1_41")
+        assert session["unread_count"] == 0, session
+        assert session["first_unread_message_id"] is None, session
+
+        # 收件方通过申请时发送通过通知，回复即已读：自己的已读位推进到通知，
+        # 发起方发来的附言也落在已读位以内。发起方的标读不会改变对方的已读位。
+        peer_sessions = (await client.get("/dm/sessions", headers=_token(41, "浮生"))).json()
+        peer = next(s for s in peer_sessions if s["session_id"] == "1_41")
+        assert peer["unread_count"] == 0, peer
+        assert peer["first_unread_message_id"] is None, peer

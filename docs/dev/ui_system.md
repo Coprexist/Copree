@@ -665,7 +665,10 @@ cd frontend
   它让主线停在头部下方可见。虚拟列表下目标不在渲染窗口时，先按高度表滚动到该消息附近，渲染后对齐。
 - 未读快照来自会话列表接口的 `first_unread_message_id`、`last_message_id` 与 `unread_count`。
   进入会话时取一次快照并立即清除列表项的未读角标；当前打开且页面可见的会话不显示未读角标。
-  离开会话时，入场后到达且未被看到的实时消息恢复为本地未读。
+  离开会话时，只为服务端尚未确认的入场未读与未看到的实时消息恢复本地未读。
+- 已读接口返回服务端事务内计算的权威状态（`unread_count`、`first_unread_message_id`、`last_read_message_id`、`last_message_id`）。
+  前端按 `last_message_id` 丢弃过期快照，其余情况用快照覆盖列表项；响应缺少快照或请求失败时重拉会话列表。
+  实时消息按 id 与会话最后消息比较，同一条消息不重复累计未读。完整契约见 [read_state.md](./read_state.md)。
 - 未读线指向快照区间内最旧的未打勾消息。打勾集合只保存在内存中，切换会话时清空。
   消息区可见范围以消息滚动容器为基准：由容器的 scrollTop 与 clientHeight 扣除顶部悬浮头部、
   提示条与底部悬浮输入区得到。消息可见高度达到自身高度与消息区可见高度较小值的一半
@@ -682,7 +685,8 @@ cd frontend
   底部控件纵向排列：未读提示在上，回到底部按钮在下；存在实时未看消息时由「N 条新消息」按钮承担回到底部操作。
 - 已读游标由 `useReadCursor` 上报：每个会话只有一个 `last_read_message_id`，只前进不回退，
   同一时刻只有一个请求在途，800 毫秒内的多次触发合并为一次并取最大消息 id，切换会话或卸载时立即发出待发目标。
-  打开会话且页面可见时自动推进到当前最新；贴底跟随时随新消息推进；滚离底部时不推进。
+  打开会话且页面可见时自动标读请求不携带 `last_read_message_id`，由服务端推进到请求时的最新消息；
+  贴底跟随时随新消息按客户端已知最大消息 id 推进；滚离底部时不推进。
 
 ### 真实页面长什么样（控制台 → 对话日志）
 
@@ -845,7 +849,7 @@ import { SecretInput } from '../components/ui'
 - **弹窗与确认**：所有弹窗使用 `Dialog` / `Modal`；嵌套滚动锁与 ESC 由 `utils/dialogStack.ts` 统一管理；确认使用 `confirmAsync`，不调用原生 `confirm` / `alert` / `prompt`。
 - **全局提示与输入**：轻量提示走 `utils/toast.ts` 的 `notify` / `notifyOk` / `notifyFail`，`ToastHost` 挂在 `Layout`；需要用户输入走 `promptAsync`，对应 `PromptHost`；两者不阻塞页面。
 - **未读线与本地打勾**：未读线模型与断言在 `utils/unreadViewport.ts` 与 `scripts/check-unread-viewport.mjs`；实时可见判定、打勾与结算在 `components/chat/useUnreadLine.ts`；视觉在 `components/chat/UnreadLine.tsx`。线在视口上方时显示「距未读线还有 N 条消息」，线在下方时显示「下方有未读消息」，首条未读未加载时显示「上方有未读消息」。底部控件与「N 条新消息」、回到底部按钮纵向排列，回到底部按钮不被未读提示替换。
-- **已读游标**：`hooks/useReadCursor.ts` 负责合并与串行上报 `last_read_message_id`；本地未读状态在 `hooks/useChatLists.ts` 的 `openConversationUnread`、`restoreConversationUnread` 与 `markConversationRead` 中维护，阅读态在 `hooks/useReadingConversation.ts` 中拆分为打开状态与贴底跟随状态。
+- **已读状态**：`utils/chatReadState.ts` 提供消息 id 边界、服务端已读快照解析、快照覆盖判据、实时消息关系与已读目标合并，断言在 `scripts/check-read-state.mjs`；`hooks/useReadCursor.ts` 合并与串行上报已读目标并消费响应快照；`hooks/useChatLists.ts` 用 `applyReadSnapshot` 覆盖本地未读，`openConversationUnread`、`restoreConversationUnread` 与 `markConversationRead` 负责入场快照与本地即时清零；阅读态在 `hooks/useReadingConversation.ts` 中拆分为打开状态与贴底跟随状态。完整契约见 [read_state.md](./read_state.md)。
  - **免打扰与未读呈现**：判定唯一来源是 `utils/dnd.ts`（`isDndActive`、`isConversationMuted`、`unreadIndicator`、`totalUnread`），断言在 `scripts/check-dnd.mjs`。字段非空不等于生效：按到期时间判断，群看 `dnd_until`，私信看 `my_dnd_until`；取消后的哨兵值与过期时间不生效。免打扰会话只显示红点，不显示未读数字，不计入群聊/私信分组合计与浏览器标题未读；未读状态切换（顶栏、群设置、私信顶栏、私信设置）写回 `useChatLists`，共享列表与通知缓存同步更新。站内浮窗只在点名到个人时穿透群免打扰，`@all` 不穿透；免打扰私信不弹通知。后端列表与详情用 `active_until` 只返回未过期时间，私信永久免打扰落成 `2099-12-31`，取消写 `NULL`。
 - **鉴权与错误**：读取 token 只走 `api/baseUrl.ts` 的 `getAccessToken()`，请求头只走 `api/client.ts` 的 `authHeaders()`；错误文案统一用 `errorMessage(e)`，不读取 `e.response.data.detail`。
 
