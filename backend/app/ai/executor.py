@@ -319,8 +319,9 @@ async def _send_system_error(
 ) -> None:
     """发送分类系统错误通知给 AI 的 owner（走 DM）"""
     from app.models.dm import DMMessage, DMSession
+    from app.models.sender import SYSTEM_SENDER
 
-    SYSTEM_USER_ID = 0  # 硬编码：迁移保证 id=0 为系统用户
+    SYSTEM_USER_ID = SYSTEM_SENDER.sender_id
 
     from app.ai.error_catalog import render
 
@@ -357,7 +358,6 @@ async def _send_system_error(
                 "type": "new_dm_message",
                 "message": {
                     **dm_msg,
-                    "sender_name": "系统通知",
                     "is_system": True,
                 },
             })
@@ -371,7 +371,8 @@ async def _send_system_error(
 async def _send_system_error_notification(db, agent, content: str) -> None:
     """发送自定义系统通知（降级/余额不足等），走 DM 发给 AI 的 owner"""
     from app.models.dm import DMMessage, DMSession
-    SYSTEM_USER_ID = 0
+    from app.models.sender import SYSTEM_SENDER
+    SYSTEM_USER_ID = SYSTEM_SENDER.sender_id
     try:
         owner_id = agent.owner_id
         if not owner_id:
@@ -389,7 +390,6 @@ async def _send_system_error_notification(db, agent, content: str) -> None:
                 "type": "new_dm_message",
                 "message": {
                     **dm_msg,
-                    "sender_name": "系统通知",
                     "is_system": True,
                 },
             })

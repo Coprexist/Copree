@@ -22,6 +22,8 @@
 **语音与 LLM 同表同形**：列名用 primary / secondary 这种中性说法。
 LLM 里它们是聊天模型 / 工作模型；语音里 primary 是音色，secondary 是 TTS 模型名（多数家留空）。
 
+**接入与配置分离**：`POST /user/api-config/providers` 与 `/providers/connect` 只创建厂商行。厂商行的默认凭据组仅供名下配置档共享；接入不会自动创建配置档，也不会写入场景默认序列（`user_api_scenario_routes` 只引用配置档）。保存厂商后需要新建配置档，并在「设置 → API 配置 → 默认配置」按场景选择，或在 AI 的 API 页签绑定。界面在接入弹窗的「默认 Key」字段下方、厂商卡片空配置档状态、保存成功后的提示与默认配置页说明这一点；文案键为 `apiConfig:providerKeyHint`、`providerSavedNext`、`emptyProfilesHint`、`defaultsProfileHint`。
+
 ## 2. 解析链（唯一入口）
 
 `resolve_from()` / `resolve_voice_from()` 是纯函数：只吃对象、不查库、不落库，单测直接喂构造数据。

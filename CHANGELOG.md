@@ -35,9 +35,19 @@
 
 - 免打扰下的非 @ 群消息会先唤醒状态帧并占住执行窗口，随后决策返回不回复，帧停在 active + running，其他会话的私信只记未读、AI 不再回复。群聊改为先按 `decide_action` 做唤醒判定，不唤醒时只调用 `record_stimulus` 记录有人找过，不占窗口；唤醒后未实际开跑由 `release_wake` 回收；续跑使用 `wake_parked_frame` 并保留步数额度，判定不唤醒时调用 `dismiss_stimulus` 清掉未读，私信续跑只在确实正忙时跳过。
 
+- 私信里的系统通知会话在列表显示为「未知:0」：桌面版新库由 `create_all` 建表，迁移链不写入系统账号；系统通知以 `sender_id=0` 发言后，对方资料与发送者查询都找不到该行。`chat/dm.py` 对系统身份直接返回 `name="系统"`、`type="system"` 的对方资料与 `sender_type="system"` 的消息身份，`display_names` 对 0 返回「系统」，`send_dm_message` 对系统发送者跳过 `users` 查询与好友检查；`executor.py` 的 WebSocket 推送沿用同一身份。
+
+- 桌面版新库与缺少系统账号的旧库在启动时不补 `users.id=0`。`db_migrate.ensure_system_user` 在 `prepare_database` 末尾幂等补建该行（`username="系统"`、`type="system"`、`is_active=false`，密码哈希原像不保存），已有 `id=0` 的行不覆盖。
+
 ### ♻️ 重构
 
 - 会话已读状态的纯逻辑集中到 `frontend/src/utils/chatReadState.ts`：消息 id 边界、已读快照解析与覆盖判据、实时消息关系与已读目标合并；`ChatView` 用 `messageIdBounds` 维护分页游标与首屏未读上界，`useChatLists` 用 `findConversation`、`patchConversation` 统一群聊与私信列表项更新。`app/chat/unread.py` 的 `dm_read_state` 与 `group_read_state` 共用快照字段组装。
+
+### 🎨 界面与交互
+
+- 「AI 本体设置」弹窗的「更多设置 / 取消 / 保存」操作栏从卡片外的粘附底栏移到卡片内部底部，并使用公共 `DialogFooter`。`Modal` 的 `footer` 槽改为渲染 `DialogFooter`，底部操作条的内边距、安全区、底部圆角与背景只在 `DialogFooter` 定义；`ProviderEditor` 与 `ProfileEditor` 的 footer 去掉重复包裹。
+
+- 接入厂商弹窗的「默认 Key」说明、厂商卡片空配置档状态、保存成功后的提示与「默认配置」页补充说明：接入只创建厂商；填入默认 Key 不会自动创建配置档或默认配置，该 Key 只供名下配置档共享。
 
 ### 🧪 测试
 
@@ -45,11 +55,15 @@
 
 - 新增 `backend/tests/test_wake_gate.py`，覆盖免打扰非 @ 群消息不占窗口、免打扰 @ 仍通过统一决策、记录不唤醒、未开跑唤醒回收与轮转保留步数；`test_dm_ai_trigger.py` 增加限额拒绝只记录不占窗口的断言。
 
+- 新增 `backend/tests/test_system_identity.py`，覆盖系统会话在没有 `users.id=0` 的库中显示为「系统」、系统通知发送返回 `system` 身份、`ensure_system_user` 幂等且不覆盖已有行。
+
 ### 📝 文档与工程
 
 - 新增 `docs/dev/read_state.md` 说明未读口径、已读接口契约、前端更新规则与回归测试；`docs/dev/ui_system.md` 同步已读状态说明，`AGENTS.md` 增加会话已读状态检查项。
 
 - 新增 `docs/dev/wake_gate.md` 说明唤醒判定、记录刺激与占用执行窗口的分工；`docs/dev/frame_turn_lifecycle.md` 补充唤醒门前置与回收、续跑规则。
+
+- `docs/guides/用户手册.md`、`docs/guides/管理与开发者手册.md`、`docs/dev/api_profiles.md`、`docs/dev/api_config_chain.md`、`docs/dev/error_handling.md` 与 `docs/dev/ui_system.md` 补充接入厂商与默认配置的边界、系统通知的身份与呈现、弹窗底栏统一规范。
 
 ## [v1.0.0-preview.15] - 2026-12-20
 ### 🐛 修复

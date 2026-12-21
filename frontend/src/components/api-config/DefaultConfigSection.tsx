@@ -72,6 +72,7 @@ export default function DefaultConfigSection() {
 
   return (
     <div className="space-y-3">
+      <p className="text-xs text-textMuted">{t('apiConfig:defaultsProfileHint')}</p>
       <p className="text-xs text-textMuted">{t('apiConfig:scenariosDesc')}</p>
       {error && <p className="text-xs text-rose-400">{error}</p>}
       {scenarios.length === 0 && !error && (

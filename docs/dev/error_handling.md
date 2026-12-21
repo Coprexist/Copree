@@ -187,6 +187,12 @@ if not done:
 
 **去重**：同一 agent 同一工具 10 分钟内只发一次（`failure_watch` 同款内存桶），否则一个坏参数会把 owner 刷屏。
 
+### 3.4.1 系统通知的身份与呈现（2026-12-21）
+
+系统错误通知与配额提示由 `_send_system_error` 通过 `get_or_create_dm_session(0, owner_id)` 与 `send_dm_message(..., 0, message_type="system")` 发给 AI 的 owner。`sender_id=0` 是系统身份：`chat/dm.py` 对系统发送者直接返回 `sender_name="系统"`、`sender_type="system"`，对系统会话返回对方资料 `{id: 0, name: "系统", type: "system"}`，不依赖 `users` 表存在 `id=0` 的行；`display_names` 对 0 同样返回「系统」；系统发送者跳过好友关系检查。`executor.py` 的 WebSocket 推送沿用 `send_dm_message` 返回的身份。
+
+`db_migrate.ensure_system_user` 在 `prepare_database` 末尾幂等补建 `users.id=0`（`username="系统"`、`type="system"`、`is_active=false`，密码哈希原像不保存），已有 `id=0` 的行不覆盖。桌面版新库只执行 `create_all`，迁移链不写系统账号，缺失时由这一步补上。前端 `ChatSidebar`、`DMChatView` 与 `MessageBubble` 按 `partner.type == "system"` 与 `sender_type == "system"` 渲染盾牌、名称与消息样式；私信列表与消息气泡不出现「未知:0」或「用户0」。
+
 ### 3.5 自激循环熔断
 
 新建 `backend/app/ai/loop_guard.py`，与 `failure_watch` 并列、内存态：

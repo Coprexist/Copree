@@ -22,7 +22,10 @@ import logging
 import re
 from dataclasses import dataclass
 
+from sqlalchemy import text
 from sqlalchemy.schema import CreateColumn
+
+from app.models.sender import SYSTEM_SENDER
 
 logger = logging.getLogger("app.db_migrate")
 
@@ -267,3 +270,43 @@ async def prepare_database(engine) -> None:
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
             await conn.run_sync(sync_sqlite_columns)
+
+    try:
+        if await ensure_system_user(engine):
+            logger.info("[schema] 已补建系统账号（users.id=0）")
+    except Exception as exc:
+        logger.warning("[schema] 补建系统账号失败（不阻断启动）：%s", exc)
+
+
+# 系统账号不可登录（is_active=false）；哈希原像不保存，只用于满足 password_hash 的合法 bcrypt 格式。
+_SYSTEM_PASSWORD_HASH = "$2b$12$MHajYL57IUmmUuifVYA6T./1d6096eGbHoZRN4daeZ.spaNLneNOq"
+
+
+async def ensure_system_user(engine) -> bool:
+    """确保 users 表有 id=0 的系统账号；返回是否新建。
+
+    桌面版新库只执行 create_all，不执行 Alembic 的数据迁移，迁移链也没有写入系统账号。
+    系统通知以 sender_id=0 发言，缺少这一行时私信列表会落到「未知:0」。
+    插入按 id 判重保证幂等，已有 id=0 的行不覆盖。
+    """
+    system_id = SYSTEM_SENDER.sender_id
+    async with engine.begin() as conn:
+        existing = (await conn.execute(
+            text("SELECT 1 FROM users WHERE id = :id"), {"id": system_id}
+        )).first()
+        if existing is not None:
+            return False
+        await conn.execute(
+            text(
+                "INSERT INTO users (id, username, password_hash, type, role, is_active) "
+                "SELECT :id, :username, :password_hash, 'system', 'user', :is_active "
+                "WHERE NOT EXISTS (SELECT 1 FROM users WHERE id = :id)"
+            ),
+            {
+                "id": system_id,
+                "username": SYSTEM_SENDER.name,
+                "password_hash": _SYSTEM_PASSWORD_HASH,
+                "is_active": False,
+            },
+        )
+    return True

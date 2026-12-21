@@ -2,6 +2,7 @@ import { ReactNode, useId } from 'react'
 import { X } from 'lucide-react'
 import IconButton from './IconButton'
 import Dialog from './Dialog'
+import DialogFooter from './DialogFooter'
 import { useT } from '../../i18n/I18nContext'
 
 /**
@@ -88,11 +89,7 @@ export default function Modal({
           </div>
         )}
         <div className={`px-5 py-4 overflow-y-auto flex-1 ${bodyClassName}`}>{children}</div>
-        {footer && (
-          <div className="flex items-center justify-end gap-2 px-5 py-4 border-t border-border shrink-0">
-            {footer}
-          </div>
-        )}
+        {footer && <DialogFooter>{footer}</DialogFooter>}
       </div>
     </Dialog>
   )

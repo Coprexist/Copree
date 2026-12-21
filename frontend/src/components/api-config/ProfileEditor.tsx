@@ -201,10 +201,10 @@ export default function ProfileEditor({
       title={form.id ? t('apiConfig:profileEditTitle') : t('apiConfig:profileNewTitle')}
       bodyClassName="min-h-[16rem]"
       footer={
-        <div className="flex items-center justify-end gap-2">
+        <>
           <Button variant="ghost" size="sm" onClick={onClose}>{t('apiConfig:cancel')}</Button>
           <Button variant="primary" size="sm" loading={saving} onClick={save}>{t('apiConfig:save')}</Button>
-        </div>
+        </>
       }
     >
       <div className="space-y-3">

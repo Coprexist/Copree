@@ -14,6 +14,7 @@ from sqlalchemy import select, and_, or_, update, func
 from app.models.dm import DMSession, DMMessage
 from app.chat.unread import dm_unread_map
 from app.models.user import User
+from app.models.sender import SYSTEM_SENDER
 from app.models.agent import Agent
 from app.models.federation import FederatedEntity
 from app.models.friendship import Friendship
@@ -535,7 +536,8 @@ async def send_dm_message(
         reply_to = None
 
     receiver_id = session.user2_id if session.user1_id == sender_id else session.user1_id
-    if not skip_friendship_check:
+    if not skip_friendship_check and sender_id != SYSTEM_SENDER.sender_id:
+        # 系统身份不属于任何一端，私信权限检查直接放行；也不要求 users 表存在 id=0 的行。
         await ensure_dm_allowed(db, sender_id, receiver_id, intent=DMIntent.REPLY)
 
     now = datetime.now(timezone.utc).replace(tzinfo=None)
@@ -580,13 +582,18 @@ async def send_dm_message(
     await db.flush()
     await db.refresh(msg)
 
-    result = await db.execute(
-        select(User.type, User.avatar_url).where(User.id == sender_id)
-    )
-    row = result.one_or_none()
-    sender_name = await display_name(db, sender_id)
-    sender_type = (row[0] or "human") if row else "human"
-    sender_avatar_url = row[1] if row else None
+    if sender_id == SYSTEM_SENDER.sender_id:
+        sender_name = SYSTEM_SENDER.name
+        sender_type = SYSTEM_SENDER.sender_type.value
+        sender_avatar_url = None
+    else:
+        result = await db.execute(
+            select(User.type, User.avatar_url).where(User.id == sender_id)
+        )
+        row = result.one_or_none()
+        sender_name = await display_name(db, sender_id)
+        sender_type = (row[0] or "human") if row else "human"
+        sender_avatar_url = row[1] if row else None
 
     if sender_type == "ai" and not sender_avatar_url:
         agent_avatar_result = await db.execute(
@@ -686,14 +693,34 @@ async def is_user_in_dm_dnd(db: AsyncSession, session_id: str, user_id: int) -> 
 # 内部工具函数
 # ============================================================
 
+def _system_partner_info() -> dict:
+    """系统账号的「对方资料」：固定为系统身份，不依赖 users 表是否存在 id=0 的行。"""
+    return {
+        "id": SYSTEM_SENDER.sender_id,
+        "name": SYSTEM_SENDER.name,
+        "type": SYSTEM_SENDER.sender_type.value,
+        "state": None,
+        "avatar_url": None,
+        "status_text": None,
+        "status_color": None,
+        "last_active_at": None,
+    }
+
+
 async def _partners_info(db: AsyncSession, user_ids) -> dict[int, dict]:
     """一次取齐多份「对方资料」（含在线状态，AI 则取 agent 表）。
 
     私信列表原先每个会话都要查一轮对方资料，一屏会话就是十几条 SQL；这里两条覆盖全部。
+    系统账号（id=0）直接给系统资料：新装的桌面库没有 id=0 的用户行，查表会落到「未知:0」。
     """
-    ids = list({int(i) for i in user_ids})
-    if not ids:
+    requested = {int(i) for i in user_ids}
+    if not requested:
         return {}
+
+    system_id = SYSTEM_SENDER.sender_id
+    ids = sorted(requested - {system_id})
+    if not ids:
+        return {system_id: _system_partner_info()}
 
     rows = {
         r[0]: r for r in (await db.execute(
@@ -749,6 +776,8 @@ async def _partners_info(db: AsyncSession, user_ids) -> dict[int, dict]:
             "status_color": status_color,
             "last_active_at": to_iso(row[6]),
         }
+    if system_id in requested:
+        out[system_id] = _system_partner_info()
     return out
 
 
@@ -776,11 +805,18 @@ async def _get_messages(db: AsyncSession, session_id: str, limit: int = 50,
     messages = result.scalars().all()
 
     sender_ids = {m.sender_id for m in messages}
+    system_id = SYSTEM_SENDER.sender_id
     sender_info: dict[int, dict] = {}
-    if sender_ids:
-        names = await display_names(db, sender_ids)
+    if system_id in sender_ids:
+        # 系统身份不要求 users 表有 id=0 的行；缺行时不能退化成「用户0 / human」。
+        sender_info[system_id] = {
+            "name": SYSTEM_SENDER.name, "type": SYSTEM_SENDER.sender_type.value, "avatar_url": None,
+        }
+    other_sender_ids = sender_ids - {system_id}
+    if other_sender_ids:
+        names = await display_names(db, other_sender_ids)
         result = await db.execute(
-            select(User.id, User.type, User.avatar_url).where(User.id.in_(sender_ids))
+            select(User.id, User.type, User.avatar_url).where(User.id.in_(other_sender_ids))
         )
         for row in result.all():
             sender_info[row[0]] = {"name": names[row[0]], "type": row[1] or "human", "avatar_url": row[2]}

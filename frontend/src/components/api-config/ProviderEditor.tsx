@@ -18,6 +18,7 @@ import { memo, useCallback, useEffect, useState } from 'react'
 import { Loader2, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { api, errorText } from '../../api/client'
 import { useT } from '../../i18n/I18nContext'
+import { notifyOk } from '../../utils/toast'
 import { Button, IconButton, Input, Modal, Select } from '../ui'
 import CredentialFields, { initialCredentialInputs } from './CredentialFields'
 import { groupProtocols } from './protocols'
@@ -315,6 +316,7 @@ export default function ProviderEditor({
     if (clearCredentials) body.clear_credentials = true
     else if (Object.keys(credentialPatch).length > 0) body.credentials = credentialPatch
     try {
+      const created = !provider?.id
       const saved = provider?.id
         ? await api.put<ApiProvider>('/user/api-config/providers/' + provider.id, body)
         : await api.post<ApiProvider>('/user/api-config/providers', {
@@ -323,6 +325,7 @@ export default function ProviderEditor({
             // 从内置清单点进来的：带上 preset_key，后端按预设补掉没填的字段
             ...(presetKey ? { preset_key: presetKey } : {}),
           })
+      if (created) notifyOk(t('apiConfig:providerSavedNext'))
       onSaved(saved)
       onClose()
     } catch (e) {
@@ -367,10 +370,10 @@ export default function ProviderEditor({
       title={dialogTitle}
       bodyClassName="min-h-[24rem]"
       footer={
-        <div className="flex items-center justify-end gap-2">
+        <>
           <Button variant="ghost" size="sm" onClick={onClose}>{t('apiConfig:cancel')}</Button>
           <Button variant="primary" size="sm" loading={saving} onClick={save}>{t('apiConfig:save')}</Button>
-        </div>
+        </>
       }
     >
       {loading ? (

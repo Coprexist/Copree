@@ -5,7 +5,7 @@ import { ArrowLeft, X, Loader2, ChevronRight } from 'lucide-react'
 import StatusColorPicker from './shared/StatusColorPicker'
 import SkillBackpack from './SkillBackpack'
 import Toggle from './Toggle'
-import { Disclosure, PageHeader, SliderField } from './ui'
+import { Dialog, DialogFooter, Disclosure, PageHeader, SliderField } from './ui'
 // 档位预设与创建弹窗共用一份，避免两处各维护一套数字
 import { PRESETS } from './agent-create/presets'
 // 模型下拉也共用一份渲染：清单按通道给（后端 /agents/models），"当前通道不支持"的提示也在那里
@@ -272,10 +272,14 @@ export default function AgentSettingsModal({
   if (!isOpen) return null
 
   return (
-    <>
-    <div className="fixed inset-0 md:bg-black/70 flex items-start justify-center z-toast md:pt-8 overflow-y-auto bg-surface" onClick={onClose}>
+    <Dialog
+      onClose={onClose}
+      layer="toast"
+      backdrop="bg-surface md:bg-black/70"
+      className="flex items-start justify-center overflow-y-auto p-0 md:px-4 md:pt-8"
+    >
       <div
-        className="bg-elevated border border-border rounded-none md:rounded-dialog p-0 md:p-6 w-full max-w-full md:max-w-4xl lg:max-w-5xl mx-0 md:mx-4 elev-2xl  my-0 md:my-4 h-full md:h-auto flex flex-col pb-0 md:pb-6"
+        className="bg-surface border border-border rounded-none md:rounded-dialog w-full max-w-full md:max-w-4xl lg:max-w-5xl elev-2xl my-0 md:my-4 h-full md:h-auto flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* 移动端头部：直接复用 PageHeader（全站顶端唯一规范），不再手写一条"长得像顶部条"的 div。
@@ -289,7 +293,7 @@ export default function AgentSettingsModal({
         </div>
 
         {/* 桌面端头部 */}
-        <div className="hidden md:flex items-center justify-between mb-5">
+        <div className="hidden md:flex items-center justify-between shrink-0 px-6 pt-6 pb-5">
           <div className="flex items-center gap-3">
             {view === 'detailed' && (
               <button onClick={() => setView('main')} className="icon-btn icon-btn-sm -ml-1" aria-label={t('modal:backToMainSettings')} title={t('modal:backToMainSettings')}>
@@ -305,13 +309,12 @@ export default function AgentSettingsModal({
           </button>
         </div>
 
-        {/* 底部留 16px：桌面上原本 md:pb-0 让最后一张卡片贴死在滚动区底沿，
-            卡片自己的 1px 下边框看着就像底部操作栏的上边线（2026-11-29 修） */}
-        {/* 上下都留呼吸：顶部 pt-4（移动端紧接 PageHeader，不能贴死；桌面端头部自带 mb-5），
-            底部 pb-4 与两端渐隐（useScrollEdges）错开，滚到底时最后一项不会被吃掉 */}
+        {/* 卡片内部上下留白：桌面端头部自带 px-6 pt-6 pb-5，移动端紧接 PageHeader；
+            底部 pb-4 与两端渐隐（useScrollEdges）错开，滚到底时最后一项不会被吃掉。
+            内边距写在头部与滚动区上，底部操作栏才能铺满卡片宽度并贴合圆角。 */}
         <div
           ref={bodyRef}
-          className={`${scrollFadeClass(bodyEdges)} space-y-5 flex-1 overflow-y-auto md:max-h-[78vh] px-4 pt-4 md:px-0 md:pt-0 md:pr-1 pb-4`}
+          className={`${scrollFadeClass(bodyEdges)} space-y-5 flex-1 overflow-y-auto md:max-h-[78vh] px-4 pt-4 pb-4 md:pl-6 md:pr-7 md:pt-0`}
         >
 
           {/* ═══════════════════════════════════════════ 主设置 ═══════════════════════════════════════════ */}
@@ -643,43 +646,39 @@ export default function AgentSettingsModal({
           )}
         </div>
 
-        {/* 保存 / 取消 + 视图切换 */}
-        {/* 弹窗盖在底部导航之上，不需要给导航留位——只留刘海屏的安全区。
-            原先 pb-[var(--safe-bottom)] = 76px（导航高度），手机上看就是按钮下方一大片空 */}
-        <div className="sticky bottom-0 modal-footer px-4 md:px-0 pt-3 pb-[calc(env(safe-area-inset-bottom)+1rem)] md:static md:pt-5 md:pb-0">
-        {saveMsg && (
-          <p className={`text-xs text-center ${saveOk === false ? 'text-rose-400' : 'text-mint-400'}`}>{saveMsg}</p>
-        )}
-        <div className="flex gap-3">
-          {view === 'main' ? (
-            <button onClick={() => setView('detailed')}
-              className="btn btn-md btn-tinted flex-1"
-            >
-              {t('modal:goToDetailedSettings')} <ChevronRight size={14} />
-            </button>
-          ) : (
-            <button onClick={() => setView('main')}
+        {/* 保存 / 取消 + 视图切换：底栏走公共 DialogFooter，位于卡片内部底部并贴合圆角。 */}
+        <DialogFooter block className="md:px-6">
+          {saveMsg && (
+            <p className={`text-xs text-center ${saveOk === false ? 'text-rose-400' : 'text-mint-400'}`}>{saveMsg}</p>
+          )}
+          <div className="flex gap-3 w-full [&>*]:flex-1">
+            {view === 'main' ? (
+              <button onClick={() => setView('detailed')}
+                className="btn btn-md btn-tinted flex-1"
+              >
+                {t('modal:goToDetailedSettings')} <ChevronRight size={14} />
+              </button>
+            ) : (
+              <button onClick={() => setView('main')}
+                className="btn btn-md btn-outline flex-1"
+              >
+                {t('modal:backToMainSettings')}
+              </button>
+            )}
+            <button onClick={onClose}
               className="btn btn-md btn-outline flex-1"
             >
-              {t('modal:backToMainSettings')}
+              {t('common:cancel')}
             </button>
-          )}
-          <button onClick={onClose}
-            className="btn btn-md btn-outline flex-1"
-          >
-            {t('common:cancel')}
-          </button>
-          <button onClick={handleSave} disabled={saving}
-            className="btn btn-md btn-primary flex-1"
-          >
-            {saving ? <Loader2 size={16} className="animate-spin mx-auto" /> : t('common:save')}
-          </button>
-        </div>
+            <button onClick={handleSave} disabled={saving}
+              className="btn btn-md btn-primary flex-1"
+            >
+              {saving ? <Loader2 size={16} className="animate-spin mx-auto" /> : t('common:save')}
+            </button>
+          </div>
+        </DialogFooter>
       </div>
-    </div>
-  </div>
-
-    </>
+    </Dialog>
   )
 }
 

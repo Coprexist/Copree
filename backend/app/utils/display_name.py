@@ -14,6 +14,7 @@ AI 建号时会在 users 里另开一行，username 抄一份当时的名字（�
 from sqlalchemy import select
 
 from app.models.agent import Agent
+from app.models.sender import SYSTEM_SENDER
 from app.models.user import User
 
 SenderKey = tuple[str, int]
@@ -59,6 +60,10 @@ async def display_names(db, user_ids, *, with_channel: bool = False) -> dict[int
 
     for uid in ids - names.keys():
         names[uid] = _fallback(uid)
+    # 系统账号的显示名以代码里的系统身份为准：新装的桌面库没有 id=0 的用户行时，
+    # 缺行不能退化成「用户0」或「未知:0」。
+    if SYSTEM_SENDER.sender_id in ids:
+        names[SYSTEM_SENDER.sender_id] = SYSTEM_SENDER.name
     return names
 
 

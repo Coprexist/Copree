@@ -397,11 +397,14 @@ export default function ProviderCards({
                   </button>
                 )}
                 {provider.profiles.length === 0 && (
-                  // ui-standard-ignore: 空态引导的文字链接，不是按钮形态
-                  <button type="button" className="text-3xs text-primary-500 hover:underline px-1"
-                    onClick={() => onNewProfile(provider.id)}>
-                    {t('apiConfig:newProfile')}
-                  </button>
+                  <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 px-1">
+                    <span className="text-3xs text-textMuted">{t('apiConfig:emptyProfilesHint')}</span>
+                    {/* ui-standard-ignore: 空态引导的文字链接，不是按钮形态 */}
+                    <button type="button" className="text-3xs text-primary-500 hover:underline"
+                      onClick={() => onNewProfile(provider.id)}>
+                      {t('apiConfig:newProfile')}
+                    </button>
+                  </div>
                 )}
                 {provider.profiles.map((profile) => {
                   const picked = mode === 'pick' && profile.id === selectedId

@@ -448,7 +448,7 @@ node scripts/check-voice-bars.mjs
 | 设置卡的保存按钮 | **操作区统一在卡片右下角**（`flex justify-end mt-3`），按钮统一 `size="sm"`（32px）主色；不要跟输入框挤在同一行、不要用 md/40px。理由：一行里的输入框已经是 32px，旁边立一颗 40px 的按钮会把整行撑高、也让人分不清"保存的是这一格还是整张卡"。**抽屉/面板是卡片级容器，这条同样适用**——`.card .btn` 那条降档规则不覆盖抽屉，所以抽屉里与 `.field` 并排的按钮要自己写 `size="sm"`（群设置的自定义免打扰、群名保存都栽过） |
 | 确认框 | `confirmAsync()`，不要用 `window.confirm` |
 | 保存按钮 | `<SaveButton saving saved disabled onClick />`：三态（可保存 / 保存中 / 已保存）+ `block` 整宽。别再各写一颗 `btn-primary` 自己塞 Loader 和 Check——保存中必须禁用（防连点）、有改动才亮（dirty 口径）、成功才有勾 |
-| 弹窗底部操作 | `<DialogFooter block />`：内边距、刘海屏安全区、整宽/右对齐只在这里定义，背景走 `.modal-footer`（不挂 bg-elevated，那条内描边规则不该套在整条面上） |
+| 弹窗底部操作 | `<DialogFooter>`：唯一的底栏实现，`Modal` 的 `footer` 槽与 `Dialog` 卡片底栏都渲染它。内边距、刘海屏安全区、底部圆角、对齐与背景（`.modal-footer`，不挂 bg-elevated）只在这里定义；底栏位于卡片内部底部，按钮不超出卡片。`block` 用于整宽纵排；多颗等宽按钮在 `DialogFooter` 内用一行 `flex [&>*]:flex-1`。禁止手写 `sticky bottom-0 modal-footer` 或自写 footer 容器（`AgentSettingsModal` 于 2026-12-21 收口） |
 | 手机端菜单键 | `<MobileMenuButton />`：全站唯一的 ☰（打开全局侧栏）。PageShell 会自动给一级页注入；有返回键的二级页不注入；桌面端侧栏常驻所以 `md:hidden`；控制台自带折叠导航，`/admin` 下不渲染 |
 | 滚动区两端渐隐 | `useScrollEdges(ref, [重挂载信号])` + `scrollFadeClass(edges)`（`hooks/useScrollEdges`）。类名只有 `scroll-fade-top` / `-bottom` / `-both` 三选一——mask 是单条属性，两个类叠加只会剩一端。渐隐只在「确实还有内容」的那一端出现：常驻底部渐隐在滚到底时会骗人，常驻顶部渐隐会吃掉停在顶时的第一行；hook 同时监听 scroll / ResizeObserver / MutationObserver，内容增减（菜单项显隐、页签切换）也算 |
 | 危险色 | `rose`；成功/在线 `mint`；强调/通知 `accent`；品牌主色 `primary`（紫） |
