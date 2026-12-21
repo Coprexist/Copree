@@ -230,15 +230,19 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
     liveUnseenRef.current = [...liveUnseenRef.current, id]
     setLiveUnseenIds(liveUnseenRef.current)
   }, [])
-  /** 消息列表确认这些实时消息已被看到：从本地未看集合中移除。 */
+  /** 消息列表确认这些实时消息已被看到：从本地未看集合中移除，并把服务端已读位推进到已看到的最大 id。 */
   const handleLiveSeen = useCallback((ids: number[]) => {
     if (ids.length === 0) return
     const remove = new Set(ids)
     const next = liveUnseenRef.current.filter((id) => !remove.has(id))
-    if (next.length === liveUnseenRef.current.length) return
-    liveUnseenRef.current = next
-    setLiveUnseenIds(next)
-  }, [])
+    if (next.length !== liveUnseenRef.current.length) {
+      liveUnseenRef.current = next
+      setLiveUnseenIds(next)
+    }
+    // 不贴底阅读时，实时消息被已读前沿覆盖后即算看过；补上已读上报，
+    // 否则服务端未读位停在入场时刻，离开会话或刷新后会重新显示未读。
+    markRead(Math.max(...ids))
+  }, [markRead])
   // 会话边界（最早/最新一条的 id）只有一份来源：messageIdBounds 对有效消息 id 取最小与最大值。
   // 这两个 ref 只是它的镜像，只由下面这个同步 effect 写，供哨兵、断线补漏与离开会话收尾同步读取。
   // 以前每个分页各自改游标：往上翻一页会把 newest 拽成那一页的末条，断线补漏与卸载时的已读位

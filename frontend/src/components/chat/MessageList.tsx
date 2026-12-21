@@ -538,7 +538,6 @@ const MessageList = forwardRef<MessageListHandle, MessageListProps>(function Mes
     layoutVersion: measureVersion,
     windowStart: windowRange.s,
     windowEnd: windowRange.e,
-    atBottom,
     containerRef,
     onLiveSeen,
   })

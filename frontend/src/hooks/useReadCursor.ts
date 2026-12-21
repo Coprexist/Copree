@@ -21,7 +21,7 @@ interface ReadTarget {
   lastReadId: number | null
 }
 
-const READ_SYNC_DEBOUNCE_MS = 800
+const READ_SYNC_DEBOUNCE_MS = 400
 
 export interface ReadCursorHandle {
   /** 记录已读目标。立即发送或按合并窗口延迟发送；同一会话只保留最大目标，null 优先于具体消息 id。 */

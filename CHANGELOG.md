@@ -39,6 +39,8 @@
 
 - 桌面版新库与缺少系统账号的旧库在启动时不补 `users.id=0`。`db_migrate.ensure_system_user` 在 `prepare_database` 末尾幂等补建该行（`username="系统"`、`type="system"`、`is_active=false`，密码哈希原像不保存），已有 `id=0` 的行不覆盖。
 
+- 入场后到达的实时消息在消息区被判定为已看后只从本地未看列表移除，服务端已读位不推进；离开会话或刷新后未读重新出现。`ChatView` 的 `handleLiveSeen` 按已看消息的最大 id 上报已读，不再要求贴底。
+
 ### ♻️ 重构
 
 - 会话已读状态的纯逻辑集中到 `frontend/src/utils/chatReadState.ts`：消息 id 边界、已读快照解析与覆盖判据、实时消息关系与已读目标合并；`ChatView` 用 `messageIdBounds` 维护分页游标与首屏未读上界，`useChatLists` 用 `findConversation`、`patchConversation` 统一群聊与私信列表项更新。`app/chat/unread.py` 的 `dm_read_state` 与 `group_read_state` 共用快照字段组装。
@@ -48,6 +50,8 @@
 - 「AI 本体设置」弹窗的「更多设置 / 取消 / 保存」操作栏从卡片外的粘附底栏移到卡片内部底部，并使用公共 `DialogFooter`。`Modal` 的 `footer` 槽改为渲染 `DialogFooter`，底部操作条的内边距、安全区、底部圆角与背景只在 `DialogFooter` 定义；`ProviderEditor` 与 `ProfileEditor` 的 footer 去掉重复包裹。
 
 - 接入厂商弹窗的「默认 Key」说明、厂商卡片空配置档状态、保存成功后的提示与「默认配置」页补充说明：接入只创建厂商；填入默认 Key 不会自动创建配置档或默认配置，该 Key 只供名下配置档共享。
+
+- 未读线打勾从逐条停留判定改为已读前沿：滚动停止 80 毫秒后，取消息区可见范围内达到可见比例的最新一条消息作为前沿，前沿及之前的未读候选与实时消息即视为看过，不设停留时长，也不再要求离开可见范围或回到会话底部。已读上报合并窗口从 800 毫秒缩短为 400 毫秒。
 
 ### 🧪 测试
 
@@ -64,6 +68,8 @@
 - 新增 `docs/dev/wake_gate.md` 说明唤醒判定、记录刺激与占用执行窗口的分工；`docs/dev/frame_turn_lifecycle.md` 补充唤醒门前置与回收、续跑规则。
 
 - `docs/guides/用户手册.md`、`docs/guides/管理与开发者手册.md`、`docs/dev/api_profiles.md`、`docs/dev/api_config_chain.md`、`docs/dev/error_handling.md` 与 `docs/dev/ui_system.md` 补充接入厂商与默认配置的边界、系统通知的身份与呈现、弹窗底栏统一规范。
+
+- `docs/dev/ui_system.md`、`docs/dev/read_state.md` 与 `AGENTS.md` 同步已读前沿规则、滚动结算延迟 80 毫秒、已读合并窗口 400 毫秒与实时消息已读上报规则。
 
 ## [v1.0.0-preview.15] - 2026-12-20
 ### 🐛 修复

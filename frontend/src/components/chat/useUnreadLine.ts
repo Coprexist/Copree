@@ -2,12 +2,11 @@
  * 未读线的状态管理：消息区可见性判定、本地打勾、未读线推进与距离提示。
  *
  * 可见性以消息滚动容器（消息区）为唯一参照，不使用浏览器视口。滚动回调只安排一次延迟结算，
- * 不读取 DOM 矩形，也不更新 React 状态；结算在滚动停止约 120ms 后进行，读取一次容器与
+ * 不读取 DOM 矩形，也不更新 React 状态；结算在滚动停止约 80ms 后进行，读取一次容器与
  * 已渲染消息的位置，按容器 scrollTop 与 clientHeight 扣除顶部悬浮头部、提示条与底部
- * 悬浮输入区，得到消息区可见范围。消息可见高度达到自身高度与消息区可见高度较小值的一半
- * （长消息即覆盖消息区一半以上）后开始计时；停留满 500ms 才视为看过，离开可见范围后打勾；
- * 消息区位于底部时停留满 500ms 即打勾。这样阅读当前屏幕上的消息时未读线保持原位，
- * 只有向下滚动阅读或回到底部后才推进。
+ * 悬浮输入区，得到消息区可见范围。结算时取可见消息中达到可见比例（短消息露出自身一半、
+ * 长消息覆盖消息区一半以上）的最新一条作为已读前沿：前沿及之前的未读候选与实时消息视为
+ * 看过，不设停留时长，未读线随之推进到前沿之后。页面隐藏时不结算。
  *
  * 打勾集合只保存在内存中，切换会话时清空。未读线只覆盖进入会话时固定的未读区间；
  * 入场后到达的实时消息由 liveUnseenIds 单独传入，被看到后通过 onLiveSeen 通知父组件。
@@ -23,10 +22,8 @@ import {
   type UnreadHint, type UnreadLineRelation,
 } from '../../utils/unreadViewport'
 
-/** 滚动停止后到结算的延迟（毫秒）。 */
-export const UNREAD_SETTLE_MS = 120
-/** 消息可见达到判据后的最短停留时间（毫秒）。 */
-export const UNREAD_DWELL_MS = 500
+/** 滚动停止后到结算的延迟（毫秒）：防抖，不用于计算阅读停留时长。 */
+export const UNREAD_SETTLE_MS = 80
 /** 主线消失时的淡出时长（毫秒），与 index.css 中 .unread-line-leave 保持一致。 */
 const UNREAD_LINE_FADE_MS = 300
 
@@ -62,8 +59,6 @@ interface UseUnreadLineOptions {
   layoutVersion: number
   windowStart: number
   windowEnd: number
-  /** 消息区当前是否位于会话底部：底部停留满 500ms 的未读候选直接打勾 */
-  atBottom: boolean
   containerRef: RefObject<HTMLDivElement | null>
   onLiveSeen: (ids: number[]) => void
 }
@@ -80,7 +75,6 @@ interface LatestState {
   gapPx: number
   windowStart: number
   windowEnd: number
-  atBottom: boolean
   indexById: Map<number, number>
   onLiveSeen: (ids: number[]) => void
 }
@@ -122,7 +116,7 @@ function findVisibleEnd(bands: PositionedBand[], visibleBottom: number, from: nu
 export function useUnreadLine(options: UseUnreadLineOptions): UnreadLineState {
   const {
     conversationKey, conversationType, messages, entryUnread, liveUnseenIds,
-    userId, loadingState, composerH, gapPx, layoutVersion, windowStart, windowEnd, atBottom,
+    userId, loadingState, composerH, gapPx, layoutVersion, windowStart, windowEnd,
     containerRef, onLiveSeen,
   } = options
 
@@ -140,10 +134,8 @@ export function useUnreadLine(options: UseUnreadLineOptions): UnreadLineState {
     return map
   }, [messages])
 
+  // 本次入场未读区间里已被已读前沿覆盖的候选 id；切换会话时清空
   const seenRef = useRef<Set<number>>(new Set())
-  const visibleSinceRef = useRef<Map<number, number>>(new Map())
-  // 已在消息区可见范围内达到可见比例并停留满 500ms、等待离开可见范围后打勾的候选
-  const lingerRef = useRef<Set<number>>(new Set())
   const [lineVersion, setLineVersion] = useState(0)
   // 本次入场未读区间已被用户清空：隐藏主线与提示，保留残留线；切换会话时重置
   const entryClearedRef = useRef(false)
@@ -160,11 +152,11 @@ export function useUnreadLine(options: UseUnreadLineOptions): UnreadLineState {
 
   const latestRef = useRef<LatestState>({
     messages, entryUnread, candidates, firstUnreadLoaded, lineId, liveUnseenIds,
-    loadingState, composerH, gapPx, windowStart, windowEnd, atBottom, indexById, onLiveSeen,
+    loadingState, composerH, gapPx, windowStart, windowEnd, indexById, onLiveSeen,
   })
   latestRef.current = {
     messages, entryUnread, candidates, firstUnreadLoaded, lineId, liveUnseenIds,
-    loadingState, composerH, gapPx, windowStart, windowEnd, atBottom, indexById, onLiveSeen,
+    loadingState, composerH, gapPx, windowStart, windowEnd, indexById, onLiveSeen,
   }
 
   const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -206,10 +198,6 @@ export function useUnreadLine(options: UseUnreadLineOptions): UnreadLineState {
   const clearUnread = useCallback(() => {
     if (entryClearedRef.current) return
     entryClearedRef.current = true
-    for (const id of latestRef.current.candidates) {
-      visibleSinceRef.current.delete(id)
-      lingerRef.current.delete(id)
-    }
     const previousLineId = latestRef.current.lineId
     const nextResidual = resolveResidualLine(previousLineId, null, residualRef.current)
     if (nextResidual !== residualRef.current) {
@@ -228,8 +216,6 @@ export function useUnreadLine(options: UseUnreadLineOptions): UnreadLineState {
     if (!container || latest.loadingState !== null) return
     if (!isPageVisible()) return
     if (latest.entryUnread == null && latest.liveUnseenIds.length === 0) {
-      visibleSinceRef.current.clear()
-      lingerRef.current.clear()
       setHint((prev) => (prev ? null : prev))
       return
     }
@@ -273,73 +259,38 @@ export function useUnreadLine(options: UseUnreadLineOptions): UnreadLineState {
       ? (latest.indexById.get(visibleBands[visibleBands.length - 1].id) ?? -1)
       : -1
 
-    // 只有可见高度达到判据（短消息露出自身一半、长消息覆盖消息区一半）的消息进入停留计时。
-    const visibleIds = new Set<number>()
+    // 已读前沿：当前可见消息中达到可见比例（短消息露出自身一半、长消息覆盖消息区一半）的最新一条。
+    // 前沿及之前的未读候选与实时消息视为看过，不设停留时长；未读线随之推进到前沿之后。
+    let frontier: number | null = null
     for (const band of visibleBands) {
-      if (measureMessageVisibility(band, viewport).visible) visibleIds.add(band.id)
-    }
-    // 本次未读清空后不再把入场候选计入看过；实时未看消息仍按可见性正常结算。
-    const candidateSet = cleared ? new Set<number>() : new Set(latest.candidates)
-    const liveSet = new Set(latest.liveUnseenIds)
-    const visibleSince = visibleSinceRef.current
-    const linger = lingerRef.current
-    for (const id of Array.from(visibleSince.keys())) {
-      if (!visibleIds.has(id)) visibleSince.delete(id)
-    }
-    const now = performance.now()
-    const watchedVisible: number[] = []
-    const visibleWatched = new Set<number>()
-    for (const id of visibleIds) {
-      if (seenRef.current.has(id)) continue
-      if (!candidateSet.has(id) && !liveSet.has(id)) continue
-      if (!visibleSince.has(id)) visibleSince.set(id, now)
-      watchedVisible.push(id)
-      visibleWatched.add(id)
-    }
-    for (const id of watchedVisible) {
-      const since = visibleSince.get(id)
-      if (since != null && now - since >= UNREAD_DWELL_MS) linger.add(id)
-    }
-    // 候选在消息区可见范围内达到可见比例并停留满 500ms 后：离开可见范围才打勾；消息区位于底部时直接打勾。
-    // 同一屏幕内的消息在阅读期间保持未打勾，未读线不向前跳。
-    const ripe: number[] = []
-    for (const id of Array.from(linger)) {
-      if (seenRef.current.has(id)) {
-        linger.delete(id)
-        visibleSince.delete(id)
-        continue
+      if (measureMessageVisibility(band, viewport).visible && (frontier == null || band.id > frontier)) {
+        frontier = band.id
       }
-      if (!candidateSet.has(id) && !liveSet.has(id)) {
-        linger.delete(id)
-        visibleSince.delete(id)
-        continue
-      }
-      if (!visibleWatched.has(id) || latest.atBottom) ripe.push(id)
     }
 
     let nextLineId = latest.lineId
-    if (ripe.length > 0) {
-      const previousLineId = cleared ? null : latest.lineId
-      const liveRipe: number[] = []
-      for (const id of ripe) {
-        seenRef.current.add(id)
-        visibleSince.delete(id)
-        linger.delete(id)
-        if (liveSet.has(id)) liveRipe.push(id)
+    if (frontier != null) {
+      const newlySeen = cleared
+        ? []
+        : latest.candidates.filter((id) => id <= frontier && !seenRef.current.has(id))
+      const liveSeen = latest.liveUnseenIds.filter((id) => id <= frontier)
+      if (newlySeen.length > 0) {
+        const previousLineId = cleared ? null : latest.lineId
+        for (const id of newlySeen) seenRef.current.add(id)
+        nextLineId = cleared ? null : resolveUnreadLine(latest.candidates, seenRef.current, latest.firstUnreadLoaded)
+        const nextResidual = resolveResidualLine(previousLineId, nextLineId, residualRef.current)
+        if (nextResidual !== residualRef.current) {
+          residualRef.current = nextResidual
+          setResidualId(nextResidual)
+        }
+        if (previousLineId != null && nextLineId == null) {
+          startExit(previousLineId)
+        } else if (nextLineId != null) {
+          clearExit()
+        }
+        setLineVersion((version) => version + 1)
       }
-      nextLineId = cleared ? null : resolveUnreadLine(latest.candidates, seenRef.current, latest.firstUnreadLoaded)
-      const nextResidual = resolveResidualLine(previousLineId, nextLineId, residualRef.current)
-      if (nextResidual !== residualRef.current) {
-        residualRef.current = nextResidual
-        setResidualId(nextResidual)
-      }
-      if (previousLineId != null && nextLineId == null) {
-        startExit(previousLineId)
-      } else if (nextLineId != null) {
-        clearExit()
-      }
-      setLineVersion((version) => version + 1)
-      if (liveRipe.length > 0) latest.onLiveSeen(liveRipe)
+      if (liveSeen.length > 0) latest.onLiveSeen(liveSeen)
     }
 
     let nextHint: UnreadHintWithTarget | null = null
@@ -374,29 +325,12 @@ export function useUnreadLine(options: UseUnreadLineOptions): UnreadLineState {
       }
     }
     setHint((prev) => (sameHint(prev, nextHint) ? prev : nextHint))
-
-    // 只对尚未停留满 500ms 的可见候选安排下一次检查；已进入待离开集合的候选不再轮询
-    const pendingDwell = watchedVisible.filter((id) => !linger.has(id))
-    if (pendingDwell.length > 0) {
-      let earliest = Infinity
-      for (const id of pendingDwell) {
-        const since = visibleSince.get(id)
-        if (since == null) continue
-        const at = since + UNREAD_DWELL_MS
-        if (at < earliest) earliest = at
-      }
-      if (earliest !== Infinity) {
-        scheduleSettle(Math.max(20, earliest - performance.now() + 8))
-      }
-    }
   }
   settleRef.current = settle
 
-  // 切换会话：清空打勾集合、可见计时、残留线与提示
+  // 切换会话：清空打勾集合、残留线与提示
   useEffect(() => {
     seenRef.current.clear()
-    visibleSinceRef.current.clear()
-    lingerRef.current.clear()
     if (settleTimerRef.current != null) {
       clearTimeout(settleTimerRef.current)
       settleTimerRef.current = null
@@ -416,7 +350,7 @@ export function useUnreadLine(options: UseUnreadLineOptions): UnreadLineState {
     scheduleSettle(0)
   }, [conversationKey, scheduleSettle])
 
-  // 滚动只重置结算计时器；页面隐藏时清空可见计时，回到前台后重新结算
+  // 滚动只重置结算计时器；页面隐藏时不结算，回到前台后重新结算
   useEffect(() => {
     const container = containerRef.current
     if (!container) return
@@ -424,7 +358,6 @@ export function useUnreadLine(options: UseUnreadLineOptions): UnreadLineState {
     container.addEventListener('scroll', onScroll, { passive: true })
     const onVisibility = () => {
       if (isPageVisible()) scheduleSettle(UNREAD_SETTLE_MS)
-      else visibleSinceRef.current.clear()
     }
     document.addEventListener('visibilitychange', onVisibility)
     return () => {
@@ -440,7 +373,7 @@ export function useUnreadLine(options: UseUnreadLineOptions): UnreadLineState {
       return
     }
     scheduleSettle(UNREAD_SETTLE_MS)
-  }, [messages, entryUnread, liveUnseenIds, loadingState, composerH, gapPx, layoutVersion, atBottom, scheduleSettle])
+  }, [messages, entryUnread, liveUnseenIds, loadingState, composerH, gapPx, layoutVersion, scheduleSettle])
 
   useEffect(() => () => {
     if (settleTimerRef.current != null) clearTimeout(settleTimerRef.current)
