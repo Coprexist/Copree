@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
+import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react'
 import { emit, on } from '../utils/events'
 import { createPortal } from 'react-dom'
 import { useWebSocket, type WebSocketMessage } from '../hooks/useWebSocket'
@@ -129,8 +129,11 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
   const pendingLiveRef = useRef<Message[]>([])
   // 窗口下方是否还有未加载消息的同步镜像：实时消息分支与发送路径直接读取
   const hasMoreAfterRef = useRef(false)
-  // 搜索定位窗口替换消息后，等新消息列表渲染完再滚动到目标消息
-  const pendingSearchLocateRef = useRef<number | null>(null)
+  // 搜索定位窗口替换消息后，等新消息列表渲染完再定位到目标消息；
+  // instant 表示窗口刚被替换，直接落到目标位置，不播放平滑滚动
+  const pendingSearchLocateRef = useRef<{ id: number; instant: boolean } | null>(null)
+  // 搜索定位请求序号：连续切换结果时只采用最后一次请求的响应
+  const searchLocateSeqRef = useRef(0)
   const [profileCard, setProfileCard] = useState<{
     type: string; id: number; name: string; state?: string
   } | null>(null)
@@ -294,13 +297,13 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
     }
   }, [hasMoreAfter, messages, conversationType, userId, addLiveUnseen])
 
-  // 搜索定位窗口替换消息后，等列表渲染完成再滚动到目标并居中
-  useEffect(() => {
-    const targetId = pendingSearchLocateRef.current
-    if (targetId == null) return
-    if (!messages.some((m) => m.id === targetId)) return
+  // 搜索定位窗口替换消息后，在绘制前定位到目标并居中；窗口刚替换时直接落位，不播放平滑滚动
+  useLayoutEffect(() => {
+    const pending = pendingSearchLocateRef.current
+    if (!pending) return
+    if (!messages.some((m) => m.id === pending.id)) return
     pendingSearchLocateRef.current = null
-    listRef.current?.scrollToMessage(targetId, true)
+    listRef.current?.scrollToMessage(pending.id, true, !pending.instant)
   }, [messages])
 
   // 移动端键盘弹出时滚动到输入框位置（visualViewport API，比 setTimeout 更精确）
@@ -834,8 +837,9 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
     }, 120)
   }, [conversationId, conversationType, loadMessages, messages, schedule])
 
-  /** 搜索定位：目标已在当前窗口时直接滚动；否则取目标前后连续一页替换窗口。 */
+  /** 搜索定位：目标已在当前窗口时直接平滑滚动；否则取目标前后连续一页替换窗口并直接落位。 */
   const handleSearchHit = useCallback(async (hit: MessageSearchHit) => {
+    const seq = ++searchLocateSeqRef.current
     setSearchHitId(hit.id)
     const requestKey = activeConversationRef.current
     if (messagesRef.current.some((m) => m.id === hit.id)) {
@@ -846,7 +850,7 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
       const around = await api.get<MessageAroundResponse>(
         `/${conversationType === 'group' ? 'gm' : 'dm'}/${conversationId}/messages/around?message_id=${hit.id}&limit=${SEARCH_AROUND_LIMIT}`,
       )
-      if (activeConversationRef.current !== requestKey) return
+      if (searchLocateSeqRef.current !== seq || activeConversationRef.current !== requestKey) return
       const windowMessages = Array.isArray(around?.messages) ? around.messages : []
       if (!windowMessages.some((m) => m.id === hit.id)) {
         setSearchHitId(null)
@@ -867,16 +871,23 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
       }
       liveUnseenRef.current = []
       setLiveUnseenIds([])
-      pendingSearchLocateRef.current = hit.id
+      pendingSearchLocateRef.current = { id: hit.id, instant: true }
     } catch (err) {
+      if (searchLocateSeqRef.current !== seq) return
       console.error('加载搜索定位消息失败:', err)
       setSearchHitId(null)
       notifyFail(t('chat:searchJumpFailed'))
     }
   }, [conversationId, conversationType, t])
 
-  const handleSearchClear = useCallback(() => setSearchHitId(null), [])
+  const handleSearchClear = useCallback(() => {
+    // 输入变化或重新搜索时取消尚未返回的定位请求，避免旧结果稍后替换当前窗口
+    searchLocateSeqRef.current += 1
+    setSearchHitId(null)
+  }, [])
   const closeSearch = useCallback(() => {
+    searchLocateSeqRef.current += 1
+    pendingSearchLocateRef.current = null
     setSearchOpen(false)
     setSearchHitId(null)
   }, [])
@@ -981,6 +992,7 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
     setHasMoreBefore(false)
     hasMoreAfterRef.current = false
     setHasMoreAfter(false)
+    searchLocateSeqRef.current += 1
     setSearchOpen(false)
     setSearchHitId(null)
     pendingLiveRef.current = []

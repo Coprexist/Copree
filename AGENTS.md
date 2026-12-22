@@ -32,6 +32,7 @@ node scripts/check-unread-viewport.mjs
 node scripts/check-read-state.mjs   # 已读快照、消息边界与实时消息关系
 node scripts/check-dnd.mjs          # 免打扰到期判定、红点与未读合计口径
 node scripts/check-chat-search.mjs  # 聊天消息搜索高亮、分页合并与命中步进
+node scripts/check-scroll-locate.mjs  # 消息定位的居中、长消息顶部对齐与夹紧
 node scripts/check-scroll-anchoring.mjs
 node scripts/check-chat-input.mjs
 node scripts/check-dialog.mjs
@@ -115,6 +116,10 @@ N 按消息区可见范围边缘与线目标的消息索引差计算，最小为
 搜索响应归一化、高亮区间与片段切分、分页合并去重、命中步进按断言表钉住。搜索范围是当前会话全部历史
 （正文与附件名按字面匹配，排除撤回消息），接口为 `GET /gm|dm/{id}/messages/search` 与 `.../around`；
 历史定位窗口期间实时消息暂存、回到底部直接加载最新、发送前回到最新，窗口下方仍有未加载消息时暂停未读线显示与已读跟随。
+消息定位的滚动位置由 `frontend/src/utils/scrollLocate.ts` 计算并由 `frontend/scripts/check-scroll-locate.mjs` 钉住：
+可见区扣除顶部头部让位与底部输入区，短消息居中，超过可见区 72% 的长消息顶部对齐并留 8px，滚动位置夹在
+`[0, scrollHeight - containerHeight]`。目标在当前窗口时从当前位置直接平滑滚动（不先瞬移），窗口替换后在绘制前即时落位，
+虚拟化窗口外的目标即时移窗后精确对齐；连续切换只跟随最后一次定位请求，自动滚动期间虚拟窗口跟随视口。
 完整规则见 `docs/dev/chat_search.md`。
 
 前端有一条 **免打扰与未读呈现闸**（`frontend/scripts/check-dnd.mjs`）：

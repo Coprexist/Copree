@@ -843,7 +843,7 @@ import { SecretInput } from '../components/ui'
 ## 6. 聊天消息列表与全局交互底座
 
 - **职责边界**：`components/chat/MessageList.tsx` 持有滚动容器、虚拟窗口、实测高度、上下哨兵、未读线、未读提示与底部按钮；`ChatView` 只持有消息数据、加载、发送、入场未读快照与实时未看队列。滚动状态变化只重渲染列表，不重渲染聊天页。
-- **滚动不写 React 状态**：消息条数不超过 200 时不更新 `scrollTop` 与 `viewportH`；虚拟化会话只在渲染窗口跨越条目或视口高度变化时更新。`useUnreadLine` 在滚动停止 80 毫秒后读取一次几何位置并结算，滚动回调不调用 `getBoundingClientRect`。
+- **滚动不写 React 状态**：消息条数不超过 200 时不更新 `scrollTop` 与 `viewportH`；虚拟化会话只在渲染窗口跨越条目或视口高度变化时更新。自动滚动（平滑定位、回到底部）期间虚拟窗口仍按滚动位置更新，贴底状态等自动滚动结束后结算。`useUnreadLine` 在滚动停止 80 毫秒后读取一次几何位置并结算，滚动回调不调用 `getBoundingClientRect`。
 - **气泡 memo**：`onReply`、`onJumpToMessage` 等回调保持稳定；引用数据按消息 id 预计算（`replyToMap`）；消息列表的 ref 回调按 id 缓存。新增传给 `MessageBubble` 的对象或函数 prop 必须保持引用稳定。
 - **输入与草稿**：`ChatInput` 是草稿唯一所有者，读写走 `utils/draftStorage.ts`；键盘判定走 `utils/chatKeys.ts`。
 - **弹窗与确认**：所有弹窗使用 `Dialog` / `Modal`；嵌套滚动锁与 ESC 由 `utils/dialogStack.ts` 统一管理；确认使用 `confirmAsync`，不调用原生 `confirm` / `alert` / `prompt`。
@@ -851,7 +851,7 @@ import { SecretInput } from '../components/ui'
 - **未读线与本地打勾**：未读线模型与断言在 `utils/unreadViewport.ts` 与 `scripts/check-unread-viewport.mjs`；实时可见判定、打勾与结算在 `components/chat/useUnreadLine.ts`；视觉在 `components/chat/UnreadLine.tsx`。线在视口上方时显示「距未读线还有 N 条消息」，线在下方时显示「下方有未读消息」，首条未读未加载时显示「上方有未读消息」。底部控件与「N 条新消息」、回到底部按钮纵向排列，回到底部按钮不被未读提示替换。
 - **已读状态**：`utils/chatReadState.ts` 提供消息 id 边界、服务端已读快照解析、快照覆盖判据、实时消息关系与已读目标合并，断言在 `scripts/check-read-state.mjs`；`hooks/useReadCursor.ts` 合并与串行上报已读目标并消费响应快照；`hooks/useChatLists.ts` 用 `applyReadSnapshot` 覆盖本地未读，`openConversationUnread`、`restoreConversationUnread` 与 `markConversationRead` 负责入场快照与本地即时清零；阅读态在 `hooks/useReadingConversation.ts` 中拆分为打开状态与贴底跟随状态。完整契约见 [read_state.md](./read_state.md)。
  - **免打扰与未读呈现**：判定唯一来源是 `utils/dnd.ts`（`isDndActive`、`isConversationMuted`、`unreadIndicator`、`totalUnread`），断言在 `scripts/check-dnd.mjs`。字段非空不等于生效：按到期时间判断，群看 `dnd_until`，私信看 `my_dnd_until`；取消后的哨兵值与过期时间不生效。免打扰会话只显示红点，不显示未读数字，不计入群聊/私信分组合计与浏览器标题未读；未读状态切换（顶栏、群设置、私信顶栏、私信设置）写回 `useChatLists`，共享列表与通知缓存同步更新。站内浮窗只在点名到个人时穿透群免打扰，`@all` 不穿透；免打扰私信不弹通知。后端列表与详情用 `active_until` 只返回未过期时间，私信永久免打扰落成 `2099-12-31`，取消写 `NULL`。
-- **聊天内搜索**：聊天头部操作区的搜索按钮派发 `chat:search:open` 事件，`ChatView` 监听并在 `Ctrl+F` / `⌘+F` 时打开；`components/chat/ChatSearch.tsx` 持有搜索栏、结果面板与命中步进，`utils/messageSearch.ts` 提供高亮、分页合并、步进与响应归一化，断言在 `scripts/check-chat-search.mjs`。搜索栏覆盖聊天头部，结果面板浮在消息区上方并留出底部输入区；定位消息使用 `[data-message-id].chat-search-hit` 高亮；历史窗口定位与实时消息、已读的协作规则见 [chat_search.md](./chat_search.md)。
+- **聊天内搜索**：聊天头部操作区的搜索按钮派发 `chat:search:open` 事件，`ChatView` 监听并在 `Ctrl+F` / `⌘+F` 时打开；`components/chat/ChatSearch.tsx` 持有搜索栏、结果面板与命中步进，`utils/messageSearch.ts` 提供高亮、分页合并、步进与响应归一化，断言在 `scripts/check-chat-search.mjs`。搜索栏覆盖聊天头部，结果面板浮在消息区上方并留出底部输入区；定位消息使用 `[data-message-id].chat-search-hit` 高亮；目标在窗口内时平滑滚到消息可见区中央（长消息顶部对齐），窗口替换后即时落位，定位算法由 `check-scroll-locate.mjs` 钉住。历史窗口定位与实时消息、已读的协作规则见 [chat_search.md](./chat_search.md)。
 - **鉴权与错误**：读取 token 只走 `api/baseUrl.ts` 的 `getAccessToken()`，请求头只走 `api/client.ts` 的 `authHeaders()`；错误文案统一用 `errorMessage(e)`，不读取 `e.response.data.detail`。
 
 

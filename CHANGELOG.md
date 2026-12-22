@@ -45,6 +45,8 @@
 
 - 入场后到达的实时消息在消息区被判定为已看后只从本地未看列表移除，服务端已读位不推进；离开会话或刷新后未读重新出现。`ChatView` 的 `handleLiveSeen` 按已看消息的最大 id 上报已读，不再要求贴底。
 
+- 搜索切换结果时视角移动方向错误：定位先按累计高度估算并瞬移 `scrollTop`，再平滑校正到真实位置，而估算漏掉头部让位与包装偏移，校正方向固定向下，切换任何结果都看到视角从上往下滑一段。箭头与结果的对应关系不变（上一条较新、下一条较旧）。`MessageList.scrollToMessage` 改为先用目标实测矩形与 `resolveLocatePosition` 计算消息可见区位置（扣除顶部让位与底部输入区；短消息居中，超过可见区 72% 的长消息顶部对齐并留 8px），再从当前滚动位置直接 `scrollTo({ behavior: 'smooth' })`；窗口替换后在 `useLayoutEffect` 中即时落位，虚拟化窗口外的目标即时移窗后只做一次精确对齐；`locateRunRef` 与 `searchLocateSeqRef` 让连续切换只跟随最后一次定位与请求；自动滚动期间虚拟窗口跟随视口。
+
 ### ♻️ 重构
 
 - 会话已读状态的纯逻辑集中到 `frontend/src/utils/chatReadState.ts`：消息 id 边界、已读快照解析与覆盖判据、实时消息关系与已读目标合并；`ChatView` 用 `messageIdBounds` 维护分页游标与首屏未读上界，`useChatLists` 用 `findConversation`、`patchConversation` 统一群聊与私信列表项更新。`app/chat/unread.py` 的 `dm_read_state` 与 `group_read_state` 共用快照字段组装。
@@ -69,6 +71,8 @@
 
 - 新增 `backend/tests/test_chat_search.py`，覆盖字面匹配与通配符转义、撤回消息排除、附件名命中与 JSON 键不误命中、分页与 `before_id`、群成员与私信参与者鉴权、定位窗口边界与跨会话拒绝；新增 `frontend/scripts/check-chat-search.mjs` 断言高亮区间与片段切分、分页合并去重、命中步进与搜索响应归一化。
 
+- 新增 `frontend/scripts/check-scroll-locate.mjs` 断言表，钉住消息可见区扣除头部与输入区、短消息居中、长消息 72% 阈值顶部对齐、top 模式与滚动位置上下夹紧。
+
 ### 📝 文档与工程
 
 - 新增 `docs/dev/read_state.md` 说明未读口径、已读接口契约、前端更新规则与回归测试；`docs/dev/ui_system.md` 同步已读状态说明，`AGENTS.md` 增加会话已读状态检查项。
@@ -80,6 +84,8 @@
 - `docs/dev/ui_system.md`、`docs/dev/read_state.md` 与 `AGENTS.md` 同步已读前沿规则、滚动结算延迟 80 毫秒、已读合并窗口 400 毫秒与实时消息已读上报规则。
 
 - 新增 `docs/dev/chat_search.md` 说明搜索口径、接口契约、前端交互与历史窗口规则；`docs/dev/ui_system.md` 增加聊天内搜索条目，`docs/guides/用户手册.md` 增加「4.5 搜索聊天记录」，`AGENTS.md` 增加 `check-chat-search.mjs` 检查项与搜索闸门说明。
+
+- `docs/dev/chat_search.md` 补充搜索切换的定位与视角规则，`docs/dev/ui_system.md` 同步自动滚动期间虚拟窗口跟随与搜索定位说明，`AGENTS.md` 增加 `check-scroll-locate.mjs` 检查项与定位闸门说明。
 
 ## [v1.0.0-preview.15] - 2026-12-20
 ### 🐛 修复

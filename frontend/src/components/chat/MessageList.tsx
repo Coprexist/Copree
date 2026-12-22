@@ -13,6 +13,7 @@ import { ArrowDown, ArrowUp, Loader2, MessageSquare, X } from 'lucide-react'
 import { useT } from '../../i18n/I18nContext'
 import { BOTTOM_THRESHOLD } from '../../hooks/useStickToBottom'
 import { scrollToInContainer } from '../../utils/scroll'
+import { resolveLocatePosition } from '../../utils/scrollLocate'
 import {
   estimateItemHeight, cumulativeHeights, shouldVirtualize, visibleRange,
   measureCompensation, anchorCompensation, shouldLocateUnread,
@@ -41,8 +42,8 @@ function readMsgGap(): number {
 }
 
 export interface MessageListHandle {
-  /** 定位到某条消息。center=true 时置于视口中间，否则对齐到头部下方。 */
-  scrollToMessage: (messageId: number, center?: boolean) => void
+  /** 定位到某条消息。center=true 时居中于消息可见区（长消息顶部对齐），否则对齐到头部下方。smooth=false 立即定位（用于替换窗口后的首次定位）。 */
+  scrollToMessage: (messageId: number, center?: boolean, smooth?: boolean) => void
   /** 定位到未读线目标消息：让未读线停在头部下方可见。 */
   scrollToUnread: (messageId: number) => void
   scrollToBottom: (smooth?: boolean) => void
@@ -154,6 +155,10 @@ const MessageList = forwardRef<MessageListHandle, MessageListProps>(function Mes
   const locateTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const retryTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set())
   const lastRangeRef = useRef<{ start: number; end: number } | null>(null)
+  // 消息定位的请求序号与重试定时器：新的定位会取消旧的等待，只跟随最后一次目标
+  const locateRunRef = useRef(0)
+  const messageLocateTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const messageWrapRef = useRef<HTMLDivElement | null>(null)
 
   // ── 高度测量 ──
   const measuredRef = useRef<Map<number, number>>(new Map())
@@ -192,6 +197,10 @@ const MessageList = forwardRef<MessageListHandle, MessageListProps>(function Mes
   virtualizedRef.current = virtualized
   const cumHeightsRef = useRef(cumHeights)
   cumHeightsRef.current = cumHeights
+  const heightsRef = useRef(heights)
+  heightsRef.current = heights
+  const windowRangeRef = useRef(windowRange)
+  windowRangeRef.current = windowRange
 
   const setAtBottomInternal = useCallback((next: boolean) => {
     if (isAtBottomRef.current === next) return
@@ -207,9 +216,14 @@ const MessageList = forwardRef<MessageListHandle, MessageListProps>(function Mes
       isAutoScrollingRef.current = false
       autoScrollTimerRef.current = null
       const el = containerRef.current
-      if (el) {
-        setAtBottomInternal(el.scrollHeight - el.scrollTop - el.clientHeight < BOTTOM_THRESHOLD)
+      if (!el) return
+      if (virtualizedRef.current) {
+        const next = visibleRange(cumHeightsRef.current, el.scrollTop, el.clientHeight, OVERSCAN_PX, VIRTUAL_OVERSCAN)
+        const last = lastRangeRef.current
+        if (!last || next.start !== last.start || next.end !== last.end) setScrollTop(el.scrollTop)
+        setViewportH(el.clientHeight)
       }
+      setAtBottomInternal(el.scrollHeight - el.scrollTop - el.clientHeight < BOTTOM_THRESHOLD)
     }, ms)
   }, [containerRef, setAtBottomInternal])
 
@@ -299,6 +313,8 @@ const MessageList = forwardRef<MessageListHandle, MessageListProps>(function Mes
     if (autoScrollTimerRef.current) { clearTimeout(autoScrollTimerRef.current); autoScrollTimerRef.current = null }
     retryTimersRef.current.forEach(clearTimeout)
     retryTimersRef.current.clear()
+    locateRunRef.current += 1
+    if (messageLocateTimerRef.current) { clearTimeout(messageLocateTimerRef.current); messageLocateTimerRef.current = null }
     anchorRef.current = null
     prevMessageCountRef.current = 0
     unreadLocatedRef.current = null
@@ -317,6 +333,8 @@ const MessageList = forwardRef<MessageListHandle, MessageListProps>(function Mes
   useEffect(() => () => {
     if (autoScrollTimerRef.current) clearTimeout(autoScrollTimerRef.current)
     if (locateTimerRef.current) clearTimeout(locateTimerRef.current)
+    if (messageLocateTimerRef.current) clearTimeout(messageLocateTimerRef.current)
+    locateRunRef.current += 1
     retryTimersRef.current.forEach(clearTimeout)
     retryTimersRef.current.clear()
   }, [])
@@ -401,17 +419,25 @@ const MessageList = forwardRef<MessageListHandle, MessageListProps>(function Mes
       if (rafId) return
       rafId = requestAnimationFrame(() => {
         rafId = 0
-        if (isAutoScrollingRef.current) return
-        pendingLocateRef.current = null
         const { scrollTop: st, scrollHeight, clientHeight } = container
-        setAtBottomInternal(scrollHeight - st - clientHeight < BOTTOM_THRESHOLD)
-        if (!virtualizedRef.current) return
-        const next = visibleRange(cumHeightsRef.current, st, clientHeight, OVERSCAN_PX, VIRTUAL_OVERSCAN)
-        const last = lastRangeRef.current
-        if (!last || next.start !== last.start || next.end !== last.end) {
-          setScrollTop((prev) => (Math.abs(prev - st) > 1 ? st : prev))
+        const syncWindow = () => {
+          if (!virtualizedRef.current) return
+          const next = visibleRange(cumHeightsRef.current, st, clientHeight, OVERSCAN_PX, VIRTUAL_OVERSCAN)
+          const last = lastRangeRef.current
+          if (!last || next.start !== last.start || next.end !== last.end) {
+            setScrollTop((prev) => (Math.abs(prev - st) > 1 ? st : prev))
+          }
+          setViewportH((prev) => (prev === clientHeight ? prev : clientHeight))
         }
-        setViewportH((prev) => (prev === clientHeight ? prev : clientHeight))
+        if (isAutoScrollingRef.current) {
+          // 平滑定位或回到底部期间，虚拟窗口仍需跟随视口，否则滚动经过的区域会空白；
+          // 贴底状态统一在自动滚动结束后结算，避免经过中间位置时闪烁
+          syncWindow()
+          return
+        }
+        pendingLocateRef.current = null
+        setAtBottomInternal(scrollHeight - st - clientHeight < BOTTOM_THRESHOLD)
+        syncWindow()
       })
     }
     container.addEventListener('scroll', handleScroll, { passive: true })
@@ -440,33 +466,87 @@ const MessageList = forwardRef<MessageListHandle, MessageListProps>(function Mes
     else scrollToBottom(true)
   }, [hasMoreAfter, onReturnToLatest, scrollToBottom])
 
-  const scrollToMessage = useCallback((messageId: number, center = false) => {
+  const scrollToMessage = useCallback((messageId: number, center = false, smooth = true) => {
     const el = containerRef.current
     if (!el) return
     const idx = messages.findIndex((m) => m.id === messageId)
-    if (idx < 0 || cumHeights[idx] === undefined) return
-    el.scrollTop = Math.max(0, cumHeights[idx] - (center ? el.clientHeight / 2 : 0))
-    setAtBottomInternal(false)
+    if (idx < 0) return
+    const run = ++locateRunRef.current
+    if (messageLocateTimerRef.current) {
+      clearTimeout(messageLocateTimerRef.current)
+      messageLocateTimerRef.current = null
+    }
+    const mode = center ? 'center' : 'top'
+    const readTarget = (msgEl: HTMLElement | null) => {
+      const elRect = el.getBoundingClientRect()
+      if (msgEl) {
+        const rect = msgEl.getBoundingClientRect()
+        return { offsetTop: rect.top - elRect.top, height: rect.height || heightsRef.current[idx] || 0 }
+      }
+      // 目标未渲染（虚拟窗口外）：按累计高度估算消息顶部在滚动内容中的位置
+      const wrap = messageWrapRef.current
+      const wrapContentTop = wrap
+        ? wrap.getBoundingClientRect().top - elRect.top + el.scrollTop
+        : el.scrollTop
+      const contentTop = wrapContentTop + (cumHeightsRef.current[idx] ?? 0)
+      return { offsetTop: contentTop - el.scrollTop, height: heightsRef.current[idx] || 0 }
+    }
+    const locateTop = (msgEl: HTMLElement | null) => {
+      const target = readTarget(msgEl)
+      return resolveLocatePosition({
+        currentScrollTop: el.scrollTop,
+        targetOffsetTop: target.offsetTop,
+        targetHeight: target.height,
+        containerHeight: el.clientHeight,
+        scrollHeight: el.scrollHeight,
+        paddingTop: parseFloat(getComputedStyle(el).paddingTop) || 0,
+        composerHeight: composerH,
+        mode,
+      })
+    }
     let tries = 0
+    let jumped = false
     const align = () => {
-      const msgEl = el.querySelector(`[data-message-id="${messageId}"]`)
-      if (!msgEl) {
+      if (run !== locateRunRef.current) return
+      const msgEl = el.querySelector<HTMLElement>(`[data-message-id="${messageId}"]`)
+      const range = windowRangeRef.current
+      const outsideWindow = virtualizedRef.current && (idx < range.s || idx >= range.e)
+      if (!msgEl && !outsideWindow) {
+        // 非虚拟化或目标应在渲染窗口内：等 DOM 挂载后再定位，不先移动视口
         if (tries++ < SCROLL_RETRY_MAX) {
-          const timer = setTimeout(() => {
-            retryTimersRef.current.delete(timer)
+          messageLocateTimerRef.current = setTimeout(() => {
+            messageLocateTimerRef.current = null
             align()
           }, SCROLL_RETRY_MS)
-          retryTimersRef.current.add(timer)
         }
         return
       }
-      markAutoScrolling()
-      // 只滚动消息容器本身：scrollIntoView 会连带滚动外层 main/Layout，把标题栏滚出视口
-      const offset = center ? -el.clientHeight / 2 : revealTopOffset(el, 4)
-      scrollToInContainer(el, msgEl as HTMLElement, { smooth: true, offset })
+      const next = locateTop(msgEl)
+      setAtBottomInternal(false)
+      if (Math.abs(next.scrollTop - el.scrollTop) <= 1) return
+      if (!msgEl) {
+        // 目标在虚拟窗口外：按估算位置即时移窗让目标进入渲染范围；后续只做一次精确对齐，不播放平滑动画
+        jumped = true
+        markAutoScrolling(500)
+        el.scrollTop = next.scrollTop
+      } else if (smooth && !jumped) {
+        // 目标已渲染：从当前滚动位置直接平滑到目标在可见区的位置，不先瞬移
+        markAutoScrolling(800)
+        el.scrollTo({ top: next.scrollTop, behavior: 'smooth' })
+        return
+      } else {
+        markAutoScrolling(500)
+        el.scrollTop = next.scrollTop
+      }
+      if (!msgEl && tries++ < SCROLL_RETRY_MAX) {
+        messageLocateTimerRef.current = setTimeout(() => {
+          messageLocateTimerRef.current = null
+          align()
+        }, SCROLL_RETRY_MS)
+      }
     }
     align()
-  }, [containerRef, messages, cumHeights, markAutoScrolling, setAtBottomInternal])
+  }, [messages, composerH, markAutoScrolling, setAtBottomInternal])
 
   const scrollToUnread = useCallback((messageId: number) => {
     const el = containerRef.current
@@ -620,7 +700,7 @@ const MessageList = forwardRef<MessageListHandle, MessageListProps>(function Mes
             description={t(conversationType === 'dm' ? 'chat:startDirectHint' : 'chat:startGroupHint')}
           />
         ) : (
-          <div style={{ paddingTop: messageElements.beforeH, paddingBottom: messageElements.afterH }}>
+          <div ref={messageWrapRef} style={{ paddingTop: messageElements.beforeH, paddingBottom: messageElements.afterH }}>
             {messageElements.items}
           </div>
         )}

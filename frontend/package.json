@@ -26,7 +26,8 @@
     "pairing:check": "node scripts/check-channel-pairing.mjs",
     "endpoint:check": "node scripts/check-agent-endpoint.mjs",
     "dnd:check": "node scripts/check-dnd.mjs",
-    "chat-search:check": "node scripts/check-chat-search.mjs"
+    "chat-search:check": "node scripts/check-chat-search.mjs",
+    "scroll-locate:check": "node scripts/check-scroll-locate.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.11.1",
