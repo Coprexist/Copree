@@ -66,7 +66,7 @@
   - 窗口期间不进入贴底跟随（`reading` 为假），已读游标不按窗口内最新一条推进；未读线与未读提示不显示。入场未读已自动标读时清空入场未读快照，离开会话不恢复未读。
   - 「回到底部」按钮与发送消息前都调用 `returnToLatest`：窗口下方还有未加载历史时直接请求最新一页并滚动到底；否则沿用滚动到底。
   - 断线重连在历史窗口期间不执行 `catchUpFrom`，缺口由向下滚动或回到底部分页加载。
-- **高亮样式**：`[data-message-id].chat-search-hit::before` 在消息内容外绘制整条圆角高亮框，不改变消息高度测量。左右各扩展 8px（视口宽度达到 768px 后为 12px），上下各扩展 2px；底色为 `accent-400` 10% 透明度、描边 1px 且 24% 透明度，出现时淡入 0.32 秒，系统开启减少动态效果时不播放动画。切换结果或关闭搜索时移除。
+- **高亮样式**：`[data-message-id].chat-search-hit::before` 在消息内容外绘制整条圆角高亮框，不改变消息高度测量。左右各扩展 8px（视口宽度达到 768px 后为 12px），上下各扩展 4px；底色为 `accent-400` 10% 透明度、描边 1px 且 24% 透明度，出现时淡入 0.32 秒，系统开启减少动态效果时不播放动画。切换结果或关闭搜索时移除。
 - **纯逻辑**：`frontend/src/utils/messageSearch.ts` 提供 `highlightRanges`、`splitHighlights`、`mergeSearchHits`、`searchStepTarget` 与 `normalizeSearchResponse`；`frontend/src/components/chat/ChatSearch.tsx` 负责请求、面板与步进；`ChatView` 负责打开状态、定位窗口与实时消息协作。
 - **文案**：`chat` 命名空间新增 `searchMessages`、`searchPlaceholder`、`searchClose`、`searchClear`、`searchEmpty`、`searchFailed`、`searchRetry`、`searchLoading`、`searchResultCount`、`searchPrevious`、`searchNext`、`searchLoadMore`、`searchAttachment`、`searchJumpFailed`，中英日三语同步。文案按 official-copy 规范使用陈述句与短句。
 

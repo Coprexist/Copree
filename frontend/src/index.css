@@ -2042,12 +2042,12 @@ textarea.field.field-noresize { resize: none; }
    （它画得出的轨道能止于悬浮输入区上沿，原生条做不到）。 */
 /* 聊天内搜索定位到的消息：整条柔和框，气泡、头像与发送者行都在框内。
    高亮画在 ::before 上，不改变消息测量的高度；左右比内容多探出一截，上下只留少许呼吸。
-   小屏左右 8px 等于滚动容器内边距，桌面 12px；上下 2px；切换结果或关闭搜索时移除。 */
+   小屏左右 8px 等于滚动容器内边距，桌面 12px；上下 4px；切换结果或关闭搜索时移除。 */
 [data-message-id].chat-search-hit::before {
   content: '';
   position: absolute;
-  top: -2px;
-  bottom: -2px;
+  top: -4px;
+  bottom: -4px;
   left: -8px;
   right: -8px;
   border-radius: calc(var(--r-card) + 2px);
