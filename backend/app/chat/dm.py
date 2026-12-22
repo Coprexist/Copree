@@ -786,6 +786,62 @@ async def _get_partner_info(db: AsyncSession, user_id: int) -> dict:
     return (await _partners_info(db, [user_id]))[user_id]
 
 
+async def dm_sender_info(db: AsyncSession, sender_ids) -> dict[int, dict]:
+    """批量解析私信发送者的名字、类型与头像。
+
+    系统身份不依赖 users 表存在 id=0 的行；其余名字走 display_names，AI 头像以 agents 表为准。
+    """
+    ids = {int(sid) for sid in sender_ids if sid is not None}
+    sender_info: dict[int, dict] = {}
+    if not ids:
+        return sender_info
+    system_id = SYSTEM_SENDER.sender_id
+    if system_id in ids:
+        sender_info[system_id] = {
+            "name": SYSTEM_SENDER.name, "type": SYSTEM_SENDER.sender_type.value, "avatar_url": None,
+        }
+    other_sender_ids = ids - {system_id}
+    if other_sender_ids:
+        names = await display_names(db, other_sender_ids)
+        result = await db.execute(
+            select(User.id, User.type, User.avatar_url).where(User.id.in_(other_sender_ids))
+        )
+        for row in result.all():
+            sender_info[int(row[0])] = {
+                "name": names[row[0]], "type": row[1] or "human", "avatar_url": row[2],
+            }
+
+        # 头像仍以 AI 自己的为准
+        ai_sender_ids = [uid for uid, info in sender_info.items() if info["type"] == "ai"]
+        if ai_sender_ids:
+            agent_result = await db.execute(
+                select(Agent.user_id, Agent.avatar_url).where(Agent.user_id.in_(ai_sender_ids))
+            )
+            for row in agent_result.all():
+                if row[0] in sender_info and row[1]:
+                    sender_info[row[0]]["avatar_url"] = row[1]
+    return sender_info
+
+
+async def dm_messages_to_dicts(db: AsyncSession, messages: list[DMMessage], *,
+                               with_reply: bool = True) -> list[dict]:
+    """批量把私信消息序列化为接口同形的字典（顺序与传入一致）。"""
+    if not messages:
+        return []
+    sender_info = await dm_sender_info(db, {m.sender_id for m in messages})
+    reply_map = await reply_summaries(db, messages, kind="dm") if with_reply else {}
+    return [
+        _dm_message_to_dict(
+            m,
+            sender_name=sender_info.get(m.sender_id, {}).get("name", f"用户{m.sender_id}"),
+            sender_type=sender_info.get(m.sender_id, {}).get("type", "human"),
+            sender_avatar_url=sender_info.get(m.sender_id, {}).get("avatar_url"),
+            reply_summary=reply_map.get(m.id),
+        )
+        for m in messages
+    ]
+
+
 async def _get_messages(db: AsyncSession, session_id: str, limit: int = 50,
                          before_id: int | None = None,
                          after_id: int | None = None) -> list[dict]:
@@ -804,44 +860,5 @@ async def _get_messages(db: AsyncSession, session_id: str, limit: int = 50,
     result = await db.execute(query)
     messages = result.scalars().all()
 
-    sender_ids = {m.sender_id for m in messages}
-    system_id = SYSTEM_SENDER.sender_id
-    sender_info: dict[int, dict] = {}
-    if system_id in sender_ids:
-        # 系统身份不要求 users 表有 id=0 的行；缺行时不能退化成「用户0 / human」。
-        sender_info[system_id] = {
-            "name": SYSTEM_SENDER.name, "type": SYSTEM_SENDER.sender_type.value, "avatar_url": None,
-        }
-    other_sender_ids = sender_ids - {system_id}
-    if other_sender_ids:
-        names = await display_names(db, other_sender_ids)
-        result = await db.execute(
-            select(User.id, User.type, User.avatar_url).where(User.id.in_(other_sender_ids))
-        )
-        for row in result.all():
-            sender_info[row[0]] = {"name": names[row[0]], "type": row[1] or "human", "avatar_url": row[2]}
-
-        # 头像仍以 AI 自己的为准
-        ai_sender_ids = [uid for uid, info in sender_info.items() if info["type"] == "ai"]
-        if ai_sender_ids:
-            agent_result = await db.execute(
-                select(Agent.user_id, Agent.avatar_url).where(Agent.user_id.in_(ai_sender_ids))
-            )
-            for row in agent_result.all():
-                if row[0] in sender_info and row[1]:
-                    sender_info[row[0]]["avatar_url"] = row[1]
-
     sorted_messages = sorted(messages, key=lambda m: m.id) if after_id else list(reversed(messages))
-    # 引用摘要整批查询一次；reply_to 为空的消息在 map 中取不到，序列化为 reply=null。
-    reply_map = await reply_summaries(db, sorted_messages, kind="dm")
-
-    return [
-        _dm_message_to_dict(
-            m,
-            sender_name=sender_info.get(m.sender_id, {}).get("name", f"用户{m.sender_id}"),
-            sender_type=sender_info.get(m.sender_id, {}).get("type", "human"),
-            sender_avatar_url=sender_info.get(m.sender_id, {}).get("avatar_url"),
-            reply_summary=reply_map.get(m.id),
-        )
-        for m in sorted_messages
-    ]
+    return await dm_messages_to_dicts(db, sorted_messages)

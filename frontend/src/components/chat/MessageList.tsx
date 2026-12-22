@@ -78,6 +78,10 @@ interface MessageListProps {
   onLocateUnread: (targetId: number) => void
   composerH: number
   containerRef: RefObject<HTMLDivElement | null>
+  /** 当前搜索定位到的消息 id：整条淡色高亮，切换结果或关闭搜索后清空 */
+  highlightMessageId?: number | null
+  /** 当前窗口下方还有未加载消息时，回到底部改为直接加载最新一页 */
+  onReturnToLatest?: () => void
 }
 
 /** 返回使目标消息顶部位于头部下方且上方间隙可见的滚动偏移（offset 参数取负值）。 */
@@ -117,6 +121,7 @@ const MessageList = forwardRef<MessageListHandle, MessageListProps>(function Mes
   conversationKey, conversationType, messages, renderMessage, entryUnread, liveUnseenIds, userId,
   hasMoreBefore, hasMoreAfter, loadingState, loadFailed, onRetryInitial,
   onLoadOlder, onLoadNewer, onAtBottomChange, onLiveSeen, onLocateUnread, composerH, containerRef,
+  highlightMessageId = null, onReturnToLatest,
 }, ref) {
   const t = useT()
   const [gapPx, setGapPx] = useState(readMsgGap)
@@ -429,6 +434,12 @@ const MessageList = forwardRef<MessageListHandle, MessageListProps>(function Mes
     el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'instant' })
   }, [containerRef, markAutoScrolling, setAtBottomInternal])
 
+  // 回到底部：当前窗口下方还有未加载的历史时直接加载最新一页，避免逐页滚动补齐长距离缺口
+  const goToLatest = useCallback(() => {
+    if (hasMoreAfter && onReturnToLatest) onReturnToLatest()
+    else scrollToBottom(true)
+  }, [hasMoreAfter, onReturnToLatest, scrollToBottom])
+
   const scrollToMessage = useCallback((messageId: number, center = false) => {
     const el = containerRef.current
     if (!el) return
@@ -549,7 +560,7 @@ const MessageList = forwardRef<MessageListHandle, MessageListProps>(function Mes
         key={msg.id}
         data-message-id={msg.id}
         ref={refCallbackFor(msg.id)}
-        className="relative"
+        className={'relative' + (msg.id === highlightMessageId ? ' chat-search-hit' : '')}
       >
         {msg.id === lineId && <UnreadLine gapPx={gapPx} />}
         {msg.id === exitingLineId && msg.id !== lineId && <UnreadLine gapPx={gapPx} fading />}
@@ -566,7 +577,7 @@ const MessageList = forwardRef<MessageListHandle, MessageListProps>(function Mes
     }
   }, [
     windowRange.s, windowRange.e, messages, cumHeights, totalHeight, renderMessage,
-    refCallbackFor, gapPx, lineId, residualId, exitingLineId,
+    refCallbackFor, gapPx, lineId, residualId, exitingLineId, highlightMessageId,
   ])
 
   // 未读提示与底部按钮的可见条件
@@ -676,14 +687,14 @@ const MessageList = forwardRef<MessageListHandle, MessageListProps>(function Mes
             </div>
           )}
           {liveUnseenIds.length > 0 ? (
-            <button type="button" onClick={() => scrollToBottom(true)} className="btn btn-sm btn-secondary elev-lg">
+            <button type="button" onClick={goToLatest} className="btn btn-sm btn-secondary elev-lg">
               {t('chat:newMessagesCount', { count: liveUnseenIds.length })}
               <ArrowDown size={14} />
             </button>
           ) : !atBottom ? (
             <button
               type="button"
-              onClick={() => scrollToBottom(true)}
+              onClick={goToLatest}
               className="float-btn"
               title={t('chat:scrollToBottom')}
             >

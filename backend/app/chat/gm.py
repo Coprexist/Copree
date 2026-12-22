@@ -611,6 +611,54 @@ async def get_gm_messages_after_watermark(db: AsyncSession, group_id: int, after
     return list(reversed(rows))     # 归正为按 id 升序
 
 
+async def gm_messages_to_dicts(db: AsyncSession, messages: list[Message], *,
+                                 with_reply: bool = True) -> list[dict]:
+    """批量把群消息序列化为接口与 WS 同形的字典。
+
+    名字统一问 sender_names；头像与在线状态只查一次；引用摘要整批查询一次。
+    with_reply=False 时跳过引用摘要（搜索结果不需要引用内容）。
+    """
+    if not messages:
+        return []
+    from sqlalchemy import select as _select
+
+    from app.models.user import User
+    from app.utils.display_name import sender_names
+
+    all_keys = {(m.sender_type, m.sender_id) for m in messages}
+    person_ids = {sid for stype, sid in all_keys if stype != "assistant"}
+    name_map = await sender_names(db, all_keys)
+    avatar_map: dict[int, str] = {}
+    state_map: dict[int, str] = {}
+    if person_ids:
+        user_rows = (await db.execute(
+            _select(User.id, User.avatar_url, User.type).where(User.id.in_(person_ids))
+        )).all()
+        user_avatar: dict[int, str] = {}
+        for uid, uavatar, _utype in user_rows:
+            user_avatar[uid] = uavatar or ''
+            avatar_map[uid] = uavatar or ''
+        agent_rows = (await db.execute(
+            _select(AgentModel.user_id, AgentModel.avatar_url, AgentModel.state)
+            .where(AgentModel.user_id.in_(person_ids))
+        )).all()
+        for uid, aavatar, astate in agent_rows:
+            avatar_map[uid] = aavatar or user_avatar.get(uid, '')
+            state_map[uid] = astate
+
+    reply_map = await reply_summaries(db, messages, kind="group") if with_reply else {}
+    return [
+        gm_message_to_dict(
+            m,
+            sender_name=name_map.get((m.sender_type, m.sender_id)),
+            sender_avatar_url=avatar_map.get(m.sender_id),
+            sender_state=state_map.get(m.sender_id),
+            reply_summary=reply_map.get(m.id),
+        )
+        for m in messages
+    ]
+
+
 def gm_message_to_dict(message: Message, sender_name: str | None = None,
                     sender_avatar_url: str | None = None,
                     sender_state: str | None = None,

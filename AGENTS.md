@@ -31,6 +31,7 @@ node scripts/check-request-policy.mjs
 node scripts/check-unread-viewport.mjs
 node scripts/check-read-state.mjs   # 已读快照、消息边界与实时消息关系
 node scripts/check-dnd.mjs          # 免打扰到期判定、红点与未读合计口径
+node scripts/check-chat-search.mjs  # 聊天消息搜索高亮、分页合并与命中步进
 node scripts/check-scroll-anchoring.mjs
 node scripts/check-chat-input.mjs
 node scripts/check-dialog.mjs
@@ -109,6 +110,12 @@ N 按消息区可见范围边缘与线目标的消息索引差计算，最小为
 已读状态纯逻辑（`utils/chatReadState.ts`）按断言表钉住消息 id 边界、服务端已读快照解析、过期快照拒绝、实时消息新旧分类与已读目标合并。
 消息 id 边界取有效消息的最小值与最大值，负数的临时消息不参与；实时消息 id 小于会话最后消息 id 时忽略，等于时只更新预览、不增加未读。
 已读接口返回 `unread_count`、`first_unread_message_id`、`last_read_message_id` 与 `last_message_id` 权威快照；完整契约见 `docs/dev/read_state.md`。改动这些规则前运行这道闸。
+
+前端有一条 **聊天内搜索闸**（`frontend/scripts/check-chat-search.mjs`）：
+搜索响应归一化、高亮区间与片段切分、分页合并去重、命中步进按断言表钉住。搜索范围是当前会话全部历史
+（正文与附件名按字面匹配，排除撤回消息），接口为 `GET /gm|dm/{id}/messages/search` 与 `.../around`；
+历史定位窗口期间实时消息暂存、回到底部直接加载最新、发送前回到最新，窗口下方仍有未加载消息时暂停未读线显示与已读跟随。
+完整规则见 `docs/dev/chat_search.md`。
 
 前端有一条 **免打扰与未读呈现闸**（`frontend/scripts/check-dnd.mjs`）：
 免打扰判定（`utils/dnd.ts`）按到期时间判断，字段非空不等于生效；群看 `dnd_until`，私信看 `my_dnd_until`。

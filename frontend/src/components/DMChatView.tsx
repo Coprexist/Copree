@@ -1,5 +1,5 @@
 import { useState, useEffect, type CSSProperties } from 'react'
-import { on } from '../utils/events'
+import { emit, on } from '../utils/events'
 import { api } from '../api/client'
 import ChatView from './ChatView'
 import ChatHeader from './shared/ChatHeader'
@@ -9,7 +9,7 @@ import { useRemark } from '../hooks/useRemarks'
 import { CHAT_HEADER_INSET } from './shared/chatHeaderInset'
 import DMSettingsPanel from './DMSettingsPanel'
 import ProfileCard from './ProfileCard'
-import { Bell, BellOff, Settings, Globe, ShieldAlert, Phone } from 'lucide-react'
+import { Bell, BellOff, Settings, Globe, ShieldAlert, Phone, Search } from 'lucide-react'
 import VoiceCallModal from './VoiceCallModal'
 import { LoadFailure } from './ui'
 import { updateSession } from '../hooks/useChatLists'
@@ -169,6 +169,9 @@ export default function DMChatView({ sessionId, onMobileBack }: DMChatViewProps)
           </span>
         ) : null}
         actions={<>
+          <button onClick={() => emit('chat:search:open')} className="icon-btn" title={t('chat:searchMessages')} aria-label={t('chat:searchMessages')}>
+            <Search size={18} />
+          </button>
           {voiceAgent?.voice_call_ready && (
             <button onClick={() => setShowCall(true)} className="icon-btn" title={t('voiceCall:entry')}>
               <Phone size={18} />

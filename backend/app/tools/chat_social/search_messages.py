@@ -9,9 +9,10 @@
 import logging
 from datetime import timedelta
 
-from sqlalchemy import Text as SAText, cast, or_, select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.chat.message_search import match_condition, snippet_of
 from app.tools.base import ToolPlugin, ToolRegistry
 from app.utils.multimodal import attachment_refs
 
@@ -21,33 +22,6 @@ DEFAULT_LIMIT = 10
 MAX_LIMIT = 30
 DEFAULT_DAYS = 30
 MAX_DAYS = 3650
-SNIPPET_PAD = 24          # 命中词前后各留多少字
-SNIPPET_MAX = 120
-
-
-def _attachment_match_name(attachments, query: str) -> str:
-    q = str(query or "").lower()
-    for item in attachment_refs(attachments):
-        if q and q in str(item.get("name") or "").lower():
-            return str(item.get("name") or "")
-    return ""
-
-
-def _snippet(content: str, query: str, attachments=None) -> str:
-    """命中词周围的一小段，别把整条长消息灌回上下文"""
-    text = str(content or "").replace("\n", " ").strip()
-    low, q = text.lower(), str(query or "").lower()
-    pos = low.find(q)
-    if pos < 0:
-        name = _attachment_match_name(attachments, query)
-        if name:
-            return f"[附件] {name}"[:SNIPPET_MAX]
-        return text[:SNIPPET_MAX]
-    start = max(0, pos - SNIPPET_PAD)
-    end = min(len(text), pos + len(q) + SNIPPET_PAD)
-    prefix = "…" if start > 0 else ""
-    suffix = "…" if end < len(text) else ""
-    return (prefix + text[start:end] + suffix)[:SNIPPET_MAX]
 
 
 class SearchMessages(ToolPlugin):
@@ -100,7 +74,6 @@ class SearchMessages(ToolPlugin):
             return {"success": False, "error": "找不到这个 AI 的记录"}
         me = int(agent.user_id or 0)
         since = utc_now() - timedelta(days=days)
-        pattern = f"%{query}%"
 
         # 可见范围：自己在的群（member_type='ai' + 自己的 user_id）
         group_ids = [int(g) for g in (await db.execute(
@@ -116,10 +89,7 @@ class SearchMessages(ToolPlugin):
         if group_ids:
             stmt = select(Message).where(
                 Message.group_id.in_(group_ids),
-                or_(
-                    Message.content.ilike(pattern),
-                    cast(Message.attachments, SAText).ilike(pattern),
-                ),
+                match_condition(Message.content, Message.attachments, query),
                 Message.revoked_at.is_(None),
                 Message.created_at >= since,
             )
@@ -138,7 +108,7 @@ class SearchMessages(ToolPlugin):
                     "sender_id": int(row.sender_id),
                     "sender_name": names.get(int(row.sender_id), ""),
                     "created_at": row.created_at.isoformat() if row.created_at else "",
-                    "snippet": _snippet(row.content, query, row.attachments),
+                    "snippet": snippet_of(row.content, query, row.attachments),
                     "attachments": attachment_refs(row.attachments),
                 })
 
@@ -151,10 +121,7 @@ class SearchMessages(ToolPlugin):
             if session_ids:
                 stmt = select(DMMessage).where(
                     DMMessage.session_id.in_(list(session_ids)),
-                    or_(
-                        DMMessage.content.ilike(pattern),
-                        cast(DMMessage.attachments, SAText).ilike(pattern),
-                    ),
+                    match_condition(DMMessage.content, DMMessage.attachments, query),
                     DMMessage.created_at >= since,
                 )
                 if only_sender:
@@ -172,7 +139,7 @@ class SearchMessages(ToolPlugin):
                         "sender_id": int(row.sender_id),
                         "sender_name": names.get(int(row.sender_id), ""),
                         "created_at": row.created_at.isoformat() if row.created_at else "",
-                        "snippet": _snippet(row.content, query, row.attachments),
+                        "snippet": snippet_of(row.content, query, row.attachments),
                         "attachments": attachment_refs(row.attachments),
                     })
 

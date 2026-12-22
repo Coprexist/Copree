@@ -12,7 +12,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.chat.gm import get_gm_messages, gm_message_to_dict, send_gm_message
+from app.chat.gm import get_gm_messages, gm_message_to_dict, gm_messages_to_dicts, send_gm_message
+from app.chat.message_search import get_group_messages_around, search_group_messages
 from app.database import get_db
 from app.routers.deps import require_group_member
 from app.services.inbound.event import InboundEvent
@@ -34,48 +35,39 @@ async def get_gm_message_list(
     db: AsyncSession = Depends(get_db),
 ):
     """获取群聊消息历史（游标分页，仅群成员）"""
-    from app.models.user import User
-    from app.models.agent import Agent
-
     messages = await get_gm_messages(db, group_id, limit, before_id=before_id, after_id=after_id)
+    return await gm_messages_to_dicts(db, messages)
 
-    # 发送者身份 = (sender_type, sender_id)：群助手在 group_assistants 号段，只按 id 查会认错人
-    all_keys = {(m.sender_type, m.sender_id) for m in messages}
-    person_ids = {sid for stype, sid in all_keys if stype != "assistant"}
-    name_map: dict[tuple[str, int], str] = {}
-    avatar_map: dict[int, str] = {}
-    state_map: dict[int, str] = {}
 
-    if all_keys:
-        # 名字统一问 sender_names（AI 取 agents.name、群助手取 group_assistants.name、其余取用户名）；
-        # 这里只补界面要的头像与在线状态，别再手抄一份取名规则
-        from app.utils.display_name import sender_names
+@router.get("/gm/{group_id}/messages/search")
+async def search_gm_messages(
+    group_id: int,
+    q: str = Query(..., min_length=1, max_length=100, description="搜索关键词"),
+    limit: int = Query(20, ge=1, le=50),
+    before_id: int | None = Query(None, description="只返回 id 小于该值的更旧命中"),
+    current_user: dict = Depends(require_group_member),
+    db: AsyncSession = Depends(get_db),
+):
+    """搜索当前群聊的全部历史消息。正文与附件文件名按字面匹配，撤回消息不进入结果。"""
+    keyword = q.strip()
+    if not keyword:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="搜索关键词不能为空")
+    return await search_group_messages(db, group_id, keyword, limit=limit, before_id=before_id)
 
-        name_map = await sender_names(db, all_keys)
-        u_result = await db.execute(select(User.id, User.avatar_url, User.type).where(User.id.in_(person_ids)))
-        for uid, uavatar, utype in u_result.all():
-            avatar_map[uid] = uavatar or ''
-            if utype == "ai":
-                a = (await db.execute(select(Agent.avatar_url, Agent.state).where(Agent.user_id == uid))).first()
-                if a:
-                    avatar_map[uid] = a[0] or uavatar or ''
-                    state_map[uid] = a[1]
 
-    # 引用摘要整批查询一次；reply_to 为空的消息在 map 中取不到，序列化为 reply=null。
-    from app.utils.message_serializer import reply_summaries
-
-    reply_map = await reply_summaries(db, messages, kind="group")
-
-    return [
-        gm_message_to_dict(
-            m,
-            sender_name=name_map.get((m.sender_type, m.sender_id)),
-            sender_avatar_url=avatar_map.get(m.sender_id),
-            sender_state=state_map.get(m.sender_id),
-            reply_summary=reply_map.get(m.id),
-        )
-        for m in messages
-    ]
+@router.get("/gm/{group_id}/messages/around")
+async def get_gm_message_around(
+    group_id: int,
+    message_id: int = Query(..., description="目标消息 id"),
+    limit: int = Query(40, ge=3, le=80),
+    current_user: dict = Depends(require_group_member),
+    db: AsyncSession = Depends(get_db),
+):
+    """取目标消息与前后连续一页，供搜索结果跳转定位。"""
+    try:
+        return await get_group_messages_around(db, group_id, message_id, limit=limit)
+    except LookupError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
 
 
 @router.post("/gm/{group_id}/messages/{message_id}/revoke")

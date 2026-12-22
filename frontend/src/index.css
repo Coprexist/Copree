@@ -2040,6 +2040,13 @@ textarea.field.field-noresize { resize: none; }
 /* 聊天页的原生滚动条两端都收起：它原来只写在手机断点里，桌面上就变成
    "原生条 + 自绘条"两根并存。全端统一只留 MobileScrollbar 那一根
    （它画得出的轨道能止于悬浮输入区上沿，原生条做不到）。 */
+/* 聊天内搜索定位到的消息：整条淡色高亮，切换结果或关闭搜索后移除 */
+[data-message-id].chat-search-hit {
+  background: rgb(251 191 36 / 0.14);
+  border-radius: var(--r-card);
+  box-shadow: 0 0 0 2px rgb(251 191 36 / 0.35);
+}
+
 .chat-scroll { scrollbar-width: none; -ms-overflow-style: none; }
 .chat-scroll::-webkit-scrollbar { width: 0; height: 0; }
 

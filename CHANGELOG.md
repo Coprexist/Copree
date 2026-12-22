@@ -29,6 +29,10 @@
 >
 
 ## [未发布]
+### ✨ 新增
+
+- 聊天页新增当前会话的消息搜索。聊天头部放大镜按钮或 `Ctrl+F` / `⌘+F` 打开搜索栏，输入后按防抖 280 毫秒请求服务端；`GET /gm/{group_id}/messages/search` 与 `GET /dm/{session_id}/messages/search` 搜索当前会话全部历史，匹配正文与附件文件名、按字面处理 `%` 与 `_`、排除撤回消息，按消息 id 倒序返回 `total`、`has_more`、`before_id` 游标、命中片段与 `matched_in`。结果面板显示发送者、时间与高亮片段，上一条/下一条按钮或 `Shift+Enter` 切换命中，结果分页每页 20 条；点击结果跳转到目标消息并高亮。目标不在已加载窗口时，`GET .../messages/around` 返回目标前后连续一页替换列表；窗口下方仍有未加载消息时，实时消息先暂存并在加载到最新后合并，回到底部按钮直接加载最新一页，发送消息前先回到最新，未读线显示与已读跟随在该期间暂停。
+
 ### 🐛 修复
 
 - 会话未读状态只由前端本地推算，服务端已读位、实时消息与会话列表快照不一致时，角标可能残留或重复累计。私信与群聊的 `POST /read` 在事务内返回 `unread_count`、`first_unread_message_id`、`last_read_message_id` 与 `last_message_id`；前端 `useReadCursor` 用快照覆盖会话列表未读，本地最后消息 id 大于快照 `last_message_id` 时丢弃过期快照，响应缺少快照或请求失败时重拉列表。打开会话的自动标读请求不携带 `last_read_message_id`，由服务端推进到请求时的最大消息 id；实时消息按 id 与会话最后消息比较，同一条消息不重复累计未读。
@@ -53,6 +57,8 @@
 
 - 未读线打勾从逐条停留判定改为已读前沿：滚动停止 80 毫秒后，取消息区可见范围内达到可见比例的最新一条消息作为前沿，前沿及之前的未读候选与实时消息即视为看过，不设停留时长，也不再要求离开可见范围或回到会话底部。已读上报合并窗口从 800 毫秒缩短为 400 毫秒。
 
+- 聊天头部操作区增加搜索按钮，搜索栏覆盖头部并保留底部输入区；搜索结果面板支持加载中、无结果、失败重试与加载更多，点击面板外部收起并保留当前命中。`[data-message-id].chat-search-hit` 为搜索定位到的消息提供淡琥珀高亮；「回到底部」按钮在消息窗口下方还有未加载历史时改为直接加载最新一页。`chat` 命名空间新增 14 个搜索文案键并同步中英日三语。
+
 ### 🧪 测试
 
 - 新增 `frontend/scripts/check-read-state.mjs` 断言表与 `backend/tests/test_message_pagination.py`；`test_unread_positions.py` 与 `test_dm_mark_read.py` 覆盖已读接口快照、相同 `created_at` 下的 `before_id`/`after_id` 分页及好友申请通过流程。
@@ -60,6 +66,8 @@
 - 新增 `backend/tests/test_wake_gate.py`，覆盖免打扰非 @ 群消息不占窗口、免打扰 @ 仍通过统一决策、记录不唤醒、未开跑唤醒回收与轮转保留步数；`test_dm_ai_trigger.py` 增加限额拒绝只记录不占窗口的断言。
 
 - 新增 `backend/tests/test_system_identity.py`，覆盖系统会话在没有 `users.id=0` 的库中显示为「系统」、系统通知发送返回 `system` 身份、`ensure_system_user` 幂等且不覆盖已有行。
+
+- 新增 `backend/tests/test_chat_search.py`，覆盖字面匹配与通配符转义、撤回消息排除、附件名命中与 JSON 键不误命中、分页与 `before_id`、群成员与私信参与者鉴权、定位窗口边界与跨会话拒绝；新增 `frontend/scripts/check-chat-search.mjs` 断言高亮区间与片段切分、分页合并去重、命中步进与搜索响应归一化。
 
 ### 📝 文档与工程
 
@@ -70,6 +78,8 @@
 - `docs/guides/用户手册.md`、`docs/guides/管理与开发者手册.md`、`docs/dev/api_profiles.md`、`docs/dev/api_config_chain.md`、`docs/dev/error_handling.md` 与 `docs/dev/ui_system.md` 补充接入厂商与默认配置的边界、系统通知的身份与呈现、弹窗底栏统一规范。
 
 - `docs/dev/ui_system.md`、`docs/dev/read_state.md` 与 `AGENTS.md` 同步已读前沿规则、滚动结算延迟 80 毫秒、已读合并窗口 400 毫秒与实时消息已读上报规则。
+
+- 新增 `docs/dev/chat_search.md` 说明搜索口径、接口契约、前端交互与历史窗口规则；`docs/dev/ui_system.md` 增加聊天内搜索条目，`docs/guides/用户手册.md` 增加「4.5 搜索聊天记录」，`AGENTS.md` 增加 `check-chat-search.mjs` 检查项与搜索闸门说明。
 
 ## [v1.0.0-preview.15] - 2026-12-20
 ### 🐛 修复

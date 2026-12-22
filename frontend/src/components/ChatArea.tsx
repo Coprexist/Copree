@@ -12,7 +12,7 @@ import RemarkName from './RemarkName'
 import { CHAT_HEADER_INSET } from './shared/chatHeaderInset'
 import ProfileCard from './ProfileCard'
 import SearchOverlay from './SearchOverlay'
-import { Bell, BellOff, UserPlus, Settings, Bot, User, Globe, X, Check, AlertTriangle } from 'lucide-react'
+import { Bell, BellOff, UserPlus, Settings, Bot, User, Globe, X, Check, AlertTriangle, Search } from 'lucide-react'
 import { useT } from '../i18n/I18nContext'
 import { useResizableSidebar } from '../hooks/useResizableSidebar'
 import { useRailCollapsed, RAIL_COLLAPSED_WIDTH as RAIL_W } from '../hooks/useRailCollapsed'
@@ -271,6 +271,9 @@ export default function ChatArea({ groupId, dmSessionId }: ChatAreaProps) {
               </span>
             }
             actions={<>
+              <button onClick={() => emit('chat:search:open')} className="icon-btn" title={t('chat:searchMessages')} aria-label={t('chat:searchMessages')}>
+                <Search size={18} />
+              </button>
               <button onClick={() => setShowInvite(true)} className="icon-btn" title={t('chat:inviteMembers')}>
                 <UserPlus size={18} />
               </button>

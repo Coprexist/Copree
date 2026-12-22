@@ -123,6 +123,22 @@ export const chatZh: TranslationDict = {
   'startDirectHint': '给对方发送第一条消息吧',
   'startGroup': '开始群聊',
   'startGroupHint': '在群里发送第一条消息吧',
+
+  // ======================== 消息搜索 / ChatSearch ========================
+  'searchMessages': '搜索聊天记录',
+  'searchPlaceholder': '搜索聊天记录',
+  'searchClose': '关闭搜索',
+  'searchClear': '清除搜索',
+  'searchEmpty': '未找到匹配的消息',
+  'searchFailed': '搜索失败',
+  'searchRetry': '重试',
+  'searchLoading': '搜索中…',
+  'searchResultCount': '共 {count} 条',
+  'searchPrevious': '上一条',
+  'searchNext': '下一条',
+  'searchLoadMore': '加载更多',
+  'searchAttachment': '附件',
+  'searchJumpFailed': '无法显示这条消息',
 }
 
 export const chatEn: TranslationDict = {
@@ -237,6 +253,21 @@ export const chatEn: TranslationDict = {
   'startDirectHint': 'Send the first message to start the conversation',
   'startGroup': 'Start a group chat',
   'startGroupHint': 'Send the first message in this group',
+
+  'searchMessages': 'Search messages',
+  'searchPlaceholder': 'Search messages',
+  'searchClose': 'Close search',
+  'searchClear': 'Clear search',
+  'searchEmpty': 'No matching messages',
+  'searchFailed': 'Search failed',
+  'searchRetry': 'Retry',
+  'searchLoading': 'Searching...',
+  'searchResultCount': 'Matches: {count}',
+  'searchPrevious': 'Previous match',
+  'searchNext': 'Next match',
+  'searchLoadMore': 'Load more',
+  'searchAttachment': 'Attachment',
+  'searchJumpFailed': 'Could not show that message',
 }
 
 export const chatJa: TranslationDict = {
@@ -351,4 +382,19 @@ export const chatJa: TranslationDict = {
   'startDirectHint': '最初のメッセージを送りましょう',
   'startGroup': 'グループチャットを始める',
   'startGroupHint': 'グループに最初のメッセージを送りましょう',
+
+  'searchMessages': 'チャットを検索',
+  'searchPlaceholder': 'チャットを検索',
+  'searchClose': '検索を閉じる',
+  'searchClear': '検索をクリア',
+  'searchEmpty': '一致するメッセージはありません',
+  'searchFailed': '検索に失敗しました',
+  'searchRetry': '再試行',
+  'searchLoading': '検索中...',
+  'searchResultCount': '全 {count} 件',
+  'searchPrevious': '前の一致',
+  'searchNext': '次の一致',
+  'searchLoadMore': 'さらに読み込む',
+  'searchAttachment': '添付ファイル',
+  'searchJumpFailed': 'そのメッセージを表示できませんでした',
 }

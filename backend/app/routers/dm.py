@@ -21,6 +21,7 @@ from app.chat.dm import (
     set_dm_dnd,
     cancel_dm_dnd,
 )
+from app.chat.message_search import get_dm_messages_around, search_dm_messages
 from app.chat.unread import dm_read_state
 
 logger = logging.getLogger(__name__)
@@ -227,6 +228,46 @@ async def send_dm(
     except Exception as e:
         logger.exception(f"send_dm 失败: {e}")
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/dm/{session_id}/messages/search")
+async def search_dm_messages_endpoint(
+    session_id: str,
+    q: str = Query(..., min_length=1, max_length=100, description="搜索关键词"),
+    limit: int = Query(20, ge=1, le=50),
+    before_id: int | None = Query(None, description="只返回 id 小于该值的更旧命中"),
+    current_user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """搜索当前私信会话的全部历史消息。正文与附件文件名按字面匹配，撤回消息不进入结果。"""
+    keyword = q.strip()
+    if not keyword:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="搜索关键词不能为空")
+    try:
+        return await search_dm_messages(
+            db, session_id, current_user["user_id"], keyword, limit=limit, before_id=before_id,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+
+
+@router.get("/dm/{session_id}/messages/around")
+async def get_dm_message_around(
+    session_id: str,
+    message_id: int = Query(..., description="目标消息 id"),
+    limit: int = Query(40, ge=3, le=80),
+    current_user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """取目标消息与前后连续一页，供搜索结果跳转定位。"""
+    try:
+        return await get_dm_messages_around(
+            db, session_id, current_user["user_id"], message_id, limit=limit,
+        )
+    except LookupError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 
 
 @router.post("/dm/{session_id}/messages/{message_id}/revoke")

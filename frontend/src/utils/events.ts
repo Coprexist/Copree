@@ -52,6 +52,7 @@ export interface AppEventMap {
   'online-count:changed': { type: string; data?: { group_id?: number; [key: string]: any } }
   'dm-partner-state:changed': Record<string, any>
   'invite:open': undefined
+  'chat:search:open': undefined
   'api-config:changed': undefined
   'market:github-bind-changed': undefined
   'mermaid:report-error': { message: string }

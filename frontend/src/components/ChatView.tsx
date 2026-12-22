@@ -19,12 +19,16 @@ import ActivityBar, { type ActivityUser } from './ActivityBar'
 import MobileScrollbar from './MobileScrollbar'
 import ProfileCard from './ProfileCard'
 import MessageList, { type MessageListHandle } from './chat/MessageList'
+import ChatSearch from './chat/ChatSearch'
 import { Loader2, AlertTriangle, X, Settings, Gamepad2, Globe, WifiOff } from 'lucide-react'
 import { clearDraft } from '../utils/draftStorage'
 import type { Message } from '../types/chat'
 import { applyMessageRevoked, replyIdToSend, resolveDraftReply, resolveReply, type ReplyPreview } from '../utils/replyPreview'
 import { isOwnUnreadMessage } from '../utils/unreadViewport'
 import { messageIdBounds } from '../utils/chatReadState'
+import { SEARCH_AROUND_LIMIT, type MessageAroundResponse, type MessageSearchHit } from '../utils/messageSearch'
+import { isImeComposing } from '../utils/chatKeys'
+import { notifyFail } from '../utils/toast'
 import { useT } from '../i18n/I18nContext'
 import { tryOpenWorldWindow } from '../utils/worldView'
 import { onKeyboardChange } from '../utils/tauri'
@@ -118,6 +122,15 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
   // 入场后到达、用户尚未看到的他人消息 id；页面不可见或未贴底时新增
   const [liveUnseenIds, setLiveUnseenIds] = useState<number[]>([])
   const liveUnseenRef = useRef<number[]>([])
+  // 聊天内搜索：搜索栏显示状态与当前定位到的消息 id（高亮）
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [searchHitId, setSearchHitId] = useState<number | null>(null)
+  // 历史定位窗口期间到达的实时消息：窗口下方还有未加载消息时先暂存，加载到最新后合并
+  const pendingLiveRef = useRef<Message[]>([])
+  // 窗口下方是否还有未加载消息的同步镜像：实时消息分支与发送路径直接读取
+  const hasMoreAfterRef = useRef(false)
+  // 搜索定位窗口替换消息后，等新消息列表渲染完再滚动到目标消息
+  const pendingSearchLocateRef = useRef<number | null>(null)
   const [profileCard, setProfileCard] = useState<{
     type: string; id: number; name: string; state?: string
   } | null>(null)
@@ -258,6 +271,38 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
     newestIdRef.current = messageBounds.newestId
   }, [messageBounds])
 
+  // 窗口下方是否还有未加载历史：与 hasMoreAfter 状态保持同步，供实时消息与发送路径读取
+  useEffect(() => {
+    hasMoreAfterRef.current = hasMoreAfter
+  }, [hasMoreAfter])
+
+  // 历史定位窗口向下加载到最新后，合并暂存的实时消息；只追加比当前窗口更新的消息，保证连续
+  useEffect(() => {
+    if (hasMoreAfter || pendingLiveRef.current.length === 0) return
+    const newest = messageIdBounds(messages).newestId ?? 0
+    const pending = pendingLiveRef.current.filter((m) => m.id > newest)
+    pendingLiveRef.current = []
+    if (pending.length === 0) return
+    setMessages((prev) => {
+      const byId = new Map(prev.map((m) => [m.id, m]))
+      for (const m of pending) byId.set(m.id, m)
+      return [...byId.values()].sort((a, b) => a.id - b.id)
+    })
+    for (const m of pending) {
+      const own = isOwnUnreadMessage(m, conversationType, userId ?? 0)
+      if (!own && !(isAtBottomRef.current && isPageVisible())) addLiveUnseen(m.id)
+    }
+  }, [hasMoreAfter, messages, conversationType, userId, addLiveUnseen])
+
+  // 搜索定位窗口替换消息后，等列表渲染完成再滚动到目标并居中
+  useEffect(() => {
+    const targetId = pendingSearchLocateRef.current
+    if (targetId == null) return
+    if (!messages.some((m) => m.id === targetId)) return
+    pendingSearchLocateRef.current = null
+    listRef.current?.scrollToMessage(targetId, true)
+  }, [messages])
+
   // 移动端键盘弹出时滚动到输入框位置（visualViewport API，比 setTimeout 更精确）
   useEffect(() => {
     if (window.innerWidth >= 768 || !window.visualViewport) return
@@ -290,35 +335,65 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
     }
   }, [conversationType, conversationId])
 
+  // 顶栏搜索按钮派发 chat:search:open 打开当前会话的搜索栏
+  useEffect(() => on('chat:search:open', () => setSearchOpen(true)), [])
+
+  // 聊天内搜索快捷键：Ctrl/⌘+F 打开；Esc 关闭并清除命中高亮
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey
+          && event.key.toLowerCase() === 'f') {
+        event.preventDefault()
+        setSearchOpen(true)
+        return
+      }
+      if (event.key === 'Escape' && searchOpen && !isImeComposing(event)) {
+        setSearchOpen(false)
+        setSearchHitId(null)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [searchOpen])
+
   const handleMessage = useCallback((msg: WebSocketMessage) => {
     if (msg.type === 'message') {
       const m = msg.data
       // 过滤：仅处理当前对话的消息（防止 DM 邀请卡闪现到群聊）
       if (!isMessageForThisConversation(m, conversationType, conversationId)) return
-      const known = messagesRef.current.some((existing) => existing.id === m.id)
-      setMessages((prev) => {
-        // 去重：防止 WebSocket 与 HTTP fetch 竞态导致同 ID 消息重复
-        if (prev.some((existing) => existing.id === m.id)) return prev
-        return [...prev, m]
-      })
-      if (!known) {
-        // 表现事件延后到新消息提交后派发，运行时才能查到目标行
-        const own = m.sender_type === 'human' && m.sender_id === userId
-        const targetId = m.reply?.id ?? m.reply_to ?? null
-        const mentioned = !!userId && typeof m.content === 'string' && m.content.includes('<@!' + String(userId) + '>')
-        schedule(() => {
-          if (own) emit('message:send', { messageId: m.id })
-          else emit('message:appear', { messageId: m.id, replyTo: targetId })
-          if (mentioned) emit('message:mention', { messageId: m.id })
-          if (targetId != null) emit('message:reply', { messageId: m.id, targetMessageId: targetId })
-        }, 30)
+      if (hasMoreAfterRef.current) {
+        // 当前窗口是搜索定位到的历史位置，下方还有未加载消息：新消息先暂存，
+        // 向下加载到最新后再合并，避免把新消息直接接在历史窗口后面形成缺口
+        if (!pendingLiveRef.current.some((existing) => existing.id === m.id)) {
+          pendingLiveRef.current = [...pendingLiveRef.current, m]
+        }
+      } else {
+        const known = messagesRef.current.some((existing) => existing.id === m.id)
+        setMessages((prev) => {
+          // 去重：防止 WebSocket 与 HTTP fetch 竞态导致同 ID 消息重复
+          if (prev.some((existing) => existing.id === m.id)) return prev
+          return [...prev, m]
+        })
+        if (!known) {
+          // 表现事件延后到新消息提交后派发，运行时才能查到目标行
+          const own = m.sender_type === 'human' && m.sender_id === userId
+          const targetId = m.reply?.id ?? m.reply_to ?? null
+          const mentioned = !!userId && typeof m.content === 'string' && m.content.includes('<@!' + String(userId) + '>')
+          schedule(() => {
+            if (own) emit('message:send', { messageId: m.id })
+            else emit('message:appear', { messageId: m.id, replyTo: targetId })
+            if (mentioned) emit('message:mention', { messageId: m.id })
+            if (targetId != null) emit('message:reply', { messageId: m.id, targetMessageId: targetId })
+          }, 30)
+        }
+        if (isAtBottomRef.current) {
+          schedule(() => scrollToBottom(true), 50)
+        }
+        // 页面可见且贴底时，新消息已在视口内，视为已看到；其余情况计入本地未看列表
+        const own = isOwnUnreadMessage(m, conversationType, userId ?? 0)
+        if (!own && !(isAtBottomRef.current && isPageVisible())) addLiveUnseen(m.id)
       }
-      if (isAtBottomRef.current) {
-        schedule(() => scrollToBottom(true), 50)
-      }
-      // 页面可见且贴底时，新消息已在视口内，视为已看到；其余情况计入本地未看列表
-      const own = isOwnUnreadMessage(m, conversationType, userId ?? 0)
-      if (!own && !(isAtBottomRef.current && isPageVisible())) addLiveUnseen(m.id)
       // 不做任何列表广播：能收到**所有**会话推送的是常驻通知连接，会话列表由它就地改
       //（见 hooks/useChatLists）。在这里广播一次 = 三个消费者各拉一次列表，白费
       if (m.sender_type === 'ai' && m.sender_id) {
@@ -331,6 +406,10 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
       if (!isMessageForThisConversation(d, conversationType, conversationId)) return
       // 先更新被撤回消息与所有引用它的消息的 reply 摘要，再刷新会话列表
       setMessages((prev) => applyMessageRevoked(prev, d.id))
+      // 暂存区里的消息同样要处理撤回，合并到窗口时才能显示撤回占位
+      if (pendingLiveRef.current.some((existing) => existing.id === d.id)) {
+        pendingLiveRef.current = applyMessageRevoked(pendingLiveRef.current, d.id)
+      }
       emit('message:revoke', { messageId: d.id })
       // 侧栏那一行预览也得跟着撤：它存的是列表接口给的字符串，不重拉就还挂着原话
       refreshChatLists()
@@ -658,10 +737,12 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
         // 把刚才记的那条消息拉回原来的屏幕位置：新页插在头部，它会被往下推
         listRef.current?.restoreAnchor()
       } else if (mode === 'newer') {
+        hasMoreAfterRef.current = gotFullPage
         setHasMoreAfter(gotFullPage)
       } else {
         // initial
         setHasMoreBefore(gotFullPage)
+        hasMoreAfterRef.current = false
         setHasMoreAfter(false)
         setLoadFailed(false)
       }
@@ -704,6 +785,18 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
     if (cursor) void loadMessages({ after_id: cursor, mode: 'newer' })
   }, [loadMessages])
 
+  /** 回到底部或最新：窗口下方还有未加载历史时直接加载最新一页，否则滚动到底。 */
+  const returnToLatest = useCallback(async () => {
+    if (!hasMoreAfterRef.current) {
+      listRef.current?.scrollToBottom(true)
+      return
+    }
+    const requestKey = activeConversationRef.current
+    await loadMessages({ mode: 'initial' })
+    if (activeConversationRef.current !== requestKey) return
+    schedule(() => listRef.current?.scrollToBottom(false), 80)
+  }, [loadMessages, schedule])
+
   // ============================================================
   // 滚动辅助
   // ============================================================
@@ -740,6 +833,53 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
       schedule(() => emit('unread:locate', { messageId: targetId }), 100)
     }, 120)
   }, [conversationId, conversationType, loadMessages, messages, schedule])
+
+  /** 搜索定位：目标已在当前窗口时直接滚动；否则取目标前后连续一页替换窗口。 */
+  const handleSearchHit = useCallback(async (hit: MessageSearchHit) => {
+    setSearchHitId(hit.id)
+    const requestKey = activeConversationRef.current
+    if (messagesRef.current.some((m) => m.id === hit.id)) {
+      listRef.current?.scrollToMessage(hit.id, true)
+      return
+    }
+    try {
+      const around = await api.get<MessageAroundResponse>(
+        `/${conversationType === 'group' ? 'gm' : 'dm'}/${conversationId}/messages/around?message_id=${hit.id}&limit=${SEARCH_AROUND_LIMIT}`,
+      )
+      if (activeConversationRef.current !== requestKey) return
+      const windowMessages = Array.isArray(around?.messages) ? around.messages : []
+      if (!windowMessages.some((m) => m.id === hit.id)) {
+        setSearchHitId(null)
+        notifyFail(t('chat:searchJumpFailed'))
+        return
+      }
+      setMessages(windowMessages)
+      setHasMoreBefore(Boolean(around.has_more_before))
+      hasMoreAfterRef.current = Boolean(around.has_more_after)
+      setHasMoreAfter(Boolean(around.has_more_after))
+      // 只保留比新窗口更新的暂存实时消息；窗口内的消息已由服务端返回
+      const windowNewest = messageIdBounds(windowMessages).newestId ?? 0
+      pendingLiveRef.current = pendingLiveRef.current.filter((m) => m.id > windowNewest)
+      // 进入历史定位窗口：未读已自动标读时收起未读线，离开会话时不再恢复未读
+      if (autoReadDoneRef.current) {
+        entryUnreadRef.current = null
+        setEntryUnread(null)
+      }
+      liveUnseenRef.current = []
+      setLiveUnseenIds([])
+      pendingSearchLocateRef.current = hit.id
+    } catch (err) {
+      console.error('加载搜索定位消息失败:', err)
+      setSearchHitId(null)
+      notifyFail(t('chat:searchJumpFailed'))
+    }
+  }, [conversationId, conversationType, t])
+
+  const handleSearchClear = useCallback(() => setSearchHitId(null), [])
+  const closeSearch = useCallback(() => {
+    setSearchOpen(false)
+    setSearchHitId(null)
+  }, [])
 
   const firstUnreadLoaded = useMemo(
     () => entryUnread != null && messages.some((m) => m.id === entryUnread.firstUnreadId),
@@ -839,7 +979,12 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
     newestIdRef.current = null
     oldestIdRef.current = null
     setHasMoreBefore(false)
+    hasMoreAfterRef.current = false
     setHasMoreAfter(false)
+    setSearchOpen(false)
+    setSearchHitId(null)
+    pendingLiveRef.current = []
+    pendingSearchLocateRef.current = null
     setEntryUnread(null)
     entryUnreadRef.current = null
     setUnreadSnapshotReady(false)
@@ -956,7 +1101,8 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
       wasConnectedRef.current = false
       return
     }
-    if (wasConnectedRef.current) catchUpFrom(newestIdRef.current)
+    // 历史定位窗口下方还有未加载消息：重连不补缺口，由向下滚动或回到底部分页加载
+    if (wasConnectedRef.current && !hasMoreAfterRef.current) catchUpFrom(newestIdRef.current)
     wasConnectedRef.current = true
   }, [connected, catchUpFrom])
 
@@ -966,13 +1112,14 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
 
   // 上报贴底跟随的会话。只有贴底且页面可见时，已读游标才推进到最新一条。
   useEffect(() => {
-    if (!conversationId || !isAtBottom) {
+    // 历史定位窗口下方还有未加载消息时不在跟随最新，避免把窗口内最新一条当作会话已读位
+    if (!conversationId || !isAtBottom || hasMoreAfter) {
       setFollowingConversation(null)
       return
     }
     setFollowingConversation(conversationKey(conversationType, conversationId))
     return () => setFollowingConversation(null)
-  }, [conversationType, conversationId, isAtBottom])
+  }, [conversationType, conversationId, isAtBottom, hasMoreAfter])
 
   const reading = useFollowingConversationKey() === conversationKey(conversationType, conversationId)
 
@@ -1039,7 +1186,7 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
   }
 
 
-  const handleSend = (text: string) => {
+  const handleSend = async (text: string) => {
     if (!text.trim() && attachments.items.length === 0) return
     if (!conversationId) return
     if (!connected) return
@@ -1048,6 +1195,8 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
     if (attachments.uploading || attachments.hasError) return
 
     const readyAttachments = attachments.ready
+    // 历史定位窗口中发送消息前先回到最新，避免新消息与当前窗口之间出现缺口
+    if (hasMoreAfterRef.current) await returnToLatest()
     // 引用目标已撤回或不存在时自动去掉该 reply_to，正文仍正常发送
     sendMessage(text.trim(), replyIdToSend(replyDraft), readyAttachments.length > 0 ? readyAttachments : undefined)
     setReplyToId(null)
@@ -1124,9 +1273,23 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
   return (
     // min-h-0 不能省：没有它 flex 项的 min-height 是 auto，消息区会按内容撑高、
     // 底部输入区被顶到它下面去，看着就是"输入框压住了最后几条消息"（玻璃改成透明后才看得见）
-    <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden relative">
+    <div
+      className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden relative"
+      style={{ '--composer-inset': `${composerH}px` } as React.CSSProperties}
+    >
       {/* 顶部提示条：统一一处渲染、按 order 从上往下排，高度由 --header-strip 让给消息区 */}
       <NoticeStack items={notices} />
+
+      {/* 聊天内消息搜索：顶栏搜索栏覆盖头部，结果面板浮在消息上方 */}
+      {searchOpen && (
+        <ChatSearch
+          conversationType={conversationType}
+          conversationId={conversationId}
+          onClose={closeSearch}
+          onSelectHit={handleSearchHit}
+          onClearHit={handleSearchClear}
+        />
+      )}
 
       {/* 隐藏的文件输入（附件按钮触发） */}
       <input
@@ -1194,8 +1357,8 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
           conversationType={conversationType}
           messages={messages}
           renderMessage={renderMessage}
-          entryUnread={entryUnread}
-          liveUnseenIds={liveUnseenIds}
+          entryUnread={hasMoreAfter ? null : entryUnread}
+          liveUnseenIds={hasMoreAfter ? [] : liveUnseenIds}
           userId={userId ?? 0}
           hasMoreBefore={hasMoreBefore}
           hasMoreAfter={hasMoreAfter}
@@ -1209,6 +1372,8 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
           onLocateUnread={handleLocateUnread}
           composerH={composerH}
           containerRef={containerRef}
+          highlightMessageId={searchHitId}
+          onReturnToLatest={returnToLatest}
         />
       </div>
 
