@@ -32,7 +32,7 @@ node scripts/check-unread-viewport.mjs
 node scripts/check-read-state.mjs   # 已读快照、消息边界与实时消息关系
 node scripts/check-dnd.mjs          # 免打扰到期判定、红点与未读合计口径
 node scripts/check-chat-search.mjs  # 聊天消息搜索高亮、分页合并与命中步进
-node scripts/check-scroll-locate.mjs  # 消息定位的居中、长消息顶部对齐与夹紧
+node scripts/check-scroll-locate.mjs  # 消息定位的居中、长消息顶部对齐、夹紧与到达判定
 node scripts/check-scroll-anchoring.mjs
 node scripts/check-chat-input.mjs
 node scripts/check-dialog.mjs
@@ -120,6 +120,7 @@ N 按消息区可见范围边缘与线目标的消息索引差计算，最小为
 可见区扣除顶部头部让位与底部输入区，短消息居中，超过可见区 72% 的长消息顶部对齐并留 8px，滚动位置夹在
 `[0, scrollHeight - containerHeight]`。目标在当前窗口时从当前位置直接平滑滚动（不先瞬移），窗口替换后在绘制前即时落位，
 虚拟化窗口外的目标即时移窗后精确对齐；连续切换只跟随最后一次定位请求，自动滚动期间虚拟窗口跟随视口。
+搜索高亮在定位到达后切换：移动期间保留上一条命中的高亮，到达（`isLocateSettled`：距离不超过 2px、启动宽限 180 毫秒后静止 180 毫秒或总时长 1500 毫秒）后新高亮与旧高亮同帧切换；清空与关闭立即清除，连续切换只在最后一次定位到达时切换。
 完整规则见 `docs/dev/chat_search.md`。
 
 前端有一条 **免打扰与未读呈现闸**（`frontend/scripts/check-dnd.mjs`）：

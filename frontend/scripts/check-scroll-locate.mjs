@@ -5,7 +5,8 @@
  *   1. 可见区扣掉顶部头部让位与底部输入区，居中位置以可见区为准；
  *   2. 短消息居中，超过可见区 72% 的长消息改为顶部对齐并留 8px；
  *   3. top 模式一律顶部对齐；
- *   4. 滚动位置夹在 [0, scrollHeight - containerHeight]，已居中时不变。
+ *   4. 滚动位置夹在 [0, scrollHeight - containerHeight]，已居中时不变；
+ *   5. 定位到达判定：到达目标、超时或滚动停住都算结束，启动宽限内不误判停止。
  */
 import { readFileSync } from 'node:fs'
 import { transformSync } from 'esbuild'
@@ -13,7 +14,7 @@ import { transformSync } from 'esbuild'
 const src = readFileSync(new URL('../src/utils/scrollLocate.ts', import.meta.url), 'utf8')
 const js = transformSync(src, { loader: 'ts', format: 'esm' }).code
 const mod = await import('data:text/javascript;base64,' + Buffer.from(js).toString('base64'))
-const { resolveLocatePosition, LOCATE_TOP_GAP, LOCATE_LONG_RATIO } = mod
+const { resolveLocatePosition, isLocateSettled, LOCATE_TOP_GAP, LOCATE_LONG_RATIO } = mod
 
 let bad = 0
 const check = (label, got, want) => {
@@ -83,6 +84,18 @@ check('输入区占满可见区时不产生负位置', resolveLocatePosition({
 check('未知高度按顶部对齐', resolveLocatePosition({ ...base, targetHeight: 0 }).centered, false)
 const fallback = resolveLocatePosition({ ...base, targetHeight: 0 })
 check('未知高度目标顶部在 80', fallback.targetTop, 80)
+
+// 5. 定位到达判定
+check('到达目标立即结束', isLocateSettled({ elapsedMs: 0, sinceMoveMs: 0, distance: 0 }), true)
+check('距离在容差内算到达', isLocateSettled({ elapsedMs: 100, sinceMoveMs: 100, distance: 2 }), true)
+check('仍在移动不算结束', isLocateSettled({ elapsedMs: 500, sinceMoveMs: 40, distance: 80 }), false)
+check('启动宽限内静止不误判', isLocateSettled({ elapsedMs: 120, sinceMoveMs: 120, distance: 80 }), false)
+check('启动宽限后静止达到阈值算停住', isLocateSettled({ elapsedMs: 400, sinceMoveMs: 180, distance: 80 }), true)
+check('刚过启动宽限但仍在移动不算停住', isLocateSettled({ elapsedMs: 400, sinceMoveMs: 60, distance: 80 }), false)
+check('超时视为结束', isLocateSettled({ elapsedMs: 1500, sinceMoveMs: 10, distance: 80 }), true)
+check('未到超时且持续移动不结束', isLocateSettled({ elapsedMs: 1499, sinceMoveMs: 10, distance: 80 }), false)
+check('可自定义容差与超时', isLocateSettled({ elapsedMs: 0, sinceMoveMs: 0, distance: 6, tolerance: 8 }), true)
+check('可自定义停住阈值', isLocateSettled({ elapsedMs: 300, sinceMoveMs: 100, distance: 80, stallMs: 100 }), true)
 
 if (bad > 0) {
   console.error('\n' + bad + ' 项不符')

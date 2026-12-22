@@ -61,6 +61,8 @@
 
 - 聊天头部操作区增加搜索按钮，搜索栏覆盖头部并保留底部输入区；搜索结果面板支持加载中、无结果、失败重试与加载更多，点击面板外部收起并保留当前命中。`[data-message-id].chat-search-hit::before` 为搜索定位到的消息绘制整条圆角高亮框：左右各扩展 8px（桌面 12px）、上下各扩展 4px，底色 10% 透明度、1px 描边 24% 透明度，出现时淡入 0.32 秒；「回到底部」按钮在消息窗口下方还有未加载历史时改为直接加载最新一页。`chat` 命名空间新增 14 个搜索文案键并同步中英日三语。
 
+- 搜索切换命中时高亮随定位到达才切换：滚动途中保留上一条命中的高亮，到达目标、滚动停住或 1500 毫秒超时后，新高亮加上且旧高亮在同一状态更新中移除；连续切换只在最后一次定位到达时切换；清空输入、关闭搜索与会话切换立即清除高亮，定位失败保留当前高亮并提示。`MessageList.scrollToMessage` 增加 `onArrived` 回调，`isLocateSettled` 统一到达判定。
+
 ### 🧪 测试
 
 - 新增 `frontend/scripts/check-read-state.mjs` 断言表与 `backend/tests/test_message_pagination.py`；`test_unread_positions.py` 与 `test_dm_mark_read.py` 覆盖已读接口快照、相同 `created_at` 下的 `before_id`/`after_id` 分页及好友申请通过流程。
@@ -71,7 +73,7 @@
 
 - 新增 `backend/tests/test_chat_search.py`，覆盖字面匹配与通配符转义、撤回消息排除、附件名命中与 JSON 键不误命中、分页与 `before_id`、群成员与私信参与者鉴权、定位窗口边界与跨会话拒绝；新增 `frontend/scripts/check-chat-search.mjs` 断言高亮区间与片段切分、分页合并去重、命中步进与搜索响应归一化。
 
-- 新增 `frontend/scripts/check-scroll-locate.mjs` 断言表，钉住消息可见区扣除头部与输入区、短消息居中、长消息 72% 阈值顶部对齐、top 模式与滚动位置上下夹紧。
+- 新增 `frontend/scripts/check-scroll-locate.mjs` 断言表，钉住消息可见区扣除头部与输入区、短消息居中、长消息 72% 阈值顶部对齐、top 模式、滚动位置上下夹紧与定位到达判定（`isLocateSettled`）。
 
 ### 📝 文档与工程
 

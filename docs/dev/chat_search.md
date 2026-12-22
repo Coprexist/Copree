@@ -62,7 +62,8 @@
   - 目标已在当前消息窗口：调用 `MessageList.scrollToMessage(id, true, true)`。定位位置由 `utils/scrollLocate.ts` 的 `resolveLocatePosition` 计算：可见区从容器顶部头部让位（`paddingTop`）到容器底部扣除悬浮输入区（`composerH`）；短消息居中于可见区，目标高度超过可见区 72% 时改为顶部对齐并留 8px，结果夹在 `[0, scrollHeight - containerHeight]`。位置用目标 DOM 的实测矩形计算，然后直接 `scrollTo({ top, behavior: 'smooth' })` 从当前滚动位置平滑到目标，不先设置估算的 `scrollTop`，切换方向随目标位置。
   - 目标不在窗口：请求 `.../messages/around?message_id=<id>&limit=40`，用返回的连续窗口替换消息列表，按 `has_more_before`/`has_more_after` 设置上下分页游标；窗口替换后在 `ChatView` 的 `useLayoutEffect` 中直接落到目标位置（`smooth=false`），不播放平滑滚动。失败时清高亮并显示「无法显示这条消息」。
   - 虚拟化窗口（消息超过 200 条）目标不在渲染窗口时，`scrollToMessage` 先按累计高度把窗口移到估算位置，随后只做一次即时精确对齐，不播放先跳后滑的二次动画；目标在渲染窗口内时走平滑滚动。非虚拟化窗口缺少目标 DOM 时只等待挂载，不移动视口。
-  - 连续切换：`ChatView` 的 `searchLocateSeqRef` 只采用最后一次 `around` 请求的响应；`MessageList` 的 `locateRunRef` 在发起新定位时取消旧的重试并忽略旧目标，平滑滚动由浏览器从当前位置续到新目标。目标容器获得 `.chat-search-hit` 高亮。
+  - 连续切换：`ChatView` 的 `searchLocateSeqRef` 只采用最后一次 `around` 请求的响应；`MessageList` 的 `locateRunRef` 在发起新定位时取消旧的重试并忽略旧目标，平滑滚动由浏览器从当前位置续到新目标。
+  - 高亮切换时机：高亮在定位到达后才切换，移动期间保留上一条命中的高亮。`MessageList.scrollToMessage` 接受 `onArrived` 回调，在定位结束（到达目标、滚动停住或超时）时调用；被新定位取代时不调用。到达后新高亮加上（`.chat-search-hit::before` 淡入 0.32 秒），旧高亮在同一状态更新中移除；窗口替换后在 `useLayoutEffect` 中即时落位并同帧切换高亮。到达判定由 `isLocateSettled` 计算：目标距离不超过 2px、启动宽限 180 毫秒之后滚动静止达到 180 毫秒，或总时长达到 1500 毫秒。清空输入、关闭搜索与会话切换立即清除高亮；定位失败保留当前高亮并提示「无法显示这条消息」；连续切换只在最后一次定位到达时切换高亮。
   - 自动滚动期间虚拟窗口跟随：滚动回调在自动滚动标记期间仍按 `visibleRange` 更新渲染窗口，只跳过贴底状态结算；自动滚动结束的定时器同步窗口并重新计算 `atBottom`，平滑滚动经过的区域不会空白。
 - **历史窗口模式**：`hasMoreAfter` 为真表示当前窗口下方还有未加载消息。
   - 实时消息不直接插入列表，先暂存在 `pendingLiveRef`；窗口向下加载到最新（`has_more_after` 变为假）后，只追加 id 大于窗口最新的暂存消息，并为未看到的消息补记实时未看。
@@ -70,10 +71,10 @@
   - 「回到底部」按钮与发送消息前都调用 `returnToLatest`：窗口下方还有未加载历史时直接请求最新一页并滚动到底；否则沿用滚动到底。
   - 断线重连在历史窗口期间不执行 `catchUpFrom`，缺口由向下滚动或回到底部分页加载。
 - **高亮样式**：`[data-message-id].chat-search-hit::before` 在消息内容外绘制整条圆角高亮框，不改变消息高度测量。左右各扩展 8px（视口宽度达到 768px 后为 12px），上下各扩展 4px；底色为 `accent-400` 10% 透明度、描边 1px 且 24% 透明度，出现时淡入 0.32 秒，系统开启减少动态效果时不播放动画。切换结果或关闭搜索时移除。
-- **纯逻辑**：`frontend/src/utils/messageSearch.ts` 提供 `highlightRanges`、`splitHighlights`、`mergeSearchHits`、`searchStepTarget` 与 `normalizeSearchResponse`；`frontend/src/utils/scrollLocate.ts` 提供 `resolveLocatePosition`（消息可见区、居中/长消息顶部对齐与夹紧）；`frontend/src/components/chat/ChatSearch.tsx` 负责请求、面板与步进；`ChatView` 负责打开状态、定位窗口与实时消息协作；`MessageList.scrollToMessage` 负责定位滚动。
+- **纯逻辑**：`frontend/src/utils/messageSearch.ts` 提供 `highlightRanges`、`splitHighlights`、`mergeSearchHits`、`searchStepTarget` 与 `normalizeSearchResponse`；`frontend/src/utils/scrollLocate.ts` 提供 `resolveLocatePosition`（消息可见区、居中/长消息顶部对齐与夹紧）与 `isLocateSettled`（定位到达判定）；`frontend/src/components/chat/ChatSearch.tsx` 负责请求、面板与步进；`ChatView` 负责打开状态、定位窗口与实时消息协作；`MessageList.scrollToMessage` 负责定位滚动。
 - **文案**：`chat` 命名空间新增 `searchMessages`、`searchPlaceholder`、`searchClose`、`searchClear`、`searchEmpty`、`searchFailed`、`searchRetry`、`searchLoading`、`searchResultCount`、`searchPrevious`、`searchNext`、`searchLoadMore`、`searchAttachment`、`searchJumpFailed`，中英日三语同步。文案按 official-copy 规范使用陈述句与短句。
 
 ## 4. 检查与测试
 
 - 后端：`backend/tests/test_chat_search.py` 覆盖字面匹配（`%` 与 `_` 不按通配符）、撤回排除、附件名命中与 JSON 键不误命中、分页与 `before_id`、群成员与私信参与者鉴权、定位窗口边界与跨会话拒绝。
-- 前端：`frontend/scripts/check-chat-search.mjs` 断言高亮区间、片段切分、分页去重合并、命中步进与响应归一化；`frontend/scripts/check-scroll-locate.mjs` 断言消息可见区、短消息居中、长消息 72% 阈值顶部对齐、top 模式与滚动位置夹紧；`./node_modules/.bin/tsc -p tsconfig.json --noEmit`、`node scripts/check-ui.mjs` 与 i18n 四条闸门随改动运行。
+- 前端：`frontend/scripts/check-chat-search.mjs` 断言高亮区间、片段切分、分页去重合并、命中步进与响应归一化；`frontend/scripts/check-scroll-locate.mjs` 断言消息可见区、短消息居中、长消息 72% 阈值顶部对齐、top 模式、滚动位置夹紧与定位到达判定；`./node_modules/.bin/tsc -p tsconfig.json --noEmit`、`node scripts/check-ui.mjs` 与 i18n 四条闸门随改动运行。

@@ -13,7 +13,7 @@ import { ArrowDown, ArrowUp, Loader2, MessageSquare, X } from 'lucide-react'
 import { useT } from '../../i18n/I18nContext'
 import { BOTTOM_THRESHOLD } from '../../hooks/useStickToBottom'
 import { scrollToInContainer } from '../../utils/scroll'
-import { resolveLocatePosition } from '../../utils/scrollLocate'
+import { isLocateSettled, resolveLocatePosition } from '../../utils/scrollLocate'
 import {
   estimateItemHeight, cumulativeHeights, shouldVirtualize, visibleRange,
   measureCompensation, anchorCompensation, shouldLocateUnread,
@@ -42,8 +42,12 @@ function readMsgGap(): number {
 }
 
 export interface MessageListHandle {
-  /** 定位到某条消息。center=true 时居中于消息可见区（长消息顶部对齐），否则对齐到头部下方。smooth=false 立即定位（用于替换窗口后的首次定位）。 */
-  scrollToMessage: (messageId: number, center?: boolean, smooth?: boolean) => void
+  /**
+   * 定位到某条消息。center=true 时居中于消息可见区（长消息顶部对齐），否则对齐到头部下方。
+   * smooth=false 立即定位（用于替换窗口后的首次定位）；onArrived 在定位结束（到达、停住或超时）后调用，
+   * 被新定位取代时不调用。
+   */
+  scrollToMessage: (messageId: number, center?: boolean, smooth?: boolean, onArrived?: () => void) => void
   /** 定位到未读线目标消息：让未读线停在头部下方可见。 */
   scrollToUnread: (messageId: number) => void
   scrollToBottom: (smooth?: boolean) => void
@@ -466,7 +470,7 @@ const MessageList = forwardRef<MessageListHandle, MessageListProps>(function Mes
     else scrollToBottom(true)
   }, [hasMoreAfter, onReturnToLatest, scrollToBottom])
 
-  const scrollToMessage = useCallback((messageId: number, center = false, smooth = true) => {
+  const scrollToMessage = useCallback((messageId: number, center = false, smooth = true, onArrived?: () => void) => {
     const el = containerRef.current
     if (!el) return
     const idx = messages.findIndex((m) => m.id === messageId)
@@ -506,6 +510,32 @@ const MessageList = forwardRef<MessageListHandle, MessageListProps>(function Mes
     }
     let tries = 0
     let jumped = false
+    // 平滑滚动的到达判定：按帧检查位置稳定或到达目标；被新定位取代后停止
+    const notifyArrived = (targetTop: number) => {
+      if (!onArrived) return
+      const startedAt = performance.now()
+      let lastTop = el.scrollTop
+      let lastMoveAt = startedAt
+      const tick = () => {
+        if (run !== locateRunRef.current) return
+        const now = performance.now()
+        const top = el.scrollTop
+        if (Math.abs(top - lastTop) > 0.5) {
+          lastTop = top
+          lastMoveAt = now
+        }
+        if (isLocateSettled({
+          elapsedMs: now - startedAt,
+          sinceMoveMs: now - lastMoveAt,
+          distance: Math.abs(top - targetTop),
+        })) {
+          onArrived()
+          return
+        }
+        requestAnimationFrame(tick)
+      }
+      requestAnimationFrame(tick)
+    }
     const align = () => {
       if (run !== locateRunRef.current) return
       const msgEl = el.querySelector<HTMLElement>(`[data-message-id="${messageId}"]`)
@@ -523,7 +553,10 @@ const MessageList = forwardRef<MessageListHandle, MessageListProps>(function Mes
       }
       const next = locateTop(msgEl)
       setAtBottomInternal(false)
-      if (Math.abs(next.scrollTop - el.scrollTop) <= 1) return
+      if (Math.abs(next.scrollTop - el.scrollTop) <= 1) {
+        onArrived?.()
+        return
+      }
       if (!msgEl) {
         // 目标在虚拟窗口外：按估算位置即时移窗让目标进入渲染范围；后续只做一次精确对齐，不播放平滑动画
         jumped = true
@@ -533,10 +566,12 @@ const MessageList = forwardRef<MessageListHandle, MessageListProps>(function Mes
         // 目标已渲染：从当前滚动位置直接平滑到目标在可见区的位置，不先瞬移
         markAutoScrolling(800)
         el.scrollTo({ top: next.scrollTop, behavior: 'smooth' })
+        notifyArrived(next.scrollTop)
         return
       } else {
         markAutoScrolling(500)
         el.scrollTop = next.scrollTop
+        onArrived?.()
       }
       if (!msgEl && tries++ < SCROLL_RETRY_MAX) {
         messageLocateTimerRef.current = setTimeout(() => {

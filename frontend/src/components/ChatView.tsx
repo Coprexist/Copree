@@ -130,8 +130,8 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
   // 窗口下方是否还有未加载消息的同步镜像：实时消息分支与发送路径直接读取
   const hasMoreAfterRef = useRef(false)
   // 搜索定位窗口替换消息后，等新消息列表渲染完再定位到目标消息；
-  // instant 表示窗口刚被替换，直接落到目标位置，不播放平滑滚动
-  const pendingSearchLocateRef = useRef<{ id: number; instant: boolean } | null>(null)
+  // instant 表示窗口刚被替换，直接落到目标位置，不播放平滑滚动；seq 用于丢弃被新选择取代的定位
+  const pendingSearchLocateRef = useRef<{ id: number; instant: boolean; seq: number } | null>(null)
   // 搜索定位请求序号：连续切换结果时只采用最后一次请求的响应
   const searchLocateSeqRef = useRef(0)
   const [profileCard, setProfileCard] = useState<{
@@ -297,13 +297,16 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
     }
   }, [hasMoreAfter, messages, conversationType, userId, addLiveUnseen])
 
-  // 搜索定位窗口替换消息后，在绘制前定位到目标并居中；窗口刚替换时直接落位，不播放平滑滚动
+  // 搜索定位窗口替换消息后，在绘制前定位到目标并居中；窗口刚替换时直接落位，不播放平滑滚动。
+  // 定位完成时才更新高亮：移动过程中保留上一条命中的高亮，到达后新高亮与旧高亮同帧切换。
   useLayoutEffect(() => {
     const pending = pendingSearchLocateRef.current
     if (!pending) return
     if (!messages.some((m) => m.id === pending.id)) return
     pendingSearchLocateRef.current = null
-    listRef.current?.scrollToMessage(pending.id, true, !pending.instant)
+    listRef.current?.scrollToMessage(pending.id, true, !pending.instant, () => {
+      if (searchLocateSeqRef.current === pending.seq) setSearchHitId(pending.id)
+    })
   }, [messages])
 
   // 移动端键盘弹出时滚动到输入框位置（visualViewport API，比 setTimeout 更精确）
@@ -837,13 +840,18 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
     }, 120)
   }, [conversationId, conversationType, loadMessages, messages, schedule])
 
-  /** 搜索定位：目标已在当前窗口时直接平滑滚动；否则取目标前后连续一页替换窗口并直接落位。 */
+  /**
+   * 搜索定位：目标已在当前窗口时直接平滑滚动；否则取目标前后连续一页替换窗口并直接落位。
+   * 高亮在定位到达后才切换，滚动期间保留上一条命中的高亮；被后续选择取代的请求不改变高亮与窗口。
+   */
   const handleSearchHit = useCallback(async (hit: MessageSearchHit) => {
     const seq = ++searchLocateSeqRef.current
-    setSearchHitId(hit.id)
+    const arrive = () => {
+      if (searchLocateSeqRef.current === seq) setSearchHitId(hit.id)
+    }
     const requestKey = activeConversationRef.current
     if (messagesRef.current.some((m) => m.id === hit.id)) {
-      listRef.current?.scrollToMessage(hit.id, true)
+      listRef.current?.scrollToMessage(hit.id, true, true, arrive)
       return
     }
     try {
@@ -853,7 +861,6 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
       if (searchLocateSeqRef.current !== seq || activeConversationRef.current !== requestKey) return
       const windowMessages = Array.isArray(around?.messages) ? around.messages : []
       if (!windowMessages.some((m) => m.id === hit.id)) {
-        setSearchHitId(null)
         notifyFail(t('chat:searchJumpFailed'))
         return
       }
@@ -871,11 +878,10 @@ export default function ChatView({ conversationType, conversationId, myRole, ove
       }
       liveUnseenRef.current = []
       setLiveUnseenIds([])
-      pendingSearchLocateRef.current = { id: hit.id, instant: true }
+      pendingSearchLocateRef.current = { id: hit.id, instant: true, seq }
     } catch (err) {
       if (searchLocateSeqRef.current !== seq) return
       console.error('加载搜索定位消息失败:', err)
-      setSearchHitId(null)
       notifyFail(t('chat:searchJumpFailed'))
     }
   }, [conversationId, conversationType, t])
