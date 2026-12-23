@@ -448,8 +448,9 @@ async def _get_api_config(
     """兼容薄壳：算好账单人，然后交给唯一的解析入口。
 
     **这里不再判断「用哪一档」**——那件事只有
-    `app.services.agent.api_config_resolver` 做。返回旧五元组只是为了既有调用点先不动；
-    新代码请直接用 `resolve_llm()` 拿 `Resolution`（它同时带决策轨迹，界面与请求共用）。
+    `app.services.agent.api_config_resolver` 做。返回 `ApiCallConfig`（字段对应
+    `Resolution` 的请求参数）；需要决策轨迹的新代码直接用 `resolve_llm()` 拿 `Resolution`
+    （界面与请求共用同一份）。
 
     账单人是业务规则，不是「用哪条配置」的一部分，所以留在这里：
     - bill_to_owner / 群聊 owner 付费 → AI 主人

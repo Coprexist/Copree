@@ -47,6 +47,14 @@
 
 - 搜索切换结果时视角移动方向错误：定位先按累计高度估算并瞬移 `scrollTop`，再平滑校正到真实位置，而估算漏掉头部让位与包装偏移，校正方向固定向下，切换任何结果都看到视角从上往下滑一段。箭头与结果的对应关系不变（上一条较新、下一条较旧）。`MessageList.scrollToMessage` 改为先用目标实测矩形与 `resolveLocatePosition` 计算消息可见区位置（扣除顶部让位与底部输入区；短消息居中，超过可见区 72% 的长消息顶部对齐并留 8px），再从当前滚动位置直接 `scrollTo({ behavior: 'smooth' })`；窗口替换后在 `useLayoutEffect` 中即时落位，虚拟化窗口外的目标即时移窗后只做一次精确对齐；`locateRunRef` 与 `searchLocateSeqRef` 让连续切换只跟随最后一次定位与请求；自动滚动期间虚拟窗口跟随视口。
 
+- 修复代理 LLM 的配置解析：按 `ApiCallConfig` 取本尊的 LLM 配置与可用性，不再按旧元组解包；12-16 起判定全部退回启发式的故障恢复。
+
+### 🔧 变更
+
+- 代理 LLM 的判定提示词按文案规范改写；判定先检查「你：」此前的发言有没有得到回应，再决定是否唤醒本体。
+
+- 代理 LLM 的消息行新增时间（`MM-DD HH:MM`）；判定传固定的 `user_id`（一个 AI 一个请求 id），跨群命中前缀缓存。
+
 ### ♻️ 重构
 
 - 会话已读状态的纯逻辑集中到 `frontend/src/utils/chatReadState.ts`：消息 id 边界、已读快照解析与覆盖判据、实时消息关系与已读目标合并；`ChatView` 用 `messageIdBounds` 维护分页游标与首屏未读上界，`useChatLists` 用 `findConversation`、`patchConversation` 统一群聊与私信列表项更新。`app/chat/unread.py` 的 `dm_read_state` 与 `group_read_state` 共用快照字段组装。
@@ -74,6 +82,8 @@
 - 新增 `backend/tests/test_chat_search.py`，覆盖字面匹配与通配符转义、撤回消息排除、附件名命中与 JSON 键不误命中、分页与 `before_id`、群成员与私信参与者鉴权、定位窗口边界与跨会话拒绝；新增 `frontend/scripts/check-chat-search.mjs` 断言高亮区间与片段切分、分页合并去重、命中步进与搜索响应归一化。
 
 - 新增 `frontend/scripts/check-scroll-locate.mjs` 断言表，钉住消息可见区扣除头部与输入区、短消息居中、长消息 72% 阈值顶部对齐、top 模式、滚动位置上下夹紧与定位到达判定（`isLocateSettled`）。
+
+- 新增代理 LLM 配置解析、消息时间、被搭理判定与缓存请求 id 的回归测试。
 
 ### 📝 文档与工程
 

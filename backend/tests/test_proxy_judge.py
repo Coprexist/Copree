@@ -1,4 +1,6 @@
 """代理 LLM 门卫：解析、上下文顺序、留痕幂等、成本兜底的停用线。"""
+import re
+
 import pytest
 from sqlalchemy import text
 
@@ -13,6 +15,11 @@ class _Agent:
     id = AGENT_ID
     name = "值班员"
     current_system_prompt = "夜里不睡，说话很短。"
+
+
+async def _no_history(*args, **kwargs):
+    """judge 的账本读取不查库（配置与请求参数用例不需要历史）。"""
+    return []
 
 
 def _frame(**over):
@@ -121,7 +128,30 @@ def test_context_says_who_said_what_including_itself():
     assert "- 你：要是真能看了" in user["content"], user["content"]
     assert "- 群成员：鲸鲸可以看到图片了" in user["content"]
     assert "self" not in user["content"], "英文 actor 不该出现在给模型的文本里"
-    assert "「你：」开头的那几行是你自己" in system["content"], "得告诉代理那是它自己说的话"
+    assert "「你：」开头的一行是你自己在本群说过的话" in system["content"], "得告诉代理那是它自己说的话"
+
+
+def test_context_messages_carry_time_and_ask_whether_it_got_a_reply():
+    """每条消息带时间（MM-DD HH:MM）；判定先检查自己说过的话此后有没有人回应。"""
+    from app.services.brain.proxy_judge import build_context
+
+    history = [
+        {"actor": "user", "content": "鲸鲸在吗", "time": "12-23 11:02"},
+        {"actor": "self", "content": "在，发张图", "time": "12-23 11:03"},
+    ]
+    system, user = build_context(
+        _Agent(), _frame(), history, "[图片]",
+        attachment_note="（这条带了 1 张图片）", message_time="12-23 11:04",
+    )
+
+    assert "- [12-23 11:02] 群成员：鲸鲸在吗" in user["content"], user["content"]
+    assert "- [12-23 11:03] 你：在，发张图" in user["content"]
+    assert "- [12-23 11:04] 刚到的这条：[图片]（这条带了 1 张图片）" in user["content"]
+
+    assert "每条消息前标有时间（月-日 时:分）" in system["content"]
+    assert "先检查这些话此后有没有人回应" in system["content"]
+    assert "「你：」说过的话没有人回应，且新消息是群成员之间的交谈：通常输出 false" in system["content"]
+    assert "新消息在回应「你：」说过的话" in system["content"]
 
 
 def test_context_tells_the_proxy_what_came_with_the_message():
@@ -141,11 +171,11 @@ def test_context_tells_the_proxy_what_came_with_the_message():
     assert "这条带了" not in bare["content"], "没附件时不该凭空出现一句"
 
 
-async def test_attachment_note_counts_images_and_files(migrated_db):
-    """给代理的附件事实由消息行算：几张图、什么文件（正文里只有占位，数不出这些）"""
+async def test_message_facts_counts_images_and_files_with_time(migrated_db):
+    """给代理的消息事实由消息行一次取出：附件（几张图、什么文件）与消息时间。"""
     from sqlalchemy import text
 
-    from app.ai.decider import _attachment_note
+    from app.ai.decider import _message_facts
     from app.database import async_session
 
     async with async_session() as db:
@@ -159,9 +189,10 @@ async def test_attachment_note_counts_images_and_files(migrated_db):
         ), {"att": '[{"file_id": 190, "name": "cat.png", "mime_type": "image/png"}, '
                 '{"file_id": 191, "name": "稿子.pdf", "mime_type": "application/pdf"}]'})
         await db.commit()
-        note = await _attachment_note(db, 5140)
+        note, stamp = await _message_facts(db, 5140)
 
     assert "1 张图片" in note and "1 个文件（稿子.pdf）" in note, note
+    assert re.fullmatch(r"\d{2}-\d{2} \d{2}:\d{2}", stamp), stamp
 
 
 async def test_mention_annotated_marks_who_and_not_you(migrated_db):
@@ -395,6 +426,7 @@ async def test_recent_ledger_takes_the_smaller_limit(migrated_db):
         await _seed_messages(db, count=15, minutes_ago=0)
         got = await recent_ledger(db, AGENT_ID, f"group:{GROUP_ID}")
         assert len(got) == 10 and got[-1]["content"] == "m14" and got[0]["content"] == "m5"
+        assert all(re.fullmatch(r"\d{2}-\d{2} \d{2}:\d{2}", g["time"]) for g in got), got
 
         await _seed_frame_and_group(db)          # 清空重来
         await _seed_messages(db, count=3, minutes_ago=10, prefix="old")
@@ -435,3 +467,108 @@ async def test_recent_ledger_ignores_non_conversation_entries(migrated_db):
         await db.commit()
         got = await recent_ledger(db, AGENT_ID, f"group:{GROUP_ID}")
         assert [g["content"] for g in got] == ["真正的对话 0"]
+
+
+async def test_proxy_llm_config_uses_resolved_config_object(monkeypatch):
+    """代理判定用本尊的配置解析结果：_get_api_config 返回 ApiCallConfig 时不再按元组解包。
+
+    2026-12-14 池配置重构后 _get_api_config 的返回从元组改为 ApiCallConfig；
+    这里曾按旧元组解包，12-16 起每次判定都抛异常并退回启发式。
+    """
+    from app.ai import executor
+    from app.ai.decider import ActionContext, _proxy_llm_config
+
+    cfg = executor.ApiCallConfig(
+        api_key="resolved-key", api_base="https://example.invalid/v1",
+        credit_source="profile", pool_member_id=7, pool_profile_id=3,
+        pool_concurrent_limit=2,
+        provider_info={"usable": True, "thinking_supported": True, "default_model": "m"},
+    )
+    calls = {}
+
+    async def fake_get_api_config(db, agent, **kwargs):
+        calls.update(kwargs)
+        return cfg
+
+    monkeypatch.setattr(executor, "_get_api_config", fake_get_api_config)
+    ctx = ActionContext(event_type="message", agent_id=AGENT_ID, group_id=GROUP_ID,
+                        sender_id=OWNER, content="在吗")
+    got = await _proxy_llm_config(None, _Agent(), ctx)
+
+    assert got is cfg
+    assert calls["chatter_id"] == OWNER and calls["conversation_type"] == "group"
+
+
+async def test_judge_uses_resolved_config_and_one_cache_id(monkeypatch):
+    """判定走本尊配置的 key、地址、通道能力，并带固定请求 id：一个 AI 一个，跨群共享。"""
+    from app.ai.executor import ApiCallConfig
+    from app.services.brain import proxy_judge
+
+    cfg = ApiCallConfig(
+        api_key="resolved-key", api_base="https://example.invalid/v1",
+        credit_source="profile", pool_member_id=7, pool_profile_id=3,
+        pool_concurrent_limit=2,
+        provider_info={"usable": True, "thinking_supported": True,
+                       "default_model": "deepseek-chat", "system_layout": "leading"},
+    )
+    calls = []
+
+    async def fake_chat_completion(**kwargs):
+        calls.append(kwargs)
+        return {"content": '{"wake": true, "why": "接我的话", "urgency": "normal"}'}
+
+    monkeypatch.setattr("app.ai.llm.chat_completion", fake_chat_completion)
+    monkeypatch.setattr(proxy_judge, "recent_ledger", _no_history)
+
+    verdict = await proxy_judge.judge(
+        None, _Agent(), _frame(), message_text="在吗", api_config=cfg,
+        message_time="12-23 11:04",
+    )
+
+    assert verdict is not None and verdict.wake is True
+    sent = calls[0]
+    assert sent["api_base_url"] == "https://example.invalid/v1"
+    assert sent["api_key"] == "resolved-key"
+    assert sent["pool_member_id"] == 7
+    assert sent["provider_supports_thinking"] is True
+    assert sent["system_layout"] == "leading"
+    assert sent["user_id"] == str(AGENT_ID), "一个 AI 一个缓存请求 id"
+    assert sent["model"] == "deepseek-chat", "默认跟随本尊配置的模型"
+    assert sent["messages"][1]["content"].endswith("刚到的这条：在吗")
+
+
+async def test_judge_uses_usable_not_api_key(monkeypatch):
+    """本地自建配置可以没有 Key：usable=True 时仍调用，usable=False 才回退。"""
+    from app.ai.executor import ApiCallConfig
+    from app.services.brain import proxy_judge
+
+    async def fake_chat_completion(**kwargs):
+        return {"content": '{"wake": false, "why": "没必要"}'}
+
+    async def no_history(*args, **kwargs):
+        return []
+
+    monkeypatch.setattr("app.ai.llm.chat_completion", fake_chat_completion)
+    monkeypatch.setattr(proxy_judge, "recent_ledger", no_history)
+
+    local = ApiCallConfig(
+        api_key=None, api_base="http://127.0.0.1:11434/v1",
+        credit_source="profile", pool_member_id=None, pool_profile_id=None,
+        pool_concurrent_limit=None,
+        provider_info={"usable": True, "thinking_supported": False,
+                       "system_layout": "anywhere"},
+    )
+    verdict = await proxy_judge.judge(
+        None, _Agent(), _frame(), message_text="在吗", api_config=local)
+    assert verdict is not None and verdict.wake is False
+
+    unusable = ApiCallConfig(
+        api_key=None, api_base="http://127.0.0.1:11434/v1",
+        credit_source="none", pool_member_id=None, pool_profile_id=None,
+        pool_concurrent_limit=None,
+        provider_info={"usable": False},
+    )
+    assert await proxy_judge.judge(
+        None, _Agent(), _frame(), message_text="在吗", api_config=unusable) is None
+    assert await proxy_judge.judge(
+        None, _Agent(), _frame(), message_text="在吗", api_config=None) is None

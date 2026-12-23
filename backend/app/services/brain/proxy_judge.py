@@ -4,12 +4,17 @@
 mention_only / @ 本人 / @all / 群公告 / 特别关心）在它之前，它看不到也不该看到——
 那些是硬否决，LLM 没资格翻。它只回答最后一句：要不要起身。
 
-上下文按稳定度从高到低拼（角色 → 心情 → 场景 → 规则 → 消息）：缓存命中的是最长公共
-前缀，顺序颠倒等于白付缓存。最近记忆取**账本最近几条**，不按「与本条消息的相关度」现查——
-那样每条消息前缀都变。
+上下文按稳定度从高到低拼（规则 → 场景 → 群规 → 公告 → 角色 → 心情 → 消息）：缓存命中的
+是最长公共前缀，顺序颠倒等于白付缓存。最近记忆取**账本最近几条**，不按「与本条消息的相关度」
+现查——那样每条消息前缀都变。每条消息带时间（MM-DD HH:MM）；判定先看「你：」此前说过的话
+有没有得到回应，再决定是否唤醒本体。
 
-失败即回退：超时、解析失败、没有可用 Key 一律返回 None，调用方退回 calc_reply_willingness。
-口径见 docs/dev/decision_proxy_llm.md。
+调用沿用本尊的 LLM 配置解析结果（decider._proxy_llm_config → _get_api_config），模型默认与
+本尊一致（PROXY_WAKE_MODEL 可覆盖）；user_id 固定为 agent.id（一个 AI 一个请求 id），
+不同群的触发共享前缀缓存。
+
+失败即回退：超时、解析失败、配置不可用（provider_info["usable"] 为 false）一律返回 None，
+调用方退回 calc_reply_willingness。口径见 docs/dev/decision_proxy_llm.md。
 """
 from __future__ import annotations
 
@@ -20,10 +25,16 @@ import re
 import time
 from dataclasses import dataclass
 from datetime import timedelta
+from typing import TYPE_CHECKING
 
 from sqlalchemy import desc, select
 
 from app.config import settings
+from app.utils.pure.chat_template import ANYWHERE
+from app.utils.pure.prompting import format_message_time, resolve_model
+
+if TYPE_CHECKING:
+    from app.ai.executor import ApiCallConfig
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +46,12 @@ RECENT_LEDGER_LIMIT = 10
 RECENT_LEDGER_WINDOW_MINUTES = 5
 
 _JSON_BLOCK = re.compile(r"\{.*\}", re.S)
+
+
+def _message_line(stamp: str, speaker: str, text: str) -> str:
+    """消息行：有时间时在说话人前写 [月-日 时:分]，没有时间时保持原样。"""
+    prefix = f"[{stamp}] " if stamp else ""
+    return f"- {prefix}{speaker}：{text}"
 
 
 @dataclass
@@ -86,7 +103,7 @@ def _parse_verdict(raw: str) -> ProxyVerdict | None:
 
 def build_context(agent, frame: dict, history: list[dict], message_text: str,
                   *, group_rules: str = "", announcement: str = "",
-                  attachment_note: str = "") -> list[dict]:
+                  attachment_note: str = "", message_time: str = "") -> list[dict]:
     """极简上下文（纯函数）：规则 → 场景 → 群规 → 公告 → 角色 → 心情 → 消息。
 
     顺序按变化频率从低到高排：判定规则全局同一份，场景一帧内不动，群规按群，
@@ -94,6 +111,9 @@ def build_context(agent, frame: dict, history: list[dict], message_text: str,
 
     group_rules / announcement：群主写在群上的标准与公告（后者是否给代理看由群开关决定）。
     没有就整段不出现——空串不是"这个群没有规矩"，是"这里没东西可写"。
+
+    history 条目的 time 与 message_time：消息时间文本（MM-DD HH:MM），有则写在消息行开头。
+    时间用于判断消息先后，以及「你：」此前的发言有没有得到回应。
     """
     name = getattr(agent, "name", "") or "?"
     role = _collapse(getattr(agent, "current_system_prompt", "") or "", ROLE_BRIEF_MAX_CHARS)
@@ -106,20 +126,24 @@ def build_context(agent, frame: dict, history: list[dict], message_text: str,
 
     parts = [
         (
-            f"判断下面这条群消息，要不要让「{name}」进来说话或做事。以这段说明为准，"
-            "下面的情形只是参考，用得上的时候再套，不必逐条对。\n"
-            '回一个 JSON：{"wake": true|false, "why": "不超过20字", "urgency": "low|normal|high"}\n'
+            f"判断下面这条群消息是否值得唤醒「{name}」。按本段说明判断；后面的情形是常见例子，不覆盖全部情况。\n"
+            '输出一个 JSON：{"wake": true|false, "why": "不超过20字", "urgency": "low|normal|high"}\n'
             "\n"
-            "起身一次有成本：读一遍上下文、调一次模型。值得才起身。\n"
+            "唤醒会让你读取上下文并调用一次模型。只有唤醒后能接上话或有事情可做时输出 true；保持在场不是唤醒理由。\n"
             "\n"
-            "通常不必起身：话是对别人说的；明显没有内容；你正忙要紧的事，而它只是群里的气氛话。\n"
-            "通常可以起身：叫你、接你的话、问你、派活；群里的招呼、道晚安、感慨这类，你在场就接得上。\n"
-            "同伴发来图片或文件（哪怕没配文字）通常是给你看东西，值得起身看一眼；"
-            "只在明显与你无关、或你正忙更要紧的事时才不必。\n"
-            "下面「你：」开头的那几行是你自己在这个群里说过的话。新消息如果是在接你的话"
-            "（你请对方发东西、你问了对方），通常该起身。\n"
+            "消息列表每条消息前标有时间（月-日 时:分），按时间从早到晚排序。"
+            "「你：」开头的一行是你自己在本群说过的话。先检查这些话此后有没有人回应：\n"
+            "- 新消息在回应「你：」说过的话（回答你的问题、接你的话题、按你的要求发东西）：通常输出 true。\n"
+            "- 「你：」说过的话没有人回应，且新消息是群成员之间的交谈：通常输出 false。\n"
+            "- 列表中没有「你：」消息时，不执行这一项检查。\n"
             "\n"
-            "起身是为了接得上或者有事要做，不是为了表示在场。"
+            "其他情形：\n"
+            "- 消息叫你的名字、接你的话、向你提问或给你派活：通常输出 true。\n"
+            "- 群成员打招呼、道晚安、发感慨：你在场时可以接，通常输出 true。\n"
+            "- 你正在处理更要紧的事，而消息只是气氛话：通常输出 false。\n"
+            "- 同伴发来图片或文件（即使没有文字）：通常输出 true，对方通常是在给你看内容；"
+            "消息明显与你无关时输出 false。\n"
+            "- 消息针对其他成员，或没有可处理的内容：通常输出 false。"
         ),
         "\n".join(scene_lines),
     ]
@@ -151,12 +175,13 @@ def build_context(agent, frame: dict, history: list[dict], message_text: str,
         if not text:
             continue
         speaker = _SPEAKER.get(str(entry.get("actor") or ""), "群成员")
-        tail.append(f"- {speaker}：{text}")
+        tail.append(_message_line(str(entry.get("time") or ""), speaker, text))
     # 附件必须点明：账本条目里图片只剩一个图片段（`- 图片 1`），不写清"带了什么"，代理就会当成"没内容"
     # （2026-11-14 真机：代理判"只是发图，没叫我或派活"→ 不唤醒，AI 因此一直没看到那张图）
     # @ 到谁由调用方在正文里注好（decider._mention_annotated）：<@!id>（名字）（不是你）。
     # 裸令牌加上去，模型会拿它跟"我是谁"比对——2026-11-14 群 77 就是这么把它判成点名的
-    tail.append(f"- 刚到的这条：{_collapse(message_text, 400)}{attachment_note}")
+    tail.append(_message_line(
+        message_time, "刚到的这条", _collapse(message_text, 400) + attachment_note))
 
     return [
         {"role": "system", "content": "\n\n".join(parts)},
@@ -200,7 +225,10 @@ async def recent_ledger(
     cutoff = utc_now() - timedelta(minutes=max(1, minutes))
     # 时间在 Python 侧比：created_at 是库里的裸 UTC，交给数据库做时间算术就得按方言写
     picked = [r for r in rows if r.created_at is not None and r.created_at >= cutoff]
-    out = [{"actor": r.actor, "content": r.content, "ref": r.ref} for r in reversed(picked)]
+    tz_name = settings.display_timezone or "UTC"
+    out = [{"actor": r.actor, "content": r.content, "ref": r.ref,
+            "time": format_message_time(r.created_at, tz_name)}
+           for r in reversed(picked)]
 
     # 待判消息通常还没进账本（账本在开轮时同步），但重投/重排时可能已经在了。
     # 按**消息 id** 去掉它自己：按正文比对会误伤——图片那条正文就是 "[图片]"，" [图片]" 这种
@@ -217,28 +245,35 @@ async def recent_ledger(
 async def judge(
     db, agent, frame: dict, *,
     message_text: str,
-    api_base: str,
-    api_key: str | None,
+    api_config: "ApiCallConfig | None",
     group_rules: str = "",
     announcement: str = "",
     attachment_note: str = "",
+    message_time: str = "",
     message_id: int | None = None,
 ) -> ProxyVerdict | None:
     """问一次代理：要不要拉起本尊。判不了返回 None（调用方回退启发式）。
 
+    api_config 是本尊这一轮的 LLM 配置（ApiCallConfig）：沿用本尊的配置解析结果
+    （key、地址、池成员、通道能力），不直读裸 Key。能不能调用看 provider_info["usable"]，
+    不看 api_key 是否为空——本地自建服务可以没有 Key。
+
     group_rules / announcement：群主给这个群定的标准与公告（后者受群开关控制）。
     """
-    if not api_key:
+    provider_info = (api_config.provider_info if api_config is not None else None) or {}
+    if api_config is None or not provider_info.get("usable"):
         return None
 
-    model = settings.proxy_wake_model or settings.default_chat_model
+    # 模型默认跟随本尊这一轮的配置（resolve_model 与主对话同一套优先级）；
+    # PROXY_WAKE_MODEL 显式配置时改用单独的一档。
+    model = settings.proxy_wake_model or resolve_model(agent, provider_info=provider_info)
     history = await recent_ledger(
         db, agent.id, str(frame.get("context_ref") or ""), exclude_text=message_text,
         message_id=message_id,
     )
     messages = build_context(agent, frame, history, message_text,
                              group_rules=group_rules, announcement=announcement,
-                             attachment_note=attachment_note)
+                             attachment_note=attachment_note, message_time=message_time)
 
     from app.ai.llm import chat_completion   # 延迟导入：避免 ai.llm ↔ services 循环
 
@@ -248,8 +283,14 @@ async def judge(
             chat_completion(
                 messages=messages,
                 model=model,
-                api_base_url=api_base,
-                api_key=api_key,
+                api_base_url=api_config.api_base,
+                api_key=api_config.api_key,
+                pool_member_id=api_config.pool_member_id,
+                provider_supports_thinking=provider_info.get("thinking_supported"),
+                system_layout=provider_info.get("system_layout") or ANYWHERE,
+                # 一个 AI 一个请求 id：全部群聊与状态帧共用，前缀缓存才能跨群命中
+                # （docs/dev/decision_proxy_llm.md §4）。不要传群号或消息 id。
+                user_id=str(agent.id),
                 temperature=0.0,
                 max_tokens=120,
                 response_format={"type": "json_object"},

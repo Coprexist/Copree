@@ -278,17 +278,21 @@ def _proxy_applies(context: ActionContext) -> bool:
                 or context.is_announcement or context.is_priority_friend)
 
 
-async def _proxy_api_config(db, agent, context: ActionContext) -> tuple[str | None, str]:
-    """代理判定用的 Key / 地址：与本尊这一轮同一套（群聊按群主账单口径）。"""
+async def _proxy_llm_config(db, agent, context: ActionContext):
+    """代理判定用的 LLM 配置：与本尊这一轮同一套（群聊按群主账单口径）。
+
+    走 _get_api_config 的配置解析链（AI 绑定配置档 → 池配置 → 场景默认档），返回
+    ApiCallConfig。解析失败返回 None，调用方回退启发式；能不能调用看
+    provider_info["usable"]，不要按 api_key 是否为空判断——本地自建服务可以没有 Key。
+    """
     from app.ai.executor import _get_api_config
 
     try:
-        api_key, api_base, *_ = await _get_api_config(
+        return await _get_api_config(
             db, agent, chatter_id=context.sender_id, conversation_type="group")
-        return api_key, api_base
-    except Exception as e:  # noqa: BLE001 —— 解析失败就当作没有 Key，回退启发式
-        logger.warning(f"AI {getattr(agent, 'name', '?')} 代理判定取 Key 失败: {e}")
-        return None, settings.deepseek_base_url
+    except Exception as e:  # noqa: BLE001 —— 解析失败回退启发式
+        logger.warning(f"AI {getattr(agent, 'name', '?')} 代理判定解析 LLM 配置失败: {e}")
+        return None
 
 
 async def _group_policy(db, group_id: int | None) -> tuple[str, str]:
@@ -307,32 +311,38 @@ async def _group_policy(db, group_id: int | None) -> tuple[str, str]:
     return (group.proxy_rules or ""), announcement
 
 
-async def _attachment_note(db, message_id: int | None) -> str:
-    """这条消息带了什么附件 → 给代理一句人话
+async def _message_facts(db, message_id: int | None) -> tuple[str, str]:
+    """触发消息给代理的两项事实：（附件说明，消息时间）。
 
-    代理只读文本，而正文里图片早被压成 `[图片]`：不点明"带了什么"，它会当成"没内容"。
+    代理只读文本，而正文里图片早被压成 [图片]：不点明"带了什么"，它会当成"没内容"。
     2026-11-14 真机：群里发图，代理判「只是发图，没叫我或派活」→ 不唤醒，AI 就此错过那张图。
+
+    时间是展示时区的 MM-DD HH:MM，与账本消息行同一格式；代理用它判断消息先后，
+    以及「你：」此前的发言有没有得到回应。
     """
     if not message_id:
-        return ""
+        return "", ""
     from app.models.message import Message
     from app.utils.multimodal import is_image, normalize_attachments
+    from app.utils.pure.prompting import format_message_time
 
     message = await db.get(Message, int(message_id))
     if message is None:
-        return ""
+        return "", ""
+    stamp = (format_message_time(message.created_at, settings.display_timezone or "UTC")
+             if message.created_at else "")
     atts = normalize_attachments(getattr(message, "attachments", None)) or []
     images = [a for a in atts if isinstance(a, dict) and is_image(a)]
     files = [a for a in atts if isinstance(a, dict) and not is_image(a)]
     if not images and not files:
-        return ""
+        return "", stamp
     bits: list[str] = []
     if images:
         bits.append(f"{len(images)} 张图片")
     if files:
         names = "、".join(str(a.get("name") or "文件") for a in files[:3])
         bits.append(f"{len(files)} 个文件（{names}）")
-    return "（这条带了 " + "、".join(bits) + "）"
+    return "（这条带了 " + "、".join(bits) + "）", stamp
 
 
 async def _mention_annotated(db, content: str) -> str:
@@ -379,19 +389,19 @@ async def _ask_proxy(db, agent, context: ActionContext, *, heuristic_wake: bool)
         stack = await state_stack_service.list_states(db, agent.id)
         frame = stack[-1] if stack else {}
 
-        api_key, api_base = await _proxy_api_config(db, agent, context)
+        config = await _proxy_llm_config(db, agent, context)
         # 判定依据按群走：群主写的规矩与公告（公告受群开关控制），不是全局一套口径
         group_rules, announcement = await _group_policy(db, context.group_id)
-        attachment_note = await _attachment_note(db, context.message_id)
+        attachment_note, message_time = await _message_facts(db, context.message_id)
         # 正文交给代理前先注上"@ 的是谁、不是谁"：裸令牌它会把自己代入
         verdict = await proxy_judge.judge(
             db, agent, frame,
             message_text=await _mention_annotated(db, context.content),
-            api_base=api_base,
-            api_key=api_key,
+            api_config=config,
             group_rules=group_rules,
             announcement=announcement,
             attachment_note=attachment_note,
+            message_time=message_time,
             message_id=context.message_id,
         )
         if verdict is None:
