@@ -46,6 +46,9 @@ from app.utils.pure.channel_landing import flag_on
 from .caps import ChannelCaps
 from .common import (
     DEDUP_SIZE,
+    GROUP_PROACTIVE_DAILY,
+    PROACTIVE_QUOTA_WINDOW,
+    SlidingWindowQuota,
     _msg_type_of,
     _split_list,
     logger,
@@ -129,6 +132,8 @@ class QqChannelPlugin(IdentityMixin, InboundMixin, OutboundMixin, GatewayMixin, 
         self._full_mode: tuple[bool, float] | None = None
         self._sent: dict[str, deque[float]] = {}
         self._bot_sent: deque[float] = deque()
+        # 主动消息的每群 24 小时 1000 条上限（进程内滑动窗口；平台仍以 40034100 做最后一道拒绝）
+        self._proactive_daily = SlidingWindowQuota(GROUP_PROACTIVE_DAILY, PROACTIVE_QUOTA_WINDOW)
         # 连接状态与会话凭据由连接层管理
         self._init_gateway()
         # 运行状态（只报事实）

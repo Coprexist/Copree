@@ -519,9 +519,9 @@ async def files_supported(db: AsyncSession, group_id: int, *, served: list | Non
 async def channel_rules(db: AsyncSession, group_id: int, *, served: list | None = None) -> str:
     """这个群经不经过外部通道、那条通道有什么规矩 —— 给 AI 的一段话（没有通道就返回空串）
 
-    为什么由平台注入，而不是让 AI 自己猜：消息从 QQ 来这件事背后有一串接口约束
-    （腾讯 2025-04-21 起下线了主动推送），不说清它就会答应"我待会儿在群里提醒你"，
-    然后什么都发不出去。
+    为什么由平台注入，而不是让 AI 自己猜：消息从外部通道来这件事背后有回复窗口、
+    频控与群开关等接口约束，不说清它就会承诺做不到的发言时间。各通道的具体规则由插件
+    在 manifest 的 channel.prompt_rules 里声明，平台不写死通道知识。
 
     为什么这段话能进锁定前缀：它只由库里的通道绑定（served_instances）与插件声明的能力
     算出来，不掺运行期观测。而且**变了也不当场重写前缀**：写进前缀的是帧里那份锁定态，
@@ -541,7 +541,7 @@ async def channel_rules(db: AsyncSession, group_id: int, *, served: list | None 
         "",
         "",
         "## 这个群接进了外部聊天软件（" + labels + "）",
-        "- 群里你只能**被动回复**：别人 @ 你（或回复你）时才轮到你说话；不要承诺「我待会儿在群里发」「稍后提醒你」这类主动开口。",
+        "- 群里发言按所接通道的规则送达；回复窗口、频控与能否主动发消息见下面各通道的规矩。",
     ]
     # 通道自己的规矩由插件在 manifest 里声明（channel.prompt_rules），平台只负责拼进去：
     # 同一个事实写两遍，改一边另一边就漂（limits 是给人看的版本，这里是给 AI 的版本）

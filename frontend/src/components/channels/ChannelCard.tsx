@@ -79,7 +79,7 @@ interface ChannelView {
   desc_en: string
   desc_ja: string
   guide: GuideStep[]
-  /** 插件自己声明的能力与限制（腾讯下线主动推送、私聊额度、封号风险…） */
+  /** 插件自己声明的能力与限制（回复窗口、主动消息频控与开关、封号风险…） */
   limits: { text: string; text_en?: string; text_ja?: string }[]
   pairing: boolean
   supports_group: boolean

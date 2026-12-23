@@ -306,7 +306,8 @@ class QqClient:
         self, group_openid: str, content: str, msg_id: str | None = None, msg_seq: int = 1,
         message_reference: str = "", force_type: int | None = None,
     ) -> dict:
-        """发群消息；带 msg_id = 被动回复（5 分钟内、最多 5 次），不带 = 主动消息（有频控）。
+        """发群消息；带 msg_id = 被动回复（60 分钟内、每条消息最多 5 次；机器人账号的管理员
+        是该群群主或管理员时为 50 次），不带 = 主动消息（单群 20 条/分钟、每群每天 1000 条）。
 
         message_reference = 要精准引用的那条消息的 REFIDX（见 message_reference 文档）。
         """
@@ -447,8 +448,9 @@ class QqClient:
                          wakeup: bool = False) -> dict:
         """发一条图片/视频消息（`msg_type=7`）
 
-        被动回复的规矩与文本一致：带 msg_id 时每次发送都要占一个 msg_seq（群 5 次、私聊 4 次），
-        所以"先文本后图片"的图片同样吃这份额度——顺序与额度都在 outbound 那一层算。
+        被动回复的规矩与文本一致：带 msg_id 时每次发送都要占一个 msg_seq（群每条消息最多
+        5 次、群主或管理员时 50 次；私聊 4 次），所以"先文本后图片"的图片同样占这份额度——
+        顺序与额度都在 outbound 那一层算。不带 msg_id 时是主动消息。
         """
         extra: dict[str, Any] = {"msg_seq": msg_seq} if msg_id else {}
         if msg_id:

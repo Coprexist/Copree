@@ -92,7 +92,7 @@ async def environment(self, *, origin: str | int) -> dict[str, str | int | bool]
 ### 4.1 平台填入的保留键 `channel_rules`
 
 环境快照除插件上报的环境外，还包含**平台填入的一条**：`channel_rules`（`ENV_RULES_KEY`），即该群是否接入
-外部通道的规矩（只能被动回复、接口窗口、撤回不同步、看不到 Copree 侧 ID、发不了文件等）。
+外部通道的规矩（回复窗口、主动消息频控与群开关、撤回不同步、看不到 Copree 侧 ID、发不了文件等）。
 **插件不要写这个键**，写入会被平台覆盖。
 
 它在两层中的行为与 `text` 不同：

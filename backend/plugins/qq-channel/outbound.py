@@ -14,6 +14,8 @@ from typing import Any, Sequence
 from app.utils.message_serializer import normalize_attachments
 
 from .common import (
+    ProactiveDisabled,
+    ProactiveQuotaExceeded,
     UNREACHABLE_NOTICE_BASE,
     UNREACHABLE_NOTICE_MAX,
     _serialize_same_text,
@@ -24,6 +26,8 @@ from .format import (
     TEXT_CHUNK_MIN,
     _is_dedup_error,
     _is_length_error,
+    _is_proactive_denied_error,
+    _is_proactive_rate_limit_error,
     format_channel_origin,
     parse_channel_origin,
     recall_period,
@@ -231,8 +235,10 @@ class OutboundMixin:
     def _route_for_outbound(self, group_id: int, openid: str) -> dict[str, Any] | None:
         """AI 的这条消息该发到哪个 QQ 群：优先它回的那个会话，其次该群里最近来消息的那个。
 
-        凭据只活在内存里（msg_id/seq 是腾讯按"那条来消息"发的），所以查不到就是发不出去，
-        不能另挑一个群顶上——那正是"A 群的消息被回进 B 群"的来源。
+        内存里的被动凭据（msg_id/seq）只在收到过该群入站消息后存在；刚重启或站内消息触发时
+        还没有凭据，但 group_map 里若恰好只有一个 QQ 群指向这个 Copree 群，目标就是确定的：
+        返回一条不带 msg_id 的路由，由 _send_on_route 按主动消息发送。多个 QQ 群共用一个
+        落点群时无法确定该发哪个，返回 None，不自行选择目标群。
         """
         route = self._routes.get(openid) if openid else None
         if route is not None and int(route.get("copree_group_id") or 0) == int(group_id):
@@ -240,9 +246,20 @@ class OutboundMixin:
         candidates = [
             r for r in self._routes.values() if int(r.get("copree_group_id") or 0) == int(group_id)
         ]
-        if not candidates:
+        if candidates:
+            return max(candidates, key=lambda r: float(r.get("ts") or 0))
+        mapped = [
+            origin for origin, landing in self._group_map.items()
+            if int(landing or 0) == int(group_id)
+        ]
+        if len(mapped) != 1:
             return None
-        return max(candidates, key=lambda r: float(r.get("ts") or 0))
+        qq_group = mapped[0]
+        return {
+            "qq": qq_group, "copree_group_id": int(group_id),
+            "msg_id": None, "seq": 0, "ts": 0.0,
+            "origin": format_channel_origin(self.channel_kind, self.instance, qq_group),
+        }
 
     def _serves_group(self, group_id: int) -> bool:
         """这个实例接不接这个 Copree 群：默认落点，或映射表里任何一个群指向它"""
@@ -336,15 +353,14 @@ class OutboundMixin:
             return
         route = self._route_for_outbound(group_id, origin[1] if origin else "")
         if not route:
-            # 有落点却没有被动凭据：本进程内还没收到过来自该群的入站消息（刚重启、
-            # 或这条 AI 消息不是回给 QQ 来消息的）。群里发不出去，留痕别静默丢——
-            # 站内提示就近告诉人"去群里 @ 一次就能恢复"，比让他对着 QQ 干等强。
-            logger.info(f"QQ 群回复跳过：Copree 群 #{group_id} 还没有可用的被动回复凭据")
+            # 没有可用的 QQ 群落点：这个 Copree 群还没对应到唯一的 QQ 群（刚重启且没有 group_map，
+            # 或多个 QQ 群共用一个落点群无法确定发哪个）。不自行选择目标群，留痕并提示主人。
+            logger.info(f"QQ 群回复跳过：Copree 群 #{group_id} 没有可用的 QQ 群路由")
             self._replies.spawn(self._report_unreachable(
                 "group", {"copree_group_id": group_id},
-                "这台机器人在这个群里还没收到过消息（可能没开「接收所有消息」，或没人 @ 过它）："
-                "去群里 @ 一次它就能恢复",
-            ), f"{self.key} 群回复凭据缺失提示")
+                "这个 Copree 群还没有对应到唯一的 QQ 群：在对应 QQ 群里发一条消息，"
+                "或在通道配置里设置 group_map",
+            ), f"{self.key} 群回复路由缺失提示")
             return
         # 只有「@ 事件」的回复才有腾讯自带的 @对方（见路由里 at_event 的注释）。那种情况摘掉开头
         # 对**这次回的那个人**的 @，免得两个 @；全量事件的回复腾讯不补，必须由我们自己把 @ 发出去。
@@ -427,29 +443,44 @@ class OutboundMixin:
             # 正文格式由 _deliver 统一施加（群与私聊一致；留空 = 先 Markdown、没权限降级纯文本）
             result = await self._deliver(route, kind, text, reference_id=reference_id,
                                          attachments=attachments)
-        except Exception as e:
-            self.last_error = f"发送失败：{type(e).__name__}: {e}"
-            logger.warning(
-                f"回复到 QQ {'群' if kind == 'group' else '用户'} "
-                f"{str(route.get('qq') or '')[-6:]} 失败：{self.last_error}"
+        except ProactiveDisabled as e:
+            await self._fail_reply(
+                kind, route, e,
+                ai_text=(
+                    f"⚠️ 你刚才发往 QQ 的回复没有送达：{e}。"
+                    "群主或管理员可以在 QQ 客户端的群设置里打开「接收主动消息」，打开后你再发就能送达。"
+                ),
             )
-            await self._report_unreachable(kind, route, str(e))
+            return
+        except ProactiveQuotaExceeded as e:
+            await self._fail_reply(
+                kind, route, e,
+                ai_text=(
+                    f"⚠️ 你刚才发往 QQ 的回复没有送达：{e}。"
+                    "发送频控会随时间恢复；对方在 QQ 里再说话后，60 分钟内可以直接被动回复。"
+                ),
+            )
+            return
+        except Exception as e:
+            await self._fail_reply(kind, route, e)
             return
         # 这一段发出去了：这个目标的回避清零，下次再发不出去从 5 分钟重新起算
         # （放在"太长没发完"之前：那算这一条没交代完，照样计数）
         self._fail_notice.pop(self._notice_key(kind, route), None)
         if result.get("unsent"):
+            reason = ("消息太长，被动回复次数用完了" if result.get("mode") == "passive"
+                      else "消息太长，主动消息未发完")
             await self._report_unreachable(
-                kind, route, f"消息太长，被动回复次数用完了，末尾 {result['unsent']} 字没发出去",
+                kind, route, f"{reason}，末尾 {result['unsent']} 字没发出去",
             )
         if result.get("media_skipped"):
             # 文字到了、图没到：这跟"整条没发出去"不是一回事，措辞要分开——
             # AI 会照着这句话决定要不要在下一轮补一句"图没发出去"或换个方式再说
             await self._report_unreachable(
-                kind, route, f"这条回复里有 {result['media_skipped']} 张图没发出去（额度或上传失败）",
+                kind, route, f"这条回复里有 {result['media_skipped']} 张图没发出去（发送失败或受平台限制）",
                 ai_text=(
                     f"⚠️ 你刚发的那条回复里，有 {result['media_skipped']} 张图没能送到 QQ"
-                    "（被动回复额度不够或上传失败）；文字部分已经送达。"
+                    "（发送失败或受平台限频）；文字部分已经送达。"
                 ),
             )
         # 记下通道侧那条消息的 id（撤回要用）与引用索引（引用要用）
@@ -461,6 +492,20 @@ class OutboundMixin:
             # 会话标识也写回这条 AI 消息：线程里的下一条（回复它）还认得出该回哪个群
             origin=str(route.get("origin") or "") if kind == "group" else "",
         )
+
+    async def _fail_reply(self, kind: str, route: dict, error: Exception, *,
+                          ai_text: str = "") -> None:
+        """一次发送失败：状态、日志、主人通知与 AI 账本便签走同一个出口。
+
+        ai_text 只在失败原因有具体下一步操作时传入（例如打开群主动消息开关、按频控重试）；
+        未传入时使用 _report_unreachable 的通用提示。
+        """
+        self.last_error = f"发送失败：{type(error).__name__}: {error}"
+        logger.warning(
+            f"回复到 QQ {'群' if kind == 'group' else '用户'} "
+            f"{str(route.get('qq') or '')[-6:]} 失败：{self.last_error}"
+        )
+        await self._report_unreachable(kind, route, str(error), ai_text=ai_text)
 
     @staticmethod
     def _notice_key(kind: str, route: dict) -> str:
@@ -840,18 +885,21 @@ class OutboundMixin:
 
     async def _deliver(self, route: dict, kind: str, text: str, *, passive_only: bool = False,
                        reference_id: str = "", attachments: Sequence[dict] = ()) -> dict:
-        """把一条消息发到 route 指向的会话（频控与被动回复窗口都在这里）
+        """把一条消息发到 route 指向的会话（发送节流与模式选择都在这里）
 
         正文格式（self._msg_type）在这里统一施加：群与私聊共用同一份配置，
         留空才走"先 Markdown、没权限降级纯文本"。
 
+        发送模式：
+        - 群聊：被动回复可用（有 msg_id、在 60 分钟窗口内且这条消息的次数未用完）时使用被动回复；
+          窗口过期或次数用尽时改用主动消息（不带 msg_id，受群开关、发送节流与每群 24 小时
+          1000 条限制）。
+        - 私聊：被动回复可用时走被动回复；窗口过期后走互动召回（is_wakeup，配额按周期落库）。
+
         失败一律抛异常：调用方一个要记状态（后台回复）、一个要把原因给用户看（自测），
         各写一份"为什么没发出去"迟早不一致。
-        passive_only：窗口过期时宁可失败也不退成主动消息——自测走这条路，
-        它不该靠一条有配额的主动消息来冒充"通"。
-
-        窗口过期后的出路两边不同：私聊走互动召回（is_wakeup，配额按周期落库），
-        群聊直接失败——腾讯早就没有群主动推送，也没有群召回字段，硬发只会换一个错误码。
+        passive_only：窗口过期时不改用主动消息或召回。自测使用这条路径，它验证的是被动凭据；
+        有配额的主动消息不能代表被动凭据可用。
         """
         target = str(route.get("qq") or "")
         if not target:
@@ -871,12 +919,16 @@ class OutboundMixin:
             raise RuntimeError("通道没在运行")
         target = str(route.get("qq") or "")
         if not await self._wait_for_slot(target):
-            raise RuntimeError("触发频控（单会话 20/分钟、Bot 60/分钟），过一分钟再试")
+            raise ProactiveQuotaExceeded("触发发送频控（单会话 20/分钟、Bot 30/分钟），过一分钟再试")
         caps = self.caps_for_qq(target)
         window, limit = caps.reply_window(kind), caps.reply_max(kind)
         msg_id = route.get("msg_id") or None
         seq = int(route.get("seq") or 0)
         fresh = (time.time() - float(route.get("ts") or 0)) < window
+        if kind == "group" and msg_id and fresh and seq >= limit and caps.source != "probe":
+            # 能力快照未探测时，管理员每条消息可回复 50 次；按普通成员的 5 次判断会提前判定用尽
+            caps = await self._caps_of(target)
+            window, limit = caps.reply_window(kind), caps.reply_max(kind)
         wakeup = False
         claimed: int | None = None
         if msg_id and fresh and seq < limit:
@@ -885,14 +937,17 @@ class OutboundMixin:
         elif passive_only:
             raise RuntimeError("被动回复窗口已过：先去那个会话里说一句（群里 @ 一次机器人）再自测")
         elif kind == "group":
-            if msg_id and fresh:
-                # 窗口还在，是**这条来消息的回复次数**用完了（群 5 次）——和"窗口过期"是
-                # 两回事，说清楚才知道该等什么（等下一句话来，而不是去重新 @）
-                raise RuntimeError(
-                    f"这条消息的回复次数用完了（一条最多 {limit} 次），等下一条消息再开口"
+            # 被动回复不可用（窗口过期、次数用尽，或没有可用的 msg_id）：改用主动消息。
+            # 官方群聊不带 msg_id 即主动消息；群主或管理员可在 QQ 客户端关闭「接收主动消息」。
+            caps = await self._caps_of(target)
+            if caps.allow_proactive_msg is False:
+                raise ProactiveDisabled(
+                    "这个群已关闭主动消息：群主或管理员在 QQ 客户端关闭了「接收主动消息」"
                 )
-            # 群聊没有主动推送（2025-04-21 起下线），也没有召回字段：只能等下一次 @
-            raise RuntimeError(f"被动回复窗口已过（{window // 60} 分钟），QQ 群聊没有主动/召回能力")
+            msg_id = None
+            mode = "proactive"
+            # 主动消息不带引用：引用只在被动回复上验证过，宁可不引用也要把正文送达
+            reference_id = ""
         else:
             # 私聊走互动召回：官方只给单聊 is_wakeup，且 30 天内每个周期只有一条
             msg_id = None
@@ -918,12 +973,14 @@ class OutboundMixin:
                             f"末尾 {unsent} 字没发出去"
                         )
                         break
-                else:
+                elif wakeup:
                     # 召回一个周期只有一条，接不下去就如实交代
                     unsent = sum(len(p) for p in queue)
                     logger.warning(f"QQ 通道[{self.instance}] 召回消息只有一条，末尾 {unsent} 字没发出去")
                     break
             piece = queue.pop(0)
+            if mode == "proactive" and not self._proactive_daily.take(target, now=time.time()):
+                raise ProactiveQuotaExceeded("这个群 24 小时内的主动消息已达到 1000 条上限")
             try:
                 if kind == "group":
                     data = await client.send_group(
@@ -935,6 +992,14 @@ class OutboundMixin:
                     data = await client.send_c2c(target, piece, msg_id=msg_id, msg_seq=seq + attempts + 1,
                                                  force_type=self._msg_type, wakeup=wakeup)
             except Exception as e:
+                if mode == "proactive" and _is_proactive_denied_error(e):
+                    raise ProactiveDisabled(
+                        "这个群不允许机器人主动发消息：群主或管理员在 QQ 客户端关闭了「接收主动消息」"
+                    ) from e
+                if mode == "proactive" and _is_proactive_rate_limit_error(e):
+                    raise ProactiveQuotaExceeded(
+                        "主动消息触发 QQ 平台频控（单群 20 条/分钟、Bot 30 条/分钟、每群每天 1000 条）"
+                    ) from e
                 # 每被拒一次就折半，且必须比上一次小，否则原地打转（平台的真实上限可能比 TEXT_CHUNK 还小）
                 too_long = _is_length_error(e) and len(piece) > TEXT_CHUNK_MIN
                 if claimed is not None and not too_long:
@@ -1000,6 +1065,8 @@ class OutboundMixin:
                 (MEDIA_VOICE, MEDIA_FILE) if voice
                 else ((MEDIA_VIDEO,) if video else ((MEDIA_IMAGE,) if image else (MEDIA_FILE,)))
             ):
+                if mode == "proactive" and not self._proactive_daily.take(target, now=time.time()):
+                    raise ProactiveQuotaExceeded("这个群 24 小时内的主动消息已达到 1000 条上限")
                 try:
                     file_info = await client.upload_media(kind, target, path, file_type, file_name)
                     media_data = await client.send_media(
@@ -1028,7 +1095,7 @@ class OutboundMixin:
             else:
                 media_skipped += 1
         if media_skipped:
-            logger.info(f"QQ 通道[{self.instance}] 有 {media_skipped} 个媒体没发出去（额度用尽或发送失败）")
+            logger.info(f"QQ 通道[{self.instance}] 有 {media_skipped} 个媒体没发出去（发送失败或受平台限制）")
         if msg_id:
             # 每一次尝试都占一次回复额度（含被拒的那次）；少记了会让下一个 seq 撞车。
             # 只许往前：另一条回复可能已经把这本账推到更前了，拿旧基数回写会把它拽回来

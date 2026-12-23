@@ -62,12 +62,20 @@ class FakeClient:
         self.length_limit = 0
         self.member_union = "UNION-FROM-API"
         self.member_error = ""
+        # 能力探测（bot_state）：默认普通成员、开关未知；用例可改成 admin / 允许或关闭主动消息
+        self.bot_state_role = "member"
+        self.proactive_allowed: bool | None = None
+        self.bot_state_error = ""
+        # 主动消息被平台拒时抛的原文（用例填 40034105 / 40034100 一类错误串）
+        self.group_send_error = ""
 
     async def send_group(self, group_openid, content, msg_id=None, msg_seq=1, message_reference="",
                          force_type=None):
         if self.length_limit and len(content) > self.length_limit:
             # 平台的原话：超长是整条被拒（40054007），不是截断
             raise RuntimeError(f"发 QQ 消息失败（HTTP 400）：{{'code': 40054007, 'message': '消息长度超限'}}")
+        if self.group_send_error:
+            raise RuntimeError(self.group_send_error)
         self.sent.append({"kind": "group", "target": group_openid, "content": content,
                           "msg_id": msg_id, "seq": msg_seq, "reference": message_reference,
                           "force_type": force_type})
@@ -108,6 +116,14 @@ class FakeClient:
             "group_finger_memo": "", "group_class_text": "", "group_tags": [],
             "group_member_num": self.group_member_num,
         }
+
+    async def bot_state(self, group_openid):
+        if self.bot_state_error:
+            raise RuntimeError(self.bot_state_error)
+        data = {"member_role": self.bot_state_role, "recv_msg_setting": "all"}
+        if self.proactive_allowed is not None:
+            data["allow_proactive_msg"] = self.proactive_allowed
+        return data
 
     async def aclose(self):
         # 停止流程会在在飞回复之后调它：顺序错了请求就打到已关闭的客户端上
@@ -2025,33 +2041,257 @@ def test_recall_period_boundaries():
     assert fmt.recall_period(999.0) is None
 
 
-async def test_group_reply_after_window_fails_loudly(migrated_db):
-    """群回复窗口过期：不发那条假的主动消息，并把原因写成一条系统通知给主人
+async def test_group_reply_after_window_goes_proactive(migrated_db):
+    """群聊被动窗口过期：改走主动消息（不带 msg_id），不再把回复丢掉。
 
-    群聊没有主动推送（2025-04-21 起下线）、也没有召回字段，硬发只会换一个错误码；
-    而人在 Copree 里只看到 AI 说得热闹，不知道该去 QQ 里再 @ 一次——所以要让他知道。
+    官方群聊发送接口不带 msg_id 即主动消息：单群 20 条/分钟、每群每天 1000 条；
+    群主或管理员可在 QQ 客户端关闭「接收主动消息」。
     """
     import time
 
-    from app.database import async_session
-
     await _seed()
     plugin = await _make_plugin()
+    plugin._client.proactive_allowed = True
     try:
         route = {"copree_group_id": GROUP_ID, "qq": "QQGROUP-AAA", "msg_id": "MSG-1", "seq": 0,
                  "ts": time.time() - 3600, "peer_name": "小明", "peer_openid": "OPENID-XYZ"}
         plugin._routes["QQGROUP-AAA"] = route
         await plugin._send_reply(route, "晚了一步", kind="group")
 
-        assert plugin._client.sent == [], "窗口过期后不该再往群里发"
+        assert plugin._client.sent, "窗口过期后应改走主动消息"
+        sent = plugin._client.sent[-1]
+        assert sent["msg_id"] is None and sent["content"] == "晚了一步", sent
+        assert route["seq"] == 0, "主动消息不占被动回复序号"
+        assert plugin.last_error == "", plugin.last_error
+    finally:
+        _cleanup(plugin)
+
+
+async def test_group_reply_after_limit_goes_proactive(migrated_db):
+    """被动次数用尽（窗口还在）：同样改走主动消息，不占被动回复序号。"""
+    import time
+
+    await _seed()
+    plugin = await _make_plugin()
+    plugin._client.proactive_allowed = True
+    try:
+        route = {"copree_group_id": GROUP_ID, "qq": "QQGROUP-AAA", "msg_id": "MSG-1", "seq": 5,
+                 "ts": time.time(), "peer_name": "小明", "peer_openid": "OPENID-XYZ"}
+        plugin._routes["QQGROUP-AAA"] = route
+        await plugin._send_reply(route, "第五条之后", kind="group")
+
+        assert plugin._client.sent, "被动次数用尽后应改走主动消息"
+        assert plugin._client.sent[-1]["msg_id"] is None, plugin._client.sent[-1]
+        assert route["seq"] == 5, route
+    finally:
+        _cleanup(plugin)
+
+
+async def test_group_reply_proactive_disabled_reports_reason(migrated_db):
+    """群主或管理员关闭「接收主动消息」：不发主动消息，把原因写进主人通知与 AI 账本。"""
+    import time
+
+    from app.database import async_session
+
+    await _seed()
+    plugin = await _make_plugin()
+    plugin._client.proactive_allowed = False
+    try:
+        route = {"copree_group_id": GROUP_ID, "qq": "QQGROUP-AAA", "msg_id": "MSG-1", "seq": 0,
+                 "ts": time.time() - 3600, "peer_name": "小明", "peer_openid": "OPENID-XYZ"}
+        plugin._routes["QQGROUP-AAA"] = route
+        await plugin._send_reply(route, "晚了一步", kind="group")
+
+        assert plugin._client.sent == [], "主动消息被关闭时不该再往群里发"
+        assert plugin.last_error.startswith("发送失败："), plugin.last_error
+        assert "接收主动消息" in plugin.last_error, plugin.last_error
         async with async_session() as db:
             notices = (await db.execute(text(
                 "SELECT content FROM dm_messages WHERE sender_id = 0"
             ))).scalars().all()
-        assert len(notices) == 1, notices
-        assert "QQ 通道发不出消息" in notices[0], notices
-        assert "没有主动/召回能力" in notices[0], notices
-        assert plugin.last_error.startswith("发送失败："), plugin.last_error
+        assert any("QQ 通道发不出消息" in n and "主动消息" in n for n in notices), notices
+        notes = [e for e in await _ledger(7) if e.get("kind") == "note"]
+        assert any("没有送达" in str(e.get("content") or "") and "接收主动消息" in str(e.get("content") or "")
+                   for e in notes), notes
+    finally:
+        _cleanup(plugin)
+
+
+async def test_group_reply_proactive_platform_errors_are_translated(migrated_db):
+    """平台拒主动消息：40034105 提示去 QQ 客户端打开开关，40034100 提示频控。"""
+    import time
+
+    await _seed()
+    plugin = await _make_plugin()
+    plugin._client.proactive_allowed = True
+    try:
+        route = {"copree_group_id": GROUP_ID, "qq": "QQGROUP-AAA", "msg_id": "MSG-1", "seq": 0,
+                 "ts": time.time() - 3600, "peer_name": "小明", "peer_openid": "OPENID-XYZ"}
+        plugin._routes["QQGROUP-AAA"] = route
+        for code, expected in (("40034105", "关闭了「接收主动消息」"),
+                               ("40034100", "平台频控")):
+            plugin._client.group_send_error = (
+                f"发 QQ 消息失败（HTTP 400）：{{'code': {code}, 'message': '拒绝'}}"
+            )
+            plugin._fail_notice.clear()
+            await plugin._send_reply(route, "在吗", kind="group")
+            assert plugin._client.sent == [], plugin._client.sent
+            assert plugin.last_error.startswith("发送失败："), plugin.last_error
+            assert expected in plugin.last_error, plugin.last_error
+    finally:
+        _cleanup(plugin)
+
+
+async def test_group_admin_reply_limit_refreshes_caps(migrated_db):
+    """能力快照未探测时按需探测：管理员每条消息可回 50 次，第 6 条仍走被动回复。"""
+    import time
+
+    await _seed()
+    plugin = await _make_plugin()
+    plugin._client.bot_state_role = "admin"
+    try:
+        route = {"copree_group_id": GROUP_ID, "qq": "QQGROUP-AAA", "msg_id": "MSG-1", "seq": 5,
+                 "ts": time.time(), "peer_name": "小明", "peer_openid": "OPENID-XYZ"}
+        plugin._routes["QQGROUP-AAA"] = route
+        assert plugin.caps_for_qq("QQGROUP-AAA").source == "unknown"
+        await plugin._send_reply(route, "第六条", kind="group")
+
+        sent = plugin._client.sent[-1]
+        assert sent["msg_id"] == "MSG-1" and sent["seq"] == 6, sent
+        assert plugin.caps_for_qq("QQGROUP-AAA").can_manage
+        assert route["seq"] == 6
+    finally:
+        _cleanup(plugin)
+
+
+async def test_proactive_switch_event_updates_caps(migrated_db):
+    """GROUP_BOT_PROACTIVE_MSG_CHANGE 更新主动消息开关；探测失败时保留事件写入的值。"""
+    import time
+
+    await _seed()
+    plugin = await _make_plugin()
+    try:
+        await plugin._on_event("GROUP_BOT_PROACTIVE_MSG_CHANGE", {
+            "group_openid": "QQGROUP-AAA", "allow_proactive_msg": False,
+            "previous_allow_proactive_msg": True,
+        })
+        assert plugin._caps["QQGROUP-AAA"].allow_proactive_msg is False
+
+        plugin._client.bot_state_error = "11253 应用无接口访问权限"
+        route = {"copree_group_id": GROUP_ID, "qq": "QQGROUP-AAA", "msg_id": "MSG-1", "seq": 0,
+                 "ts": time.time() - 3600, "peer_name": "小明", "peer_openid": "OPENID-XYZ"}
+        plugin._routes["QQGROUP-AAA"] = route
+        await plugin._send_reply(route, "在吗", kind="group")
+
+        assert plugin._client.sent == []
+        assert "关闭了「接收主动消息」" in plugin.last_error, plugin.last_error
+    finally:
+        _cleanup(plugin)
+
+
+async def test_proactive_daily_quota_blocks_sending(migrated_db):
+    """每群 24 小时 1000 条主动消息：额度用满后不发，并说明原因。"""
+    import time
+
+    common = _plugin_module("common")
+    await _seed()
+    plugin = await _make_plugin()
+    plugin._client.proactive_allowed = True
+    plugin._proactive_daily = common.SlidingWindowQuota(0, 86400.0)
+    try:
+        route = {"copree_group_id": GROUP_ID, "qq": "QQGROUP-AAA", "msg_id": "MSG-1", "seq": 0,
+                 "ts": time.time() - 3600, "peer_name": "小明", "peer_openid": "OPENID-XYZ"}
+        plugin._routes["QQGROUP-AAA"] = route
+        await plugin._send_reply(route, "在吗", kind="group")
+
+        assert plugin._client.sent == []
+        assert "1000 条上限" in plugin.last_error, plugin.last_error
+    finally:
+        _cleanup(plugin)
+
+
+async def test_proactive_reply_writes_channel_origin_and_id(migrated_db):
+    """站内触发、被动窗口过期的 AI 回复发到 QQ 后，回写通道归属与消息 id（撤回与线程延续用）。"""
+    import time
+
+    from app.chat.gm import send_gm_message
+    from app.database import async_session
+
+    await _seed()
+    plugin = await _make_plugin()
+    plugin._client.proactive_allowed = True
+    try:
+        route = {"copree_group_id": GROUP_ID, "qq": "QQGROUP-AAA", "msg_id": "MSG-1", "seq": 0,
+                 "ts": time.time() - 3600, "peer_name": "小明", "peer_openid": "OPENID-XYZ",
+                 "origin": "qq:bot-a:QQGROUP-AAA"}
+        plugin._routes["QQGROUP-AAA"] = route
+        async with async_session() as db:
+            message = await send_gm_message(db, group_id=GROUP_ID, sender_type="ai",
+                                            sender_id=AGENT_USER, content="从站内触发")
+            await db.commit()
+            message_id = int(message.id)
+        await _wait_sent(plugin)
+
+        sent = plugin._client.sent[-1]
+        assert sent["msg_id"] is None, sent
+        row, refs = None, []
+        for _ in range(100):
+            async with async_session() as db:
+                row = (await db.execute(text(
+                    "SELECT channel_origin, channel_msg_id FROM messages WHERE id = :i"
+                ), {"i": message_id})).first()
+                refs = (await db.execute(text(
+                    "SELECT instance, conversation, channel_msg_id FROM message_channel_refs "
+                    "WHERE message_id = :i"
+                ), {"i": message_id})).all()
+            if row and row[0]:
+                break
+            await asyncio.sleep(0.01)
+        assert row and row[0] == "qq:bot-a:QQGROUP-AAA", row
+        assert row[1] == "fake", row
+        assert refs and refs[0][0] == "bot-a" and refs[0][1] == "QQGROUP-AAA", refs
+    finally:
+        _cleanup(plugin)
+
+
+async def test_route_falls_back_to_unique_group_mapping(migrated_db):
+    """刚重启、内存里没有入站路由：group_map 唯一指向本群时可确定目标群，按主动消息发送；
+    多个 QQ 群共用一个落点群时不猜，返回 None。
+    """
+    await _seed()
+    plugin = await _make_plugin()
+    try:
+        plugin._group_map = {"QQGROUP-AAA": GROUP_ID}
+        assert plugin._routes == {}
+        route = plugin._route_for_outbound(GROUP_ID, "")
+        assert route is not None and route["qq"] == "QQGROUP-AAA", route
+        assert route["msg_id"] is None and route["origin"] == "qq:bot-a:QQGROUP-AAA", route
+
+        plugin._group_map = {"QQGROUP-AAA": GROUP_ID, "QQGROUP-BBB": GROUP_ID}
+        assert plugin._route_for_outbound(GROUP_ID, "") is None, "多群共用一个落点群时不能猜目标"
+    finally:
+        _cleanup(plugin)
+
+
+async def test_station_message_without_inbound_route_goes_proactive(migrated_db):
+    """站内消息触发 AI 回复、进程尚未收到过该群 QQ 消息：按 group_map 唯一目标走主动消息。"""
+    from app.chat.gm import send_gm_message
+    from app.database import async_session
+
+    await _seed()
+    plugin = await _make_plugin()
+    plugin._client.proactive_allowed = True
+    plugin._group_map = {"QQGROUP-AAA": GROUP_ID}
+    try:
+        async with async_session() as db:
+            await send_gm_message(db, group_id=GROUP_ID, sender_type="ai",
+                                  sender_id=AGENT_USER, content="站内触发")
+            await db.commit()
+        await _wait_sent(plugin)
+        sent = plugin._client.sent[-1]
+        assert sent["kind"] == "group" and sent["target"] == "QQGROUP-AAA", sent
+        assert sent["msg_id"] is None, sent
+        assert plugin.last_error == "", plugin.last_error
     finally:
         _cleanup(plugin)
 

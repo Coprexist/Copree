@@ -29,6 +29,10 @@ def _name_base(name: str) -> str:
 LENGTH_ERROR_HINTS = ("40054007", "长度超限")
 # 同一个 (msg_id, msg_seq) 发第二次会被判"消息被去重"：说明这条没发出去，换号重发是安全的
 DEDUP_ERROR_HINTS = ("40054005", "消息被去重")
+# 主动消息被平台拒：40034105 = 无权限（群主或管理员关闭了「接收主动消息」）；
+# 40034100 = 触发频控（Bot 30/60 qpm、单群 20/qpm、每群每天 1000 条）。
+PROACTIVE_DENIED_HINTS = ("40034105",)
+PROACTIVE_RATE_LIMIT_HINTS = ("40034100",)
 TEXT_CHUNK_MIN = 64                # 二分的兜底下限：只保证不再原地打转，不代表平台认这么短
 
 # 腾讯把表情塞进 content 发成一个标记：<faceType=1,faceId="6",ext="eyJ0ZXh0Ijoi5a6z576eIn0=">。
@@ -163,6 +167,18 @@ def _is_dedup_error(exc: Exception) -> bool:
     """平台的"这个序号用过了"：按错误码/文案认（40054005）"""
     text = str(exc)
     return any(hint in text for hint in DEDUP_ERROR_HINTS)
+
+
+def _is_proactive_denied_error(exc: Exception) -> bool:
+    """平台拒绝主动消息：群主或管理员关闭了「接收主动消息」，或没有主动消息权限（40034105）。"""
+    text = str(exc)
+    return any(hint in text for hint in PROACTIVE_DENIED_HINTS)
+
+
+def _is_proactive_rate_limit_error(exc: Exception) -> bool:
+    """平台以频控拒绝主动消息（40034100）。"""
+    text = str(exc)
+    return any(hint in text for hint in PROACTIVE_RATE_LIMIT_HINTS)
 
 def split_message(text: str, limit: int) -> list[str]:
     """长文拆成几条发（官方单条有长度上限，超了整条被拒，不是截断）。

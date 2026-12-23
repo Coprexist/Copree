@@ -2,7 +2,7 @@
 
 > **状态**：P1（能力快照 + 额度派生 + 文案）、P2（发文件）、P3（工具可见性 + 成员 badge + 前端）、P4 的移出成员链路已落地（2026-11-29）；P4 余项与 P5 见 §12
 > **涉及**：`backend/plugins/qq-channel/**`、`backend/app/services/plugin/channel.py`、`backend/app/services/plugin/environment.py`、`backend/app/tools/base.py`、`backend/app/chat/gm.py`、`frontend/src/components/GroupSettingsPanel.tsx`
-> **起因**：QQ 机器人 2026 年放开了三件事（发文件、群管理接口、被动回复窗口），我们的声明与代码还停在旧规矩上
+> **起因**：QQ 机器人 2026 年放开了三件事（发文件、群管理接口、被动回复窗口）；2026-12 官方文档确认群聊主动消息可用（受频控与群开关限制）。我们的声明与代码一度停在旧规矩上。
 
 ---
 
@@ -14,7 +14,8 @@
 |---|---|
 | 富媒体支持发**任意格式文件**（`file_type=4`，软限/硬限 200MB） | 富媒体消息概述 / 群聊富媒体上传 |
 | 被动回复**有效期** 5 分钟 → **60 分钟**（无附加条件） | changelog 20261117 |
-| 被动回复**次数** 5 → **50**，条件是「机器人开发者（机器人账号的管理员）为群主或管理员」 | changelog 20261117 |
+| 被动回复**次数** 5 → **50**，条件是「机器人开发者（机器人账号的管理员）为群主或管理员」；管理员身份不延长有效期 | changelog 20261117 |
+| 群聊**主动消息**可用（不带 `msg_id` 发送）：Bot 维度认证 60/qpm、未认证 30/qpm；单群 20/qpm、每群每天最多 1000 条；群主或管理员可在 QQ 客户端开关「接收主动消息」（`allow_proactive_msg`，变更事件 `GROUP_BOT_PROACTIVE_MSG_CHANGE`） | 发送群聊消息（2026-12-14 更新）/ 消息收发概述 / 获取机器人群内状态 / 主动消息开关变更 |
 | 新增**群聊管理**接口族（群信息、群内状态、入群审批、禁言、批量移除） | 群聊管理 |
 | 撤回支持按错误码区分「已被其他成员撤回」「已被本机器人撤回」 | changelog 20261127 |
 
@@ -24,7 +25,7 @@
 |---|---|---|
 | `plugins/qq-channel/plugin.json` | `"supports_files": false` | 平台据此告诉 AI「发不了文件」（`channel.py` 的 `channel_rules`），`send_file` 永远留在站内 |
 | `plugins/qq-channel/outbound.py` | 只发语音与图片 | 任意文件没有出口；唯一 `file_type=4` 藏在语音兜底里 |
-| `plugins/qq-channel/common.py` | `GROUP_WINDOW, GROUP_MAX = 300, 5` | 与官方新规不符，且 50 次是**有条件的** |
+| `plugins/qq-channel/common.py` | 发送节流 `GROUP_PER_MINUTE = 20`、`BOT_PER_MINUTE = 30`；主动消息日额度 `GROUP_PROACTIVE_DAILY = 1000`；被动窗口与次数由 `ChannelCaps` 派生 | 2026-12 已统一：被动回复 60 分钟，群聊每条消息 5 次（群主或管理员 50 次）；主动消息受频控与群开关限制 |
 | `plugins/qq-channel/media.py` | `MAX_UPLOAD_BYTES = 15MB`，注释写「单次上传 20MB」 | **真 bug**：二进制直传官方上限 **5MB**，6MB 的图今天就会被拒 |
 | `docs/agent-channels.md` | 「普通文件仍是文字占位」「群 5 分钟 / 5 次」 | 用户可见文档与实现同时过期 |
 | 管理能力 | 完全没有 | 群主给了管理员也用不上 |
@@ -67,10 +68,10 @@ ChannelCaps = {
     "instance": str,          # 通道实例
     "channel_group_id": str,  # 通道侧群 openid
     "member_role": str,       # owner | admin | member   ← 机器人自己
-    "allow_proactive_msg": bool,
+    "allow_proactive_msg": bool | None,  # True 允许主动消息 / False 群主或管理员已关闭 / None 未知
     "recv_msg_setting": str,  # all | only_mention | mention_and_context
     "observed_at": float,
-    "source": str,            # "probe" | "observed" | "unknown"
+    "source": str,            # "probe" | "unknown"
 }
 ```
 
@@ -81,7 +82,8 @@ ChannelCaps = {
 | `can_manage` | `member_role in ("owner", "admin")` |
 | `can_remove_members` | `can_manage`（是否真被群主授权，只能靠调用时错误码确认） |
 | `reply_max` | `can_manage` → 50；否则 5 |
-| `reply_window` | 恒 3600（官方无条件放宽） |
+| `reply_window` | 恒 3600（官方无条件放宽；管理员身份不延长） |
+| `allow_proactive_msg` | `True` 允许主动消息；`False` 群主或管理员已在 QQ 客户端关闭；`None` 未探测或探测失败（尝试主动发送，平台 40034105 转成明确提示） |
 | `recv_full` | `recv_msg_setting == "all"`；未知时 `None`（不猜） |
 
 ### 4.3 失效与刷新
@@ -89,9 +91,12 @@ ChannelCaps = {
 | 时机 | 动作 |
 |---|---|
 | 群设置「手动拉取信息」（`POST /groups/{id}/channel/refresh`） | 强制探测一次 |
-| 收到 `GROUP_MSG_RECEIVE` / `GROUP_MSG_REJECT` | 作废缓存（官方唯一会推的相关变化） |
+| 收到 `GROUP_MSG_RECEIVE` / `GROUP_MSG_REJECT` | 作废缓存（官方会推的相关变化） |
 | 收到 `GROUP_ADD_ROBOT` / `GROUP_DEL_ROBOT` | 作废缓存 |
-| TTL 10 分钟 | 过期后下次读取重探 |
+| 收到群消息（`_note_route`） | 后台刷新一次（TTL 内不重复请求 `bot_state`，不阻塞入站与唤醒） |
+| 收到 `GROUP_BOT_PROACTIVE_MSG_CHANGE` | 只更新 `allow_proactive_msg`，保留 `observed_at`；角色仍按原 TTL 重探；探测失败时保留该开关值 |
+| TTL 10 分钟 | 过期后下次按需探测重探 |
+| 出站需要时（`_send_on_route`） | 快照未知或被动次数达到下限时按需探测一次；失败缓存 120 秒 |
 | 管理操作返回权限类错误码 | 作废缓存（下次重探看到真实身份） |
 
 **不落库**：与 `_live_group_facts` 同一条理由——运行期观测，重启后重新探。落库就要处理「库里的身份比真实身份新」这类问题，收益为零。
@@ -143,12 +148,25 @@ requires: frozenset[str] = frozenset()   # 例如 {"channel_manage"}
 
 ### 5.2 出站额度
 
-`common.py` 的常量降级为「官方下限」，实际取值按快照：
+实际取值按快照：
 
 ```python
-window = caps.reply_window or GROUP_WINDOW_MIN     # 3600
-limit  = caps.reply_max    or GROUP_MAX_MIN        # 50 / 5
+window = caps.reply_window("group")   # 3600 秒；管理员身份不延长
+limit  = caps.reply_max("group")      # 群主或管理员 50；其他 5
 ```
+
+**被动回复不可用后改用主动消息**：窗口过期、次数用尽或没有可用 `msg_id` 时，群聊以
+`msg_id=None` 调发送接口（不带 `msg_seq`，不带引用）。发送前按以下规则处理：
+- 读能力快照的 `allow_proactive_msg`：`False` 时直接拒绝，提示群主或管理员可在 QQ 客户端打开
+  「接收主动消息」；`None`（未探测成功）时尝试发送，平台返回 40034105 后转成同一条提示。
+- 受 `_wait_for_slot` 发送节流（单会话 20/分钟、Bot 30/分钟）与 `SlidingWindowQuota` 日额度
+  （每群 24 小时 1000 条）限制；平台 40034100 转成频控提示。
+- 主动消息不占用被动回复的 `msg_seq`；发送成功后仍回写 `channel_origin`、`channel_msg_id` 与
+  `message_channel_refs`，供撤回与线程延续使用。
+
+**没有入站路由时的目标群**：`_route_for_outbound` 先看 `_routes`（该 QQ 群最近一条来消息的
+被动凭据），再看 `group_map`；`group_map` 里恰好只有一个 QQ 群指向这个 Copree 群时返回不带
+`msg_id` 的路由（按主动消息发送）；多个 QQ 群共用一个落点群时返回 `None`，不自行选择目标群。
 
 ⚠️ **`DM_MAX = 4` 不动**。那是单聊会话自身的上限（实测），官方 50 次那条只适用于「用群的 msg_id 回私聊」这一新场景。混用会把私聊额度放大 12 倍。
 
@@ -277,7 +295,7 @@ size > 200MB           → 本地拒绝，明说上限
 | 图片 | 1 | 无（超 20MB 官方自动降级成文件，我们不拦） |
 | **其他任意文件** | **4** | 无 |
 
-每个附件各占一次被动回复额度；额度不够时如实记 `media_skipped`（现状已如此）。
+被动模式下每个附件各占一次被动回复额度；主动模式下每个附件各占一条主动消息（计入每群 24 小时 1000 条）。被动额度不足或发送失败时如实记 `media_skipped`。
 
 ### 7.4 声明翻转
 

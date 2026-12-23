@@ -10,6 +10,7 @@ import asyncio
 import json
 import time
 from collections import deque
+from dataclasses import replace
 from typing import Any
 
 from .caps import (
@@ -47,8 +48,8 @@ class InboundMixin:
         if event not in ("READY", "RESUMED"):
             logger.info(f"QQ 事件[{self.instance}]: {event}")
         if event in INVALIDATE_EVENTS:
-            # 身份/接收设置可能变了，但我们收到的载荷里**没有新值**（官方不推权限变更）：
-            # 唯一能做的是丢掉旧快照，下一条消息到来时重新探一次
+            # 身份/接收设置可能变了，但载荷里没有新值（官方不推权限变更）：
+            # 丢掉旧快照，下一次按需探测（见 _caps_of 与 _send_on_route）
             self.invalidate_caps(str(data.get("group_openid") or "") or None)
         if event == "READY":
             self.bot_name = str((data.get("user") or {}).get("username") or "")
@@ -75,6 +76,9 @@ class InboundMixin:
         if event == "GROUP_ADD_ROBOT":
             # 机器人被拉进一个 QQ 群：这一刻只认领同名的已有落点群（有就立刻接上），不新建
             await self._on_group_added(data)
+            return
+        if event == "GROUP_BOT_PROACTIVE_MSG_CHANGE":
+            self._apply_proactive_change(data)
             return
         if event == "C2C_MESSAGE_CREATE":
             await self._on_c2c(data)
@@ -320,6 +324,27 @@ class InboundMixin:
             # 发出去就没有 @。所以摘不摘看**事件类型**，不看"有没有点名"。
             "at_event": not full,
         }
+        # 能力快照决定被动回复次数（普通成员 5 次 / 群主或管理员 50 次）与主动消息开关：
+        # 收到消息时后台刷新一次；TTL 内不重复请求 bot_state，也不阻塞入站与唤醒。
+        self._replies.spawn(self._caps_of(qq_group), f"{self.key} 群能力探测")
+
+    def _apply_proactive_change(self, data: dict) -> None:
+        """群主或管理员改了「接收主动消息」开关：把新值写进能力快照。
+
+        事件只有开关值，没有角色与接收范围。处理只修改 allow_proactive_msg，observed_at 保持
+        原值，_caps_of 仍按原 TTL 重新探测完整快照。没有快照时用 0 时间占位，下一次发送
+        按需探测角色。
+        """
+        qq_group = str(data.get("group_openid") or "")
+        if not qq_group or "allow_proactive_msg" not in data:
+            return
+        allowed = bool(data.get("allow_proactive_msg"))
+        base = self._caps.get(qq_group) or unknown_caps(now=0.0)
+        self._caps[qq_group] = replace(base, allow_proactive_msg=allowed)
+        logger.info(
+            f"QQ 通道[{self.instance}] 群 …{qq_group[-6:]} 主动消息开关："
+            f"{'允许' if allowed else '关闭'}"
+        )
 
     def _remember_dm_route(self, session_id: str, route: dict[str, Any]) -> None:
         """记下"这条私信回到哪个 openid"：出站要用，但只留最近建立的那批
@@ -582,6 +607,10 @@ class InboundMixin:
                 f"{type(e).__name__}: {e}"
             )
             snap = unknown_caps(now=now)
+            # 主动消息开关可能来自 GROUP_BOT_PROACTIVE_MSG_CHANGE 事件：探测失败不能把它抹掉；
+            # 角色仍按未知处理（不把过期快照里的管理员身份当成事实）。
+            if cached is not None and cached.allow_proactive_msg is not None:
+                snap = replace(snap, allow_proactive_msg=cached.allow_proactive_msg)
         self._caps[qq_group] = snap
         if len(self._caps) > CAPS_MAX:
             oldest = min(self._caps, key=lambda k: self._caps[k].observed_at)
@@ -589,10 +618,10 @@ class InboundMixin:
         return snap
 
     def caps_for_qq(self, qq_group: str) -> ChannelCaps:
-        """同步读（发消息时用）：没探过就是 unknown，按最保守算
+        """同步读快照：没探过就是 unknown，按最保守算（普通成员 60 分钟 / 5 次）。
 
-        为什么不在这里现探：为了一句回复多等一次限流接口不值得，而且 unknown 的默认值
-        （普通成员：60 分钟 / 5 次）本来就够用；真需要现探的是群设置里的「重新检测」。
+        被动回复直接读这里；主动消息开关与管理员 50 次上限由 _send_on_route 在需要时
+        await _caps_of 现探一次（TTL 缓存与失败缓存仍生效，不重复请求 bot_state）。
         """
         return self._caps.get(str(qq_group)) or unknown_caps(now=0.0)
 
@@ -898,7 +927,10 @@ class InboundMixin:
 
     async def _send_quota_notice(self, *, kind: str, text: str, qq_group: str = "", openid: str = "",
                                  channel_msg_id: str = "") -> None:
-        """额度说明走被动回复（群 60 分钟 / 私聊 60 分钟窗口，见 caps.ChannelCaps）；发不出去就算了——它只是解释"""
+        """额度说明优先被动回复（带通道消息 id）；没有通道消息 id 时按主动消息发送。
+
+        群聊受被动窗口、主动消息频控与群开关限制；发不出去就算了——它只是解释。
+        """
         client = self._client
         if client is None or not text:
             return
@@ -911,7 +943,11 @@ class InboundMixin:
             logger.info(f"额度说明没发出去（{kind}）：{str(e)[:120]}")
 
     async def _wait_for_slot(self, key: str) -> bool:
-        """频控：单关系 20/qpm、Bot 60/qpm。等不到就放弃（回复有时效，排队反而更糟）"""
+        """发送节流：单会话 20/qpm、Bot 30/qpm（官方未认证 Bot 上限的保守值）。
+
+        主动消息的每群 24 小时 1000 条由 outbound 的 SlidingWindowQuota 另记；
+        等不到就放弃（回复有时效，排队反而更糟）。
+        """
         for _ in range(6):
             now = time.time()
             bucket = self._sent.setdefault(key, deque())

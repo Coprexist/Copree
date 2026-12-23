@@ -125,3 +125,30 @@ async def test_probe_failure_is_cached_too():
     assert snap.source == "unknown" and not snap.can_manage
     await inst._caps_of("GROUP-B")
     assert inst._client.calls == 1, "失败结果在 CAPS_FAIL_TTL 内也要复用"
+
+
+def test_proactive_daily_quota_window():
+    """每群 24 小时 1000 条的滑动窗口：同群互斥、不同群隔离、过窗释放。"""
+    import importlib
+
+    common = importlib.import_module("copree_plugins.qq-channel.common")
+    quota = common.SlidingWindowQuota(2, 60.0)
+    assert quota.take("group-a", now=0.0)
+    assert quota.take("group-a", now=30.0)
+    assert not quota.take("group-a", now=59.0)
+    assert quota.take("group-b", now=59.0), "不同群各自计数"
+    assert quota.take("group-a", now=61.0), "窗口外的记录不再占额度"
+    assert quota.count("group-a", now=61.0) == 2
+
+
+def test_proactive_error_codes_are_classified():
+    """主动消息被平台拒的两类错误码：40034105 无权限、40034100 频控。"""
+    import importlib
+
+    fmt = importlib.import_module("copree_plugins.qq-channel.format")
+    denied = RuntimeError("发 QQ 消息失败（HTTP 400）：{'code': 40034105, 'message': '无权限'}")
+    limited = RuntimeError("发 QQ 消息失败（HTTP 400）：{'code': 40034100, 'message': '频控'}")
+    assert fmt._is_proactive_denied_error(denied)
+    assert not fmt._is_proactive_denied_error(limited)
+    assert fmt._is_proactive_rate_limit_error(limited)
+    assert not fmt._is_proactive_rate_limit_error(denied)

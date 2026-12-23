@@ -71,8 +71,8 @@ class _FakePluginDir:
             "channel": {
                 "kind": "qq", "label": "QQ", "pairing": True, "supports_group": True,
                 "prompt_rules": [{
-                    "text": "官方接口限制：2025-04-21 起没有主动推送，单条消息最多回 5 句，"
-                            "每天每个用户最多 2 条；撤回不同步。",
+                    "text": "官方接口：QQ 侧来的一条消息可在 60 分钟内被动回复，最多 5 条；"
+                            "窗口过期后改走主动消息，单群每分钟最多 20 条；撤回不同步。",
                 }],
             },
         }, ensure_ascii=False), encoding="utf-8")
@@ -398,7 +398,7 @@ async def test_channel_rules_reach_groups_mapped_by_group_map(migrated_db):
 
     落点有两个来源：实例的默认落点群，和 group_map 里"这个 QQ 群去哪个 Copree 群"。
     只认前者的话，被单独指定的群（一个机器人接多个群时的常态）里的 AI 完全不知道自己在 QQ 上，
-    就会答应"我待会儿在群里提醒你"——腾讯那边根本发不出去。
+    就不知道回复窗口与主动消息限制。
     """
     from app.database import async_session
     from app.services.plugin import channel, config as plugin_config, skill_bridge
@@ -621,10 +621,10 @@ async def test_channel_registry_is_manifest_driven():
     assert real["qq-napcat"]["label"] != real["qq-channel"]["label"]
 
 async def test_channel_rules_tell_ai_the_channel_rules(migrated_db):
-    """接了通道的群：AI 上下文里要有「我在群里只能被动回复」这句话
+    """接了通道的群：AI 上下文里要有通道的回复窗口、频控与主动消息规则
 
-    不然它会答应「我待会儿在群里提醒你」，而腾讯自 2025-04-21 起下线了主动推送——
-    答应的事根本发不出去。
+    不然它会承诺做不到的发言时间；具体规则由插件在 manifest 的 prompt_rules 里声明，
+    平台只负责拼进锁定前缀。
     """
     from app.database import async_session
     from app.services.plugin import channel, config as plugin_config, skill_bridge
@@ -642,7 +642,7 @@ async def test_channel_rules_tell_ai_the_channel_rules(migrated_db):
             )
             brief = await channel.channel_rules(db, 7)
             assert "被动回复" in brief, brief
-            assert "2025-04-21" in brief and "2 条" in brief, brief
+            assert "60 分钟" in brief and "主动消息" in brief and "20 条" in brief, brief
             assert "撤回" in brief, brief
             # 「@其他成员」是运行期观测（模式随时会变），只在尾部读数里，不进这段锁定文本：
             # 锁进去就等于让每个群的前缀随时可能整份重算

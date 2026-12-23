@@ -20,19 +20,19 @@
     "supports_files": true,
     "limits": [
       {
-        "text": "群里只能被动回复：别人 @ 或回复机器人时才发得出去（腾讯自 2025-04-21 起下线了主动推送），所以不能让 AI「待会儿在群里说一声」",
-        "text_en": "In groups the bot can only reply: it speaks when someone @mentions or replies to it (Tencent retired proactive pushes on 2025-04-21), so the AI cannot promise to post later",
-        "text_ja": "グループでは受動返信のみ：誰かが @ か返信したときだけ発言できます（Tencent は 2025-04-21 に主動推送を終了）。AI は「後でグループに投稿する」と約束できません"
+        "text": "群聊被动回复窗口为 60 分钟，每条消息最多回复 5 次（机器人账号的管理员是该群群主或管理员时 50 次）；窗口过期或次数用尽后改用主动消息：单群每分钟最多 20 条、24 小时最多 1000 条。群主或管理员可在 QQ 客户端关闭「接收主动消息」",
+        "text_en": "Group passive replies are valid for 60 minutes, with at most 5 replies per message (50 when the bot account's admin is the group owner or an admin). After the window expires or the replies run out, the bot sends proactive messages: at most 20 per minute per group and 1000 per 24 hours. The group owner or an admin can turn off proactive messages in QQ.",
+        "text_ja": "グループの受動返信は 60 分間有効で、1 メッセージにつき最大 5 回（ボットアカウントの管理者がグループの所有者/管理者なら最大 50 回）。期限切れまたは回数上限に達した後は主動メッセージに切り替わり、1 グループあたり 1 分に最大 20 通、24 時間に最大 1000 通です。グループの所有者または管理者は QQ クライアントで「主動メッセージを受信」をオフにできます"
       },
       {
-        "text": "被动回复窗口：群 60 分钟、私聊 60 分钟。群里一条消息最多回 5 次；机器人在该群是群主/管理员时上限 50 次，超时就发不出去",
-        "text_en": "Reply windows: 60 minutes in groups and DMs. At most 5 replies per group message, or 50 when the bot is the group owner or an admin",
-        "text_ja": "返信の有効期限：グループ・DM とも 60 分。グループは 1 メッセージにつき最大 5 回、ボットがグループの所有者/管理者なら最大 50 回"
+        "text": "被动回复：群聊窗口 60 分钟、单聊窗口 60 分钟；群聊一条消息最多回复 5 次（机器人账号的管理员为该群群主或管理员时 50 次），单聊一条消息最多回复 4 次",
+        "text_en": "Passive replies: 60-minute window in groups and DMs. At most 5 replies per group message (50 when the bot account's admin is the group owner or an admin), and at most 4 replies per DM message",
+        "text_ja": "受動返信：グループと DM の有効期限は 60 分。グループは 1 メッセージにつき最大 5 回（ボットアカウントの管理者がグループの所有者/管理者なら最大 50 回）、DM は 1 メッセージにつき最大 4 回"
       },
       {
-        "text": "私聊可以主动发消息，但每天每个用户最多 2 条（机器人每天累计 200 条）",
-        "text_en": "DMs may be sent proactively, but at most 2 per user per day (200 per bot per day)",
-        "text_ja": "DM は主動送信できますが、1 ユーザーにつき 1 日 2 通まで（ボット全体で 200 通/日）"
+        "text": "私聊被动回复窗口过期后走互动召回：距对方最近一次私聊 30 天内共 4 个名额（当天、1～3 天、3～7 天、7～30 天各 1 条），用完就等对方再说话",
+        "text_en": "After the DM reply window expires, the bot uses interactive recall: 4 slots within 30 days of the user's last DM (one each for same day, 1-3 days, 3-7 days and 7-30 days). Once used up, wait for the user to message again",
+        "text_ja": "DM の受動返信期限が切れた後はインタラクティブリコールに切り替わります。相手の直近の DM から 30 日以内に 4 枠（当日・1〜3 日・3〜7 日・7〜30 日に各 1 通）で、使い切ったら相手の次のメッセージを待ちます"
       },
       {
         "text": "能发文件：图片、语音与任意格式文档都会以文件卡片发到 QQ，单个上限 200MB（本机大文件自动走分片上传）",
@@ -65,10 +65,10 @@
     ],
     "prompt_rules": [
       {
-        "text": "官方 QQ 机器人：腾讯自 2025-04-21 起下线了主动推送；**QQ侧来的一条消息你最多只能回 5 句**（群 60 分钟、私聊 60 分钟内有效；你在该群是群主/管理员时最多 50 句，超时或超数都发不出去）。"
+        "text": "官方 QQ 机器人：QQ 侧来的一条消息可在 60 分钟内被动回复，最多回复 5 次（机器人账号的管理员为该群群主或管理员时最多回复 50 次；单聊为 60 分钟内最多回复 4 次）。窗口过期或次数用尽后改用主动消息：单群每分钟最多 20 条、24 小时最多 1000 条。群主或管理员可在 QQ 客户端关闭「接收主动消息」；关闭后，群里只能等有新消息再回复。"
       },
       {
-        "text": "官方机器人私聊**可以**主动发消息，但每天每个用户最多 2 条：留给要紧的提醒，别用来说废话。"
+        "text": "官方机器人私聊在被动窗口过期后走互动召回：距对方最近一次私聊 30 天内共 4 个名额（当天、1～3 天、3～7 天、7～30 天各 1 条）。"
       },
       {
         "text": "你写的 Markdown 会尽量按富文本发（机器人没开通 Markdown 权限时平台会自动降级成纯文本）。"

@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import logging
+from collections import deque
 from typing import Any
 
 from .format import _MENTION_TOKEN_RE
@@ -15,23 +16,70 @@ from .format import _MENTION_TOKEN_RE
 logger = logging.getLogger(__name__)
 
 # ── 本通道自己的常量（时限、频控、缓存上限）──
-# 被动回复的窗口与次数**不在这里定义**：官方 2026-11-17 起群消息放宽到 60 分钟 / 50 次
-# （次数那条有条件：机器人开发者是群主或管理员），单聊仍是 60 分钟 / 4 次。实际取值按
-# 每个群的能力快照算（见 caps.py 的 ChannelCaps.reply_window / reply_max），这里只留一个
-# 指针——数字写两遍，改一处另一处就漂。
+# 被动回复的窗口与次数不在这里定义：官方 2026-11-17 起群消息被动回复有效期为
+# 60 分钟，每条消息最多 5 次（机器人账号的管理员是该群群主或管理员时为 50 次，次数按
+# 群能力快照算，见 caps.py 的 ChannelCaps.reply_window / reply_max）。管理员身份不延长
+# 有效期。私聊被动回复为 60 分钟 / 4 次。
+#
+# 主动消息（不带 msg_id 发送）的频控：Bot 维度认证 60/qpm、未认证 30/qpm；单群
+# 20/qpm、每群 24 小时最多 1000 条。群主或管理员可在 QQ 客户端关闭「接收主动消息」
+# （bot_state.allow_proactive_msg，变更事件 GROUP_BOT_PROACTIVE_MSG_CHANGE）。
 UNREACHABLE_NOTICE_BASE = 300              # "发不出去"提示的起始回避间隔：5 分钟
 UNREACHABLE_NOTICE_MAX = 5 * 86400         # 一直发不出去就翻倍回避，最高 5 天一条
 UNION_TTL_SECONDS = 86400                  # 补拉到的 union 缓存一天
 UNION_CACHE_MAX = 2000                     # 缓存条目上限：按群成员数增长
 MIRROR_WINDOW_SECONDS = 3                  # 同一句 QQ 消息被两台机器人分别送进来的认亲窗口
 MIRROR_SCAN = 20                           # 认亲时回看多少条：渲染后的令牌各台不同，SQL 比不了
-GROUP_PER_MINUTE = 20                      # 单群频控 20/qpm（主动消息）
-BOT_PER_MINUTE = 60                        # Bot 维度 60/qpm
+GROUP_PER_MINUTE = 20                      # 单群发送节流：20/qpm（官方主动消息单关系上限）
+BOT_PER_MINUTE = 30                        # Bot 维度发送节流：30/qpm（官方未认证下限；认证为 60/qpm）
+GROUP_PROACTIVE_DAILY = 1000               # 单群 24 小时主动消息上限（官方：每群 1 天最多接收 1000 条）
+PROACTIVE_QUOTA_WINDOW = 86400.0           # 主动消息日额度的滑动窗口：24 小时
 PAIR_NOTIFY_INTERVAL = 60                  # 陌生人反复私聊时，配对码最多 60 秒提醒一次
 PAIR_NOTIFY_CACHE_MAX = 256                # 通知表涨到这么大才清一次过期条目
 DM_ROUTE_MAX = 500                         # 私信路由上限：按会话记
 DEDUP_SIZE = 500                           # 相同 msg_id 可能重复推送，按 id 去重
 GROUP_FACTS_MAX = 50                       # 记住群信息的群数上限
+
+
+class ProactiveDisabled(RuntimeError):
+    """群主或管理员关闭了本群的「接收主动消息」，或平台拒绝主动消息（40034105）。"""
+
+
+class ProactiveQuotaExceeded(RuntimeError):
+    """主动消息触发本地额度（每群 24 小时 1000 条）、发送节流（单会话 20/分钟、Bot 30/分钟）
+    或平台频控（40034100）。"""
+
+
+class SlidingWindowQuota:
+    """按 key 计的滑动窗口次数上限（纯内存；时间由调用方传入，便于测试）。
+
+    主动消息的每群每天 1000 条在这里记账：发送前 take，超限时返回 False。
+    重启后计数清零；平台仍会以 40034100 拒绝超频，因此不会超发。
+    """
+
+    def __init__(self, limit: int, window_seconds: float) -> None:
+        self._limit = int(limit)
+        self._window = float(window_seconds)
+        self._hits: dict[str, deque[float]] = {}
+
+    def take(self, key: str, *, now: float) -> bool:
+        bucket = self._hits.setdefault(str(key), deque())
+        cutoff = now - self._window
+        while bucket and bucket[0] <= cutoff:
+            bucket.popleft()
+        if len(bucket) >= self._limit:
+            return False
+        bucket.append(now)
+        return True
+
+    def count(self, key: str, *, now: float) -> int:
+        bucket = self._hits.get(str(key))
+        if not bucket:
+            return 0
+        cutoff = now - self._window
+        while bucket and bucket[0] <= cutoff:
+            bucket.popleft()
+        return len(bucket)
 
 
 async def _serialize_same_text(db: Any, kind: str, landing: int, content: str) -> None:
