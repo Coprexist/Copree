@@ -56,16 +56,19 @@ export default function FilePreviewModal({ fileId, fileName, fileSize, mimeType,
   const [kept, setKept] = useState(false)
   const [keepError, setKeepError] = useState('')
   const [dlError, setDlError] = useState('')
+  // 视频播放失败：浏览器不支持该编码或文件无法读取；显示说明与下载入口
+  const [videoFailed, setVideoFailed] = useState(false)
   // 富文本（md/html/代码）渲染 ↔ 原文切换：看渲染效果或源码
 
   const dlUrl = src ?? (fileId != null ? fileDownloadUrl(fileId) : '')
 
-  // 换了一份文件，上一份的「已收进」状态不能带过来
+  // 换了一份文件，上一份的状态不能带过来：收进我的文件、下载错误与视频播放失败都按新文件重新开始
   useEffect(() => {
     setKept(false)
     setKeepError('')
     setDlError('')
-  }, [fileId])
+    setVideoFailed(false)
+  }, [fileId, dlUrl])
 
   // 模态框尺寸状态
   const [modalWidth, setModalWidth] = useState<number | null>(null)
@@ -155,7 +158,9 @@ export default function FilePreviewModal({ fileId, fileName, fileSize, mimeType,
   const isHtml = resolvedMime === 'text/html' || fileName.endsWith('.html') || fileName.endsWith('.htm')
   // 语音：播放器 + 文稿，不下载、也不当文本读
   const isAudio = resolvedMime.startsWith('audio/')
-  const previewable = isImage || isPDF || isDocx || isText || isHtml || isAudio
+  // 视频：浏览器原生播放器，不下载、也不当文本读
+  const isVideo = resolvedMime.startsWith('video/')
+  const previewable = isImage || isPDF || isDocx || isText || isHtml || isAudio || isVideo
   const isMd = isMarkdownFile(fileName, resolvedMime)
   // 只有存在 fileId 时调用转换接口；只有 src 的场景（世界设计页等）下载原文件
   const canWord = isMd && fileId != null
@@ -180,8 +185,8 @@ export default function FilePreviewModal({ fileId, fileName, fileSize, mimeType,
       return
     }
 
-    // 图片 / PDF / 语音：不需要 fetch 文本内容
-    if (isImage || isPDF || isAudio) {
+    // 图片 / PDF / 语音 / 视频：不需要 fetch 文本内容
+    if (isImage || isPDF || isAudio || isVideo) {
       // 但可能还没处理完，加个 retry key 让 etag/cache 失效
       setLoading(false)
       return
@@ -229,7 +234,7 @@ export default function FilePreviewModal({ fileId, fileName, fileSize, mimeType,
     tryFetch(0)
 
     return () => { cancelled = true }
-  }, [fileId, previewable, dlUrl, fileName, onClose, t, isImage, isPDF, isDocx, codeLang, retry])
+  }, [fileId, previewable, dlUrl, fileName, onClose, t, isImage, isPDF, isDocx, isVideo, codeLang, retry])
 
 
   const handleDownload = useCallback(() => {
@@ -528,7 +533,7 @@ export default function FilePreviewModal({ fileId, fileName, fileSize, mimeType,
               布局尺寸不变，溢出得由它自己那个容器接；iframe 则要撑满、由内部自己滚。 */}
           <div className="flex-1 min-h-0 overflow-auto bg-canvas md:rounded-b-2xl">
             {!previewable ? (
-              /* 通用文件卡：所有没有专属预览样式的类型（exe、压缩包、视频等）共用这一种，
+              /* 通用文件卡：所有没有专属预览样式的类型（exe、压缩包等）共用这一种，
                  不再点击即静默下载；卡上的下载按钮与头部按钮是同一动作 */
               <div className="w-full h-full flex flex-col items-center justify-center gap-3 px-6 py-16 text-center">
                 <FileIcon size={40} className="text-textMuted" />
@@ -595,6 +600,32 @@ export default function FilePreviewModal({ fileId, fileName, fileSize, mimeType,
                   transcript={transcript ?? undefined}
                 />
               </div>
+            ) : isVideo ? (
+              videoFailed ? (
+                /* 视频加载失败：浏览器不支持该编码或取流失败，给出说明与下载入口 */
+                <div className="w-full h-full flex flex-col items-center justify-center py-20 px-6 gap-3 text-center text-textMuted">
+                  <AlertTriangle size={24} className="text-rose-400" />
+                  <p className="text-sm max-w-sm">{t('filePreview:playbackFailed')}</p>
+                  <button onClick={handleDownload} className="btn btn-sm btn-primary">
+                    <Download size={14} />
+                    {t('common:download')}
+                  </button>
+                </div>
+              ) : (
+                /* 播放地址复用下载接口：接口支持 Range 请求，进度拖动按需取分片；preload 只取元数据 */
+                <div className="w-full h-full flex items-center justify-center bg-black">
+                  <video
+                    key={dlUrl}
+                    src={dlUrl}
+                    controls
+                    playsInline
+                    preload="metadata"
+                    className="w-full h-full object-contain"
+                    aria-label={fileName}
+                    onError={() => setVideoFailed(true)}
+                  />
+                </div>
+              )
             ) : isPDF || (isHtml && content && !showSource) ? (
               <iframe
                 src={isPDF ? dlUrl : undefined}

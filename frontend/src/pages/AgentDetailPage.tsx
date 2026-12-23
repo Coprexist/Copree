@@ -7,6 +7,7 @@ import Toggle from '../components/Toggle'
 import { useT, useLang } from '../i18n/I18nContext'
 import { fmtDate, fmtDateTime } from '../utils/time'
 import { formatFileSize } from '../utils/format'
+import { resolveMimeType } from '../utils/mime'
 import { getStatusTextStyle, BG_CANVAS_LIGHT, BG_CANVAS_DARK } from '../utils/statusColor.tsx'
 import { useIsDark } from '../hooks/useIsDark'
 import { useElementWidth } from '../hooks/useElementWidth'
@@ -31,28 +32,6 @@ import EmojiPacksPanel from '../components/EmojiPacksPanel'
 import LogBrowser from '../components/shared/LogBrowser'
 import KnowledgePanel from '../components/KnowledgePanel'
 import { notifyFail } from '../utils/toast'
-
-/** 扩展名→MIME 类型映射（后端未返回 mime_type 时 fallback） */
-const EXT_MIME_MAP: Record<string, string> = {
-  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif',
-  webp: 'image/webp', svg: 'image/svg+xml', bmp: 'image/bmp',
-  pdf: 'application/pdf',
-  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  json: 'application/json', xml: 'application/xml', yaml: 'application/x-yaml', yml: 'application/x-yaml',
-  js: 'application/javascript', ts: 'text/typescript', py: 'text/x-python',
-  sh: 'application/x-shellscript', bash: 'application/x-shellscript',
-  md: 'text/markdown', txt: 'text/plain', html: 'text/html', css: 'text/css',
-  csv: 'text/csv', log: 'text/plain',
-  mp4: 'video/mp4', webm: 'video/webm', mp3: 'audio/mpeg', wav: 'audio/wav',
-  zip: 'application/zip', tar: 'application/x-tar', gz: 'application/gzip',
-}
-
-/** 获取文件 MIME 类型：优先后端返回值，缺失时从文件名推断 */
-function getMimeType(file: { name: string; mime_type?: string }): string {
-  if (file.mime_type) return file.mime_type
-  const ext = file.name.split('.').pop()?.toLowerCase() || ''
-  return EXT_MIME_MAP[ext] || ''
-}
 
 /** 角色卡切竖排的宽度：卡片实测宽 < 648 就竖排（手机上必须竖排，宽屏才左右两栏）。 */
 const CARD_TWO_COLUMN_MIN = 648
@@ -1268,7 +1247,7 @@ export default function AgentDetailPage() {
                     {storage.files.map((f) => (
                       <div key={f.id} className="flex items-center justify-between text-xs py-2 px-2 rounded hover:bg-canvas group">
                         <button
-                          onClick={() => setPreviewFile({ id: f.id, name: f.name, size: f.size, mime: getMimeType(f) })}
+                          onClick={() => setPreviewFile({ id: f.id, name: f.name, size: f.size, mime: resolveMimeType(f.name, f.mime_type ?? '') })}
                           className="text-textSecondary hover:text-primary-400 truncate flex-1 mr-2 transition-colors text-left"
                           title={t('agentDetail:clickToPreview')}
                         >

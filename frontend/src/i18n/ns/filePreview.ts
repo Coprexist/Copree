@@ -12,6 +12,7 @@ export const filePreviewZh: TranslationDict = {
   // ======================== 文件预览 / FilePreview ========================
   'fileTooLarge': '… 文件过大，仅显示前 2MB',
   'notPreviewable': '此类型文件不支持在线预览，下载后可打开。',
+  'playbackFailed': '视频加载失败，或当前浏览器不支持此格式。请下载后打开。',
   'viewRendered': '渲染',
   'viewSource': '原文',
   'viewRenderedHint': '查看渲染效果',
@@ -40,6 +41,7 @@ export const filePreviewZh: TranslationDict = {
 export const filePreviewEn: TranslationDict = {
   'fileTooLarge': '… File too large, showing first 2MB',
   'notPreviewable': 'This file type has no in-app preview. Download it to open.',
+  'playbackFailed': 'The video failed to load, or this browser does not support its format. Download it to open.',
   'viewRendered': 'Rendered',
   'viewSource': 'Source',
   'viewRenderedHint': 'View rendered',
@@ -66,6 +68,7 @@ export const filePreviewEn: TranslationDict = {
 export const filePreviewJa: TranslationDict = {
   'fileTooLarge': '… ファイルが大きすぎるため、最初の2MBのみ表示',
   'notPreviewable': 'この形式のファイルはアプリ内でプレビューできません。ダウンロードして開いてください。',
+  'playbackFailed': '動画の読み込みに失敗したか、このブラウザが形式に対応していません。ダウンロードして開いてください。',
   'viewRendered': 'レンダリング',
   'viewSource': '原文',
   'viewRenderedHint': 'レンダリング表示に切り替え',

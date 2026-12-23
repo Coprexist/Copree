@@ -39,7 +39,8 @@ export const EXT_MIME_MAP: Record<string, string> = {
   sh: 'application/x-shellscript', bash: 'application/x-shellscript',
   md: 'text/markdown', txt: 'text/plain', html: 'text/html', css: 'text/css',
   csv: 'text/csv', log: 'text/plain', toml: 'application/toml', ini: 'text/plain',
-  mp4: 'video/mp4', webm: 'video/webm', mp3: 'audio/mpeg', wav: 'audio/wav',
+  mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', ogv: 'video/ogg',
+  mp3: 'audio/mpeg', wav: 'audio/wav',
   zip: 'application/zip', tar: 'application/x-tar', gz: 'application/gzip',
 }
 

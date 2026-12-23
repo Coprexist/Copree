@@ -1131,3 +1131,10 @@ effective 快照。后者留下一笔长期代价：新能力要等这个会话 
   - 页面改用路由级 `route.lazy` 加载；新增 `NavigationFeedback` 组件，导航期间显示顶部进度条，超过 140 毫秒显示「加载中…」提示；侧边栏与移动端导航在悬停、聚焦或触摸时预取目标分包。
   - 新增 `backend/tests/test_plugin_status.py`，覆盖列表只读、超时与异常隔离、快照大小上限、跨实例采集互斥与状态读取接口。
   **验证**：后端相关测试 55 项通过；前端 `tsc`、全部检查脚本通过。接口实测：`GET /plugins?category=skin,palette,effect,tool` 16 毫秒，`GET /plugins/service-status` 18 毫秒，`GET /admin/plugins` 16 毫秒，`GET /me/agents/1/channels` 24 毫秒。Chrome 无头验证：点击样式后 32 毫秒切换生效状态与主题属性，提交请求 48–221 毫秒，校准请求 29 毫秒；注入提交失败后恢复原样式并显示失败提示；拦截列表分包时 80 毫秒出现顶部进度条、480 毫秒出现加载提示，放行后进入列表页；连续切换两次后最终状态为第二次选择。
+
+## 本轮线上问题修复（2026-12-24：视频文件无法在前端预览）
+
+- **现象**：在聊天、文件页与 Agent 详情页打开 MP4 等视频附件时，预览弹窗显示「此类型文件不支持在线预览，下载后可打开。」，只能下载后播放。
+  **根因**：`FilePreviewModal` 的可预览类型只包含图片、PDF、DOCX、文本、HTML 与音频，`video/*` 没有播放分支。文件本身可播放：id 765 的 `mime_type` 为 `video/mp4`，H.264 High + AAC LC，1280×720，时长 116.6 秒；`GET /fs/download/765` 对 `Range` 请求返回 `206 Partial Content`、`Accept-Ranges: bytes` 与 `Content-Range`，nginx 透传 `Range` 请求头。
+  **修法**：`FilePreviewModal.tsx` 增加 `isVideo` 判定与原生 `<video controls playsInline preload="metadata">`，播放地址复用下载接口；加载失败时显示三语说明与下载按钮，切换文件时重置播放失败状态。`utils/mime.ts` 的扩展名兜底补充 `m4v`、`mov`、`ogv`，Agent 详情页删除独立映射并复用 `resolveMimeType`。弹窗在聊天气泡、文件页与 Agent 详情页三处共用，一处改动三处生效。
+  **验证**：前端 `tsc` 与全部检查脚本通过；重建并部署前端后，页面引用的资源包含新增文案；经 nginx 请求 `/api/fs/download/765` 带 `Range: bytes=0-1023` 返回 `206` 与 `Content-Range`。无头 Chrome 打开私信会话中的该附件：`<video>` 的 `readyState` 为 4、时长 116.63 秒、画面 1280×720，静音播放 1.8 秒后 `currentTime` 为 1.76 秒，无错误。
