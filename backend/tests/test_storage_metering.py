@@ -45,7 +45,8 @@ async def _seed(db):
 
 
 async def _add_file(db, data_dir, *, rel, owner_type, owner_id, size,
-                    physical_key="auto", hardlink_from=None, reclaim_after=None):
+                    physical_key="auto", hardlink_from=None, reclaim_after=None,
+                    is_current=True):
     """造一份「物理文件 + 元数据行」
 
     physical_key="auto" 时对着磁盘 stat 出真键；hardlink_from 给一个已存在的相对路径，
@@ -64,10 +65,10 @@ async def _add_file(db, data_dir, *, rel, owner_type, owner_id, size,
         physical_key = physical_key_of(rel)
     fid = (await db.execute(text(
         "INSERT INTO file_metadata (path, owner_type, owner_id, size, mime_type,"
-        " collaboration_mode, physical_key, reclaim_after)"
-        " VALUES (:path, :ot, :oid, :size, 'text/plain', 'solo', :pk, :reclaim) RETURNING id"
+        " collaboration_mode, physical_key, reclaim_after, is_current)"
+        " VALUES (:path, :ot, :oid, :size, 'text/plain', 'solo', :pk, :reclaim, :current) RETURNING id"
     ), {"path": rel, "ot": owner_type, "oid": owner_id, "size": size,
-        "pk": physical_key, "reclaim": reclaim_after})).scalar_one()
+        "pk": physical_key, "reclaim": reclaim_after, "current": is_current})).scalar_one()
     await db.commit()
     return fid
 
@@ -143,9 +144,9 @@ async def test_only_rows_whose_bytes_are_on_disk_are_counted(migrated_db):
             await _seed(db)
             await _add_file(db, data_dir, rel="users/1/chat/qq/live.bin", owner_type="human",
                             owner_id=HUMAN, size=100)
-            # 同一路径的旧版本：physical_key 留空，代表它的字节已被覆盖写掉
+            # 同一路径的旧版本：physical_key 留空，is_current=false，代表它的字节已被覆盖写掉
             await _add_file(db, data_dir, rel="users/1/chat/qq/live.bin", owner_type="human",
-                            owner_id=HUMAN, size=999, physical_key=None)
+                            owner_id=HUMAN, size=999, physical_key=None, is_current=False)
 
             usage = await measure_usage(db, "human", [HUMAN], path_prefix=user_chat_dir(HUMAN))
             assert usage[HUMAN] == {"bytes": 100, "files": 1}
@@ -215,7 +216,7 @@ async def test_fs_list_split_by_space(migrated_db):
                             owner_id=HUMAN, size=10)
             # 同一路径的旧版本（字节已被覆盖）：列表里不该再出现一次
             await _add_file(db, data_dir, rel="users/1/files/mine.bin", owner_type="human",
-                            owner_id=HUMAN, size=999, physical_key=None)
+                            owner_id=HUMAN, size=999, physical_key=None, is_current=False)
             await _add_file(db, data_dir, rel="users/1/chat/qq/sent.bin", owner_type="human",
                             owner_id=HUMAN, size=20)
             await _add_file(db, data_dir, rel=f"agents/{AI_AGENT}/work.md", owner_type="ai",

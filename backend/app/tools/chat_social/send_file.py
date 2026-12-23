@@ -3,7 +3,7 @@ send_file 工具 — AI 把文件作为附件发出去
 
 两条入参，两条语义：
 - file_ids：上下文里看到的附件〔file_id=N〕，看得见就能发（零拷贝引用，不必先收进自己的空间）；
-- file_path / file_paths：自己文件空间里的路径。
+- file_path / file_paths：自己文件空间里已登记的文件路径；只写入磁盘不会生成登记记录。
 
 转发是有持久副作用的动作：消息发出去就撤不回，而"发的是哪一个文件"只在这句
 工具结果里出现过。所以它声明 persistent_effect，并用 __note 把去向写进账本的那条总账
@@ -35,11 +35,13 @@ async def _collect_attachments(db: AsyncSession, agent_id: int, *,
     """把路径与 file_id 收成同一份附件快照（按 file_id 去重），返回 (attachments, problems)。
 
     两条入参的校验不同：
-    - file_path(s)：自己文件空间里的路径，解析不出来就是不存在；
+    - file_path(s)：自己文件空间里已登记的路径；磁盘存在但没有登记记录与路径不存在分开报告；
     - file_ids：看得见就能发。消息附件本来就是按 file_id 共用同一份字节，转发不需要先把
       它收进自己的空间——收进来反而丢掉来源（副本的 owner 变成自己，追不到原件是谁发的）。
     """
-    from app.services.content.file_service import ai_file, attachment_snapshot, check_file_access
+    from app.services.content.file_service import (
+        ai_file, ai_stored_path, attachment_snapshot, check_file_access, disk_path,
+    )
 
     attachments: list[dict] = []
     problems: list[str] = []
@@ -49,9 +51,26 @@ async def _collect_attachments(db: AsyncSession, agent_id: int, *,
         path = str(raw).strip()
         if not path:
             continue
-        meta = await ai_file(db, agent_id, path)
-        if meta is None or meta.owner_type != "ai" or int(meta.owner_id or 0) != int(agent_id):
-            problems.append(f"{path} 不在你的文件空间里")
+        try:
+            meta = await ai_file(db, agent_id, path)
+        except ValueError:
+            problems.append(f"{path} 路径不合法：只能发送你自己文件空间内的文件")
+            continue
+        if meta is None:
+            # 区分「磁盘上有文件但没有登记行」与「路径不在文件空间里」。
+            # 只写入磁盘不会生成登记记录，这里不自动登记。
+            try:
+                disk_exists = os.path.isfile(disk_path(ai_stored_path(agent_id, path)))
+            except ValueError:
+                disk_exists = False
+            if disk_exists:
+                logger.info("send_file 拒绝未登记路径: agent=%s path=%s", agent_id, path)
+                problems.append(
+                    f"{path} 在磁盘上存在，但没有登记到你的文件空间。"
+                    "send_file 只发送已登记的文件；直接写入磁盘不会生成登记记录"
+                )
+            else:
+                problems.append(f"{path} 不在你的文件空间里")
             continue
         if int(meta.id) in seen:
             continue
@@ -82,7 +101,8 @@ class SendFile(ToolPlugin):
         "把一个或多个文件作为附件发送到群聊或私信。"
         "**转发别人发来的文件、或转发上下文里出现过的图，用 file_ids**：附件段后面写着 "
         "〔file_id=N〕，填那个 N 即可，不需要先用 file_fetch 收进自己的文件空间。"
-        "发自己文件空间里的文件用 file_path / file_paths（先由 file_write 创建）。"
+        "发自己文件空间里的文件用 file_path / file_paths；文件须已登记到你的文件空间，"
+        "只写入磁盘不会生成登记记录。"
         "群聊用 group_id，私信用 target_user_id（二选一）。"
         "可选附带文字说明 content（支持 Markdown 和彩色文字）。"
         + sent_history_hint("文件消息")
@@ -96,7 +116,11 @@ class SendFile(ToolPlugin):
             "description": "要发送的附件 id，就是附件段后面的 〔file_id=N〕，可一次给多个。"
                            "跨群、跨私信都认，且不要求先把文件收进自己的空间。",
         },
-        "file_path": {"type": "string", "nullable": True, "description": "自己文件空间里的单个文件路径（如 workspace/report.md）。与 file_paths / file_ids 三选一。"},
+        "file_path": {
+            "type": "string", "nullable": True,
+            "description": "自己文件空间里的单个文件路径（如 workspace/report.md）。文件须已登记到你的文件空间；"
+                           "只写入磁盘的文件不会登记。与 file_paths / file_ids 三选一。",
+        },
         "file_paths": {"type": "array", "items": {"type": "string"}, "nullable": True, "description": "自己文件空间里的多个文件路径。与 file_path / file_ids 三选一。"},
         "group_id": {"type": "integer", "nullable": True, "description": "目标群聊 ID（群聊时填写）"},
         "target_user_id": {"type": "integer", "nullable": True, "description": "目标用户 ID（私信时填写）"},

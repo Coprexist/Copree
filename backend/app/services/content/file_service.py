@@ -5,11 +5,14 @@
 import os
 import re
 import shutil
+import tempfile
 import uuid
 import json
 import hashlib
 import logging
 from datetime import datetime, timedelta, timezone
+from typing import Callable
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, update, delete as sa_delete, and_, or_, func, text
 from app.models.file import FileMetadata, FileReference, FileCollaborator
@@ -92,30 +95,325 @@ def physical_key_of(relative_path: str) -> str | None:
     return f"i:{st.st_dev}:{st.st_ino}"
 
 
-async def _claim_bytes(db: AsyncSession, metadata: FileMetadata) -> None:
-    """把「这条路径现在的字节」认到这一行名下（**唯一入口**，谁刚写完字节谁调）
+async def _advisory_lock(db, key: str) -> None:
+    if get_provider().name == "postgres":
+        await db.execute(
+            text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+            {"key": key},
+        )
 
-    为什么必须动别的行：同一个路径会被反复覆盖（upload_file 每次内容变了就新建一行），
-    而 `open(path, "wb")` 是原地截断，inode 不变。不清旧行的话，历史上十几个版本会算出
-    同一个物理键——2026-11-19 实测：`attachments/image.png` 有 27 行历史版本，全部指向
-    同一个 inode。后果是双向的：用量把一份文件算成 27 份，清理时又因为"同组还有活行"而
-    一个字节都不释放。
 
-    不变式：`physical_key` 非空 ⟺ 这一行的字节现在确实躺在它的 path 上。
+async def lock_file_paths(db, *paths: str) -> None:
+    """串行化一组路径的写入与删除（事务级咨询锁，Postgres）。
+
+    锁键包含所在目录与完整路径，按字典序获取以避免多路径操作互相等待。目录锁保证
+    同名冲突时的候选名分配串行；路径锁保证同一文件的覆盖、移动与删除串行。锁随
+    事务提交或回滚释放。SQLite 桌面版是单进程本地库，不加锁。
     """
-    # 同 path 的旧行不再拥有字节；它们的文档正文缓存也一并作废（旧正文已不对应新字节）
+    keys: set[str] = set()
+    for path in paths:
+        if not path:
+            continue
+        keys.add(f"dir:{os.path.dirname(path) or '.'}")
+        keys.add(f"file:{path}")
+    for key in sorted(keys):
+        await _advisory_lock(db, key)
+
+
+async def lock_file_path(db, relative_path: str) -> None:
+    """串行化单个路径（等价于只传一个路径的 lock_file_paths）。"""
+    await lock_file_paths(db, relative_path)
+
+
+async def current_file_at_path(
+    db: AsyncSession,
+    relative_path: str,
+    *,
+    owner_type: str | None = None,
+    owner_id: int | None = None,
+) -> FileMetadata | None:
+    """按路径取当前版本（唯一读入口）。
+
+    只匹配 is_current 为 true 的行。同一路径跨 owner 共享时，不传 owner 过滤可能命中
+    多行；调用方需要确定归属时传入 owner_type 与 owner_id。排序优先 physical_key 非空，
+    其次 id 最大者，因此缺少唯一约束的旧库也不会触发 MultipleResultsFound。
+    """
+    query = select(FileMetadata).where(
+        FileMetadata.path == relative_path,
+        FileMetadata.is_current.is_(True),
+    )
+    if owner_type is not None:
+        query = query.where(FileMetadata.owner_type == owner_type)
+    if owner_id is not None:
+        query = query.where(FileMetadata.owner_id == int(owner_id))
+    query = query.order_by(
+        FileMetadata.physical_key.is_(None), FileMetadata.id.desc(),
+    ).limit(1)
+    return (await db.execute(query)).scalars().first()
+
+
+async def current_file_rows_at_path(db: AsyncSession, relative_path: str) -> list[FileMetadata]:
+    """按路径取全部当前版本行，按有字节优先、id 降序排列。
+
+    跨 owner 共享路径的调用方（如导出资源时按请求者权限筛选）需要遍历候选行。
+    """
+    rows = (await db.execute(
+        select(FileMetadata)
+        .where(FileMetadata.path == relative_path, FileMetadata.is_current.is_(True))
+        .order_by(FileMetadata.physical_key.is_(None), FileMetadata.id.desc())
+    )).scalars().all()
+    return list(rows)
+
+
+async def claim_file_bytes(db: AsyncSession, metadata: FileMetadata) -> None:
+    """把「这条路径现在的字节」认到这一行名下（唯一入口，谁刚写完字节谁调）
+
+    清理范围限定在同一 (owner_type, owner_id, path)：该组的历史版本交出 physical_key
+    并清空文档缓存。同一路径下其他 owner 的当前行不在此列：跨 owner 共享同一路径
+    （如 QQ 入站附件）时，多行持有同一个 inode 的键，计量按 owner 范围各自去重。
+
+    不变式：physical_key 非空 ⟺ 这一行的字节现在确实躺在它的 path 上，且同一
+    (owner_type, owner_id, path) 至多一行持有该键。
+    """
     from app.services.content.document_text import clear_document_cache
 
     others = (await db.execute(
         select(FileMetadata).where(
-            FileMetadata.path == metadata.path, FileMetadata.id != metadata.id,
+            FileMetadata.path == metadata.path,
+            FileMetadata.owner_type == metadata.owner_type,
+            FileMetadata.owner_id == metadata.owner_id,
+            FileMetadata.id != metadata.id,
         )
     )).scalars().all()
     for row in others:
         row.physical_key = None
         clear_document_cache(row)
     metadata.physical_key = physical_key_of(metadata.path)
+    # 跨 owner 共享同一路径且内容相同的当前行共享同一个物理键；字节替换后 inode 会变，
+    # 这些行必须跟随到新键，否则共享行继续指向已不存在的旧 inode。
+    if metadata.content_hash:
+        shared_rows = (await db.execute(
+            select(FileMetadata).where(
+                FileMetadata.path == metadata.path,
+                FileMetadata.id != metadata.id,
+                FileMetadata.is_current.is_(True),
+                FileMetadata.content_hash == metadata.content_hash,
+                or_(
+                    FileMetadata.owner_type != metadata.owner_type,
+                    FileMetadata.owner_id != metadata.owner_id,
+                ),
+            )
+        )).scalars().all()
+        for row in shared_rows:
+            row.physical_key = metadata.physical_key
     await db.flush()   # 立刻落库：调用方常紧跟着 refresh()，未 flush 的改动会被它冲掉
+
+
+def _demote_current_row(row: FileMetadata) -> None:
+    """在内存中把当前行标记为历史行：交出 physical_key 并清空文档缓存。
+
+    实际写库由调用方执行 UPDATE 或 flush；apply_file_version 会先执行 UPDATE，再写
+    新当前行，避免主键顺序与部分唯一索引冲突。历史行保留，旧消息附件仍指向它。
+    """
+    from app.services.content.document_text import clear_document_cache
+
+    row.is_current = False
+    row.physical_key = None
+    clear_document_cache(row)
+
+
+class FileVersionConflict(ValueError):
+    """同一路径的当前版本写入违反数据库唯一约束。"""
+
+
+def _restore_installed_bytes(physical_path: str, backup_path: str | None) -> None:
+    """把一次失败的字节替换恢复成替换前的状态。
+
+    backup_path 非空时用备份替换回去；调用方只在已安装新字节时调用，备份不存在
+    表示目标此前不存在，此时删除新文件。
+    """
+    if backup_path and os.path.exists(backup_path):
+        os.replace(backup_path, physical_path)
+    elif os.path.exists(physical_path):
+        try:
+            os.unlink(physical_path)
+        except OSError:
+            logger.exception("回滚字节替换失败: %s", physical_path)
+
+
+def _prepare_bytes_install(
+    relative_path: str, content: bytes,
+) -> tuple[Callable[[], None], Callable[[], None] | None]:
+    """把新字节原子安装到路径并返回 (失败补偿, 成功清理) 回调。
+
+    临时文件与目标位于同一目录，os.replace 保证读侧看不到半截文件。覆盖前为原文件
+    建立硬链接备份（失败时复制）。失败补偿把备份放回原路径；成功清理删除备份。
+    """
+    physical_path = disk_path(relative_path)
+    directory = os.path.dirname(physical_path) or "."
+    os.makedirs(directory, exist_ok=True)
+    fd, tmp_path = tempfile.mkstemp(prefix=".upload-", dir=directory)
+    backup_path: str | None = None
+    installed = False
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(content)
+            fh.flush()
+            os.fsync(fh.fileno())
+        if os.path.exists(physical_path):
+            backup_path = tmp_path + ".bak"
+            try:
+                os.link(physical_path, backup_path)
+            except OSError:
+                shutil.copy2(physical_path, backup_path)
+        os.replace(tmp_path, physical_path)
+        installed = True
+    except Exception:
+        if installed:
+            _restore_installed_bytes(physical_path, backup_path)
+        elif backup_path and os.path.exists(backup_path):
+            try:
+                os.unlink(backup_path)
+            except OSError:
+                logger.warning("清理字节备份失败: %s", backup_path, exc_info=True)
+        if os.path.exists(tmp_path):
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                logger.warning("清理临时文件失败: %s", tmp_path, exc_info=True)
+        raise
+
+    def rollback() -> None:
+        _restore_installed_bytes(physical_path, backup_path)
+
+    def finalize() -> None:
+        if backup_path and os.path.exists(backup_path):
+            try:
+                os.unlink(backup_path)
+            except OSError:
+                logger.warning("清理字节备份失败: %s", backup_path, exc_info=True)
+
+    return rollback, finalize
+
+
+def prepare_link_install(
+    relative_path: str, source_physical: str,
+) -> tuple[bool, Callable[[], None], Callable[[], None]]:
+    """把源文件硬链接到目标路径（失败时复制），返回 (是否硬链接, 失败补偿, 成功清理)。
+
+    先安装到同目录临时路径，再用 os.replace 原子落位。调用方保证目标路径当前没有
+    其他当前版本行；若磁盘存在未登记文件，调用方必须先决定是否覆盖。
+    """
+    physical_path = disk_path(relative_path)
+    directory = os.path.dirname(physical_path) or "."
+    os.makedirs(directory, exist_ok=True)
+    tmp_path = os.path.join(directory, f".adopt-{uuid.uuid4().hex}")
+    linked = True
+    installed = False
+    try:
+        try:
+            os.link(source_physical, tmp_path)
+        except OSError:
+            shutil.copyfile(source_physical, tmp_path)
+            linked = False
+        os.replace(tmp_path, physical_path)
+        installed = True
+    except Exception:
+        if installed and os.path.exists(physical_path):
+            try:
+                os.unlink(physical_path)
+            except OSError:
+                logger.exception("回滚收文件失败: %s", physical_path)
+        if os.path.exists(tmp_path):
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                logger.warning("清理临时文件失败: %s", tmp_path, exc_info=True)
+        raise
+
+    def rollback() -> None:
+        if os.path.exists(physical_path):
+            try:
+                os.unlink(physical_path)
+            except OSError:
+                logger.exception("回滚收文件失败: %s", physical_path)
+
+    def finalize() -> None:
+        return None
+
+    return linked, rollback, finalize
+
+
+async def apply_file_version(
+    db: AsyncSession,
+    row: FileMetadata,
+    *,
+    previous: FileMetadata | list[FileMetadata] | tuple[FileMetadata, ...] | None = None,
+    prepare: Callable[[], tuple[Callable[[], None], Callable[[], None] | None]] | None = None,
+    mutate: Callable[[], None] | None = None,
+) -> None:
+    """统一版本写入：在同一保存点内降级旧当前行、登记当前行、安装字节并认领物理键。
+
+    previous 中的行改为历史行（is_current=false 并交出 physical_key）。row 在 id 为空时
+    作为新行插入，否则更新已有行。mutate 在旧当前行降级后修改新行的 path 或 owner_id，
+    避免 ORM 自动 flush 在降级前写入唯一键变更。prepare 负责把字节安装到目标路径（写文件、
+    硬链接或移动），返回失败补偿与成功清理回调；prepare 自身失败时必须已恢复现场。
+    数据库唯一约束冲突转换为 FileVersionConflict；任何一步失败都会执行字节补偿并回滚
+    保存点到调用前的状态。锁由调用方在更外层获取（lock_file_paths）。
+    """
+    session = getattr(db, "session", db)
+    previous_rows: list[FileMetadata] = []
+    if previous is not None:
+        previous_rows = list(previous) if isinstance(previous, (list, tuple)) else [previous]
+    created = row.id is None
+    prepared: tuple[Callable[[], None], Callable[[], None] | None] | None = None
+    try:
+        # 调用方可能已修改新行的 path 或 owner_id；先关闭自动 flush，避免旧当前行尚未降级时
+        # 就 UPDATE 新行并触发部分唯一索引冲突。
+        with session.no_autoflush:
+            async with session.begin_nested():
+                for old in previous_rows:
+                    if old is row:
+                        continue
+                    _demote_current_row(old)
+                    if old.id is not None:
+                        # 先用单条 UPDATE 落库：ORM flush 顺序不保证先更新旧行。
+                        await db.execute(
+                            update(FileMetadata)
+                            .where(FileMetadata.id == old.id)
+                            .values(is_current=False, physical_key=None)
+                        )
+                if mutate is not None:
+                    mutate()
+                if created:
+                    db.add(row)
+                row.is_current = True
+                await db.flush()
+                if prepare is not None:
+                    prepared = prepare()
+                await claim_file_bytes(db, row)
+                if created:
+                    await db.refresh(row)
+    except Exception as exc:
+        if prepared is not None and prepared[0] is not None:
+            try:
+                prepared[0]()
+            except Exception:
+                logger.exception("文件版本写入失败后的字节补偿失败: %s", row.path)
+        if isinstance(exc, IntegrityError):
+            raise FileVersionConflict(
+                f"文件 {row.path} 的当前版本发生并发冲突，请重试"
+            ) from exc
+        raise
+    if prepared is not None and prepared[1] is not None:
+        try:
+            prepared[1]()
+        except Exception:
+            logger.warning("清理文件版本临时备份失败: %s", row.path, exc_info=True)
+    logger.info(
+        "文件当前版本已登记: %s (row=%s, created=%s, retired=%d)",
+        row.path, row.id, created, len(previous_rows),
+    )
 
 
 # ── 存储空间：路径即归属（唯一入口）──
@@ -187,6 +485,7 @@ async def measure_usage(
         conds = [
             FileMetadata.owner_type == owner_type,
             FileMetadata.owner_id.in_(owner_ids),
+            FileMetadata.is_current.is_(True),
             FileMetadata.physical_key.is_not(None),
         ]
         if path_prefix:
@@ -298,10 +597,19 @@ async def is_file_owner(db: AsyncSession, metadata: FileMetadata,
         return False
     from app.models.agent import Agent
 
-    virtual = (await db.execute(
-        select(Agent.user_id).where(Agent.id == int(metadata.owner_id))
+    # AI 的两种身份写法（agent.id 与虚拟账号 users.id）在 owner 与 requester 两侧都可能出现。
+    # 两个方向分别查询，避免把两个条件写进一个 OR 查询后同时命中两行。
+    owner = int(metadata.owner_id)
+    requester = int(requester_id)
+    owner_virtual = (await db.execute(
+        select(Agent.user_id).where(Agent.id == owner)
     )).scalar()
-    return virtual is not None and int(virtual) == int(requester_id)
+    if owner_virtual is not None and int(owner_virtual) == requester:
+        return True
+    requester_virtual = (await db.execute(
+        select(Agent.user_id).where(Agent.id == requester)
+    )).scalar()
+    return requester_virtual is not None and int(requester_virtual) == owner
 
 
 async def check_file_access(db: AsyncSession, file_id: int, requester_type: str,
@@ -528,16 +836,43 @@ async def transcripts_for(db: AsyncSession, file_ids) -> dict[int, str]:
     return {int(fid): body for fid, body in rows if body}
 
 
-async def ai_file(db: AsyncSession, agent_id: int, file_path: str) -> FileMetadata | None:
-    """AI 视角路径 → 它自己文件空间里的那行元数据（唯一查法：前缀只在这里拼一次）
+async def _agent_owner_ids(db: AsyncSession, agent_id: int) -> list[int]:
+    """AI 的归属身份集合：agents.id，以及关联虚拟账号 users.id（存量历史行的 owner_id）。"""
+    from app.models.agent import Agent as AgentModel
 
-    只认 `agents/{id}/…` 这个前缀（见 ai_stored_path）。**不判权限**：分工是
-    "路径到行"归这里，"这行能不能读"归 check_file_access——读共享文件的人也要能找到行。
+    ids = [int(agent_id)]
+    virtual = (await db.execute(
+        select(AgentModel.user_id).where(AgentModel.id == int(agent_id))
+    )).scalar()
+    if virtual is not None and int(virtual) not in ids:
+        ids.append(int(virtual))
+    return ids
+
+
+async def _agent_file(db: AsyncSession, agent_id: int, stored_path: str) -> FileMetadata | None:
+    """AI 文件空间指定存储路径的当前版本行。
+
+    优先按 agents.id 匹配；存量行把虚拟账号 users.id 写在 owner_id 时退回该身份。
+    路径已包含 agents/{id}/，因此 owner 过滤不会跨到别的 AI 空间。
+    """
+    for owner_id in await _agent_owner_ids(db, agent_id):
+        row = await current_file_at_path(
+            db, stored_path, owner_type="ai", owner_id=owner_id,
+        )
+        if row is not None:
+            return row
+    return None
+
+
+async def ai_file(db: AsyncSession, agent_id: int, file_path: str) -> FileMetadata | None:
+    """AI 视角路径 → 它自己文件空间里的当前版本行（唯一查法：前缀只在这里拼一次）
+
+    只认 `agents/{id}/…` 这个前缀（见 ai_stored_path），并限定 owner_type="ai" 且
+    owner_id 属于该 AI（agents.id 或历史虚拟账号 id）。不判权限：分工是"路径到行"
+    归这里，"这行能不能读"归 check_file_access。
     """
     stored = ai_stored_path(agent_id, file_path)
-    return (await db.execute(
-        select(FileMetadata).where(FileMetadata.path == stored)
-    )).scalar_one_or_none()
+    return await _agent_file(db, agent_id, stored)
 
 
 # ============================================================
@@ -592,29 +927,35 @@ async def ensure_quota(
         raise StorageQuotaExceeded(used, quota, int(incoming))
 
 
-async def _next_free_path(db: AsyncSession, relative_path: str, owner_type: str,
-                        owner_id: int) -> str:
-    """同名但内容不同 → 按序加后缀：`image.jpg` → `image (2).jpg`。
+def _disk_matches(relative_path: str, content: bytes, content_hash: str) -> bool:
+    """磁盘上的字节是否与给定内容一致。
 
-    为什么必须换名：附件上传直接用客户端文件名（手机拍的照片常叫 image.jpg），
-    同名不同图会覆盖同一个 path，旧消息的附件跟着变成最新那张（2026-11-25 线上：
-    连发两张只保住最后一张，AI 看到的和用户发的不是同一张）。
+    先比较大小，再计算 SHA-256。文件不存在或读取失败返回 False。
+    """
+    physical = disk_path(relative_path)
+    try:
+        if os.path.getsize(physical) != len(content):
+            return False
+        with open(physical, "rb") as fh:
+            return hashlib.sha256(fh.read()).hexdigest() == content_hash
+    except OSError:
+        return False
 
-    **内容相同的不走这里**——那种在上面的去重里已经复用同一行（同一张图重复发送
-    仍然是合并成一份），后缀只加给真正不同的文件。
 
-    DB 与磁盘都要查：DB 行可能因墓碑/覆盖留下的历史版本不全，磁盘才是字节真相。
+async def _next_free_path(db: AsyncSession, relative_path: str) -> str:
+    """同名但内容不同 → 按序加后缀：image.jpg → image (2).jpg。
+
+    附件上传使用客户端文件名（手机照片常叫 image.jpg），同名不同内容覆盖同一路径会让
+    旧消息附件指向新内容。内容相同的上传在去重分支复用当前行，不进入这里。
+
+    DB 任意行与磁盘文件都要避开：历史行与未登记文件都占用该路径。
     """
     directory, name = os.path.split(relative_path)
     stem, ext = os.path.splitext(name)
     for seq in range(2, 1000):
         candidate = os.path.join(directory, f"{stem} ({seq}){ext}")
         taken = (await db.execute(
-            select(FileMetadata.id).where(
-                FileMetadata.path == candidate,
-                FileMetadata.owner_type == owner_type,
-                FileMetadata.owner_id == owner_id,
-            ).limit(1)
+            select(FileMetadata.id).where(FileMetadata.path == candidate).limit(1)
         )).scalar_one_or_none()
         if taken is None and not os.path.exists(disk_path(candidate)):
             return candidate
@@ -632,17 +973,23 @@ async def upload_file(
     collaboration_mode: str = "solo",
     overwrite: bool = False,
 ) -> FileMetadata:
+    """上传文件到指定路径，按当前版本模型写入。
+
+    同一占用者同一路径的当前行内容相同时复用该行并刷新回收时间；内容不同时默认分配
+    后缀名。overwrite=True 允许替换同一占用者的当前版本：旧当前行降级为历史行（保留行，
+    交出 physical_key），新行成为当前行。同一路径被其他占用者作为当前行使用时，只有内容
+    相同才共享路径；内容不同时换名（overwrite=True 也换名），不覆盖共享路径的字节。
+    """
     db = _ensure_repo(db)
-    """上传文件到指定路径（含三级去重：文件名 → 大小 → 内容哈希）"""
     if not _check_path_safe(path):
         raise ValueError("路径不合法：仅支持相对路径")
 
     # 每分钟操作次数（§6.2）：上传算一次。放在最前面——被限流的那次连去重都不该做
     await charge_file_op(owner_type, owner_id)
 
-    # 先剥掉首尾斜杠再拼：os.path.join("/", "a.png") 得到的是**绝对路径** "/a.png"，
-    # disk_path 会原样返回它（join 遇到绝对路径就丢掉前缀），于是字节被写进容器根目录——
-    # 不进 data 卷、重启即丢，还绕过了用量统计。调用方传 "/" 表示"data 根"，不是真的根。
+    # 先剥掉首尾斜杠再拼：os.path.join("/", "a.png") 得到的是绝对路径 "/a.png"，
+    # disk_path 会原样返回它（join 遇到绝对路径就丢掉前缀），于是字节被写进容器根目录，
+    # 不进 data 卷、重启即丢，还绕过了用量统计。调用方传 "/" 表示 data 根，不是真的根。
     relative_path = os.path.join(path.strip("/"), filename or f"unnamed_{uuid.uuid4().hex[:8]}")
 
     # 音频顺带探一次时长（不可变属性：文件内容定了就不会变，存一次即可）。
@@ -653,62 +1000,92 @@ async def upload_file(
 
         duration_ms = audio_duration_ms(content, mime_type)
 
-    # ── 三级去重：文件名 → 大小 → 内容哈希 ──
-    result = await db.execute(
-        select(FileMetadata).where(
-            FileMetadata.path == relative_path,
-            FileMetadata.owner_type == owner_type,
-            FileMetadata.owner_id == owner_id,
-        ).limit(1)
-    )
-    existing = result.scalars().first()
+    content_hash = hashlib.sha256(content).hexdigest()
+    # 目录锁保证同名候选分配串行；路径锁保证同一路径的覆盖与共享判断串行。
+    await lock_file_paths(db, relative_path)
 
-    if existing and existing.size == len(content):
-        # 大小相同 → 计算内容哈希进一步比对
-        content_hash = hashlib.sha256(content).hexdigest()
-        # 若已有文件未存哈希则补存
+    # ── 当前版本判定 ──
+    current_rows = await current_file_rows_at_path(db, relative_path)
+    own_rows = [
+        row for row in current_rows
+        if row.owner_type == owner_type and int(row.owner_id) == int(owner_id)
+    ]
+    existing = own_rows[0] if own_rows else None
+    own_duplicates = own_rows[1:]
+    other_owner_rows = [
+        row for row in current_rows
+        if row.owner_type != owner_type or int(row.owner_id) != int(owner_id)
+    ]
+
+    # ── 同内容：复用当前行（三级去重：文件名 → 大小 → 内容哈希）──
+    if existing is not None and existing.size == len(content):
         if not existing.content_hash:
             existing.content_hash = content_hash
-            await db.flush()
         if existing.content_hash == content_hash:
-            # 老行可能是加这一列之前落的：同一个文件被复用时顺手补上，不另跑迁移
+            # 老行可能是加这一列之前落的：同一个文件被复用时顺手补上
             if existing.duration_ms is None and duration_ms:
                 existing.duration_ms = duration_ms
-                await db.flush()
-            # 再传一次是「还想要它」的信号：起新的一轮 24 小时，别让它下一分钟就被回收
+            # 再传一次是「还想要它」的信号：起新的一轮 24 小时，不让它下一分钟被回收
             if is_user_chat_path(relative_path):
                 existing.reclaim_after = unsent_deadline()
-                await db.flush()
-            logger.info(f"文件去重复用: {relative_path} (SHA256={content_hash[:8]}…)")
+            prepare = None
+            if not _disk_matches(relative_path, content, content_hash):
+                prepare = lambda: _prepare_bytes_install(relative_path, content)
+            await apply_file_version(
+                db, existing, previous=own_duplicates, prepare=prepare,
+            )
+            logger.info("文件去重复用: %s (SHA256=%s…)", relative_path, content_hash[:8])
             return existing
 
-    if existing is not None and not overwrite:
-        # 同名但内容不同（内容相同的已在上面 return 复用）→ 按序换个名字，绝不覆盖。
-        # 为什么默认换名：附件上传直接用客户端文件名（手机照片常叫 image.jpg），不同图会
-        # 覆盖同一个 path，旧消息的附件跟着变成最新那张（2026-11-25 线上：连发两张只保住
-        # 最后一张，AI 看到的和用户发的不是同一张）。
-        # overwrite=True 留给"确实要原地更新同一个文件"的场景（世界文件写回等）。
-        relative_path = await _next_free_path(db, relative_path, owner_type, owner_id)
-        existing = None
+    # ── 内容不同：决定覆盖、换名还是共享路径 ──
+    previous: list[FileMetadata] = list(own_duplicates)
+    if existing is not None:
+        if not overwrite or other_owner_rows:
+            # 同名但内容不同，或路径被其他占用者共享：按序换名，原当前行保持当前版本。
+            relative_path = await _next_free_path(db, relative_path)
+            await lock_file_paths(db, relative_path)
+            existing = None
+            previous = []
+            other_owner_rows = []
+        else:
+            previous.append(existing)
+    elif other_owner_rows:
+        # 其他占用者已把该路径作为当前版本：只有内容相同才共享，否则换名。
+        shared = next(
+            (
+                row for row in other_owner_rows
+                if row.content_hash == content_hash
+                or (not row.content_hash and _disk_matches(relative_path, content, content_hash))
+            ),
+            None,
+        )
+        if shared is None:
+            relative_path = await _next_free_path(db, relative_path)
+            await lock_file_paths(db, relative_path)
+            other_owner_rows = []
+    # 无当前版本行，且无其他占用者的当前行：磁盘同内容则复用字节；磁盘存在不同内容
+    # 时，默认换名，overwrite=True 允许覆盖同一占用者的路径。
+    need_write = True
+    if existing is None and not other_owner_rows and not previous:
+        if _disk_matches(relative_path, content, content_hash):
+            need_write = False
+        elif os.path.exists(disk_path(relative_path)):
+            if not overwrite:
+                relative_path = await _next_free_path(db, relative_path)
+                await lock_file_paths(db, relative_path)
+    elif existing is None and other_owner_rows:
+        # 与跨占用者共享同一内容且磁盘已有该内容时，不写字节，只登记本占用者的当前行。
+        need_write = not _disk_matches(relative_path, content, content_hash)
 
     # ── 配额闸：放在去重之后 ──
-    # 同一个文件再传一次不写字节（上面已经 return），不该因为"空间不够"被拦；
+    # 同一个文件再传一次不写字节（上面已经 return），不因空间不够被拦；
     # 真写新字节的才查。replacing 只在老行确实占着字节时才算（墓碑没占地方）
     replacing = existing.size if (existing is not None and existing.physical_key) else 0
     await ensure_quota(db, owner_type, owner_id, relative_path, len(content), replacing)
-    # 日额度闸（§6.2）：去重命中在上面已经 return（没写字节、不占额度），到这里就是要真写。
-    # 同路径覆盖写不算「新增文件」——inode 不变，physical_key 也不变（§5.7）
-    await charge_file_write(owner_type, owner_id, len(content), new_file=not replacing)
+    # 日额度闸（§6.2）：只有真写字节才记；共享已有字节或复用当前行不记。
+    if need_write:
+        await charge_file_write(owner_type, owner_id, len(content), new_file=not replacing)
 
-    # ── 非重复 → 写入物理文件 ──
-    content_hash = hashlib.sha256(content).hexdigest()
-    physical_path = disk_path(relative_path)
-    os.makedirs(os.path.dirname(physical_path), exist_ok=True)
-
-    with open(physical_path, "wb") as f:
-        f.write(content)
-
-    # 记录元数据
     metadata = FileMetadata(
         path=relative_path,
         owner_type=owner_type,
@@ -730,13 +1107,12 @@ async def upload_file(
             ],
         },
     )
-    db.add(metadata)
-    await db.flush()
-    await db.refresh(metadata)
-    await _claim_bytes(db, metadata)   # 字节刚写完，这条路径的字节归这一行
+    prepare = (lambda: _prepare_bytes_install(relative_path, content)) if need_write else None
+    await apply_file_version(db, metadata, previous=previous, prepare=prepare)
 
-    logger.info(f"文件上传完成: {relative_path} ({len(content)} bytes) by {owner_type}:{owner_id}")
+    logger.info("文件上传完成: %s (%d bytes) by %s:%s", relative_path, len(content), owner_type, owner_id)
     return metadata
+
 
 
 async def list_files(
@@ -761,10 +1137,14 @@ async def list_files(
     if not _check_path_safe(path):
         raise ValueError("路径不合法：仅支持相对路径")
 
-    # 只查询属于请求者的文件（owner 匹配），避免加载全表
+    # 只查询属于请求者的文件（owner 匹配），避免加载全表。AI 的两种身份写法都认。
+    owner_ids = [int(requester_id)]
+    if requester_type == "ai":
+        owner_ids = await _agent_owner_ids(db, int(requester_id))
     query = select(FileMetadata).where(
         FileMetadata.owner_type == requester_type,
-        FileMetadata.owner_id == requester_id,
+        FileMetadata.owner_id.in_(owner_ids),
+        FileMetadata.is_current.is_(True),
         FileMetadata.physical_key.is_not(None),
     )
     if path not in (".", "/"):
@@ -819,6 +1199,31 @@ async def get_file_physical_path(db: AsyncSession, file_id: int,
         return None
 
     return physical_path
+
+
+async def remove_file_bytes_if_last(db: AsyncSession, metadata: FileMetadata) -> bool:
+    """删除这一行占用的磁盘字节，仅当同一路径没有其他持键行。
+
+    返回是否删除了文件。历史行或 physical_key 为空的行不触碰磁盘；文件不存在返回
+    False；删除失败抛出 OSError，调用方保留该行等待下一轮。同一路径跨 owner 共享时，
+    其他当前行仍持有 physical_key，此时保留文件，只删除当前行的记录。
+    """
+    if metadata.physical_key is None:
+        return False
+    other = (await db.execute(
+        select(FileMetadata.id).where(
+            FileMetadata.path == metadata.path,
+            FileMetadata.id != metadata.id,
+            FileMetadata.physical_key.is_not(None),
+        ).limit(1)
+    )).scalar_one_or_none()
+    if other is not None:
+        return False
+    try:
+        os.remove(disk_path(metadata.path))
+    except FileNotFoundError:
+        return False
+    return True
 
 
 async def delete_file(
@@ -876,10 +1281,9 @@ async def delete_file(
         await _orphan_file(db, file_id)
         return {"action": "orphaned", "file_id": file_id}
 
-    # 真删
-    physical_path = disk_path(metadata.path)
-    if os.path.exists(physical_path):
-        os.remove(physical_path)
+    # 真删：与同一路径的写入互斥；历史行不触碰磁盘字节，共享路径在其他行持有键时保留文件
+    await lock_file_paths(db, metadata.path)
+    await remove_file_bytes_if_last(db, metadata)
     from app.services.content.document_render import clear_render_cache
 
     clear_render_cache(metadata.id)
@@ -985,18 +1389,23 @@ async def cleanup_orphaned_files(db: AsyncSession, retention_days: int = 7):
 
     deleted = 0
     for meta in orphans:
-        # 从 permissions JSONB 读取 orphaned_at 时间
-        perms = meta.permissions or {}
+        # 只有 _orphan_file 写入 orphaned_at 的行才是孤儿。system:0 还包含表情等
+        # 平台资源，它们没有该标记，不进入清理。
+        perms = meta.permissions if isinstance(meta.permissions, dict) else {}
         orphaned_str = perms.get("orphaned_at", "")
         try:
             orphaned_at = datetime.fromisoformat(orphaned_str)
         except (ValueError, TypeError):
-            orphaned_at = meta.updated_at or meta.created_at
-
-        if orphaned_at and orphaned_at < cutoff:
-            physical_path = disk_path(meta.path)
-            if os.path.exists(physical_path):
-                os.remove(physical_path)
+            orphaned_at = None
+        if orphaned_at is None:
+            continue
+        if orphaned_at < cutoff:
+            await lock_file_paths(db, meta.path)
+            try:
+                await remove_file_bytes_if_last(db, meta)
+            except OSError as e:
+                logger.warning("清理孤儿文件字节失败，留待下一轮: %s: %s", meta.path, e)
+                continue
             from app.services.content.document_render import clear_render_cache
 
             clear_render_cache(meta.id)
@@ -1067,15 +1476,13 @@ async def reclaim_unsent_attachments(db: AsyncSession, *, now: datetime | None =
 
     removed = 0
     for meta in rows:
-        if meta.physical_key is not None:
-            try:
-                os.remove(disk_path(meta.path))
-            except FileNotFoundError:
-                pass
-            except OSError as e:
-                # 删不掉就留到下一轮：行和字节必须一起走，别留下指着空路径的活行
-                logger.warning(f"回收附件失败，留待下一轮: {meta.path}: {e}")
-                continue
+        await lock_file_paths(db, meta.path)
+        try:
+            await remove_file_bytes_if_last(db, meta)
+        except OSError as e:
+            # 删不掉就留到下一轮：行和字节必须一起走，别留下指着空路径的活行
+            logger.warning(f"回收附件失败，留待下一轮: {meta.path}: {e}")
+            continue
         from app.services.content.document_render import clear_render_cache
 
         clear_render_cache(meta.id)
@@ -1255,6 +1662,8 @@ async def add_file_collaborator(
 ) -> FileCollaborator:
     db = _ensure_repo(db)
     """添加文件协作者（仅 owner 可操作）"""
+    # 存储类型只允许 'ai' | 'user'；human 与 user 是同一类请求方（见 _normalize_collab_type）。
+    collaborator_type = _normalize_collab_type(collaborator_type)
     # 权限检查
     result = await db.execute(
         select(FileMetadata).where(FileMetadata.id == file_id)
@@ -1423,11 +1832,8 @@ async def ai_read_file(db: AsyncSession, agent_id: int, file_path: str) -> str:
     if not os.path.exists(physical_path):
         raise ValueError(f"文件不存在: {file_path}")
 
-    # 检查权限
-    result = await db.execute(
-        select(FileMetadata).where(FileMetadata.path == file_path)
-    )
-    metadata = result.scalar_one_or_none()
+    # 检查权限：按当前版本行判定（包含历史虚拟账号 owner 的存量行）
+    metadata = await _agent_file(db, agent_id, file_path)
     if metadata:
         can_access = await check_file_access(db, metadata.id, "ai", agent_id, "read")
         if not can_access:
@@ -1489,52 +1895,55 @@ async def _adopt_into(
     owner_type: str,
     owner_id: int,
 ) -> dict:
-    """把 src 的字节「收」到 target_rel 名下：硬链接一份 + 新元数据行（唯一入口）
+    """把 src 的字节收到 target_rel 名下：硬链接一份并登记新当前版本（唯一入口）。
 
-    ai_fetch_attachment（收进 AI 自己的空间）与 keep_to_my_files（收进我的文件）除了目标
-    目录之外是同一个动作，所以实现只留这一份：撞名让后缀、配额硬闸、文稿/时长跟着内容走
-    一份快照、硬链接失败时如实退回复制，都在这里。调用方各自只管两件事——「这个文件你有
-    权收吗」和收完记哪笔引用。
+    ai_fetch_attachment 与 keep_to_my_files 共用这一份实现：当前版本判定、撞名让后缀、
+    配额检查、文稿与时长随字节复制、硬链接失败时退回复制。调用方负责权限判断与引用记账。
 
-    硬链接不占第二份磁盘；跨卷或文件系统不支持时复制（`linked=False`，不假装）。
-    目标路径上已经有一行可用时直接复用它（幂等）：同一个按钮点两次不该多出一份配额。
+    硬链接不占第二份磁盘；跨卷或文件系统不支持时复制（linked=False）。目标路径上已有
+    同一占用者、同一份字节的当前行时直接复用（幂等）。目标路径有当前行或磁盘文件被
+    占用时让后缀，不覆盖已有字节。
     """
     db = _ensure_repo(db)
     src_physical = disk_path(src.path)
-    existing = (await db.execute(
-        select(FileMetadata).where(FileMetadata.path == target_rel)
-    )).scalar_one_or_none()
-    # 幂等的判据是**同一份字节**，不是同一个路径：同名文件很常见（私信里的图片大多叫
-    # image.png），只按路径复用会把第二张图认成第一张——调用方拿到的 file_id 与路径都
-    # 指向旧内容，而它无从分辨（图片被换成另一张时，前后两个 file_id 指的是同一行）。
-    # physical_key 非空 ⟺ 这一行的字节确实躺在它的 path 上（见 _claim_bytes），不用碰盘。
-    if (existing is not None and existing.physical_key is not None
-            and _same_bytes(existing, src)):
-        return _adopt_receipt(existing, target_rel, already=True)
+    await lock_file_paths(db, target_rel)
+    any_rows = await current_file_rows_at_path(db, target_rel)
+    own_current = next(
+        (row for row in any_rows
+         if row.owner_type == owner_type and int(row.owner_id) == int(owner_id)),
+        None,
+    )
+    if (own_current is not None and own_current.physical_key is not None
+            and _same_bytes(own_current, src)):
+        return _adopt_receipt(own_current, target_rel, already=True)
 
     if not os.path.isfile(src_physical):
         raise ValueError("原文件已经不在磁盘上了，收不了")
 
-    if existing is not None and int(existing.id) == int(src.id):
+    if own_current is not None and int(own_current.id) == int(src.id):
         # 目标就是它自己（「我的文件」里的文件又点了一次）：行在、字节也在，认下来即可
-        await _claim_bytes(db, existing)
-        return _adopt_receipt(existing, target_rel, already=True)
+        await apply_file_version(db, own_current, previous=None, prepare=None)
+        return _adopt_receipt(own_current, target_rel, already=True)
 
-    # 同名但字节不同，或那行是字节已丢的墓碑：让一个后缀，绝不覆盖盘上已有的东西
-    if existing is not None or os.path.exists(disk_path(target_rel)):
-        target_rel = unique_sibling(target_rel, int(src.id))
+    # 同名但字节不同，或该行已不持有字节：让后缀，不覆盖盘上已有的东西。
+    if any_rows or os.path.exists(disk_path(target_rel)):
+        base_target = target_rel
+        suffix = int(src.id)
+        while True:
+            target_rel = unique_sibling(base_target, suffix)
+            suffix += 1
+            await lock_file_paths(db, target_rel)
+            if (not await current_file_rows_at_path(db, target_rel)
+                    and not os.path.exists(disk_path(target_rel))):
+                break
 
     # 判据是目标路径：写进 users/{uid}/files/ 才查配额，AI 空间与对话目录不查（§6.1）
     await ensure_quota(db, owner_type, int(owner_id), target_rel, int(src.size or 0))
 
-    dst_physical = disk_path(target_rel)
-    os.makedirs(os.path.dirname(dst_physical), exist_ok=True)
-    linked = True
-    try:
-        os.link(src_physical, dst_physical)          # 同一份 inode：不占第二份磁盘
-    except OSError:
-        shutil.copyfile(src_physical, dst_physical)  # 跨卷/不支持硬链接：如实退回复制
-        linked = False
+    content_hash = src.content_hash
+    if not content_hash:
+        with open(src_physical, "rb") as fh:
+            content_hash = hashlib.sha256(fh.read()).hexdigest()
 
     owner = f"{owner_type}:{int(owner_id)}"
     metadata = FileMetadata(
@@ -1543,7 +1952,7 @@ async def _adopt_into(
         owner_id=int(owner_id),
         size=src.size,
         mime_type=src.mime_type,
-        content_hash=src.content_hash,
+        content_hash=content_hash,
         # 文稿与时长是这份内容自己的属性，跟着字节走一份快照：不带的话，收进来的语音／视频
         # 在目标空间里点开就没有文字。原件仍是一份，这边只是当时的拷贝。
         transcript=src.transcript,
@@ -1563,13 +1972,18 @@ async def _adopt_into(
             ],
         },
     )
-    db.add(metadata)
-    await db.flush()
-    await db.refresh(metadata)
-    # 硬链接与复制在物理键上不用分情况：硬链接对着同一个 inode，stat 出来自然相等；退回复制
-    # 时那是新的一片字节，stat 出来自然不同。抄源行的键反而会在复制时出错
-    await _claim_bytes(db, metadata)
-    return _adopt_receipt(metadata, target_rel, already=False, linked=linked)
+    state = {"linked": True}
+
+    def prepare():
+        linked, rollback, finalize = prepare_link_install(target_rel, src_physical)
+        state["linked"] = linked
+        return rollback, finalize
+
+    await apply_file_version(db, metadata, previous=None, prepare=prepare)
+    return _adopt_receipt(
+        metadata, target_rel, already=False, linked=bool(state["linked"]),
+    )
+
 
 
 def _adopt_receipt(metadata: FileMetadata, path: str, *, already: bool,
@@ -1662,6 +2076,7 @@ async def keep_to_my_files(
                 FileMetadata.owner_id == uid,
                 FileMetadata.content_hash == src.content_hash,
                 FileMetadata.path.like(f"{user_space_dir(uid)}/%"),
+                FileMetadata.is_current.is_(True),
                 FileMetadata.physical_key.is_not(None),
             ).limit(1)
         )).scalar_one_or_none()
@@ -1700,13 +2115,9 @@ async def unkeep_from_my_files(
     removed: list[int] = []
     if name:
         exact = f"{user_space_dir(uid)}/{collect_alias(name, src_name)}"
-        row = (await db.execute(
-            select(FileMetadata).where(
-                FileMetadata.owner_type == "human",
-                FileMetadata.owner_id == uid,
-                FileMetadata.path == exact,
-            )
-        )).scalar_one_or_none()
+        row = await current_file_at_path(
+            db, exact, owner_type="human", owner_id=uid,
+        )
         # 同名但内容已被换掉时不删：那已经不是这条消息收藏的那一份
         if row is not None and int(row.id) != int(src.id) and (
             not src.content_hash or row.content_hash == src.content_hash
@@ -1721,6 +2132,7 @@ async def unkeep_from_my_files(
                 FileMetadata.owner_id == uid,
                 FileMetadata.content_hash == src.content_hash,
                 FileMetadata.path.like(f"{user_space_dir(uid)}/%"),
+                FileMetadata.is_current.is_(True),
                 FileMetadata.physical_key.is_not(None),
             )
         )).scalars().all()
@@ -1734,8 +2146,13 @@ async def unkeep_from_my_files(
 
 async def ai_write_file(db: AsyncSession, agent_id: int, file_path: str,
                         content: str, collaboration_mode: str = "solo") -> FileMetadata:
+    """AI 写入文件（创建或覆盖当前版本）。
+
+    工作区文件的覆盖更新当前行本身：file_id、协作者与引用保持不变。同一路径已有其他
+    当前行（旧库缺少唯一约束时的脏数据或历史虚拟账号行）时，这些行降级为历史行。
+    写入经统一版本入口完成：路径锁、原子替换、失败补偿与物理键更新。
+    """
     db = _ensure_repo(db)
-    """AI 写入文件（创建或覆盖）"""
     # agent_id 必须是 agents.id（文件空间 id 的单一口径）。传虚拟账号 users.id 时，同名 id
     # 在 agents 上也存在，文件会落进另一个 AI 的目录、原 AI 自己读不到——存量 data/agents/16/
     # 就是 2026-07 那批这么写出来的（见 docs/dev/id_semantics.md）
@@ -1748,25 +2165,32 @@ async def ai_write_file(db: AsyncSession, agent_id: int, file_path: str,
             raise ValueError(f"未知 AI：{agent_id}（agent_id 须是 agents.id，不是虚拟账号 users.id）")
     file_path = ai_stored_path(agent_id, file_path)
 
-    physical_path = disk_path(file_path)
-    os.makedirs(os.path.dirname(physical_path), exist_ok=True)
-
     content_bytes = content.encode("utf-8")
     content_hash = hashlib.sha256(content_bytes).hexdigest()
+    await lock_file_paths(db, file_path)
 
-    with open(physical_path, "wb") as f:
-        f.write(content_bytes)
-
-    # 查找或创建元数据
-    result = await db.execute(
-        select(FileMetadata).where(FileMetadata.path == file_path)
+    owner_ids = await _agent_owner_ids(db, agent_id)
+    current_rows = await current_file_rows_at_path(db, file_path)
+    other_rows = [
+        row for row in current_rows
+        if row.owner_type != "ai" or int(row.owner_id) not in owner_ids
+    ]
+    if other_rows:
+        raise ValueError("目标路径已被其他文件占用，不能写入")
+    own_rows = [
+        row for row in current_rows
+        if row.owner_type == "ai" and int(row.owner_id) in owner_ids
+    ]
+    metadata = next(
+        (row for row in own_rows if int(row.owner_id) == int(agent_id)),
+        own_rows[0] if own_rows else None,
     )
-    metadata = result.scalar_one_or_none()
+    previous: list[FileMetadata] = [row for row in own_rows if row is not metadata]
 
-    if metadata:
-        # 更新已有文件（覆盖时更新所有权，确保权限一致）
+    if metadata is not None:
+        # 覆盖当前行：保留 file_id、协作模式、协作者与引用。
         metadata.owner_type = "ai"
-        metadata.owner_id = agent_id
+        metadata.owner_id = int(agent_id)
         metadata.size = len(content_bytes)
         metadata.content_hash = content_hash
         # 覆盖写入顺便纠正类型：存量行都是 text/plain，不改的话 svg/png 一直是文件卡片
@@ -1777,17 +2201,11 @@ async def ai_write_file(db: AsyncSession, agent_id: int, file_path: str,
 
         clear_document_cache(metadata)
         metadata.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
-        await _claim_bytes(db, metadata)   # 原地截断覆盖：这条路径的字节现在归这一行
-        await track_file_reference(db, metadata.id, "ai", agent_id, "write")
-        await db.flush()
-        # 通知引用方
-        await notify_file_changed(db, metadata.id, "modified", "ai", agent_id)
     else:
-        # 创建新文件
         metadata = FileMetadata(
             path=file_path,
             owner_type="ai",
-            owner_id=agent_id,
+            owner_id=int(agent_id),
             size=len(content_bytes),
             # 按扩展名登记：写死的 text/plain 会让 svg/png 在聊天里渲染成文件卡片
             mime_type=guess_mime(file_path),
@@ -1802,11 +2220,18 @@ async def ai_write_file(db: AsyncSession, agent_id: int, file_path: str,
                 ],
             },
         )
-        db.add(metadata)
-        await db.flush()
-        await _claim_bytes(db, metadata)   # 新建的行，字节就是刚写的这份
-        await db.refresh(metadata)
-        await track_file_reference(db, metadata.id, "ai", agent_id, "write")
+
+    existed = metadata.id is not None
+    await apply_file_version(
+        db,
+        metadata,
+        previous=previous,
+        prepare=lambda: _prepare_bytes_install(file_path, content_bytes),
+    )
+    await track_file_reference(db, metadata.id, "ai", agent_id, "write")
+    if existed:
+        # 通知引用方
+        await notify_file_changed(db, metadata.id, "modified", "ai", agent_id)
 
     # 知识库：正文就是文件，写完顺手让索引行跟上——这是「AI 编辑自己的知识库」的唯一入口
     await _kb_sync(db, agent_id, "write", file_path, content=content)
@@ -1815,28 +2240,97 @@ async def ai_write_file(db: AsyncSession, agent_id: int, file_path: str,
 
 
 async def ai_move_file(db: AsyncSession, agent_id: int, old_path: str, new_path: str) -> None:
-    db = _ensure_repo(db)
-    """AI 文件换位置 / 改名（同一文件空间内）。
+    """AI 文件换位置或改名（同一文件空间内）。
 
-    files 表的登记行是文件列表与存储占用的唯一来源：只在磁盘上 rename，
-    文件会从 file_list 与存储页里"消失"，所以文件与登记行必须一起挪。
+    files 表的当前行与磁盘文件一起移动；历史行保留在原路径。目标路径已有同一 AI 的
+    当前行时，该行降级为历史行，磁盘文件被覆盖；目标路径被其他占用者作为当前行占用，
+    或磁盘存在未登记文件时拒绝移动。源文件不存在时报错；无登记行的文件只移动磁盘字节。
     """
+    db = _ensure_repo(db)
     old_stored = ai_stored_path(agent_id, old_path)
     new_stored = ai_stored_path(agent_id, new_path)
+    if old_stored == new_stored:
+        return
+    await lock_file_paths(db, old_stored, new_stored)
     old_physical = disk_path(old_stored)
     new_physical = disk_path(new_stored)
-    os.makedirs(os.path.dirname(new_physical), exist_ok=True)
-    if os.path.exists(old_physical):
-        os.rename(old_physical, new_physical)
+    metadata = await _agent_file(db, agent_id, old_stored)
+    if metadata is None:
+        # 未登记文件：只移动磁盘字节，不生成登记行。
+        if os.path.exists(old_physical):
+            if os.path.exists(new_physical):
+                raise ValueError("目标路径已存在文件，不能覆盖")
+            os.makedirs(os.path.dirname(new_physical), exist_ok=True)
+            os.replace(old_physical, new_physical)
+        await _kb_sync(db, agent_id, "move", old_stored, new_stored=new_stored)
+        return
+    if not os.path.isfile(old_physical):
+        raise ValueError("文件不存在")
 
-    result = await db.execute(select(FileMetadata).where(FileMetadata.path == old_stored))
-    metadata = result.scalar_one_or_none()
-    if metadata is not None:
+    owner_ids = await _agent_owner_ids(db, agent_id)
+    source_rows = await current_file_rows_at_path(db, old_stored)
+    source_duplicates = [
+        row for row in source_rows
+        if row.owner_type == "ai" and int(row.owner_id) in owner_ids
+        and int(row.id) != int(metadata.id)
+    ]
+    target_rows = await current_file_rows_at_path(db, new_stored)
+    own_target = [
+        row for row in target_rows
+        if row.owner_type == "ai" and int(row.owner_id) in owner_ids
+        and int(row.id) != int(metadata.id)
+    ]
+    other_target = [
+        row for row in target_rows
+        if row.owner_type != "ai" or int(row.owner_id) not in owner_ids
+    ]
+    if other_target:
+        raise ValueError("目标路径已被其他文件占用，不能移动")
+    if os.path.exists(new_physical) and not own_target:
+        raise ValueError("目标路径已存在未登记的文件，不能覆盖")
+
+    backup_path: str | None = None
+
+    def prepare():
+        nonlocal backup_path
+        os.makedirs(os.path.dirname(new_physical), exist_ok=True)
+        if os.path.exists(new_physical):
+            backup_path = f"{new_physical}.bak-{uuid.uuid4().hex}"
+            try:
+                os.link(new_physical, backup_path)
+            except OSError:
+                shutil.copy2(new_physical, backup_path)
+        os.replace(old_physical, new_physical)
+
+        def rollback():
+            try:
+                if os.path.exists(new_physical):
+                    os.replace(new_physical, old_physical)
+                if backup_path and os.path.exists(backup_path):
+                    os.replace(backup_path, new_physical)
+            except OSError:
+                logger.exception("回滚文件移动失败: %s -> %s", old_physical, new_physical)
+
+        def finalize():
+            if backup_path and os.path.exists(backup_path):
+                try:
+                    os.unlink(backup_path)
+                except OSError:
+                    logger.warning("清理移动备份失败: %s", backup_path, exc_info=True)
+
+        return rollback, finalize
+
+    def mutate():
         metadata.path = new_stored
-        await db.flush()
-        await notify_file_changed(db, metadata.id, "modified", "ai", agent_id)
+        metadata.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
 
+    previous = list(source_duplicates) + list(own_target)
+    await apply_file_version(
+        db, metadata, previous=previous, prepare=prepare, mutate=mutate,
+    )
+    await notify_file_changed(db, metadata.id, "modified", "ai", agent_id)
     await _kb_sync(db, agent_id, "move", old_stored, new_stored=new_stored)
+
 
 
 async def ai_list_files(db: AsyncSession, agent_id: int, path: str = "/") -> list[dict]:
@@ -1850,13 +2344,7 @@ async def ai_list_files(db: AsyncSession, agent_id: int, path: str = "/") -> lis
 async def ai_delete_file(db: AsyncSession, agent_id: int, file_path: str) -> bool:
     db = _ensure_repo(db)
     """AI 删除文件"""
-    result = await db.execute(
-        select(FileMetadata).where(
-            FileMetadata.path == ai_stored_path(agent_id, file_path),
-            FileMetadata.owner_type == "ai", FileMetadata.owner_id == agent_id,
-        )
-    )
-    metadata = result.scalar_one_or_none()
+    metadata = await _agent_file(db, agent_id, ai_stored_path(agent_id, file_path))
     if metadata is None:
         raise ValueError("文件不存在")
 
@@ -1870,17 +2358,11 @@ async def ai_share_file(db: AsyncSession, agent_id: int, file_path: str,
                         target_type: str, target_id: int, role: str = "collaborator") -> dict:
     db = _ensure_repo(db)
     """AI 分享文件给其他 AI 或用户"""
-    result = await db.execute(
-        select(FileMetadata).where(
-            FileMetadata.path == ai_stored_path(agent_id, file_path),
-            FileMetadata.owner_type == "ai", FileMetadata.owner_id == agent_id,
-        )
-    )
-    metadata = result.scalar_one_or_none()
+    metadata = await _agent_file(db, agent_id, ai_stored_path(agent_id, file_path))
     if metadata is None:
         raise ValueError("文件不存在")
 
-    if not (metadata.owner_type == "ai" and metadata.owner_id == agent_id):
+    if not await is_file_owner(db, metadata, "ai", agent_id):
         raise ValueError("仅文件所有者可分享")
 
     # 添加协作者（自动切换协作模式为 shared）

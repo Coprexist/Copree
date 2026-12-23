@@ -57,6 +57,8 @@
 
 - 修复没有入站路由时站内触发的 AI 回复无法确定 QQ 目标群：`group_map` 唯一指向该 Copree 群时按主动消息发送；多个 QQ 群共用一个落点群时仍不猜目标群并通知主人。
 
+- 同一路径存在历史版本行时，`send_file` 按路径发送文件失败：`ai_file()` 用 `scalar_one_or_none()` 按路径取行，同路径新旧两行触发 `Multiple rows were found`。`file_metadata` 新增 `is_current` 当前版本指针与部分唯一索引 `uq_file_metadata_current_path`（迁移 `0165`）；`file_service.current_file_at_path` 成为按路径读取当前版本的唯一入口，`ai_file`、`ai_read_file`、`ai_write_file`、`ai_move_file`、`ai_delete_file`、`ai_share_file`、`_adopt_into`、`unkeep_from_my_files`、`upload_file`、表情登记与 Markdown 导出统一经该入口。写入经目录与路径两级事务咨询锁、保存点、同目录临时文件与 `os.replace` 完成，覆盖时旧当前行降级为历史行并保留，失败时恢复磁盘字节与数据库状态；同一路径跨 owner 共享时只有内容相同才共享字节与物理键。`ai_file` 与 `is_file_owner` 同时匹配 `agents.id` 与虚拟账号 `users.id`；`send_file` 区分磁盘存在但未登记与不在文件空间，不自动登记；删除与回收仅在最后一个持键行删除时移除磁盘文件；`add_file_collaborator` 将 `human` 归一为 `user`。新增 `scripts/verify_file_versions.py` 自检与 `tests/test_file_path_versions.py` 回归测试；`scripts/backfill_physical_key.py` 改为对照磁盘刷新当前版本行物理键并清空历史行键（部署后运行，补齐表情行与跨 owner 共享行的物理键，并刷新数据卷设备号变化导致的旧键）。`file_write` 与 `send_file` 的工具说明补充登记要求。
+
 ### 🔧 变更
 
 - 代理 LLM 的判定提示词按文案规范改写；判定先检查「你：」此前的发言有没有得到回应，再决定是否唤醒本体。

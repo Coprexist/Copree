@@ -59,7 +59,15 @@ class FileMetadata(Base):
     # 硬链接组标识（i:<dev>:<ino>；拿不到 inode 时 f:<源行id>）。同一份物理字节只算一次用量，
     # 删字节前也靠它查同组还有没有活行：ai_fetch_attachment 用 os.link 收附件时会多建一行、
     # size 照抄原件——不按物理键去重就把一份文件算成两份，清掉原件还释放不了磁盘（§5.7）。
+    # 非空表示这一行的字节当前位于它的 path；同一路径跨 owner 共享同一份字节时，多行持同一个键。
     physical_key = Column(String(64), nullable=True)
+
+    # 当前版本指针：同一 (owner_type, owner_id, path) 只有一行为 true。内容变化时旧当前行
+    # 改为 false 并交出 physical_key（保留作旧消息引用的历史行），新行设为 true。
+    # 跨 owner 共享同一路径（如 QQ 入站附件）时各自保留当前行，内容相同时共享 physical_key；
+    # 数据库层由部分唯一索引 uq_file_metadata_current_path 约束。读取入口是
+    # file_service.current_file_at_path；不得按 path 直接 scalar_one_or_none 取行（§5.7.1）。
+    is_current = Column(Boolean, nullable=False, default=True, server_default=text("true"))
 
     # 这行什么时候会被回收（NULL＝不回收）。目前只有「上传了但没发」的附件有值：上传时按
     # 24 小时算，发出时清空——进了消息就不归这条规则管了，清理梯度接手（§3.5）。
@@ -87,6 +95,13 @@ class FileMetadata(Base):
         Index("idx_file_metadata_archive_ref", "archived_to_message_at", "last_referenced_at"),
         # 删字节前查「同一份物理文件还有没有别的活行」
         Index("idx_file_metadata_physical", "physical_key"),
+        # 每个 (owner_type, owner_id, path) 至多一个当前版本（§5.7.1）
+        Index(
+            "uq_file_metadata_current_path", "owner_type", "owner_id", "path",
+            unique=True,
+            postgresql_where=text("is_current"),
+            sqlite_where=text("is_current"),
+        ),
     )
 
 

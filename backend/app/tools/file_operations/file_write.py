@@ -11,7 +11,9 @@ logger = logging.getLogger(__name__)
 class FileWrite(ToolPlugin):
     name = "file_write"
     description = ("在你的文件空间中创建或覆盖一个文件，会自动创建不存在的目录。"
-                   "路径相对你的文件空间根（开头的 / 同义）；此空间即 run_script 的工作目录，两边文件同一。")
+                   "路径相对你的文件空间根（开头的 / 同义）；此空间即 run_script 的工作目录，两边文件同一。"
+                   "file_write 写入的内容会登记为当前版本；用 run_script 直接写入磁盘的文件不会登记，"
+                   "send_file 只发送已登记的文件。")
     segment = "file_operations"
     parameters = {
         "path": {"type": "string", "description": "要写入的文件路径（相对于你的文件空间根目录）"},

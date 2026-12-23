@@ -814,14 +814,20 @@ def take_image_faces(content: str, packs: list[dict[str, Any]]) -> tuple[str, li
 async def emoji_asset_file(db: AsyncSession, face: dict[str, Any]) -> dict[str, Any] | None:
     """表情里的那张图 → 平台文件（落进 data/emoji/<pack>/，硬链接；登记 owner=system）
 
-    为什么登记成平台文件：表情一旦要"发出去"，它就是一张图片附件——站内渲染、QQ 图片消息、
+    为什么登记成平台文件：表情一旦要发出去，它就是一张图片附件——站内渲染、QQ 图片消息、
     历史标记、文件权限都只认附件。不登记就得让每个通道各认一遍表情，那正是要避免的重复。
     同一份物理文件（硬链接），插件目录更新后重新激活即可换成新图。
+    登记经 file_service.apply_file_version 完成：当前版本指针、物理键、失败补偿与历史行
+    降级由统一入口维护。
     """
+    import hashlib
+
     from app.models.file import FileMetadata
-    from app.services.content.file_service import disk_path
+    from app.services.content.file_service import (
+        apply_file_version, attachment_snapshot, current_file_rows_at_path,
+        disk_path, lock_file_paths, prepare_link_install,
+    )
     from app.utils.mime import guess_mime
-    from sqlalchemy import select
 
     pack_id = str(face.get("pack") or "").strip()
     file_name = str(face.get("file") or "").strip()
@@ -829,31 +835,44 @@ async def emoji_asset_file(db: AsyncSession, face: dict[str, Any]) -> dict[str, 
         return None
     manifest = scan_disk().get(pack_id) or {}
     src = emoji_asset_path(manifest, file_name)
-    if src is None:
+    if src is None or not os.path.isfile(src):
         logger.warning(f"表情图不在磁盘上：{pack_id}/{face.get('id')}（{file_name}）")
         return None
     rel = f"{EMOJI_ASSET_DIR}/{pack_id}/{os.path.basename(file_name)}"
     dst = disk_path(rel)
-    if not os.path.isfile(dst):
-        os.makedirs(os.path.dirname(dst), exist_ok=True)
-        try:
-            os.link(src, dst)              # 同一份 inode：不占第二份磁盘
-        except OSError:
-            import shutil
+    await lock_file_paths(db, rel)
+    current_rows = await current_file_rows_at_path(db, rel)
+    if any(row.owner_type != "system" for row in current_rows):
+        logger.warning("表情路径被其他占用者使用，拒绝登记：%s", rel)
+        return None
+    metadata = next(
+        (row for row in current_rows if int(row.owner_id) == 0), None,
+    )
+    previous = [row for row in current_rows if row is not metadata]
+    dst_exists = os.path.isfile(dst)
+    source_for_meta = dst if dst_exists else src
+    with open(source_for_meta, "rb") as fh:
+        content_hash = hashlib.sha256(fh.read()).hexdigest()
+    size = os.path.getsize(source_for_meta)
+    def _link_prepare():
+        _linked, rollback, finalize = prepare_link_install(rel, src)
+        return rollback, finalize
 
-            shutil.copyfile(src, dst)      # 跨卷/不支持硬链接时如实退回复制
-    metadata = (await db.execute(
-        select(FileMetadata).where(FileMetadata.path == rel)
-    )).scalar_one_or_none()
+    prepare = None if dst_exists else _link_prepare
     if metadata is None:
         metadata = FileMetadata(
             path=rel, owner_type="system", owner_id=0,
-            size=os.path.getsize(dst), mime_type=guess_mime(rel),
+            size=size, mime_type=guess_mime(rel), content_hash=content_hash,
             collaboration_mode="open",       # 表情人人可发，权限不按人算
         )
-        db.add(metadata)
-        await db.flush()
-    from app.services.content.file_service import attachment_snapshot
+    else:
+        if not metadata.content_hash:
+            metadata.content_hash = content_hash
+        if not metadata.mime_type:
+            metadata.mime_type = guess_mime(rel)
+        if metadata.size is None:
+            metadata.size = size
+    await apply_file_version(db, metadata, previous=previous, prepare=prepare)
 
     return attachment_snapshot(
         metadata,
@@ -868,6 +887,7 @@ async def emoji_asset_file(db: AsyncSession, face: dict[str, Any]) -> dict[str, 
             "size": emoji_size(face.get("size")),
         },
     )
+
 
 
 async def take_image_emoji_attachments(

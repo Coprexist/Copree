@@ -12,12 +12,13 @@ import re
 import stat
 from urllib.parse import quote
 
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.models.file import FileMetadata
-from app.services.content.file_service import check_file_access, disk_path
+from app.services.content.file_service import (
+    check_file_access, current_file_rows_at_path, disk_path,
+)
 from app.services.content.markdown_docx import (
     MAX_IMAGE_BYTES,
     MAX_IMAGE_COUNT,
@@ -127,17 +128,12 @@ async def resolve_markdown_images(
             continue
         if not physical.startswith(source_dir_physical + os.sep):
             continue
-        row = (
-            await db.execute(
-                select(FileMetadata)
-                .where(FileMetadata.path == rel)
-                .order_by(FileMetadata.id.desc())
-                .limit(1)
-            )
-        ).scalar_one_or_none()
-        if row is None:
-            continue
-        permitted = await check_file_access(db, row.id, "human", user_id, "read")
+        # 同一相对路径可能被多个占用者共享（如 QQ 入站附件）；遍历当前版本行，取第一个可读的行。
+        permitted = None
+        for candidate in await current_file_rows_at_path(db, rel):
+            permitted = await check_file_access(db, candidate.id, "human", user_id, "read")
+            if permitted is not None:
+                break
         if permitted is None:
             continue
         try:

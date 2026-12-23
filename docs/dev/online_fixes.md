@@ -1138,3 +1138,17 @@ effective 快照。后者留下一笔长期代价：新能力要等这个会话 
   **根因**：`FilePreviewModal` 的可预览类型只包含图片、PDF、DOCX、文本、HTML 与音频，`video/*` 没有播放分支。文件本身可播放：id 765 的 `mime_type` 为 `video/mp4`，H.264 High + AAC LC，1280×720，时长 116.6 秒；`GET /fs/download/765` 对 `Range` 请求返回 `206 Partial Content`、`Accept-Ranges: bytes` 与 `Content-Range`，nginx 透传 `Range` 请求头。
   **修法**：`FilePreviewModal.tsx` 增加 `isVideo` 判定与原生 `<video controls playsInline preload="metadata">`，播放地址复用下载接口；加载失败时显示三语说明与下载按钮，切换文件时重置播放失败状态。`utils/mime.ts` 的扩展名兜底补充 `m4v`、`mov`、`ogv`，Agent 详情页删除独立映射并复用 `resolveMimeType`。弹窗在聊天气泡、文件页与 Agent 详情页三处共用，一处改动三处生效。
   **验证**：前端 `tsc` 与全部检查脚本通过；重建并部署前端后，页面引用的资源包含新增文案；经 nginx 请求 `/api/fs/download/765` 带 `Range: bytes=0-1023` 返回 `206` 与 `Content-Range`。无头 Chrome 打开私信会话中的该附件：`<video>` 的 `readyState` 为 4、时长 116.63 秒、画面 1280×720，静音播放 1.8 秒后 `currentTime` 为 1.76 秒，无错误。
+
+## 本轮线上问题修复（2026-12-24：文件同路径多版本导致发送失败）
+
+- **现象**：AI 通过 `send_file` 发送 `agents/78/` 下的视频时返回失败，日志为 `Multiple rows were found for one()`。`file_metadata` 中同一路径 `agents/78/成都一诊_指定五问_3D原理精讲_1080p30_音效_BGM.mp4` 存在两行（旧 768、新 769），删除旧行后发送恢复（新行 769 可发送）。另有两项反馈：文件须有数据库登记记录才能用 `send_file` 发送，只把文件复制到 `agents/78/` 不够；`send_file` 按路径查文件未按 owner 过滤。
+  **根因**：`upload_file` 在内容变化时新建版本行并保留旧行作为旧消息附件的引用目标（§5.7.1），而 `ai_file()` 等按 path 用 `scalar_one_or_none()` 取单行，同路径多行时抛异常；`ai_file` 只按 path 过滤，未限定 AI 归属；只写磁盘的文件没有登记记录，报错与「不在文件空间」混在一起。生产库迁移前为 656 行、66 行无物理键、5 组同占用者多行路径与 3 组跨 owner 共享路径。
+  **修法**：
+  - 新增 `file_metadata.is_current` 当前版本指针与部分唯一索引 `uq_file_metadata_current_path`（迁移 `0165`），同一 `(owner_type, owner_id, path)` 至多一行当前版本；历史行保留并交出 `physical_key`；跨 owner 共享同一路径时各自保留当前行，内容相同时共享物理键（§5.7.2）。
+  - `file_service.current_file_at_path` 与 `current_file_rows_at_path` 成为按路径读取当前版本的唯一入口；`ai_file`、`ai_read_file`、`ai_write_file`、`ai_move_file`、`ai_delete_file`、`ai_share_file`、`_adopt_into`、`unkeep_from_my_files`、`upload_file`、`plugin/catalog.emoji_asset_file`、`markdown_export` 全部改用该入口，消除按 path 的 `scalar_one_or_none`。
+  - 统一写入：目录与路径两级 Postgres 事务咨询锁（`lock_file_paths`）、保存点、同目录临时文件与 `os.replace`、覆盖前硬链接备份与失败补偿；`apply_file_version` 统一处理旧当前行降级、当前行登记、字节安装与物理键认领，数据库唯一约束冲突转换为 `FileVersionConflict`。`upload_file` 对同内容复用或共享、不同内容换名或覆盖（`overwrite=True`）分别处理；`ai_write_file` 更新当前行本身并保留 `file_id`、协作者与引用；`ai_move_file` 移动当前行并降级目标路径的同一 AI 当前行；`ai_share_file` 经当前版本入口并归一 `human → user` 协作者类型。
+  - `ai_file` 按 `owner_type="ai"` 且 `owner_id ∈ {agents.id, 关联虚拟账号 users.id}` 过滤；`is_file_owner` 双向兼容两种身份；`list_files` 同步支持两种身份。
+  - `send_file` 按当前版本取文件；路径不存在时区分「磁盘存在但没有登记」与「不在文件空间里」，未登记只返回说明，不自动登记；工具说明与 `file_write` 说明补充文件须已登记。
+  - 删除与回收（`delete_file`、`reclaim_unsent_attachments`、`cleanup_orphaned_files`）仅在当前行持有物理键且同一路径无其他持键行时删除磁盘文件；历史行不触碰磁盘；孤儿清理只处理带 `orphaned_at` 标记的行，`system:0` 的表情等平台资源不删除。
+  - 新增 `backend/scripts/verify_file_versions.py` 自检；`backend/scripts/backfill_physical_key.py` 改为对照磁盘刷新所有当前行的物理键并清空历史行键；SQLite 桌面版由 `db_migrate.reconcile_file_current_rows` 归一当前行并补建部分唯一索引。
+  **部署与验证**：迁移前备份 `file_metadata` 到 `/tmp/audit/file_metadata_before_0165_20261224.sql`（1,584,209 字节），并在生产库事务内演练迁移 SQL（回滚，结果 627 个当前行、29 个历史行、0 组重复当前行）后重启后端；`alembic_version` 与 `/health` 返回迁移 `0165`。运行回填脚本补齐 29 个当前行物理键（其中 26 个表情行与 3 个跨 owner 共享行），自检发现 451 个旧键的 `st_dev` 为历史数据卷设备号（57/95，当前挂载为 56）；刷新这些键后再次自检退出码 0：当前行 627、历史行 29、当前行有键 619、无键 8（磁盘上已不存在的旧路径）、3 组共享路径各有 2 个当前行且共用 1 个物理键、26 个表情行均有键。只读调用 `current_file_at_path("users/1/chat/image.jpg")` 返回当前行 462；`attachments/qq/1E7965AF...jpg` 的 446/451 两行同为当前行且共用物理键 `i:56:420178691002191641`；`ai_file(78, ...)` 返回当前行 789。新增 `backend/tests/test_file_path_versions.py` 11 项用例；全量后端测试 2645 项通过（含迁移链、源码卫生、文档卫生与 SQLite 自愈）。

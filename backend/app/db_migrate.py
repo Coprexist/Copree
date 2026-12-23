@@ -230,6 +230,55 @@ def sync_sqlite_columns(sync_conn) -> None:
         )
 
 
+def reconcile_file_current_rows(sync_conn) -> None:
+    """SQLite 老库归一文件当前版本行，并补建部分唯一索引（幂等）。
+
+    sync_sqlite_columns 只补列：旧库补上 is_current 后，已有行全部取默认值 true，
+    同一 (owner_type, owner_id, path) 会出现多行当前版本。这里按迁移 0165 的口径
+    每组保留一行（优先 physical_key 非空，其次 id 最大），其余行降级为历史行并
+    交出物理键与文档缓存。部分唯一索引创建失败不阻断启动，记录警告。
+    """
+    table = sync_conn.exec_driver_sql(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='file_metadata'"
+    ).first()
+    if table is None:
+        return
+    columns = {
+        row[1]
+        for row in sync_conn.exec_driver_sql('PRAGMA table_info("file_metadata")').fetchall()
+    }
+    if "is_current" not in columns:
+        return
+    result = sync_conn.exec_driver_sql(
+        """
+        WITH ranked AS (
+            SELECT id,
+                   row_number() OVER (
+                       PARTITION BY owner_type, owner_id, path
+                       ORDER BY CASE WHEN physical_key IS NULL THEN 1 ELSE 0 END, id DESC
+                   ) AS rn
+            FROM file_metadata
+            WHERE is_current = 1
+        )
+        UPDATE file_metadata
+        SET is_current = 0,
+            physical_key = NULL,
+            document_text = NULL,
+            document_meta = NULL
+        WHERE is_current = 1 AND id IN (SELECT id FROM ranked WHERE rn > 1)
+        """
+    )
+    if getattr(result, "rowcount", 0):
+        logger.info("[schema] SQLite 归一当前版本行：降级 %d 行", result.rowcount)
+    try:
+        sync_conn.exec_driver_sql(
+            'CREATE UNIQUE INDEX IF NOT EXISTS "uq_file_metadata_current_path" '
+            'ON "file_metadata" ("owner_type", "owner_id", "path") WHERE "is_current"'
+        )
+    except Exception as exc:
+        logger.warning("[schema] 创建文件当前版本唯一索引失败（不阻断启动）：%s", exc)
+
+
 async def prepare_database(engine) -> None:
     """数据库初始化入口（异步，仅 bootstrap.py 调用）。
 
@@ -270,6 +319,7 @@ async def prepare_database(engine) -> None:
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
             await conn.run_sync(sync_sqlite_columns)
+            await conn.run_sync(reconcile_file_current_rows)
 
     try:
         if await ensure_system_user(engine):

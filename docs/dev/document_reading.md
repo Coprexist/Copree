@@ -52,8 +52,9 @@ flowchart TD
   - 扫描件：`scanned` 为真，正文为空，索引摘要提示用 `attachment_render` 查看页面。
 - `EXTRACTOR_VERSION = 3`；版本变更后旧缓存自动失效并重新抽取。
 - `needs_component` 在组件安装后可再次读取：`document_text_for` 检测到组件已可用时忽略该缓存并重抽。
-- 文件字节被覆盖写入时，`clear_document_cache` 清空两列并删除派生渲染缓存；`_claim_bytes`
-  同步清空同路径旧行；`_adopt_into` 复制两列。写缓存只执行 `flush`，随调用方事务提交。
+- 文件字节被覆盖写入时，`clear_document_cache` 清空两列并删除派生渲染缓存；`claim_file_bytes`
+  同步清空同一 `(owner_type, owner_id, path)` 下旧行的物理键与文档缓存；`_adopt_into` 复制两列。
+  写缓存只执行 `flush`，随调用方事务提交。
 
 ## 3. 限制与降级
 

@@ -293,7 +293,7 @@ ATTACHMENT_TIERS = [
 - stat 不到（文件已不在盘上 / 可移植性受限的文件系统）就留 **NULL**，计量按「自己一组」处理——宁可少去重，也不编一个假键把两份不同文件认成一份；
 - **计量按 `physical_key` 去重**：同一账户内一个物理文件只算一次，记在 id 最小的那行。跨账户的硬链接（AI 把别人的附件抓进自己 inbox）两边各算一份——两份都会出现在各自的文件列表里，合成一份会让其中一栏凭空少一块；
 - **删除/清理前查同组是否还有活行**，有则只断链、不释放字节；
-- 回填：迁移看不到 inode，存量由 `backend/scripts/backfill_physical_key.py` 对着磁盘 stat 一遍（幂等，只处理 NULL 行；同一路径只认 id 最大的那一行）。
+- 回填：迁移看不到 inode，存量由 `backend/scripts/backfill_physical_key.py` 对所有当前版本行（`is_current=true`）stat 补键；同一 (owner_type, owner_id, path) 只保留一个当前版本，历史行不持有 `physical_key`（见 §5.7.2）。
 
 #### 5.7.1 施工时发现的真问题：虚高的主因不是硬链接，是「同路径历史版本」
 
@@ -312,11 +312,49 @@ ATTACHMENT_TIERS = [
 
 结论：**用量虚高 8.6 MB 里，8.0 MB 是"同路径历史版本"而不是硬链接。** 那些行的字节早被覆盖掉了，却还在计费，也还在让"同组还有活行"的判活逻辑误判。
 
-因此写字节的三处（`upload_file`、`ai_write_file`、`ai_fetch_attachment`）统一经 `_claim_bytes(db, metadata)`：把**同一路径其他行的 `physical_key` 清成 NULL**，再把当前行认成该路径的持有者。
+因此写字节的入口统一经 `claim_file_bytes(db, metadata)`：把同一 `(owner_type, owner_id, path)` 下其他行的 `physical_key` 清成 NULL，再把当前行认成该路径的持有者。同一路径跨 owner 共享且 `content_hash` 相同时，各占用者的当前行持有同一个 inode 键；字节被替换后这些行跟随到新键。
 
-**计量口径随之确定**：只算 `physical_key` 非空的行（按 key 去重）。NULL 行代表"这行已经没有字节"，不占空间、也不进清理候选——它们只是历史墓碑。
+**计量口径随之确定**：只算 `is_current=true` 且 `physical_key` 非空的行（按 key 去重）。`physical_key` 为 NULL 的行代表这一行没有字节，不占空间、也不进清理候选；历史行保留作旧消息附件的引用目标。
 
 同一个字段同时解决「计量」和「清理生效」两个问题。
+
+#### 5.7.2 当前版本指针与按路径读取（2026-12-24）
+
+线上反馈：AI 发送文件时 `ai_file()` 按 path 取行使用 `scalar_one_or_none()`，同一路径存在新旧两行时抛 `Multiple rows were found`。根因是按路径寻址与历史版本行并存，读取侧缺少当前版本口径。
+
+模型与约束：
+
+- `file_metadata.is_current` 标记当前版本：同一 `(owner_type, owner_id, path)` 只有一行为 true，由部分唯一索引 `uq_file_metadata_current_path` 约束；
+- `physical_key` 只表达「这一行的字节当前位于它的 path 上」。同一路径跨 owner 共享同一份字节时（QQ 入站附件按内容路径落盘），各占用者的当前行持有同一个 inode 键；
+- 历史行保留（`is_current=false`、`physical_key` 为 NULL），旧消息附件的 `file_id` 继续指向它。旧字节被覆盖后不回取，§12 第 5 条保持。
+
+读取入口：
+
+- `current_file_at_path` 与 `current_file_rows_at_path` 是 file_service 的当前版本读取入口。业务按路径查当前版本必须经这两个入口；`tests/test_file_path_versions.py` 扫描源码，拦截 `select(FileMetadata)` 按 path 直接 `scalar_one_or_none()` 的写法；
+- `ai_file` 先按 `owner_type="ai"` 且 `owner_id` 为 `agents.id` 查询，再按关联虚拟账号 `users.id` 查询存量行；`is_file_owner` 双向兼容两种身份；
+- `list_files` 与 `measure_usage` 过滤 `is_current=true`；`markdown_export` 遍历同一路径的当前版本行并按请求者权限选择可读行。
+
+写入入口：
+
+- 路径锁：`lock_file_paths` 在事务内对所在目录与完整路径加 Postgres 事务级咨询锁（`pg_advisory_xact_lock`），保证同一目录的候选名分配、同一路径的覆盖、移动与删除串行。SQLite 桌面版是单进程本地库，不加锁；
+- 统一版本写入 `apply_file_version`：在同一保存点内先降级旧当前行（`is_current=false`、`physical_key=NULL`、清文档缓存），再登记当前行、安装字节并认领物理键。失败时执行字节补偿并回滚保存点；数据库唯一约束冲突转换为 `FileVersionConflict`；
+- 字节安装使用同目录临时文件与 `os.replace`。覆盖前对原文件建立硬链接备份（失败时复制）；写盘失败、认领失败或保存点失败时恢复备份；保存点提交后清理备份；
+- `upload_file` 同名同内容复用当前行；同名不同内容默认换名；`overwrite=True` 降级同一占用者的当前行并新建当前行；同一路径被其他占用者作为当前行使用时，内容相同共享字节与物理键，内容不同换名（`overwrite=True` 也换名）；
+- `ai_write_file` 覆盖工作区当前行本身，保留 `file_id`、协作者与引用；`ai_move_file` 移动当前行并降级目标路径的同一 AI 当前行，目标路径被其他占用者占用或磁盘存在未登记文件时拒绝；`ai_delete_file`、`ai_share_file`、`ai_read_file` 均经当前版本入口；
+- `emoji_asset_file` 经统一入口登记 `system:0` 的表情文件并补齐物理键；`send_file` 按当前版本发送，区分磁盘存在但未登记与不在文件空间两种失败，不自动登记；
+- 删除路径（`delete_file`、`reclaim_unsent_attachments`、`cleanup_orphaned_files`）经 `remove_file_bytes_if_last`：只有本行持有 `physical_key` 且同一路径没有其他持键行时才删除磁盘文件；历史行不触碰磁盘字节。
+
+迁移与回填：
+
+- 迁移 `0165_file_current_version`：增加 `is_current`（默认 true）；按 `(owner_type, owner_id, path)` 保留一行（优先 `physical_key` 非空，其次 id 最大），其余行降级并清空 `physical_key`、`document_text`、`document_meta`；创建部分唯一索引；
+- 桌面版 SQLite：`sync_sqlite_columns` 补列后由 `db_migrate.reconcile_file_current_rows` 归一当前行并补建部分唯一索引；
+- 迁移前备份 `file_metadata`。迁移后运行 `backend/scripts/backfill_physical_key.py`：对照磁盘刷新所有当前行的物理键（补齐空键，刷新数据卷设备号变化导致的旧键），清空历史行误留的物理键；再运行 `backend/scripts/verify_file_versions.py` 自检：当前版本唯一、历史行无物理键、当前行物理键与磁盘 inode 一致、同一路径当前行内容一致。
+
+边界：
+
+- 写入口在数据库 flush 后替换磁盘文件；调用方事务在函数外回滚时，磁盘字节已替换而数据库回滚，存在不一致窗口。现有调用方在函数成功后提交事务，未引入两阶段提交；
+- 历史行按 `file_id` 仍按路径读取，字节被覆盖后读到当前路径内容，不回取旧版本；
+- 同一路径跨 owner 共享时，删除一个占用者的当前行只删除该行记录；文件在最后一个持键行删除时移除。
 
 ---
 
@@ -544,7 +582,7 @@ ATTACHMENT_TIERS = [
 **已落地（步 1–2）**：
 
 - 迁移 `0120_attachment_lifecycle_fields.py`（四列 + 索引 + 存量回填，含私信附件）；
-- `file_service.physical_key_of` + `_claim_bytes`，接进三处写字节的地方（`upload_file`、`ai_write_file`、`ai_fetch_attachment`）；
+- `file_service.physical_key_of` + `claim_file_bytes`，接进三处写字节的地方（`upload_file`、`ai_write_file`、`ai_fetch_attachment`）；2026-12-24 起认领范围限定在同一 `(owner_type, owner_id, path)` 的当前版本行（§5.7.2）；
 - `track_attachments` 改一条 UPDATE 盖两个时间戳（`archived_to_message_at` 只写第一次、`last_referenced_at` 每次刷新），并收口 `normalize_attachments`（私信的 JSON 字符串也认）；
 - `backend/scripts/backfill_physical_key.py`、`backend/tests/test_attachment_lifecycle.py`（4 例）。
 
@@ -673,7 +711,7 @@ AI 的 20 个语音进 `agents/{id}/voice/`。`attachments/` 里只剩一个 6 �
    `deleted_at`。仍未覆盖的是「同一附件发了两条消息、撤回其中一条」——另一条没有 forward 引用，
    字节会被回收，那条消息的附件变 404。要堵它得扫 `messages.attachments`（跨方言的 JSON 查询），
    有真实案例再说。
-5. **内容寻址存储的引入成本**：§3.4 的版本快照依赖按哈希取字节。现有磁盘布局是路径寻址，要支持多版本需要一层间接。**建议第一版只记哈希、不保证可取旧版本**，等真出现「发送后又编辑」的场景再补。
+5. **旧版本字节的保留**：§3.4 的版本快照依赖按哈希取字节。现有磁盘布局是路径寻址；2026-12-24 增加 `is_current` 当前版本指针后，历史行保留作旧消息附件的引用目标，但字节被覆盖后不回取旧版本。要支持多版本需要内容寻址层，等出现「发送后仍需读取旧版本」的场景再补。
 
 ---
 
