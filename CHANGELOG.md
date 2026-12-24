@@ -79,6 +79,8 @@
 
 - 会话已读状态的纯逻辑集中到 `frontend/src/utils/chatReadState.ts`：消息 id 边界、已读快照解析与覆盖判据、实时消息关系与已读目标合并；`ChatView` 用 `messageIdBounds` 维护分页游标与首屏未读上界，`useChatLists` 用 `findConversation`、`patchConversation` 统一群聊与私信列表项更新。`app/chat/unread.py` 的 `dm_read_state` 与 `group_read_state` 共用快照字段组装。
 
+- 文件预览弹窗的全屏状态、浏览器 Fullscreen API 失败回退、ESC 与卸载清理统一收进 `useElementFullscreen` hook；`utils/fullscreen.ts` 拆出 `enterFullscreen` 与 `exitFullscreen`，`toggleFullscreen` 复用两者。对外行为不变。
+
 ### 🎨 界面与交互
 
 - 「AI 本体设置」弹窗的「更多设置 / 取消 / 保存」操作栏从卡片外的粘附底栏移到卡片内部底部，并使用公共 `DialogFooter`。`Modal` 的 `footer` 槽改为渲染 `DialogFooter`，底部操作条的内边距、安全区、底部圆角与背景只在 `DialogFooter` 定义；`ProviderEditor` 与 `ProfileEditor` 的 footer 去掉重复包裹。

@@ -19,7 +19,7 @@ import {
 } from '../utils/svgRaster'
 import { isSvgAttachment } from '../hooks/useAttachmentUpload'
 import { useImageZoom, ZOOM_MIN, ZOOM_MAX } from '../hooks/useImageZoom'
-import { fullscreenSupported, onFullscreenChange, toggleFullscreen as toggleBrowserFullscreen } from '../utils/fullscreen'
+import { useElementFullscreen } from '../hooks/useElementFullscreen'
 
 // 文件头部动作按钮：桌面端显示胶囊与文字，sm 以下只显示图标。
 // 手机端移除胶囊边框、底色与横向内距，宽高与 .icon-btn-sm 一致（28×32px）。
@@ -79,41 +79,8 @@ export default function FilePreviewModal({ fileId, fileName, fileSize, mimeType,
   const modalRef = useRef<HTMLDivElement>(null)
   const videoRef = useRef<HTMLVideoElement>(null)
 
-  // 全屏优先走浏览器 Fullscreen API；请求被拒绝或环境不支持时退到铺满视口的样式。
-  // 状态以 fullscreenchange 事件为准，按钮不依赖 requestFullscreen 的乐观返回值。
-  const [browserFullscreen, setBrowserFullscreen] = useState(false)
-  const [pseudoFullscreen, setPseudoFullscreen] = useState(false)
-  const enteredFullscreenRef = useRef(false)
-  const isFullscreen = browserFullscreen || pseudoFullscreen
-
-  useEffect(() => onFullscreenChange((on) => {
-    const mine = on && document.fullscreenElement === modalRef.current
-    if (mine) enteredFullscreenRef.current = true
-    else if (!on) enteredFullscreenRef.current = false
-    setBrowserFullscreen(mine)
-  }), [])
-
-  // 卸载时退出本弹窗进入的全屏；其他元素的全屏不动。
-  useEffect(() => () => {
-    if (enteredFullscreenRef.current && document.fullscreenElement) {
-      void document.exitFullscreen().catch(() => {})
-    }
-  }, [])
-
-  // 全屏状态下的 ESC 只退出全屏，不透传给弹窗栈关闭弹窗。
-  useEffect(() => {
-    if (!isFullscreen) return
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
-      e.preventDefault()
-      e.stopImmediatePropagation()
-      if (document.fullscreenElement) void toggleBrowserFullscreen()
-      enteredFullscreenRef.current = false
-      setPseudoFullscreen(false)
-    }
-    window.addEventListener('keydown', onKeyDown, true)
-    return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [isFullscreen])
+  // 全屏：浏览器 Fullscreen API 优先，被拒绝时退到铺满视口的样式；状态、ESC 与卸载清理由 hook 负责。
+  const { isFullscreen, toggle: toggleFullscreen, leave: leaveFullscreen } = useElementFullscreen(modalRef)
 
   // 拖拽缩放 — 跟 sidebar 列表拖拽一个模式：直接根据鼠标实时位置算尺寸
   const resizing = useRef<'e'|'w'|'s'|'n'|'se'|'sw'|'ne'|'nw'|null>(null)
@@ -178,33 +145,6 @@ export default function FilePreviewModal({ fileId, fileName, fileSize, mimeType,
     document.addEventListener('mousemove', doResize)
     document.addEventListener('mouseup', onResizeEnd)
   }, [doResize, onResizeEnd])
-
-  const leaveFullscreen = useCallback(async () => {
-    if (document.fullscreenElement) {
-      try {
-        await toggleBrowserFullscreen()
-      } catch {
-        // 退出失败时仍清掉兜底样式，按钮状态保持可用
-      }
-    }
-    enteredFullscreenRef.current = false
-    setPseudoFullscreen(false)
-  }, [])
-
-  // 全屏切换
-  const toggleFullscreen = useCallback(async () => {
-    if (isFullscreen) {
-      await leaveFullscreen()
-      return
-    }
-    const target = modalRef.current
-    if (target && fullscreenSupported()) {
-      const entered = await toggleBrowserFullscreen(target)
-      if (entered) return
-    }
-    // 嵌入式 iframe 未授权全屏或浏览器拒绝时，至少让预览铺满整个视口。
-    setPseudoFullscreen(true)
-  }, [isFullscreen, leaveFullscreen])
 
   // 优先后端 mimeType，缺失时从文件名扩展名推断
   const resolvedMime = resolveMimeType(fileName, mimeType)
