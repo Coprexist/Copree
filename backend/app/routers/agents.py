@@ -7,6 +7,8 @@ import json
 from sqlalchemy import func
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_db
+from app.repositories.content_repo import ContentRepository
+from app.routers.deps import get_content_repo
 from app.utils.pure.llm_endpoint import thinking_supported_for
 from app.schemas.agent import (
     AgentCreateRequest,
@@ -441,19 +443,28 @@ async def get_agent_overview(
 @router.get("/{agent_id}/api-chain")
 async def get_agent_api_chain(
     agent_id: int,
+    current_user: dict = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
+    content_repo: ContentRepository = Depends(get_content_repo),
     agent=Depends(_require_agent_access),
 ):
     """这个 AI 现在实际打哪条配置，以及前面几档为什么跳过（界面 stepper 的唯一数据源）。
 
     与真实请求共用 resolve_llm —— 显示即实跑，不在路由层另写一套判断。
     账单人按 AI 的主人算：群里谁付费是业务规则，详情页看的是「这个 AI 自己会走哪条」。
+    `logs_available` 表示当前用户能否查看该 AI 的请求日志：管理员始终为 true（走控制台），
+    普通用户沿用对话日志权限（AI 主人、per-AI 开关与全局默认开关）。
     """
     from app.services.agent.api_config_resolver import resolve_llm
+    from app.services.content.conversation_log_service import user_can_view_agent_logs
 
     resolution = await resolve_llm(db, agent)
     payload = resolution.as_dict()
     payload["profile_id"] = getattr(agent, "llm_profile_id", None)
+    payload["logs_available"] = bool(
+        current_user.get("role") == "admin"
+        or await user_can_view_agent_logs(content_repo, agent_id, current_user["user_id"])
+    )
     return payload
 
 

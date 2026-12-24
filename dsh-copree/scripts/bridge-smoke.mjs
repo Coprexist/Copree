@@ -201,8 +201,11 @@ const pluginCtx = guardedCtx({
   sessionController: controller,
   logger: { info: noop },
   effect: () => () => {},
+  agents: { get: (sessionId) => sessionId === 'session-1' ? 'session-1' : undefined },
+  get: (name) => name === 'commands' ? fakeRemoteCommands : undefined,
   inject: (deps, callback) => {
-    if (deps.includes('typertGateway')) callback({ remote: { commands: fakeRemoteCommands } })
+    if (deps.includes('commands')) callback({ commands: fakeRemoteCommands })
+    else if (deps.includes('typertGateway')) callback({ remote: { commands: fakeRemoteCommands } })
     return { dispose: noop }
   },
 }, ['commands', 'typertGateway'])
@@ -318,26 +321,43 @@ await fetch(`${base}/prompt`, {
   method: 'POST', headers: { ...TOKEN, 'content-type': 'application/json' },
   body: JSON.stringify({ text: imageText, sessionId: 'session-1' }),
 })
-const imgPrompt = calls.prompt[calls.prompt.length - 1].content[0].text
+const imgContent = calls.prompt[calls.prompt.length - 1].content
+const imgPrompt = imgContent[0].text
 const savedPath = imgPrompt.trim().split('\n').pop().slice(2)
 check('图片围栏落盘，路径写进会话正文', /\[图片附件\]\n- .*dot\.png$/.test(imgPrompt.trim()), imgPrompt)
 check('base64 与围栏都不进会话正文', !imgPrompt.includes(PNG_B64) && !imgPrompt.includes('copree-attachments'))
 check('落盘文件就是原图字节', existsSync(savedPath) && readFileSync(savedPath).length === Buffer.from(PNG_B64, 'base64').length, savedPath)
 check('人读的图片标记留在正文（气泡据此渲染缩略图）', imgPrompt.includes('[图片 #7: dot.png]'))
+const imgBlock = imgContent[1]
+check('图片围栏同时投递 DSH image 内容块', imgContent.length === 2 && imgBlock?.type === 'image' && imgBlock.mediaType === 'image/png' && imgBlock.data === PNG_B64, JSON.stringify(imgBlock))
+check('image 内容块带显示名', imgBlock?.name === 'dot.png', JSON.stringify(imgBlock))
 
 const onlyImage = await fetch(`${base}/prompt`, {
   method: 'POST', headers: { ...TOKEN, 'content-type': 'application/json' },
   body: JSON.stringify({ sessionId: 'session-1', text: fence([{ name: 'a.png', mime: 'image/png', data: PNG_B64 }]) }),
 })
 check('只带图片、没有文字也不算空消息', onlyImage.status === 200)
+check('只带图片时仍投递 image 内容块', calls.prompt[calls.prompt.length - 1].content.some((block) => block?.type === 'image'), JSON.stringify(calls.prompt[calls.prompt.length - 1].content))
 
 const many = Array.from({ length: 9 }, (_, i) => ({ name: `m${i}.png`, mime: 'image/png', data: PNG_B64 }))
 await fetch(`${base}/prompt`, {
   method: 'POST', headers: { ...TOKEN, 'content-type': 'application/json' },
   body: JSON.stringify({ sessionId: 'session-1', text: fence(many) }),
 })
-const skipText = calls.prompt[calls.prompt.length - 1].content[0].text
+const manyContent = calls.prompt[calls.prompt.length - 1].content
+const skipText = manyContent[0].text
 check('超量图片按张跳过并如实告知', skipText.includes('1 张未能保存'), skipText)
+check('超量图片最多投递 8 个 image 内容块', manyContent.filter((block) => block?.type === 'image').length === 8, String(manyContent.length))
+
+// 非 DSH 支持的图片格式只落盘为文件，仍然把路径写进正文。
+const svgB64 = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>').toString('base64')
+await fetch(`${base}/prompt`, {
+  method: 'POST', headers: { ...TOKEN, 'content-type': 'application/json' },
+  body: JSON.stringify({ sessionId: 'session-1', text: fence([{ name: 'vector.svg', mime: 'image/svg+xml', data: svgB64 }]) }),
+})
+const svgContent = calls.prompt[calls.prompt.length - 1].content
+check('SVG 等非四类图片不投递 image 内容块', svgContent.length === 1 && svgContent[0].type === 'text', JSON.stringify(svgContent.map((block) => block?.type)))
+check('SVG 仍落盘并把路径交给工具', svgContent[0].text.includes('vector.svg'), svgContent[0].text)
 
 // ── 引用回取：正文里没有 base64，字节由插件按 fileId 从 Copree 拉回来落盘 ──
 const pullDir = '/tmp/bridge-smoke-attach'
@@ -350,10 +370,12 @@ await fetch(`${base}/prompt`, {
     attachments: [{ fileId: 42, name: 'pulled.png', mime: 'image/png' }],
   }),
 })
-const pullPrompt = calls.prompt[calls.prompt.length - 1].content[0].text
+const pullContent = calls.prompt[calls.prompt.length - 1].content
+const pullPrompt = pullContent[0].text
 const pulledPath = pullPrompt.trim().split('\n').pop().slice(2)
 check('按 fileId 回取附件并落盘', /\[图片附件\]\n- .*pulled\.png$/.test(pullPrompt.trim()), pullPrompt)
 check('回取的文件字节正确', existsSync(pulledPath) && readFileSync(pulledPath).length === Buffer.from(PNG_B64, 'base64').length, pulledPath)
+check('回取附件同时投递 image 内容块', pullContent.length === 2 && pullContent[1]?.type === 'image' && pullContent[1].mediaType === 'image/png' && pullContent[1].data === PNG_B64, JSON.stringify(pullContent[1]))
 // 落点以会话自己的工作区为准（连图片都该落在会话读得到的目录里，调用方说的 cwd 只是兜底）
 check('回取落在会话工作区的附件目录', pulledPath.startsWith(SMOKE_CWD + '/.copree/attachments/'), pulledPath)
 check('引用路径下正文不含 base64', !pullPrompt.includes('iVBOR'))

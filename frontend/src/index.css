@@ -1431,10 +1431,12 @@ html[data-ui-density="compact"] {
   z-index: 10;
 }
 /* 弹窗/卡片里的头部条：卡片本身是圆角，但没裁切内容，头部这层背景会把上两个角
-   盖成直角（2026-11-22 弹窗截图实测）。只把上两角圆回来，档位跟着卡片走，不写死数值。 */
-.top-bar:first-child {
-  border-start-start-radius: inherit;
-  border-start-end-radius: inherit;
+   盖成直角（2026-11-22 弹窗截图实测）。只把上两角圆回来，档位跟着卡片走，不写死数值。
+   主题 CSS 可把 .top-bar 的圆角改为 0；这里用 !important 固定上两角，避免非经典主题在
+   弹窗顶部露出直角。页面导航顶栏 .top-bar-nav 不在本规则内。 */
+.top-bar:first-child:not(.top-bar-nav) {
+  border-start-start-radius: inherit !important;
+  border-start-end-radius: inherit !important;
 }
 /* 侧栏表面：translucent 是旧版半透明态，用 color-mix 保持与自定义底色一致 */
 .sidebar-surface { background-color: var(--tw-sidebar); }

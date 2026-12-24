@@ -59,6 +59,12 @@ export function createCommandsPort(ctx: CordisLike, options: CommandsPortOptions
   let service: CommandService | undefined
   let state: 'ok' | 'missing' | null = null
 
+  /** 取当前可用的命令服务；未声明 inject 的上下文读取受保护属性会抛错，这里一并兜住。 */
+  const probe = (): any => {
+    try { const viaGet = ctx.get?.('commands'); if (viaGet) return viaGet } catch { /* 退回属性读取 */ }
+    try { return ctx.commands } catch { return undefined }
+  }
+
   const adopt = (candidate: any): void => {
     if (typeof candidate?.list === 'function' && typeof candidate?.execute === 'function') {
       service = candidate as CommandService
@@ -76,7 +82,7 @@ export function createCommandsPort(ctx: CordisLike, options: CommandsPortOptions
     options.log(`dsh-copree: 声明 commands 依赖失败：${String((error as Error)?.message ?? error)}`)
   }
   // 兜底：服务已在同一上下文装配好时直接取（老版本 harness / 早于 inject 回调的时机）
-  adopt(ctx.get?.('commands') ?? ctx.commands)
+  adopt(probe())
 
   const agentOf = (sessionId: string): any => ctx.agents?.get?.(sessionId)
   const note = (): void => {
@@ -89,7 +95,7 @@ export function createCommandsPort(ctx: CordisLike, options: CommandsPortOptions
     get available() {
       if (service === undefined) {
         // 服务可能晚一步就绪：再探一次，避免"页面先问、服务后到"时永久不可用
-        adopt(ctx.get?.('commands') ?? ctx.commands)
+        adopt(probe())
       }
       if (service === undefined) {
         note()

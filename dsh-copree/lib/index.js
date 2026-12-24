@@ -338,6 +338,18 @@ function toRun(settled) {
 function createCommandsPort(ctx, options) {
   let service;
   let state = null;
+  const probe = () => {
+    try {
+      const viaGet = ctx.get?.("commands");
+      if (viaGet) return viaGet;
+    } catch {
+    }
+    try {
+      return ctx.commands;
+    } catch {
+      return void 0;
+    }
+  };
   const adopt = (candidate) => {
     if (typeof candidate?.list === "function" && typeof candidate?.execute === "function") {
       service = candidate;
@@ -352,7 +364,7 @@ function createCommandsPort(ctx, options) {
   } catch (error) {
     options.log(`dsh-copree: \u58F0\u660E commands \u4F9D\u8D56\u5931\u8D25\uFF1A${String(error?.message ?? error)}`);
   }
-  adopt(ctx.get?.("commands") ?? ctx.commands);
+  adopt(probe());
   const agentOf = (sessionId) => ctx.agents?.get?.(sessionId);
   const note = () => {
     if (state === "missing") return;
@@ -362,7 +374,7 @@ function createCommandsPort(ctx, options) {
   return {
     get available() {
       if (service === void 0) {
-        adopt(ctx.get?.("commands") ?? ctx.commands);
+        adopt(probe());
       }
       if (service === void 0) {
         note();
@@ -584,8 +596,25 @@ function splitInlineImages(text) {
 function attachmentDir(cwd) {
   return join2(cwd || tmpdir(), ".copree", "attachments");
 }
+var INLINE_IMAGE_MIMES = /* @__PURE__ */ new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+function normalizeImageMime(mime) {
+  const normalized = String(mime ?? "").split(";", 1)[0].trim().toLowerCase();
+  return normalized === "image/jpg" ? "image/jpeg" : normalized;
+}
+function inlineImageMime(mime) {
+  const normalized = normalizeImageMime(mime);
+  return INLINE_IMAGE_MIMES.has(normalized) ? normalized : void 0;
+}
+function sniffImageMime(buf) {
+  if (buf.length >= 8 && buf[0] === 137 && buf[1] === 80 && buf[2] === 78 && buf[3] === 71) return "image/png";
+  if (buf.length >= 3 && buf[0] === 255 && buf[1] === 216 && buf[2] === 255) return "image/jpeg";
+  if (buf.length >= 6 && buf.subarray(0, 6).toString("ascii").startsWith("GIF8")) return "image/gif";
+  if (buf.length >= 12 && buf.subarray(0, 4).toString("ascii") === "RIFF" && buf.subarray(8, 12).toString("ascii") === "WEBP") return "image/webp";
+  return void 0;
+}
 async function saveInlineImages(images, cwd) {
   const saved = [];
+  const parts = [];
   let skipped = Math.max(0, images.length - MAX_IMAGES_PER_PROMPT);
   const dir = attachmentDir(cwd);
   await mkdir(dir, { recursive: true });
@@ -599,11 +628,14 @@ async function saveInlineImages(images, cwd) {
     const file = join2(dir, `${Date.now()}-${saved.length}-${safe}`);
     await writeFile(file, buf);
     saved.push(file);
+    const mime = inlineImageMime(sniffImageMime(buf) ?? img.mime);
+    if (mime !== void 0) parts.push({ path: file, name: safe, mime, data: buf.toString("base64") });
   }
-  return { saved, skipped };
+  return { saved, skipped, parts };
 }
 async function pullAttachments(refs, cwd, source) {
   const saved = [];
+  const parts = [];
   let skipped = Math.max(0, refs.length - MAX_IMAGES_PER_PROMPT);
   const dir = attachmentDir(cwd);
   await mkdir(dir, { recursive: true });
@@ -631,11 +663,13 @@ async function pullAttachments(refs, cwd, source) {
       const file = join2(dir, `${Date.now()}-${saved.length}-${safe}`);
       await writeFile(file, buf);
       saved.push(file);
+      const mime = inlineImageMime(sniffImageMime(buf) ?? response.headers.get("content-type") ?? ref.mime);
+      if (mime !== void 0) parts.push({ path: file, name: safe, mime, data: buf.toString("base64") });
     } catch {
       skipped += 1;
     }
   }
-  return { saved, skipped };
+  return { saved, skipped, parts };
 }
 function textOf(content) {
   if (!Array.isArray(content)) return "";
@@ -918,10 +952,11 @@ function handle(req, res, controller, options, tools, scopeOf, commands) {
       const sessionId = body.sessionId ? String(body.sessionId) : (await controller.create(body.cwd ? { cwd: String(body.cwd) } : {})).sessionId;
       const refs = Array.isArray(body.attachments) ? body.attachments : [];
       let text = cleaned;
+      const imageParts = [];
       if (images.length > 0 || refs.length > 0) {
         const cwd = await sessionCwd(controller, sessionId, body.cwd ? String(body.cwd) : "");
-        const inline = images.length > 0 ? await saveInlineImages(images, cwd) : { saved: [], skipped: 0 };
-        const pulled = refs.length > 0 ? await pullAttachments(refs, cwd, options) : { saved: [], skipped: 0 };
+        const inline = images.length > 0 ? await saveInlineImages(images, cwd) : { saved: [], skipped: 0, parts: [] };
+        const pulled = refs.length > 0 ? await pullAttachments(refs, cwd, options) : { saved: [], skipped: 0, parts: [] };
         const saved = [...inline.saved, ...pulled.saved];
         const skipped = inline.skipped + pulled.skipped;
         if (saved.length > 0) {
@@ -931,10 +966,23 @@ ${saved.map((p) => `- ${p}`).join("\n")}`].filter(Boolean).join("\n\n");
         if (skipped > 0) {
           text = [text, `[\u56FE\u7247\u9644\u4EF6] \u6709 ${skipped} \u5F20\u672A\u80FD\u4FDD\u5B58\uFF08\u8D85\u51FA\u5927\u5C0F\u6216\u6570\u91CF\u4E0A\u9650\uFF09`].filter(Boolean).join("\n\n");
         }
+        for (const part of [...inline.parts, ...pulled.parts].slice(0, MAX_IMAGES_PER_PROMPT)) {
+          imageParts.push({
+            type: "image",
+            mediaType: part.mime,
+            data: part.data,
+            ...part.name === "" ? {} : { name: part.name }
+          });
+        }
       }
       const mode = body.mode === "steer" ? "steer" : void 0;
       await controller.prompt(
-        { sessionId, content: [{ type: "text", text }], requestId: randomUUID(), ...mode === void 0 ? {} : { mode } },
+        {
+          sessionId,
+          content: [{ type: "text", text }, ...imageParts],
+          requestId: randomUUID(),
+          ...mode === void 0 ? {} : { mode }
+        },
         new AbortController().signal
       );
       return { body: { sessionId } };

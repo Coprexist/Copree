@@ -455,11 +455,13 @@ OAuth/临时令牌、AWS 的静态 AK/SK 与环境变量、profile、IAM 角色�
 > 数据来自 GET /agents/{id}/api-chain（与真实请求共用 resolve_llm，显示即实跑）；列表的
 > 「生效中 / 未生效」徽标与设置页的绑定数浮标在 ProviderCards.tsx，绑定数由
 > /user/api-config/providers 的 used_by / used_by_count 一次查出（LLM 与语音两处都算）。
-> 「请求链路 →」只对管理员显示，跳到 `/console?tab=convlog&agent=<id>` 并定位到该 AI。
+> 「请求链路 →」按角色跳转：管理员跳到 `/admin?tab=convlog&agent=<id>`（控制台对话日志页）；
+> 普通用户在接口返回 `logs_available=true` 时跳到 `/agents/<id>?tab=logs`（该 AI 详情页的日志页签）。
+> 管理员关闭普通用户日志查看权限时，接口返回 `logs_available=false`，普通用户不显示该入口。
 > **设置页的默认配置（2026-11-28 落地）**：不再按 kind 各一行，改为按场景一张卡片——
 > 总开关、有序配置序列、每格子开关与排序、失败红点（见 §3.4、§6.8）。
 > **前端路由与后端接口路径不是一回事**：日志接口本来就叫 `/admin/conversation-log`
-> （`LogBrowser` 的 `basePath`），页面地址却是 `/console?tab=convlog`——把接口路径当页面
+> （`LogBrowser` 的 `basePath`），管理员页面地址是 `/admin?tab=convlog`——把接口路径当页面
 > 地址写，就是 2026-11-26 那个 404 的成因。
 > ② 池节点暂不可点：池还没有独立界面，点了会进死链——等池改配置表（0132）时一起做。
 > **日志里的「这一轮用了哪条配置」**：详情头部显示 `配置：AI 绑定（默认）`，来自
@@ -543,8 +545,8 @@ OAuth/临时令牌、AWS 的静态 AK/SK 与环境变量、profile、IAM 角色�
 stepper 回答的是「**现在**用哪条」，一次性的结论。要看「**刚才那次到底发生了什么**」——完整的 messages、工具调用、token、以及这一轮用的是哪条配置——去对话日志，不在本页另做摘要。
 
 - `ai_conversation_logs` 本来就是「每轮一行」的账，补三列即可（0130）：`api_source`、`api_base_url`、`api_profile_name`（快照字符串，配置档改名或删除后仍能看出当时用的是谁）。
-- stepper 区域右上角一个文字按钮：`请求链路 →`（`openRequestLog`），跳到「对话日志」页并带上 `?agent=<id>`，默认展开该 AI 最新一条记录。
-- **入口按权限出现**：对话日志页由 `conversation_log_config.default_user_log_access` 控制。没有权限的用户看不到这个按钮——不摆一个点进去 403 的入口。
+- stepper 区域右上角一个文字按钮：`请求链路 →`（`openRequestLog`）。管理员跳到控制台「对话日志」页并带上 `?agent=<id>`；普通用户跳到 `/agents/<id>?tab=logs`。两者都定位到该 AI 的日志记录。
+- **入口按权限出现**：`GET /agents/{id}/api-chain` 返回 `logs_available`；普通用户按对话日志权限（AI 主人、per-AI 开关 `user_can_view_logs`、全局默认 `default_user_log_access`）计算，管理员始终为 `true`。普通用户无权限时不显示按钮，避免点进去返回 403。
 - 不额外做「最近一次请求」摘要接口：日志页已有的详情就是完整请求，重复一份只会有第二个真相。
 - 顺带价值：日志按时间排列，能看出「从哪天开始从配置档掉到池里」——这是 stepper 给不了的时间维度。
 

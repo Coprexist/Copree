@@ -16,3 +16,9 @@ export function consoleTab(tab: string, params?: Record<string, string | number>
   for (const [key, value] of Object.entries(params ?? {})) query.set(key, String(value))
   return `${CONSOLE_PATH}?${query.toString()}`
 }
+
+/** AI 详情页的页签地址 */
+export function agentDetailTab(agentId: number | string, tab: string): string {
+  const query = new URLSearchParams({ tab })
+  return `/agents/${agentId}?${query.toString()}`
+}

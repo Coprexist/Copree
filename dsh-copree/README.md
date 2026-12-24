@@ -73,7 +73,9 @@ Copree admin ── /admin/dsh/* ── Copree backend ── /copree-bridge/* �
   `/copree-plugin/*` (self-update), `/copree-bridge/*` (reverse bridge, only while the switch is on)
   and `/copree-consent` (the switch itself).
 - Attachments travel as references: the browser sends `fileId`s, the plugin fetches bytes from
-  `/dsh-bridge/attachment/{fileId}` and drops them into the session workspace, so response bodies stay small.
+  `/dsh-bridge/attachment/{fileId}`, drops them into the session workspace, and delivers supported images
+  as DSH `image` content blocks so the session model sees them directly. SVG and other formats DSH cannot
+  inline are saved to the workspace and referenced by path.
 - Bridge frames for tool calls carry the tool's own declared card (`card`/`title`/`kind`) and, on completion,
   one line per sub-operation, so a PTC `run_code` shows up as several rows on the Copree page.
 
@@ -171,7 +173,7 @@ The Copree repository's frontend checks (`tsc --noEmit`, `node scripts/check-i18
 
 - The Copree-side conversation page is deliberately a **mirror with core features only** (chat, steer,
   approvals, questions, images). Everything else — session management, settings, plugins — stays in the DSH web UI.
-- The bridge relays text and attachment references; it does not reproduce DSH's full UI, so anything a tool
+- The bridge relays text and image attachments; it does not reproduce DSH's full UI, so anything a tool
   renders beyond its declared card is not visible in Copree.
 - With nobody viewing a conversation in Copree, questions and approvals fall back to DSH's own UI; that is the
   designed behaviour, not a lost prompt.

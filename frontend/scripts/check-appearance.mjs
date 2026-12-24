@@ -662,6 +662,10 @@ const defaultStyle = types.disableStylePlugins(switchedSkin)
 same('本地偏好：切回经典主题停用全部主题', defaultStyle.filter((p) => p.category === 'skin' && p.effective).map((p) => p.id), [])
 check('本地偏好：切回经典主题保留其它类别', defaultStyle.find((p) => p.id === 'palette-a').effective === true)
 
+// ── 12. 弹窗头部圆角不被主题 top-bar 覆盖 ──
+const modalTopBarRule = /\.top-bar:first-child:not\(\.top-bar-nav\)\s*\{[^}]*border-start-start-radius:\s*inherit\s*!important[^}]*border-start-end-radius:\s*inherit\s*!important[^}]*\}/.exec(css)
+check('弹窗头部上两角继承卡片圆角且不被主题 top-bar 覆盖', !!modalTopBarRule)
+
 if (bad > 0) {
   console.error('外观断言失败：' + bad + ' 项')
   process.exit(1)

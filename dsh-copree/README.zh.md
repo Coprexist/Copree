@@ -68,7 +68,8 @@ Copree 管理端 ── /admin/dsh/* ── Copree 后端 ── /copree-bridge/
   `/copree-plugin/*`（自更新）、`/copree-bridge/*`（反向桥接，**仅在开关打开时存在**）、
   `/copree-consent`（开关本身）。
 - 附件走引用：浏览器只发 `fileId`，插件到 `/dsh-bridge/attachment/{fileId}` 取字节并落进会话工作区，
-  响应体因此不会被 base64 撑爆。
+  响应体因此不会被 base64 撑爆。图片同时作为 DSH `image` 内容块投递给会话：AI 直接看到图片，
+  也能用工具读取工作区文件；SVG 等 DSH 不支持内联的格式只落盘并在正文给出路径。
 - 工具帧带工具自己声明的卡片（`card`/`title`/`kind`），完成后再带**每个子操作一行**，
   所以 PTC 的 `run_code` 在 Copree 页面上会显示成多行。
 
@@ -164,7 +165,7 @@ node scripts/bridge-smoke.mjs   # 51 条断言：鉴权、会话字段裁剪、p
   作用域调 `list` / `execute`（执行时自带 AbortSignal）。某些 DSH 版本没把该服务暴露给宿主插件时，
   页面会明说「暂不可用」，插件日志给出具体缺什么——而不是假装这条会话没有命令。
   自动压缩不受影响：上下文满了 DSH 自己会压。
-- 桥接只搬文本与附件引用，不复刻 DSH 的完整界面：工具声明卡片之外的渲染内容在 Copree 看不到。
+- 桥接只搬文本与图片附件，不复刻 DSH 的完整界面：工具声明卡片之外的渲染内容在 Copree 看不到。
 - 没人在 Copree 看某条会话时，提问与审批回落 DSH 自带界面——这是设计，不是丢消息。
 - 世界镜像按操作单向：`world_push` / `world_pull` 默认跳过冲突文件并报告，`force` 会覆盖，
   可能丢掉另一侧的改动。

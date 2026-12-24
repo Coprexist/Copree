@@ -62,8 +62,8 @@ const SUMMARY_LIMIT = 400
 
 // ── 图片附件（Copree → DSH 的会话） ──────────────────────────────────────────
 /**
- * 桥接本身只搬文本，图片走的是"前端把图片编码进正文、本插件在落地一刻把它换成文件路径"
- * 的办法：会话里的 AI 用自己的看图工具去读，DSH 的会话记录里也不会留一坨 base64。
+ * 图片先从 Copree 回取并落进会话工作区，再把字节作为 DSH 的 image 内容块投递：
+ * 会话里的 AI 直接看到图片，也能用工具读取工作区文件。旧前端仍可把图片围栏编码进正文；
  * 围栏名与 Copree 前端 `utils/dshAttachments.ts` 成对，改动要一起改。
  */
 const ATTACHMENT_FENCE = 'copree-attachments'
@@ -280,9 +280,47 @@ function attachmentDir(cwd: string): string {
   return join(cwd || tmpdir(), '.copree', 'attachments')
 }
 
-/** 把图片写成文件，返回绝对路径；超限的按张跳过并计数（不静默丢弃） */
-export async function saveInlineImages(images: InlineImage[], cwd: string): Promise<{ saved: string[]; skipped: number }> {
+/** 写入工作区的图片：路径供工具读取，data 供 DSH image 内容块投递。 */
+export interface SavedImage {
+  path: string
+  name: string
+  mime: string
+  data: string
+}
+
+export interface SavedImagesResult {
+  saved: string[]
+  skipped: number
+  /** 可按 DSH image 内容块投递的图片；格式不支持时不进入此列表。 */
+  parts: SavedImage[]
+}
+
+const INLINE_IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif'])
+
+function normalizeImageMime(mime: string | null | undefined): string {
+  const normalized = String(mime ?? '').split(';', 1)[0].trim().toLowerCase()
+  return normalized === 'image/jpg' ? 'image/jpeg' : normalized
+}
+
+/** DSH PromptContentPart 只接受 png / jpeg / webp / gif；其余格式只落盘为文件。 */
+function inlineImageMime(mime: string | null | undefined): string | undefined {
+  const normalized = normalizeImageMime(mime)
+  return INLINE_IMAGE_MIMES.has(normalized) ? normalized : undefined
+}
+
+/** 按文件头判断图片格式；上传元数据缺失或写成 octet-stream 时用它补 MIME。 */
+function sniffImageMime(buf: Buffer): string | undefined {
+  if (buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return 'image/png'
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg'
+  if (buf.length >= 6 && buf.subarray(0, 6).toString('ascii').startsWith('GIF8')) return 'image/gif'
+  if (buf.length >= 12 && buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WEBP') return 'image/webp'
+  return undefined
+}
+
+/** 把图片写成文件，返回绝对路径与可投递的 image 内容；超限的按张跳过并计数（不静默丢弃） */
+export async function saveInlineImages(images: InlineImage[], cwd: string): Promise<SavedImagesResult> {
   const saved: string[] = []
+  const parts: SavedImage[] = []
   let skipped = Math.max(0, images.length - MAX_IMAGES_PER_PROMPT)
   const dir = attachmentDir(cwd)
   await mkdir(dir, { recursive: true })
@@ -294,8 +332,10 @@ export async function saveInlineImages(images: InlineImage[], cwd: string): Prom
     const file = join(dir, `${Date.now()}-${saved.length}-${safe}`)
     await writeFile(file, buf)
     saved.push(file)
+    const mime = inlineImageMime(sniffImageMime(buf) ?? img.mime)
+    if (mime !== undefined) parts.push({ path: file, name: safe, mime, data: buf.toString('base64') })
   }
-  return { saved, skipped }
+  return { saved, skipped, parts }
 }
 
 /** 前端只送引用时的一张附件（正文里因此不再有 base64）。 */
@@ -316,8 +356,9 @@ export async function pullAttachments(
   refs: AttachmentRef[],
   cwd: string,
   source: { backendUrl: string; secret: string },
-): Promise<{ saved: string[]; skipped: number }> {
+): Promise<SavedImagesResult> {
   const saved: string[] = []
+  const parts: SavedImage[] = []
   let skipped = Math.max(0, refs.length - MAX_IMAGES_PER_PROMPT)
   const dir = attachmentDir(cwd)
   await mkdir(dir, { recursive: true })
@@ -336,12 +377,14 @@ export async function pullAttachments(
       const file = join(dir, `${Date.now()}-${saved.length}-${safe}`)
       await writeFile(file, buf)
       saved.push(file)
+      const mime = inlineImageMime(sniffImageMime(buf) ?? response.headers.get('content-type') ?? ref.mime)
+      if (mime !== undefined) parts.push({ path: file, name: safe, mime, data: buf.toString('base64') })
     } catch {
       // 单张取失败不拖垮整条消息：计数后继续，正文里会如实说明
       skipped += 1
     }
   }
-  return { saved, skipped }
+  return { saved, skipped, parts }
 }
 
 /** 从消息 content 里取可见文本（其余块类型不桥接）。 */
@@ -742,11 +785,16 @@ function handle(req: IncomingMessage, res: ServerResponse, controller: SessionCo
       // 桥接依旧只搬文本，DSH 的会话记录里也不会留一坨 base64。
       const refs = Array.isArray(body.attachments) ? (body.attachments as AttachmentRef[]) : []
       let text = cleaned
+      const imageParts: { type: 'image'; mediaType: string; data: string; name?: string }[] = []
       if (images.length > 0 || refs.length > 0) {
         const cwd = await sessionCwd(controller, sessionId, body.cwd ? String(body.cwd) : '')
-        // 两条来源都留：老前端塞围栏、新前端只送引用；落盘后正文只有路径
-        const inline = images.length > 0 ? await saveInlineImages(images, cwd) : { saved: [], skipped: 0 }
-        const pulled = refs.length > 0 ? await pullAttachments(refs, cwd, options) : { saved: [], skipped: 0 }
+        // 两条来源都留：老前端塞围栏、新前端只送引用；落盘后正文只有路径。
+        const inline = images.length > 0
+          ? await saveInlineImages(images, cwd)
+          : { saved: [], skipped: 0, parts: [] }
+        const pulled = refs.length > 0
+          ? await pullAttachments(refs, cwd, options)
+          : { saved: [], skipped: 0, parts: [] }
         const saved = [...inline.saved, ...pulled.saved]
         const skipped = inline.skipped + pulled.skipped
         if (saved.length > 0) {
@@ -755,6 +803,14 @@ function handle(req: IncomingMessage, res: ServerResponse, controller: SessionCo
         if (skipped > 0) {
           text = [text, `[图片附件] 有 ${skipped} 张未能保存（超出大小或数量上限）`].filter(Boolean).join('\n\n')
         }
+        for (const part of [...inline.parts, ...pulled.parts].slice(0, MAX_IMAGES_PER_PROMPT)) {
+          imageParts.push({
+            type: 'image',
+            mediaType: part.mime,
+            data: part.data,
+            ...(part.name === '' ? {} : { name: part.name }),
+          })
+        }
       }
       // mode='steer'：DSH 原生语义是「插到最近一个步骤边界」——正在跑工具时消息当场
       // 进它的下一步，空闲时等同开新一轮（见 dsh-agent 的 steer 文档），前端因此不必自己排队。
@@ -762,7 +818,12 @@ function handle(req: IncomingMessage, res: ServerResponse, controller: SessionCo
       // DSH 的 prompt(request, signal) 会对 signal 立即 throwIfAborted：必须给一个
       // （本请求不接受取消，所以给一个永不过期的新 signal，语义就是「跑完为止」）。
       await controller.prompt(
-        { sessionId, content: [{ type: 'text', text }], requestId: randomUUID(), ...(mode === undefined ? {} : { mode }) },
+        {
+          sessionId,
+          content: [{ type: 'text', text }, ...imageParts],
+          requestId: randomUUID(),
+          ...(mode === undefined ? {} : { mode }),
+        },
         new AbortController().signal,
       )
       return { body: { sessionId } }

@@ -10,7 +10,7 @@
  * 出口有两个入口、分处两个组件，把弹窗状态挂在页面上就变成"两个各自的状态"。
  */
 import { useEffect, useState } from 'react'
-import { ArrowUpRight, Check, Copy, Github, MessagesSquare } from 'lucide-react'
+import { ArrowUpRight, Bug, Check, Copy, MessagesSquare } from 'lucide-react'
 import Modal from './ui/Modal'
 import { useT } from '../i18n/I18nContext'
 import { COMMUNITY_QQ_GROUP, ISSUES_URL } from '../constants'
@@ -66,7 +66,7 @@ export default function FeedbackDialog({ open, onClose }: { open: boolean; onClo
           className="card card-interactive flex items-start gap-3 p-3 group"
         >
           <span className="w-9 h-9 rounded-card bg-primary-500/10 text-primary-400 grid place-items-center shrink-0">
-            <Github size={17} />
+            <Bug size={17} />
           </span>
           <span className="min-w-0 flex-1">
             <span className="flex items-center gap-1.5 text-sm font-medium">

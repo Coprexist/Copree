@@ -13,7 +13,7 @@ import { useNavigate } from 'react-router-dom'
 import { api } from '../../api/client'
 import { useAuth } from '../../context/AuthContext'
 import { useT } from '../../i18n/I18nContext'
-import { consoleTab } from '../../utils/routes'
+import { agentDetailTab, consoleTab } from '../../utils/routes'
 import { Button } from '../ui'
 
 interface ChainStep {
@@ -32,6 +32,8 @@ export interface ApiChain {
   missing_reason: string
   chain: ChainStep[]
   profile_id: number | null
+  /** 当前用户能否查看这个 AI 的请求日志；管理员始终为 true。 */
+  logs_available?: boolean
 }
 
 const LEVELS = ['bound', 'pool', 'default', 'fail'] as const
@@ -90,6 +92,11 @@ export default function RuntimeChain({
     : level === 'pool' ? t('apiConfig:runtimeLevelPool')
     : level === 'default' ? t('apiConfig:runtimeLevelDefault')
     : t('apiConfig:runtimeLevelFail')
+  // 管理员跳控制台对话日志页；普通用户跳 AI 详情页的日志页签。管理员关闭普通用户
+  // 查看日志时，普通用户不再看到入口，避免跳进 403 页面。
+  const logTarget = user?.role === 'admin'
+    ? consoleTab('convlog', { agent: agentId })
+    : data.logs_available === true ? agentDetailTab(agentId, 'logs') : null
   // 第二行：命中给「配置名」，跳过给原因；④ 只报结论
   const sub = (level: string, step: ChainStep | undefined) => {
     if (level === 'fail') {
@@ -103,9 +110,9 @@ export default function RuntimeChain({
     <section className="space-y-1.5">
       <div className="flex items-center gap-2">
         <h4 className="text-xs font-semibold text-textPrimary">{t('apiConfig:runtimeChainTitle')}</h4>
-        {user?.role === 'admin' && (
+        {logTarget !== null && (
           <Button variant="ghost" size="sm" className="ml-auto"
-            onClick={() => navigate(consoleTab('convlog', { agent: agentId }))}>
+            onClick={() => navigate(logTarget)}>
             {t('apiConfig:openRequestLog')} →
           </Button>
         )}

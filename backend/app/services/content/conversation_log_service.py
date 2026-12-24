@@ -412,7 +412,7 @@ async def get_agent_logs(
     管理员不受它限制——保留策略本身已经封过顶，再叠一道只会让分组看起来残缺。
     """
     if not is_admin:
-        if not await _user_can_view_agent_logs(content_repo, agent_id, user_id):
+        if not await user_can_view_agent_logs(content_repo, agent_id, user_id):
             raise ValueError("无权查看此 AI 的对话日志")
 
     result = await content_repo.execute(
@@ -447,7 +447,7 @@ async def get_log_detail(
         return None
 
     if not is_admin:
-        if not await _user_can_view_agent_logs(content_repo, log.agent_id, user_id):
+        if not await user_can_view_agent_logs(content_repo, log.agent_id, user_id):
             raise ValueError("无权查看此对话日志")
 
     detail = _log_to_detail(log)
@@ -474,7 +474,7 @@ async def get_log_delta(
     log = result.scalar_one_or_none()
     if log is None:
         return None
-    if not is_admin and not await _user_can_view_agent_logs(content_repo, log.agent_id, user_id):
+    if not is_admin and not await user_can_view_agent_logs(content_repo, log.agent_id, user_id):
         raise ValueError("无权查看此对话日志")
 
     no_delta = {"prev_log_id": None, "ops": [], "added_count": 0, "removed_count": 0, "shared_count": 0}
@@ -858,7 +858,7 @@ async def get_admin_users_token_summary(
 
 # ── 权限 ──
 
-async def _user_can_view_agent_logs(content_repo: ContentRepository, agent_id: int, user_id: int | None) -> bool:
+async def user_can_view_agent_logs(content_repo: ContentRepository, agent_id: int, user_id: int | None) -> bool:
     """检查用户是否可以查看某 AI 的对话日志"""
     if user_id is None:
         return False
