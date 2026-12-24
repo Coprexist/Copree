@@ -369,6 +369,7 @@ async def serve_avatar(filename: str, thumb: bool = Query(False)):
 async def download_file(
     file_id: int,
     format: str | None = Query(None, description="转换格式：docx 表示把 Markdown 文件实时转换为 Word 下载"),
+    inline: bool = Query(False, description="PDF 以 inline 方式返回，供预览弹窗的 iframe 渲染"),
     current_user: dict = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -425,10 +426,18 @@ async def download_file(
     # 追踪引用
     await track_file_reference(db, file_id, "human", current_user["user_id"], "read")
 
+    # 预览弹窗的 iframe 依赖 Content-Disposition: inline。inline 只对 PDF 开放：
+    # 其他类型若以 inline 返回，同源 HTML 会在浏览器里直接以站点身份执行。
+    media_type = metadata.mime_type or "application/octet-stream"
+    is_pdf = str(metadata.path or "").lower().endswith(".pdf") or media_type.lower() == "application/pdf"
+    if is_pdf:
+        # 历史行可能把 PDF 登记为 application/octet-stream 或 text/plain；按扩展名纠正为 PDF。
+        media_type = "application/pdf"
     return FileResponse(
         physical_path,
-        media_type=metadata.mime_type or "application/octet-stream",
+        media_type=media_type,
         filename=os.path.basename(metadata.path),
+        content_disposition_type="inline" if (inline and is_pdf) else "attachment",
     )
 
 

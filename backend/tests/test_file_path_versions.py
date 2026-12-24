@@ -16,6 +16,10 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
+# 在 monkeypatch settings.data_dir 之前固定 app.paths 的数据根：paths 在导入时解析一次，
+# 若首次导入发生在临时目录生效期间，后续依赖 DATA_DIR 的用例会与本文件互相干扰。
+import app.paths  # noqa: F401
+
 pytestmark = pytest.mark.anyio
 
 AGENT, AGENT_USER, HUMAN, HUMAN2 = 49, 120, 1, 2
@@ -482,3 +486,50 @@ async def test_cleanup_orphaned_files_skips_platform_rows(migrated_db, tmp_path,
     assert "emoji/demo/a.png" in paths, "平台表情行没有 orphaned_at，不进入清理"
     assert "users/1/chat/orphan.png" not in paths
 
+
+async def test_pdf_download_inline_header(migrated_db, tmp_path, monkeypatch):
+    """PDF 预览使用 inline 返回；其他类型即使带 inline 参数也保持 attachment。"""
+    import httpx
+
+    from app.config import settings
+    from app.database import async_session
+    from app.main import app
+    from app.services.content import file_service
+    from app.utils.auth import create_access_token
+
+    monkeypatch.setattr(settings, "data_dir", str(tmp_path))
+    async with async_session() as db:
+        await _seed(db)
+        pdf = await file_service.upload_file(
+            db, "users/1/chat/", "preview.pdf", b"%PDF-1.4\n%%EOF\n", "application/pdf",
+            "human", HUMAN,
+        )
+        legacy_pdf = await file_service.upload_file(
+            db, "users/1/chat/", "legacy.pdf", b"%PDF-1.4\n%%EOF\n",
+            "application/octet-stream", "human", HUMAN,
+        )
+        html = await file_service.upload_file(
+            db, "users/1/chat/", "note.html", b"<script>alert(1)</script>",
+            "text/html", "human", HUMAN,
+        )
+        await db.commit()
+
+    token = create_access_token({"user_id": HUMAN, "username": "主人", "role": "user"})
+    headers = {"Authorization": f"Bearer {token}"}
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        attachment = await client.get(f"/fs/download/{pdf.id}", headers=headers)
+        inline = await client.get(f"/fs/download/{pdf.id}", params={"inline": "1"}, headers=headers)
+        legacy = await client.get(f"/fs/download/{legacy_pdf.id}", params={"inline": "1"}, headers=headers)
+        html_inline = await client.get(f"/fs/download/{html.id}", params={"inline": "1"}, headers=headers)
+
+    assert attachment.status_code == 200
+    assert attachment.headers["content-disposition"].startswith("attachment")
+    assert inline.status_code == 200
+    assert inline.headers["content-disposition"].startswith("inline")
+    assert inline.headers["content-type"].startswith("application/pdf")
+    assert legacy.status_code == 200
+    assert legacy.headers["content-disposition"].startswith("inline")
+    assert legacy.headers["content-type"].startswith("application/pdf"), "按扩展名纠正存量 PDF 类型"
+    assert html_inline.status_code == 200
+    assert html_inline.headers["content-disposition"].startswith("attachment"), "inline 只对 PDF 开放"

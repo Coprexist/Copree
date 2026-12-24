@@ -42,9 +42,12 @@ export function getApiBaseUrl(): string {
 }
 
 /**
- * 附件下载地址。<img>/<a> 带不上 Authorization 头，token 只能走 query；
+ * 附件下载地址。<img>/<a>/<iframe> 带不上 Authorization 头，token 只能走 query；
  * 嵌入模式与桌面端的 base 差异也在这里收敛，组件里不再手拼 /api。
+ * inline=true 时后端对 PDF 返回 Content-Disposition: inline，供预览 iframe 渲染；
+ * 下载动作不传该参数，仍返回 attachment。
  */
-export function fileDownloadUrl(fileId: number): string {
-  return `${getApiBaseUrl()}/fs/download/${fileId}?token=${getAccessToken() || ''}`
+export function fileDownloadUrl(fileId: number, options: { inline?: boolean } = {}): string {
+  const inlineParam = options.inline ? '&inline=1' : ''
+  return `${getApiBaseUrl()}/fs/download/${fileId}?token=${getAccessToken() || ''}${inlineParam}`
 }

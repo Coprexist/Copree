@@ -19,6 +19,7 @@ import {
 } from '../utils/svgRaster'
 import { isSvgAttachment } from '../hooks/useAttachmentUpload'
 import { useImageZoom, ZOOM_MIN, ZOOM_MAX } from '../hooks/useImageZoom'
+import { fullscreenSupported, onFullscreenChange, toggleFullscreen as toggleBrowserFullscreen } from '../utils/fullscreen'
 
 // 文件头部动作按钮：桌面端显示胶囊与文字，sm 以下只显示图标。
 // 手机端移除胶囊边框、底色与横向内距，宽高与 .icon-btn-sm 一致（28×32px）。
@@ -61,6 +62,8 @@ export default function FilePreviewModal({ fileId, fileName, fileSize, mimeType,
   // 富文本（md/html/代码）渲染 ↔ 原文切换：看渲染效果或源码
 
   const dlUrl = src ?? (fileId != null ? fileDownloadUrl(fileId) : '')
+  // PDF 在 iframe 中渲染依赖 inline；下载按钮继续使用 attachment 地址。
+  const pdfUrl = src ?? (fileId != null ? fileDownloadUrl(fileId, { inline: true }) : '')
 
   // 换了一份文件，上一份的状态不能带过来：收进我的文件、下载错误与视频播放失败都按新文件重新开始
   useEffect(() => {
@@ -73,8 +76,43 @@ export default function FilePreviewModal({ fileId, fileName, fileSize, mimeType,
   // 模态框尺寸状态
   const [modalWidth, setModalWidth] = useState<number | null>(null)
   const [modalHeight, setModalHeight] = useState<number | null>(null)
-  const [isFullscreen, setIsFullscreen] = useState(false)
   const modalRef = useRef<HTMLDivElement>(null)
+
+  // 全屏优先走浏览器 Fullscreen API；请求被拒绝或环境不支持时退到铺满视口的样式。
+  // 状态以 fullscreenchange 事件为准，按钮不依赖 requestFullscreen 的乐观返回值。
+  const [browserFullscreen, setBrowserFullscreen] = useState(false)
+  const [pseudoFullscreen, setPseudoFullscreen] = useState(false)
+  const enteredFullscreenRef = useRef(false)
+  const isFullscreen = browserFullscreen || pseudoFullscreen
+
+  useEffect(() => onFullscreenChange((on) => {
+    const mine = on && document.fullscreenElement === modalRef.current
+    if (mine) enteredFullscreenRef.current = true
+    else if (!on) enteredFullscreenRef.current = false
+    setBrowserFullscreen(mine)
+  }), [])
+
+  // 卸载时退出本弹窗进入的全屏；其他元素的全屏不动。
+  useEffect(() => () => {
+    if (enteredFullscreenRef.current && document.fullscreenElement) {
+      void document.exitFullscreen().catch(() => {})
+    }
+  }, [])
+
+  // 全屏状态下的 ESC 只退出全屏，不透传给弹窗栈关闭弹窗。
+  useEffect(() => {
+    if (!isFullscreen) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      if (document.fullscreenElement) void toggleBrowserFullscreen()
+      enteredFullscreenRef.current = false
+      setPseudoFullscreen(false)
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [isFullscreen])
 
   // 拖拽缩放 — 跟 sidebar 列表拖拽一个模式：直接根据鼠标实时位置算尺寸
   const resizing = useRef<'e'|'w'|'s'|'n'|'se'|'sw'|'ne'|'nw'|null>(null)
@@ -140,10 +178,32 @@ export default function FilePreviewModal({ fileId, fileName, fileSize, mimeType,
     document.addEventListener('mouseup', onResizeEnd)
   }, [doResize, onResizeEnd])
 
-  // 全屏切换
-  const toggleFullscreen = useCallback(() => {
-    setIsFullscreen((prev) => !prev)
+  const leaveFullscreen = useCallback(async () => {
+    if (document.fullscreenElement) {
+      try {
+        await toggleBrowserFullscreen()
+      } catch {
+        // 退出失败时仍清掉兜底样式，按钮状态保持可用
+      }
+    }
+    enteredFullscreenRef.current = false
+    setPseudoFullscreen(false)
   }, [])
+
+  // 全屏切换
+  const toggleFullscreen = useCallback(async () => {
+    if (isFullscreen) {
+      await leaveFullscreen()
+      return
+    }
+    const target = modalRef.current
+    if (target && fullscreenSupported()) {
+      const entered = await toggleBrowserFullscreen(target)
+      if (entered) return
+    }
+    // 嵌入式 iframe 未授权全屏或浏览器拒绝时，至少让预览铺满整个视口。
+    setPseudoFullscreen(true)
+  }, [isFullscreen, leaveFullscreen])
 
   // 优先后端 mimeType，缺失时从文件名扩展名推断
   const resolvedMime = resolveMimeType(fileName, mimeType)
@@ -288,6 +348,7 @@ export default function FilePreviewModal({ fileId, fileName, fileSize, mimeType,
 
   /** 打开导出弹窗：读一次文本并量出原图尺寸，之后改尺寸不再重复取文件 */
   const openPngDialog = useCallback(async () => {
+    if (isFullscreen) await leaveFullscreen()
     setDlMenu(false)
     setPngError('')
     setPngOpen(true)
@@ -304,7 +365,7 @@ export default function FilePreviewModal({ fileId, fileName, fileSize, mimeType,
     } finally {
       setLoadingSvg(false)
     }
-  }, [dlUrl, svgSource, t])
+  }, [dlUrl, svgSource, t, isFullscreen, leaveFullscreen])
 
   const exportPng = useCallback(async () => {
     if (!svgSource || !sideOk || exportingPng) return
@@ -324,15 +385,13 @@ export default function FilePreviewModal({ fileId, fileName, fileSize, mimeType,
   const defaultWidth = 'md:w-[800px]'
   const defaultHeight = 'md:max-h-[85vh]'
   const sizeStyle: React.CSSProperties = {}
-  if (isFullscreen) {
-    // 全屏模式：撑满
-  } else {
+  if (!isFullscreen) {
     if (modalWidth !== null) sizeStyle.width = modalWidth
     if (modalHeight !== null) sizeStyle.maxHeight = modalHeight
   }
 
   const headerBar = (
-    <div className="top-bar flex flex-wrap items-center gap-x-2 gap-y-1.5 sm:flex-nowrap sm:gap-3 px-3 sm:px-4 py-1.5 sm:py-0 min-h-14 sm:h-14 shrink-0 rounded-t-2xl">
+    <div className={`top-bar flex flex-wrap items-center gap-x-2 gap-y-1.5 sm:flex-nowrap sm:gap-3 px-3 sm:px-4 py-1.5 sm:py-0 min-h-14 sm:h-14 shrink-0 ${isFullscreen ? '' : 'rounded-t-2xl'}`}>
       <button
         onClick={onClose}
         className="icon-btn-sm -ml-1 text-textSecondary"
@@ -419,7 +478,7 @@ export default function FilePreviewModal({ fileId, fileName, fileSize, mimeType,
           显示与否交给外层 span：.btn 自带的 display 会盖掉按钮上的 hidden */}
       <span className="hidden md:inline-flex">
         <button
-          onClick={toggleFullscreen}
+          onClick={() => void toggleFullscreen()}
           className="btn btn-xs btn-outline shrink-0"
           title={isFullscreen ? t('common:exitFullscreen') : t('common:fullscreen')}
         >
@@ -448,7 +507,10 @@ export default function FilePreviewModal({ fileId, fileName, fileSize, mimeType,
       )}
 
       <button
-        onClick={() => setForwardFile({ file_id: fileId ?? 0, name: fileName, size: fileSize, mime_type: mimeType })}
+        onClick={() => {
+          if (isFullscreen) void leaveFullscreen()
+          setForwardFile({ file_id: fileId ?? 0, name: fileName, size: fileSize, mime_type: mimeType })
+        }}
         className={`btn btn-xs btn-outline shrink-0 ${HEADER_ACTION_MOBILE}`}
         title={t('forward:send')}
       >
@@ -510,11 +572,16 @@ export default function FilePreviewModal({ fileId, fileName, fileSize, mimeType,
 
   return (
     <>
-      <Dialog onClose={() =>  { if (!wasResizing.current) onClose() } } className="flex items-center justify-center p-0 md:p-6">
+      <Dialog
+        onClose={() => { if (!wasResizing.current) onClose() }}
+        className={isFullscreen ? 'flex items-stretch justify-center p-0' : 'flex items-center justify-center p-0 md:p-6'}
+        backdrop={isFullscreen ? 'bg-canvas' : 'bg-black/60'}
+      >
         <div
           ref={modalRef}
-          className={`bg-surface border border-border md:rounded-dialog elev-2xl  flex flex-col relative
-                        ${isFullscreen ? 'w-full h-full md:w-full md:h-full md:max-h-full' : 'w-full h-full ' + defaultWidth + ' ' + defaultHeight}`}
+          className={`bg-surface flex flex-col relative ${isFullscreen
+            ? 'w-full h-full max-w-none max-h-none rounded-none border-0'
+            : 'border border-border md:rounded-dialog elev-2xl w-full h-full ' + defaultWidth + ' ' + defaultHeight}`}
           style={sizeStyle}
           onClick={(e) => e.stopPropagation()}
         >
@@ -531,7 +598,7 @@ export default function FilePreviewModal({ fileId, fileName, fileSize, mimeType,
           {/* 内容区 —— 滚动只在这一层：文字类分支（Markdown / docx / 源码）都不自己写滚动条，
               免得像之前那样漏掉一支就整块滚不动。图片与 iframe 是例外：图片靠 scale 缩放、
               布局尺寸不变，溢出得由它自己那个容器接；iframe 则要撑满、由内部自己滚。 */}
-          <div className="flex-1 min-h-0 overflow-auto bg-canvas md:rounded-b-2xl">
+          <div className={`flex-1 min-h-0 overflow-auto bg-canvas ${isFullscreen ? '' : 'md:rounded-b-2xl'}`}>
             {!previewable ? (
               /* 通用文件卡：所有没有专属预览样式的类型（exe、压缩包等）共用这一种，
                  不再点击即静默下载；卡上的下载按钮与头部按钮是同一动作 */
@@ -628,7 +695,7 @@ export default function FilePreviewModal({ fileId, fileName, fileSize, mimeType,
               )
             ) : isPDF || (isHtml && content && !showSource) ? (
               <iframe
-                src={isPDF ? dlUrl : undefined}
+                src={isPDF ? pdfUrl : undefined}
                 srcDoc={isHtml ? buildPreviewDocument(content ?? '') : undefined}
                 className="w-full h-full flex-1 border-0 bg-white overflow-auto"
                 title={fileName}
