@@ -751,7 +751,7 @@ var Landings = class {
     if (this.options.workspaceMode === "default") {
       const cwd = this.options.defaultCwd;
       const resolve = this.options.registry.resolveByPath;
-      const existing = resolve === void 0 ? void 0 : await resolve(cwd).catch(() => void 0);
+      const existing = resolve === void 0 ? void 0 : await resolve.call(this.options.registry, cwd).catch(() => void 0);
       if (existing !== void 0) {
         this.workspace = existing;
         this.options.log(`\u590D\u7528\u5DF2\u6709\u5DE5\u4F5C\u533A\uFF1A${existing.title}\uFF08${existing.path}\uFF09`);
@@ -839,7 +839,7 @@ var Landings = class {
     try {
       const lookup = this.options.registry.resolveByPath;
       if (lookup === void 0) return;
-      const workspace = await lookup(bound.path);
+      const workspace = await lookup.call(this.options.registry, bound.path);
       if (workspace === void 0) return;
       await this.adoptWorkspaceTitle(workspace, this.workspaceLabel());
       await this.repairWorkspaceSessions(workspace);

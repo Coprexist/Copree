@@ -492,11 +492,16 @@ test('启动时只给空标题工作区补 AI 名，自定义标题保持不变'
       memory: 'platform',
       workspace: { id: 'w-old', path },
     })
-    const landings = new Landings({
-      registry: {
-        create: async (target, title) => ({ ...workspace, path: target, title: title ?? '' }),
-        resolveByPath: async (target) => target === path ? workspace : undefined,
+    const registry = {
+      marker: true,
+      create: async (target, title) => ({ ...workspace, path: target, title: title ?? '' }),
+      resolveByPath: function (target) {
+        if (this.marker !== true) throw new TypeError('resolveByPath lost this')
+        return target === path ? workspace : undefined
       },
+    }
+    const landings = new Landings({
+      registry,
       sessions: { create: async () => ({ sessionId: 's1' }) },
       store,
       mode: 'per-frame',

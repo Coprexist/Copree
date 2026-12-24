@@ -502,7 +502,9 @@ export class Landings {
     if (this.options.workspaceMode === 'default') {
       const cwd = this.options.defaultCwd
       const resolve = this.options.registry.resolveByPath
-      const existing = resolve === undefined ? undefined : await resolve(cwd).catch(() => undefined)
+      const existing = resolve === undefined
+        ? undefined
+        : await resolve.call(this.options.registry, cwd).catch(() => undefined)
       if (existing !== undefined) {
         this.workspace = existing
         this.options.log(`复用已有工作区：${existing.title}（${existing.path}）`)
@@ -599,7 +601,7 @@ export class Landings {
     try {
       const lookup = this.options.registry.resolveByPath
       if (lookup === undefined) return
-      const workspace = await lookup(bound.path)
+      const workspace = await lookup.call(this.options.registry, bound.path)
       if (workspace === undefined) return
       await this.adoptWorkspaceTitle(workspace, this.workspaceLabel())
       await this.repairWorkspaceSessions(workspace)
