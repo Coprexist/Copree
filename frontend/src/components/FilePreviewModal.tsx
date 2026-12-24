@@ -77,6 +77,7 @@ export default function FilePreviewModal({ fileId, fileName, fileSize, mimeType,
   const [modalWidth, setModalWidth] = useState<number | null>(null)
   const [modalHeight, setModalHeight] = useState<number | null>(null)
   const modalRef = useRef<HTMLDivElement>(null)
+  const videoRef = useRef<HTMLVideoElement>(null)
 
   // 全屏优先走浏览器 Fullscreen API；请求被拒绝或环境不支持时退到铺满视口的样式。
   // 状态以 fullscreenchange 事件为准，按钮不依赖 requestFullscreen 的乐观返回值。
@@ -231,6 +232,23 @@ export default function FilePreviewModal({ fileId, fileName, fileSize, mimeType,
   // 重试：新文件可能后台还没处理完，点开失败就重试
   const RETRY_MAX = 3
   const [retry, setRetry] = useState(0)
+
+  // 视频预览默认播放：autoPlay 是首选路径；这里在元数据就绪后再尝试一次 play()，
+  // 浏览器拦截带声音的自动播放时保持暂停，用户仍可从控件开始播放。
+  useEffect(() => {
+    if (!isVideo || videoFailed) return
+    const video = videoRef.current
+    if (!video) return
+    const tryPlay = () => {
+      if (video.paused) void video.play().catch(() => {})
+    }
+    if (video.readyState >= 2) {
+      tryPlay()
+      return
+    }
+    video.addEventListener('canplay', tryPlay, { once: true })
+    return () => video.removeEventListener('canplay', tryPlay)
+  }, [isVideo, videoFailed, dlUrl])
 
   useEffect(() => {
     if (initialContent != null) {
@@ -682,11 +700,13 @@ export default function FilePreviewModal({ fileId, fileName, fileSize, mimeType,
                 /* 播放地址复用下载接口：接口支持 Range 请求，进度拖动按需取分片；preload 只取元数据 */
                 <div className="w-full h-full flex items-center justify-center bg-black">
                   <video
+                    ref={videoRef}
                     key={dlUrl}
                     src={dlUrl}
                     controls
+                    autoPlay
                     playsInline
-                    preload="metadata"
+                    preload="auto"
                     className="w-full h-full object-contain"
                     aria-label={fileName}
                     onError={() => setVideoFailed(true)}
