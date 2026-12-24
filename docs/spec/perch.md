@@ -272,6 +272,20 @@ copree_wake_frame(target, message)
 
 key_note 天生属于 AI 级，且自带场景溯源；敏感信息走 `store_memory` 并设 `session_foci` / `semantic_foci` 锚点，key_note 只留指向该记录的说明。约定暗号、口令与内部称谓不受此限，应写入 key_note——其用途即在场景间传递。
 
+### 6.2 附件
+
+事件投递前预取附件，单次预取调用超时 20 秒；预取失败只写入说明，不阻断投递。事件与工具中的附件处理如下：
+
+| 附件类别 | 预取与呈现 |
+|---|---|
+| `image` | 调用 `copree_attachment_render(file_id)` 取原图，通过宿主 `attachments.saveImage` 存入附件存储，并作为 DSH `image` 内容块追加到事件消息。附件行下写明「图片已内联在本条消息中。」。宿主没有附件存储、图片保存失败或平台未返回图片时，附件行下写出原因与 `copree_attachment_render` 的调用方式。 |
+| `document`、`text` | 调用 `copree_attachment_read(file_id, start_line=1, end_line=30)` 取前 30 行、最多 1200 字的预览；事件提示包含「正文预览：」与续读提示。完整正文由模型调用 `copree_attachment_read` 读取，文档页面或内嵌图片由 `copree_attachment_render` 读取。 |
+| `audio`、`file` | 只渲染附件行；模型按需调用平台工具。 |
+
+工具返回图片时（例如 `copree_attachment_render`），栖木用同一附件存储保存图片，并在工具输出中追加
+`image` 内容块。宿主没有附件存储或图片保存失败时，工具输出保留文本并写明图片未显示。权限校验、
+正文抽取与文档渲染由平台工具执行；栖木不解析附件内容，也不复制平台权限规则。
+
 ---
 
 ## 7 面板
@@ -488,7 +502,7 @@ wash 就会把整张卡染成左右渐变（竖屏尤其明显）。
 | 好友申请转述 | 已实现：载荷含 `requester`(`type`/`id`/`name`)、`message`、`request_id`；外驻接管后平台不跑规则与内置推理，`auto_respond_friend_request` 只约束未外驻 AI |
 | 世界事件转述 | 已实现：载荷含 `frame`（落在群里时）、`world_id`、`name`、`title`、`payload`、`note`；外驻目标先记账，不跑平台决策技能、不代发回复 |
 | 世界侧技能 | 已实现：外驻工具面按作用群与 agent 绑定世界追加世界侧技能，按绑定类型过滤，同名可用 `world_id` 指定；世界 AI 的设计侧技能不提供 |
-| 附件转述 | 已实现：`attachments [{file_id, name, mime_type, size}]`（不含平台内部路径）；纯附件消息 content 为空也不丢 |
+| 附件转述与呈现 | 已实现：事件 `attachments` 含 `{file_id, name, mime_type, size, kind}`（不含平台内部路径）；纯附件消息 content 为空也不丢。图片附件在投递前取原图并内联到事件消息；文档与文本附件取预览并给出读取提示；工具返回的图片以 `image` 内容块显示 |
 | 记忆模式 | 已实现：`platform` / `local` 裁工具面 |
 | 思考中 / 输入中回传 | 已实现：`POST /agent-endpoint/activity`（§7.1） |
 | 轮结束上报 | 已实现：同一端点报 `idle`（§7.1） |

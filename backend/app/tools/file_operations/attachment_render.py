@@ -1,7 +1,8 @@
-"""attachment_render 工具 — 查看当前会话文档的整页截图或内嵌图片。
+"""attachment_render 工具：查看消息附件的图片，或文档的整页截图与内嵌图片。
 
-只要文字时用 attachment_read；本工具用于版式、图表、扫描件与图片内容。
-归属边界与 attachment_read 相同：file_id 必须出现在当前会话的可见消息里。
+只要文字时用 attachment_read；本工具用于图片原图、版式、图表、扫描件与文档内嵌图片。
+归属边界与 attachment_read 相同：平台内按当前会话校验；外驻按该 AI 可访问的
+消息附件校验，并且只用 file_id 定位。
 """
 from __future__ import annotations
 
@@ -9,7 +10,6 @@ import logging
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services.content.attachment_read import pick_attachment
 from app.tools.base import ToolPlugin, ToolRegistry
 
 logger = logging.getLogger(__name__)
@@ -31,12 +31,15 @@ RENDER_PARAMETERS = {
 class AttachmentRender(ToolPlugin):
     name = "attachment_render"
     description = (
-        "查看当前会话消息附件的页面截图或内嵌图片（Word / PowerPoint / Excel / PDF；"
-        "旧格式需要已安装文档处理组件）。文档的索引摘要里有图片 id（img_1 等）与读取提示。"
-        "参数：file_id 或 message_id + indexes 定位附件；pages 渲染整页截图（如 \"1\"、\"1-3\"）；"
-        "images 查看内嵌图片（如 [\"img_1\"]）；两者都不传时只返回页数与图片清单。"
-        "一次最多返回 4 张图片，超出时请分批指定。只要文字内容时用 attachment_read，"
-        "不要用本工具消耗视觉 token。图片会作为附图发送给模型；当前模型不支持图片时返回文字说明。"
+        "查看消息附件的图片内容：图片附件返回原图，文档返回整页截图或内嵌图片"
+        "（Word / PowerPoint / Excel / PDF；旧格式需要已安装文档处理组件）。"
+        "文档的索引摘要里有图片 id（img_1 等）与读取提示。"
+        "参数：file_id 或 message_id + indexes 定位附件；图片附件不传 pages 与 images 即返回原图；"
+        "文档用 pages 渲染整页截图（如 \"1\"、\"1-3\"），用 images 查看内嵌图片（如 [\"img_1\"]），"
+        "两者都不传时只返回页数与图片清单。一次最多返回 4 张图片，超出时请分批指定。"
+        "只要文字内容时用 attachment_read，不要用本工具消耗视觉 token。"
+        "图片会作为附图发送给模型；当前模型不支持图片时返回文字说明。"
+        "平台内调用按当前会话校验归属；外驻调用按该 AI 可访问的消息附件校验，只用 file_id 定位。"
     )
     segment = "file_operations"
     parameters = RENDER_PARAMETERS
@@ -48,42 +51,16 @@ class AttachmentRender(ToolPlugin):
     async def execute(self, db: AsyncSession, agent_id: int, group_id: int | None,
                       arguments: dict, context: dict) -> dict:
         from app.config import settings
-        from app.services.content.attachment_source import (
-            attachment_in_conversation, message_attachments,
-        )
-        from app.services.content.document_render import (
-            DocumentRenderError, attachment_render_payload,
+        from app.services.content.attachment_access import (
+            AttachmentViewer, render_attachment_for_viewer,
         )
 
-        args = arguments or {}
-        session_id = (context or {}).get("session_id")
-        if args.get("file_id"):
-            att = await attachment_in_conversation(
-                db, group_id=group_id, session_id=session_id, file_id=args.get("file_id"),
-            )
-            if att is None:
-                return {"error": True, "message": "找不到这个附件：它不在当前会话的可见消息里"}
-        else:
-            message_id = args.get("message_id")
-            try:
-                attachments = await message_attachments(
-                    db, group_id=group_id, session_id=session_id, message_id=message_id,
-                )
-            except (TypeError, ValueError):
-                return {"error": True, "message": "message_id 必须是整数"}
-            att, err = pick_attachment(
-                attachments, indexes=args.get("indexes"), message_id=message_id,
-            )
-            if err:
-                return {"error": True, "message": err}
-
-        try:
-            payload = await attachment_render_payload(
-                db, att, pages=args.get("pages"), images=args.get("images"),
-                data_dir=settings.data_dir,
-            )
-        except DocumentRenderError as e:
-            return {"error": True, "message": str(e)}
+        viewer = AttachmentViewer.from_tool_context(agent_id, group_id, context)
+        payload, err = await render_attachment_for_viewer(
+            db, viewer, args=arguments or {}, data_dir=settings.data_dir,
+        )
+        if err:
+            return {"error": True, "message": err}
         return payload
 
 

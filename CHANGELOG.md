@@ -39,6 +39,12 @@
 
 - 栖木工作区与会话命名：工作区默认标题取平台 AI 名（添加时可填自定义名称）；新建会话写入用户标题「AI 名 · 群聊 <id>」「AI 名 · 私聊 <session_id>」「AI 名 · AI 级」或「AI 名 · 单会话」。启动时补齐专用工作区的空标题及其中的空标题会话，同名追加序号；已有标题与复用工作区里的用户会话不变。
 
+- 外驻事件附件新增 `kind` 字段：`image`、`audio`、`document`、`text`、`file` 由文件名与 MIME 派生；事件载荷不包含平台存储路径、文件字节、正文或抽取摘要。`tests/test_inbound_transport.py` 覆盖类别派生与载荷形状。
+
+- 栖木将事件附件内联呈现：图片附件在投递前通过 `attachment_render` 取原图并存入 DSH 附件存储，作为 `image` 内容块加入事件消息；文档与文本附件在投递前通过 `attachment_read` 取前 30 行、最多 1200 字预览。预取失败只写说明，不阻断投递。
+
+- MCP 工具结果支持图片：`tool_call_result` 把结果中的图片 data URL 转为 MCP `image` 内容块，`structuredContent` 与文本块保留图片元数据；`attachment_render` 支持图片附件并返回原图；栖木解析 `image` 内容块并在 `copree_*` 工具输出中显示图片。
+
 ### 🐛 修复
 
 - 会话未读状态只由前端本地推算，服务端已读位、实时消息与会话列表快照不一致时，角标可能残留或重复累计。私信与群聊的 `POST /read` 在事务内返回 `unread_count`、`first_unread_message_id`、`last_read_message_id` 与 `last_message_id`；前端 `useReadCursor` 用快照覆盖会话列表未读，本地最后消息 id 大于快照 `last_message_id` 时丢弃过期快照，响应缺少快照或请求失败时重拉列表。打开会话的自动标读请求不携带 `last_read_message_id`，由服务端推进到请求时的最大消息 id；实时消息按 id 与会话最后消息比较，同一条消息不重复累计未读。
@@ -71,6 +77,8 @@
 
 - 外驻公网入口：前端 nginx 增加 `/agent-endpoint/` 反向代理（含 WebSocket 升级），外驻页面给出的 MCP 地址与响铃长连接可直接使用；此前 `/agent-endpoint/mcp` 落到静态资源并返回 405。
 
+- 外驻调用 `attachment_read` 与 `attachment_render` 时，工具按平台会话查找附件，私信与作用群之外的可见附件返回找不到；`execute_tool` 在上下文中标记 `external=True`，共享附件访问服务按该 AI 可访问的消息附件校验 `file_id`。`file_fetch` 在外驻上下文中要求 `file_ids`，`message_id` 与 `indexes` 只在平台会话上下文内可用。
+
 ### 🔧 变更
 
 - 代理 LLM 的判定提示词按文案规范改写；判定先检查「你：」此前的发言有没有得到回应，再决定是否唤醒本体。
@@ -86,6 +94,8 @@
 - 会话已读状态的纯逻辑集中到 `frontend/src/utils/chatReadState.ts`：消息 id 边界、已读快照解析与覆盖判据、实时消息关系与已读目标合并；`ChatView` 用 `messageIdBounds` 维护分页游标与首屏未读上界，`useChatLists` 用 `findConversation`、`patchConversation` 统一群聊与私信列表项更新。`app/chat/unread.py` 的 `dm_read_state` 与 `group_read_state` 共用快照字段组装。
 
 - 文件预览弹窗的全屏状态、浏览器 Fullscreen API 失败回退、ESC 与卸载清理统一收进 `useElementFullscreen` hook；`utils/fullscreen.ts` 拆出 `enterFullscreen` 与 `exitFullscreen`，`toggleFullscreen` 复用两者。对外行为不变。
+
+- 附件类别判定统一到 `app/utils/pure/attachment_kind.py`，文档格式表与文本附件规则由该模块提供，`document_text` 与 `multimodal` 复用同一实现。新增 `app/services/content/attachment_access.py` 作为按查看者解析附件的共享入口，`attachment_read` 与 `attachment_render` 只保留参数与结果转换。
 
 ### 🎨 界面与交互
 

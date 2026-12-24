@@ -21,6 +21,7 @@ import type { AgentState, CopreeEvent, FrameRecord, PerchSnapshot, RingFrame } f
 import { AI_FRAME_KEY, SINGLE_FRAME_KEY } from '../types.ts'
 import { McpHttpError, McpProtocolError } from '../platform/mcp.ts'
 import type { McpClient, McpToolInfo } from '../platform/mcp.ts'
+import { attachmentStoreOf, prepareEventAttachments } from '../platform/attachments.ts'
 import type { ProfileClient } from '../platform/profile.ts'
 import type { RingClient } from '../platform/ring.ts'
 import { buildCopreeEventMessage } from '../prompt/message.ts'
@@ -52,6 +53,8 @@ interface HostContextLike {
   logger: (name: string) => LoggerLike
   on: (name: string, listener: (...args: any[]) => void) => () => void
   agents: { get: (sessionId: string) => AgentLike | undefined }
+  get?: (name: string) => unknown
+  attachments?: unknown
 }
 
 export interface LoopOptions {
@@ -451,9 +454,16 @@ export class EventLoop {
         // 人设由会话的系统提示承载；宿主没有 systemPrompt 注册面时才回退到事件正文。
         const persona = (this.options.landings.agentState.personaSystemPrompt ?? '').trim()
         const personaInSystem = this.personas.sync(agent.id, agent.ctx, persona)
+        const attachmentStore = attachmentStoreOf(agent.ctx) ?? attachmentStoreOf(this.options.ctx)
+        const prepared = await prepareEventAttachments(event, {
+          caller: this.options.mcp,
+          ...(attachmentStore === undefined ? {} : { store: attachmentStore }),
+          log: (message) => this.options.log.warn(message),
+        })
         const text = renderEventPrompt(event, {
           presetId: this.options.presetId,
           memory: this.options.memory,
+          attachmentHints: prepared.hints,
           ...(persona !== '' && !personaInSystem ? { persona } : {}),
         })
         if (!logged) {
@@ -469,6 +479,7 @@ export class EventLoop {
             ? {} : { agentId: this.options.landings.agentState.agentId }),
           presetId: this.options.presetId,
           ...(frame === undefined ? {} : { frameRef: frame.ref }),
+          ...(prepared.images.length === 0 ? {} : { images: prepared.images }),
         })
         // 先报「在思考」，再投递：顺序反过来的话，模型特别快时会出现「先结束再开始」。
         if (frame !== undefined) this.beginRef(agent.id, frame.ref)

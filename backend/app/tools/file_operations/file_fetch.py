@@ -61,6 +61,9 @@ class FileFetch(ToolPlugin):
         if arguments.get("file_ids") and arguments.get("indexes"):
             return {"error": True,
                     "message": "file_ids 与 indexes 二选一：前者按 id，后者按消息里的编号。"}
+        if context.get("external") and not arguments.get("file_ids"):
+            return {"error": True,
+                    "message": "外驻收附件时使用 file_ids；message_id 与 indexes 只在平台会话内可用。"}
 
         message_id = arguments.get("message_id")
         attachments = await message_attachments(

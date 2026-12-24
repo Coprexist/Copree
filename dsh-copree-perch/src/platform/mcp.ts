@@ -18,6 +18,13 @@ export interface McpToolInfo {
   inputSchema?: Record<string, unknown>
 }
 
+export interface McpImage {
+  /** 图片的 base64 数据，不含 data URL 前缀。 */
+  data: string
+  /** 图片 MIME，如 image/png。 */
+  mediaType: string
+}
+
 export interface McpToolResult {
   /** 工具自己报告失败（合法 result）。 */
   isError: boolean
@@ -25,6 +32,8 @@ export interface McpToolResult {
   text: string
   /** 平台的结构化结果（`structuredContent`），没有则 undefined。 */
   structured?: unknown
+  /** MCP image 内容块；工具不返回图片时为空数组。 */
+  images: McpImage[]
 }
 
 /** JSON-RPC `error`：请求形状不对，修请求而不是原地重试。 */
@@ -112,11 +121,23 @@ export class McpClient {
       .filter((block: { type?: string; text?: unknown }) => block?.type === 'text' && typeof block.text === 'string')
       .map((block: { text: string }) => block.text)
       .join('\n')
+    const images: McpImage[] = content
+      .filter((block: { type?: string; data?: unknown; mimeType?: unknown }) =>
+        block?.type === 'image' && typeof block.data === 'string' && typeof block.mimeType === 'string')
+      .map((block: { data: string; mimeType: string }) => ({
+        data: block.data,
+        mediaType: block.mimeType,
+      }))
     const structured = result?.structuredContent
+    // 有图片时不用整份 result 兜底文本，避免图片 base64 在文本中重复出现。
+    const fallbackText = images.length > 0
+      ? (structured === undefined ? '' : JSON.stringify(structured))
+      : JSON.stringify(structured ?? result ?? null)
     return {
       isError: result?.isError === true,
-      text: text.length > 0 ? text : JSON.stringify(structured ?? result ?? null),
+      text: text.length > 0 ? text : fallbackText,
       ...(structured === undefined ? {} : { structured }),
+      images,
     }
   }
 

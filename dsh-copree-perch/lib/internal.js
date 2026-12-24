@@ -29,6 +29,16 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 // src/types.ts
+var KNOWN_ATTACHMENT_KINDS = /* @__PURE__ */ new Set(["image", "audio", "document", "text", "file"]);
+function attachmentKindOf(item) {
+  if (typeof item !== "object" || item === null) return "file";
+  const raw = item;
+  if (typeof raw.kind === "string" && KNOWN_ATTACHMENT_KINDS.has(raw.kind)) return raw.kind;
+  const mime = typeof raw.mime_type === "string" ? raw.mime_type.toLowerCase() : "";
+  if (mime.startsWith("image/")) return "image";
+  if (mime.startsWith("audio/")) return "audio";
+  return "file";
+}
 function isFrameRef(value) {
   return /^(group|dm):.+$/.test(value);
 }
@@ -865,11 +875,17 @@ var McpClient = class {
     const result = await this.request("tools/call", { name, arguments: args ?? {} }, signal);
     const content = Array.isArray(result?.content) ? result.content : [];
     const text2 = content.filter((block) => block?.type === "text" && typeof block.text === "string").map((block) => block.text).join("\n");
+    const images = content.filter((block) => block?.type === "image" && typeof block.data === "string" && typeof block.mimeType === "string").map((block) => ({
+      data: block.data,
+      mediaType: block.mimeType
+    }));
     const structured = result?.structuredContent;
+    const fallbackText = images.length > 0 ? structured === void 0 ? "" : JSON.stringify(structured) : JSON.stringify(structured ?? result ?? null);
     return {
       isError: result?.isError === true,
-      text: text2.length > 0 ? text2 : JSON.stringify(structured ?? result ?? null),
-      ...structured === void 0 ? {} : { structured }
+      text: text2.length > 0 ? text2 : fallbackText,
+      ...structured === void 0 ? {} : { structured },
+      images
     };
   }
   /** 取事件；返回平台给的 `events` 与 `next_cursor`（游标由 runtime 保存）。 */
@@ -968,13 +984,202 @@ function parseSseBody(text2, id) {
   throw new McpHttpError("SSE \u54CD\u5E94\u91CC\u6CA1\u6709 JSON-RPC \u6D88\u606F");
 }
 
+// src/platform/attachments.ts
+function attachmentStoreOf(target) {
+  if (typeof target !== "object" || target === null) return void 0;
+  const ctx = target;
+  let candidate;
+  if (typeof ctx.get === "function") {
+    try {
+      candidate = ctx.get("attachments");
+    } catch {
+      candidate = void 0;
+    }
+  }
+  if (candidate === void 0) candidate = ctx.attachments;
+  if (typeof candidate !== "object" || candidate === null) return void 0;
+  return typeof candidate.saveImage === "function" ? candidate : void 0;
+}
+var ATTACHMENT_PREVIEW_LINES = 30;
+var ATTACHMENT_PREVIEW_MAX_CHARS = 1200;
+var ATTACHMENT_PREFETCH_TIMEOUT_MS = 2e4;
+var SUPPORTED_IMAGE_MEDIA_TYPES = /* @__PURE__ */ new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+function errorText(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+function brief(value, limit = 300) {
+  const flat = value.replace(/\s+/g, " ").trim();
+  return flat.length <= limit ? flat : flat.slice(0, limit) + "\u2026";
+}
+function supportedImageMediaType(value) {
+  const normalized = value.split(";", 1)[0].trim().toLowerCase();
+  const mediaType = normalized === "image/jpg" ? "image/jpeg" : normalized;
+  return SUPPORTED_IMAGE_MEDIA_TYPES.has(mediaType) ? mediaType : void 0;
+}
+function decodeBase64(data) {
+  try {
+    const bytes = Buffer.from(data, "base64");
+    return bytes.length > 0 ? new Uint8Array(bytes) : void 0;
+  } catch {
+    return void 0;
+  }
+}
+async function admitMcpImages(images, store, options = {}) {
+  const refs = [];
+  const notes = [];
+  for (let index = 0; index < images.length; index += 1) {
+    const image = images[index];
+    const mediaType = supportedImageMediaType(image.mediaType);
+    if (mediaType === void 0) {
+      const note = "\u7B2C " + String(index + 1) + " \u5F20\u56FE\u7247\u683C\u5F0F\u4E0D\u652F\u6301\uFF08" + image.mediaType + "\uFF09";
+      notes.push(note);
+      options.log?.("\u9644\u4EF6\u56FE\u7247\u672A\u80FD\u4FDD\u5B58\uFF1A" + note);
+      continue;
+    }
+    const data = decodeBase64(image.data);
+    if (data === void 0) {
+      const note = "\u7B2C " + String(index + 1) + " \u5F20\u56FE\u7247\u6570\u636E\u4E3A\u7A7A\u6216\u4E0D\u662F\u6709\u6548 base64";
+      notes.push(note);
+      options.log?.("\u9644\u4EF6\u56FE\u7247\u672A\u80FD\u4FDD\u5B58\uFF1A" + note);
+      continue;
+    }
+    try {
+      const ref = await store.saveImage({
+        data,
+        mediaType,
+        ...options.name === void 0 || options.name === "" ? {} : { name: options.name }
+      });
+      refs.push(ref);
+    } catch (error) {
+      const note = "\u7B2C " + String(index + 1) + " \u5F20\u56FE\u7247\u4FDD\u5B58\u5931\u8D25\uFF1A" + brief(errorText(error), 200);
+      notes.push(note);
+      options.log?.("\u9644\u4EF6\u56FE\u7247\u672A\u80FD\u4FDD\u5B58\uFF1A" + note);
+    }
+  }
+  return { refs, notes };
+}
+function timeoutSignal(options) {
+  const timeout = AbortSignal.timeout(Math.max(1, options.timeoutMs ?? ATTACHMENT_PREFETCH_TIMEOUT_MS));
+  return options.signal === void 0 ? timeout : AbortSignal.any([options.signal, timeout]);
+}
+async function prepareImage(item, fileId, index, options) {
+  const name = typeof item.name === "string" && item.name.length > 0 ? item.name : void 0;
+  const toolName = "copree_attachment_render(file_id=" + String(fileId) + ")";
+  if (options.store === void 0) {
+    return {
+      index,
+      fileId,
+      hint: { note: "\u56FE\u7247\u672A\u5185\u8054\uFF1A\u5F53\u524D\u5BBF\u4E3B\u6CA1\u6709\u9644\u4EF6\u5B58\u50A8\uFF0C\u53EF\u7528 " + toolName + " \u67E5\u770B\u539F\u56FE\u3002" }
+    };
+  }
+  let result;
+  try {
+    result = await options.caller.callTool("attachment_render", { file_id: fileId }, timeoutSignal(options));
+  } catch (error) {
+    const reason = brief(errorText(error));
+    options.log?.("\u9644\u4EF6 " + String(fileId) + " \u56FE\u7247\u9884\u53D6\u5931\u8D25\uFF1A" + reason);
+    return { index, fileId, hint: { note: "\u56FE\u7247\u672A\u5185\u8054\uFF1A" + reason + "\uFF1B\u53EF\u7528 " + toolName + " \u67E5\u770B\u539F\u56FE\u3002" } };
+  }
+  if (result.isError) {
+    const reason = brief(result.text);
+    options.log?.("\u9644\u4EF6 " + String(fileId) + " \u56FE\u7247\u9884\u53D6\u5931\u8D25\uFF1A" + reason);
+    return { index, fileId, hint: { note: "\u56FE\u7247\u672A\u5185\u8054\uFF1A" + reason + "\uFF1B\u53EF\u7528 " + toolName + " \u67E5\u770B\u539F\u56FE\u3002" } };
+  }
+  if (result.images.length === 0) {
+    options.log?.("\u9644\u4EF6 " + String(fileId) + " \u56FE\u7247\u9884\u53D6\u672A\u8FD4\u56DE\u56FE\u7247\u5185\u5BB9");
+    return { index, fileId, hint: { note: "\u56FE\u7247\u672A\u5185\u8054\uFF1A\u5E73\u53F0\u672A\u8FD4\u56DE\u56FE\u7247\u5185\u5BB9\uFF1B\u53EF\u7528 " + toolName + " \u67E5\u770B\u539F\u56FE\u3002" } };
+  }
+  const admitted = await admitMcpImages(result.images.slice(0, 1), options.store, {
+    ...name === void 0 ? {} : { name },
+    ...options.log === void 0 ? {} : { log: options.log }
+  });
+  const ref = admitted.refs[0];
+  if (ref === void 0) {
+    const reason = admitted.notes[0] ?? "\u56FE\u7247\u4FDD\u5B58\u5931\u8D25";
+    return { index, fileId, hint: { note: "\u56FE\u7247\u672A\u5185\u8054\uFF1A" + reason + "\uFF1B\u53EF\u7528 " + toolName + " \u67E5\u770B\u539F\u56FE\u3002" } };
+  }
+  return { index, fileId, hint: { inline: true }, image: ref };
+}
+async function prepareText(item, fileId, index, options) {
+  const lines = Math.max(1, options.previewLines ?? ATTACHMENT_PREVIEW_LINES);
+  const maxChars = Math.max(1, options.previewMaxChars ?? ATTACHMENT_PREVIEW_MAX_CHARS);
+  let result;
+  try {
+    result = await options.caller.callTool(
+      "attachment_read",
+      { file_id: fileId, start_line: 1, end_line: lines },
+      timeoutSignal(options)
+    );
+  } catch (error) {
+    const reason = brief(errorText(error));
+    options.log?.("\u9644\u4EF6 " + String(fileId) + " \u6B63\u6587\u9884\u53D6\u5931\u8D25\uFF1A" + reason);
+    return { index, fileId, hint: { note: "\u6B63\u6587\u9884\u53D6\u5931\u8D25\uFF1A" + reason } };
+  }
+  if (result.isError) {
+    const reason = brief(result.text);
+    options.log?.("\u9644\u4EF6 " + String(fileId) + " \u6B63\u6587\u9884\u53D6\u5931\u8D25\uFF1A" + reason);
+    return { index, fileId, hint: { note: "\u6B63\u6587\u9884\u53D6\u5931\u8D25\uFF1A" + reason } };
+  }
+  const structured = typeof result.structured === "object" && result.structured !== null ? result.structured : void 0;
+  const content = structured !== void 0 && typeof structured.content === "string" ? structured.content : void 0;
+  if (content === void 0) {
+    options.log?.("\u9644\u4EF6 " + String(fileId) + " \u6B63\u6587\u9884\u53D6\u672A\u8FD4\u56DE\u7ED3\u6784\u5316\u6B63\u6587");
+    return { index, fileId, hint: { note: "\u6B63\u6587\u9884\u53D6\u5931\u8D25\uFF1A\u5E73\u53F0\u8FD4\u56DE\u7F3A\u5C11\u6B63\u6587\u5185\u5BB9" } };
+  }
+  if (content.trim() === "") {
+    return { index, fileId, hint: { note: "\u6B63\u6587\u4E3A\u7A7A\u3002" } };
+  }
+  const clipped = content.length > maxChars;
+  const preview = clipped ? content.slice(0, maxChars) + "\u2026" : content;
+  const totalLines = typeof structured?.total_lines === "number" ? structured.total_lines : void 0;
+  const endLine = typeof structured?.end_line === "number" ? structured.end_line : void 0;
+  const lineTruncated = endLine !== void 0 && totalLines !== void 0 && endLine < totalLines;
+  const truncated = structured?.truncated === true || clipped || lineTruncated;
+  const previewNote = clipped ? "\u9884\u89C8\u5DF2\u622A\u65AD\uFF08\u6700\u591A " + String(maxChars) + " \u5B57\uFF09\uFF1B\u5B8C\u6574\u6B63\u6587\u7528 copree_attachment_read(file_id=" + String(fileId) + ") \u8BFB\u53D6\u3002" : truncated ? "\u5DF2\u663E\u793A\u524D " + String(endLine ?? lines) + " \u884C\u9884\u89C8\uFF1B\u5B8C\u6574\u6B63\u6587\u7528 copree_attachment_read(file_id=" + String(fileId) + ") \u8BFB\u53D6\u3002" : void 0;
+  return {
+    index,
+    fileId,
+    hint: {
+      preview,
+      ...previewNote === void 0 ? {} : { previewNote }
+    }
+  };
+}
+async function prepareOne(item, index, options) {
+  const fileId = typeof item.file_id === "number" && Number.isFinite(item.file_id) ? item.file_id : void 0;
+  if (fileId === void 0) return { index };
+  const kind = attachmentKindOf(item);
+  if (kind === "image") return prepareImage(item, fileId, index, options);
+  if (kind === "document" || kind === "text") return prepareText(item, fileId, index, options);
+  return { index, fileId };
+}
+async function prepareEventAttachments(event, options) {
+  const raw = Array.isArray(event.attachments) ? event.attachments : [];
+  const items = raw.filter((item) => typeof item === "object" && item !== null);
+  const prepared = await Promise.all(items.map((item, index) => prepareOne(item, index, options)));
+  prepared.sort((a, b) => a.index - b.index);
+  const hints = {};
+  const images = [];
+  for (const entry of prepared) {
+    if (entry.fileId !== void 0 && entry.hint !== void 0) hints[entry.fileId] = entry.hint;
+    if (entry.image !== void 0) images.push(entry.image);
+  }
+  return { images, hints };
+}
+
 // src/prompt/message.ts
 import { randomUUID } from "node:crypto";
 function buildCopreeEventMessage(event, text2, options = {}) {
   return {
     id: options.id ?? randomUUID(),
     role: "user",
-    content: [{ type: "text", text: text2 }],
+    content: [
+      { type: "text", text: text2 },
+      ...(options.images ?? []).map((attachment) => ({
+        type: "image",
+        attachment
+      }))
+    ],
     source: {
       kind: "copree",
       ...options.endpointId === void 0 ? {} : { endpointId: options.endpointId },
@@ -1112,12 +1317,15 @@ function senderLine(sender) {
   const head = display ?? (kind === void 0 ? "\u672A\u77E5" : kind);
   return `\u53D1\u9001\u8005\uFF1A${head}${who === void 0 ? "" : `\uFF08id=${who}\uFF09`}`;
 }
-function attachmentKind(mime) {
-  if (mime === void 0) return "\u6587\u4EF6";
-  if (mime.startsWith("image/")) return "\u56FE\u7247";
-  if (mime.startsWith("audio/")) return "\u8BED\u97F3";
-  if (mime.startsWith("video/")) return "\u89C6\u9891";
-  return "\u6587\u4EF6";
+var ATTACHMENT_KIND_LABEL = {
+  image: "\u56FE\u7247",
+  audio: "\u8BED\u97F3",
+  document: "\u6587\u6863",
+  text: "\u6587\u672C",
+  file: "\u6587\u4EF6"
+};
+function attachmentKindLabel(item) {
+  return ATTACHMENT_KIND_LABEL[attachmentKindOf(item)] ?? "\u6587\u4EF6";
 }
 function sizeText(bytes) {
   if (bytes === void 0 || bytes <= 0) return void 0;
@@ -1135,16 +1343,46 @@ function attachmentLine(item) {
     fileId === void 0 ? void 0 : "file_id=" + String(fileId)
   ].filter((fact) => fact !== void 0);
   const detail = facts.length === 0 ? "" : "\uFF08" + facts.join("\uFF0C") + "\uFF09";
-  return "[" + attachmentKind(text(raw.mime_type)) + "] " + name + detail;
+  return "[" + attachmentKindLabel(item) + "] " + name + detail;
 }
-function attachmentLines(event) {
+function attachmentHintLines(item, hint) {
+  if (typeof item !== "object" || item === null) return [];
+  const raw = item;
+  const fileId = num(raw.file_id);
+  const kind = attachmentKindOf(item);
+  const lines = [];
+  if (hint?.inline === true) lines.push("    \u56FE\u7247\u5DF2\u5185\u8054\u5728\u672C\u6761\u6D88\u606F\u4E2D\u3002");
+  if (hint?.preview !== void 0 && hint.preview.length > 0) {
+    lines.push("    \u6B63\u6587\u9884\u89C8\uFF1A");
+    for (const line of hint.preview.split("\n")) lines.push("      " + line);
+    if (hint.previewNote !== void 0 && hint.previewNote.length > 0) {
+      lines.push("    " + hint.previewNote);
+    } else if (fileId !== void 0) {
+      lines.push("    \u5B8C\u6574\u6B63\u6587\u7528 copree_attachment_read(file_id=" + String(fileId) + ") \u8BFB\u53D6\u3002");
+    }
+  } else if (fileId !== void 0 && (kind === "document" || kind === "text")) {
+    const document = kind === "document" ? "\uFF1B\u9875\u9762\u622A\u56FE\u6216\u5185\u5D4C\u56FE\u7247\u7528 copree_attachment_render(file_id=" + String(fileId) + ") \u67E5\u770B" : "";
+    lines.push("    \u5B8C\u6574\u6B63\u6587\u7528 copree_attachment_read(file_id=" + String(fileId) + ") \u8BFB\u53D6" + document + "\u3002");
+  }
+  if (hint?.note !== void 0 && hint.note.length > 0) lines.push("    " + hint.note);
+  return lines;
+}
+function attachmentLines(event, hints) {
   const raw = event.attachments;
   if (!Array.isArray(raw)) return [];
-  const rows = raw.map(attachmentLine).filter((row) => row !== void 0);
-  return rows.length === 0 ? [] : ["\u9644\u4EF6\uFF1A", ...rows.map((row) => "  " + row)];
+  const rows = [];
+  for (const item of raw) {
+    const line = attachmentLine(item);
+    if (line === void 0) continue;
+    rows.push("  " + line);
+    const fileId = typeof item === "object" && item !== null ? num(item.file_id) : void 0;
+    const hint = fileId === void 0 ? void 0 : hints?.[fileId];
+    rows.push(...attachmentHintLines(item, hint));
+  }
+  return rows.length === 0 ? [] : ["\u9644\u4EF6\uFF1A", ...rows];
 }
-function messageBodyLines(event) {
-  const attachments = attachmentLines(event);
+function messageBodyLines(event, hints) {
+  const attachments = attachmentLines(event, hints);
   const body = text(event.content);
   const empty = attachments.length > 0 ? "\uFF08\u65E0\u6B63\u6587\uFF0C\u89C1\u9644\u4EF6\uFF09" : "\uFF08\u4E8B\u4EF6\u91CC\u6CA1\u6709 content \u5B57\u6BB5\uFF09";
   return ["\u5185\u5BB9\uFF1A", body ?? empty, ...attachments];
@@ -1199,7 +1437,7 @@ function renderEventPrompt(event, options = {}) {
       lines.push(
         field("\u6D88\u606F ID", num(event.message_id)) ?? "",
         senderLine(event.sender) ?? "",
-        ...messageBodyLines(event)
+        ...messageBodyLines(event, options.attachmentHints)
       );
       break;
     }
@@ -1328,6 +1566,23 @@ var LOCAL_MEMORY_TOOLS = /* @__PURE__ */ new Set([
   "note_experience",
   "end_turn"
 ]);
+function isImageToolValue(value) {
+  if (typeof value !== "object" || value === null) return false;
+  const candidate = value;
+  return typeof candidate.text === "string" && Array.isArray(candidate.images) && candidate.images.every((item) => typeof item === "object" && item !== null);
+}
+function renderToolContent(value) {
+  if (isImageToolValue(value)) {
+    return [
+      { type: "text", text: value.text },
+      ...value.images.map((attachment) => ({ type: "image", attachment }))
+    ];
+  }
+  return [{
+    type: "text",
+    text: typeof value === "string" ? value : JSON.stringify(value, null, 2)
+  }];
+}
 var PROFILE_MUTATING_TOOLS = /* @__PURE__ */ new Set([
   "update_self_config",
   "set_status"
@@ -1353,10 +1608,7 @@ function toToolDefinition(tool, options) {
     output: {
       // 输出不约束形状：Copree 的 structuredContent 各异，模型读的是渲染后的文本。
       schema: {},
-      render: (_args, value) => [{
-        type: "text",
-        text: typeof value === "string" ? value : JSON.stringify(value, null, 2)
-      }]
+      render: (_args, value) => renderToolContent(value)
     },
     async execute(args, exec) {
       const sessionId = exec.agent?.session?.id;
@@ -1370,7 +1622,23 @@ function toToolDefinition(tool, options) {
         throw new Error(result.text.length > 0 ? result.text : `Copree \u5DE5\u5177 ${tool.name} \u8FD4\u56DE\u5931\u8D25`);
       }
       if (PROFILE_MUTATING_TOOLS.has(tool.name)) options.onProfileMutated?.(tool.name);
-      return result.text;
+      const images = result.images ?? [];
+      if (images.length === 0) return result.text;
+      const store = options.attachments ?? attachmentStoreOf(exec.agent?.ctx);
+      if (store === void 0) {
+        return result.text + "\n\n\uFF08\u5DE5\u5177\u8FD4\u56DE " + String(images.length) + " \u5F20\u56FE\u7247\uFF0C\u4F46\u5F53\u524D\u5BBF\u4E3B\u6CA1\u6709\u9644\u4EF6\u5B58\u50A8\uFF0C\u65E0\u6CD5\u663E\u793A\u3002\uFF09";
+      }
+      const structured = typeof result.structured === "object" && result.structured !== null ? result.structured : void 0;
+      const name = typeof structured?.name === "string" && structured.name.length > 0 ? structured.name : void 0;
+      const admitted = await admitMcpImages(images, store, {
+        ...name === void 0 ? {} : { name },
+        ...options.log === void 0 ? {} : { log: options.log }
+      });
+      if (admitted.refs.length === 0) {
+        return result.text + "\n\n\uFF08\u5DE5\u5177\u8FD4\u56DE\u7684\u56FE\u7247\u672A\u80FD\u663E\u793A\uFF1A" + admitted.notes.join("\uFF1B") + "\uFF09";
+      }
+      const text2 = admitted.notes.length === 0 ? result.text : result.text + "\n\n\uFF08\u90E8\u5206\u56FE\u7247\u672A\u80FD\u663E\u793A\uFF1A" + admitted.notes.join("\uFF1B") + "\uFF09";
+      return { text: text2, images: admitted.refs };
     }
   };
 }
@@ -1416,12 +1684,14 @@ var ToolInstaller = class {
       throw new Error("agent \u7684 ctx \u4E0A\u6CA1\u6709 tools.register\uFF0C\u65E0\u6CD5\u6CE8\u518C Copree \u5DE5\u5177");
     }
     const register = (definition) => tools.register(definition);
+    const store = attachmentStoreOf(agentCtx);
+    const options = store === void 0 ? this.options : { ...this.options, attachments: this.options.attachments ?? store };
     for (const tool of catalog) {
       if (!toolVisible(tool.name, this.options.memory)) continue;
-      this.registerOne(register, toToolDefinition(tool, this.options));
+      this.registerOne(register, toToolDefinition(tool, options));
     }
     if (this.options.wakeFrame !== void 0) {
-      this.registerOne(register, wakeFrameDefinition(this.options));
+      this.registerOne(register, wakeFrameDefinition(options));
     }
     this.signature = catalogSignature(catalog);
     this.options.log(
@@ -1785,9 +2055,16 @@ var EventLoop = class {
         await this.syncTools(agent);
         const persona = (this.options.landings.agentState.personaSystemPrompt ?? "").trim();
         const personaInSystem = this.personas.sync(agent.id, agent.ctx, persona);
+        const attachmentStore = attachmentStoreOf(agent.ctx) ?? attachmentStoreOf(this.options.ctx);
+        const prepared = await prepareEventAttachments(event, {
+          caller: this.options.mcp,
+          ...attachmentStore === void 0 ? {} : { store: attachmentStore },
+          log: (message2) => this.options.log.warn(message2)
+        });
         const text2 = renderEventPrompt(event, {
           presetId: this.options.presetId,
           memory: this.options.memory,
+          attachmentHints: prepared.hints,
           ...persona !== "" && !personaInSystem ? { persona } : {}
         });
         if (!logged) {
@@ -1800,7 +2077,8 @@ var EventLoop = class {
           ...this.options.landings.agentState.endpointId === void 0 ? {} : { endpointId: this.options.landings.agentState.endpointId },
           ...this.options.landings.agentState.agentId === void 0 ? {} : { agentId: this.options.landings.agentState.agentId },
           presetId: this.options.presetId,
-          ...frame === void 0 ? {} : { frameRef: frame.ref }
+          ...frame === void 0 ? {} : { frameRef: frame.ref },
+          ...prepared.images.length === 0 ? {} : { images: prepared.images }
         });
         if (frame !== void 0) this.beginRef(agent.id, frame.ref);
         this.options.deliverer.deliver(agent, message);
@@ -2917,6 +3195,8 @@ function parseRemoveInstanceRequest(body) {
 }
 export {
   AI_FRAME_KEY,
+  ATTACHMENT_PREVIEW_LINES,
+  ATTACHMENT_PREVIEW_MAX_CHARS,
   Deliverer,
   EventLoop,
   KEY_PATTERN,
@@ -2940,6 +3220,9 @@ export {
   TOOL_PREFIX,
   ToolInstaller,
   WAKE_FRAME_TOOL,
+  admitMcpImages,
+  attachmentKindOf,
+  attachmentStoreOf,
   buildCopreeEventMessage,
   buildHandoffText,
   catalogSignature,
@@ -2968,6 +3251,7 @@ export {
   parseRingFrame,
   parseWakeFrameArgs,
   persistInstanceLanding,
+  prepareEventAttachments,
   readSessionSettings,
   renderEventPrompt,
   renderPanelHtml,

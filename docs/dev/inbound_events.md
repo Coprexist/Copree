@@ -54,7 +54,7 @@ flowchart LR
 
 | 分组 | 字段 | 说明 |
 | --- | --- | --- |
-| 是什么 | `kind` `content` `message_type` | `kind` 见下表 |
+| 是什么 | `kind` `content` `message_type` `attachments` | `kind` 见下表；`attachments` 的字段见 §2.2 |
 | 在哪、谁 | `agent_id` `ai_user_id` `conversation_type` `group_id` `session_id` `message_id` | 消息类才有会话定位 |
 | 谁说的 | `sender_type` `sender_id` `sender_name` `actor_name` | `sender_name` 是投递点解析后的显示名；`actor_name` 是**平台起名之前**的原始名字 |
 | 链路 | `chain_depth` `force_own_key` `source_public_id` `only_ai_ids` | `only_ai_ids` 表示「只叫这几个」 |
@@ -81,6 +81,12 @@ flowchart LR
 反例：只有界面展示用、两个出口都不读的派生值。说话人的显示名不是这类：内置提示词与外驻载荷都要显示它，
 而渲染器不查库，所以由投递点解析后写入 `sender_name`；`actor_name` 仍只放「平台还没起名时的原始名字」
 （续跑帧上记的那个人）。
+
+附件 `Attachment` 保留 `file_id`、`name`、`mime_type`、`size` 与 `kind`。`kind` 在构造期由
+`app/utils/pure/attachment_kind.py` 根据名称与 MIME 派生，取值为 `image`、`audio`、`document`、
+`text` 或 `file`。事件载荷不包含平台存储路径、文件字节、正文或抽取摘要；运行时按 `kind`
+选择读取工具。附件类别只有这一个来源；正文抽取由 `document_text` 与 `attachment_content`
+实现，渲染由 `document_render` 实现，平台内置上下文与外驻工具都调用这些共享服务。
 
 ### 2.3 工厂与兼容层
 
@@ -144,6 +150,8 @@ InboundEvent.friend_request(agent_id=..., requester_id=..., requester_name=..., 
   `ref` 只有 `group:<id>` / `dm:<id>` 两种拼法；没有会话定位的事件（闹钟、触发器、好友申请）
   不带 `frame`。
 - **不出现平台内部字段**（决策、额度）；帧不是内部字段，它是路由键。
+- **附件只带引用与类别**：消息类事件的 `attachments` 每项为 `{file_id, name, mime_type, size, kind}`，
+  没有附件时省略该键；事件载荷不输出 `path`、图片字节、正文或抽取摘要。
 - 按设计不转述的抛 `EventNotRelayed`（`resume`），认不出的抛 `ValueError`——两者是不同的事。
 - **信封字段由唯一出口统一写**：每种载荷都带 `schema_version`（当前 `1`），描述「这条事件按哪一版
   语义读」，与事件内容无关。它不写进各个 `*_payload`——否则加一种事件就多一处可漏。
@@ -194,6 +202,8 @@ sequenceDiagram
 | 平台渲染 | `app/services/inbound/render/platform.py` |
 | 外驻渲染 | `app/services/inbound/render/transport.py` |
 | 外驻记账与响铃 | `app/services/agent_endpoint/events.py` |
+| 附件类别 | `app/utils/pure/attachment_kind.py` |
+| 附件访问与读取 | `app/services/content/attachment_access.py`、`attachment_detail.py`、`attachment_read.py`、`document_render.py` |
 
 ---
 

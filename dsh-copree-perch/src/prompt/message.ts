@@ -14,6 +14,21 @@
 import { randomUUID } from 'node:crypto'
 import type { CopreeEvent } from '../types.ts'
 
+/** DSH 附件存储返回的图片引用；本包只声明用到的字段。 */
+export interface CopreeImageAttachment {
+  attachmentId: string
+  mediaType: string
+  bytes: number
+  width: number
+  height: number
+  name?: string
+  originalDimensions?: { width: number; height: number }
+}
+
+export type CopreeMessageContentBlock =
+  | { type: 'text'; text: string }
+  | { type: 'image'; attachment: CopreeImageAttachment }
+
 export interface CopreeEventMessageOptions {
   endpointId?: number
   agentId?: number
@@ -22,12 +37,14 @@ export interface CopreeEventMessageOptions {
   frameRef?: string
   /** 测试用：固定 message id。正式路径留空，生成随机 id。 */
   id?: string
+  /** 已存入宿主附件存储的图片；按附件顺序追加到消息内容。 */
+  images?: CopreeImageAttachment[]
 }
 
 export interface CopreeUserMessage {
   id: string
   role: 'user'
-  content: Array<{ type: 'text'; text: string }>
+  content: CopreeMessageContentBlock[]
   source: {
     kind: 'copree'
     /** 外驻与 AI 身份（来自令牌/响铃指针；未知时省略）。 */
@@ -53,7 +70,12 @@ export function buildCopreeEventMessage(
   return {
     id: options.id ?? randomUUID(),
     role: 'user',
-    content: [{ type: 'text', text }],
+    content: [
+      { type: 'text', text },
+      ...(options.images ?? []).map((attachment): CopreeMessageContentBlock => ({
+        type: 'image', attachment,
+      })),
+    ],
     source: {
       kind: 'copree',
       ...(options.endpointId === undefined ? {} : { endpointId: options.endpointId }),

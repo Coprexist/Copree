@@ -94,6 +94,43 @@ def to_text(payload: Any) -> str:
     return text
 
 
+def _split_image_blocks(payload: Any) -> tuple[list[dict[str, Any]], Any]:
+    """把工具结果中的图片 data URL 转成 MCP 图片内容块。
+
+    图片内容块只携带 base64 数据与 MIME。结构化结果与文本结果保留图片元数据，
+    去掉 data URL 副本，避免同一张图片在响应里出现两次。
+    没有可转换的图片时原样返回载荷。
+    """
+    if not isinstance(payload, dict):
+        return [], payload
+    images = payload.get("images")
+    if not isinstance(images, list) or not images:
+        return [], payload
+    blocks: list[dict[str, Any]] = []
+    meta: list[Any] = []
+    for item in images:
+        if not isinstance(item, dict):
+            meta.append(item)
+            continue
+        url = item.get("url")
+        if not isinstance(url, str) or not url.startswith("data:image/"):
+            meta.append(item)
+            continue
+        header, separator, data = url.partition(",")
+        if not separator or ";base64" not in header or not data:
+            meta.append(item)
+            continue
+        media_type = header[len("data:"):].split(";", 1)[0].strip().lower()
+        if not media_type.startswith("image/"):
+            meta.append(item)
+            continue
+        blocks.append({"type": "image", "data": data, "mimeType": media_type})
+        meta.append({**{k: v for k, v in item.items() if k != "url"}, "media_type": media_type})
+    if not blocks:
+        return [], payload
+    return blocks, {**payload, "images": meta}
+
+
 def tool_call_result(payload: Any) -> dict[str, Any]:
     """一次工具调用的结果（MCP 的 `CallToolResult`）。
 
@@ -101,15 +138,20 @@ def tool_call_result(payload: Any) -> dict[str, Any]:
     在 MCP 里对应 `isError: true`；其余一律成功。
 
     `structuredContent` 与 `content` 双写：规范要求「返回结构化内容时同时给一份序列化
-    文本」，客户端不认结构化字段时仍能读到同一份 JSON。
+    文本」，客户端不认结构化字段时仍能读到同一份 JSON。工具结果带图片时，图片以 MCP
+    `image` 内容块返回；结构化结果与文本结果保留图片元数据，去掉 data URL 副本。
     """
     is_error = isinstance(payload, dict) and payload.get("error") is True
+    blocks: list[dict[str, Any]] = []
+    text_payload = payload
+    if not is_error:
+        blocks, text_payload = _split_image_blocks(payload)
     result: dict[str, Any] = {
-        "content": [{"type": "text", "text": to_text(payload)}],
+        "content": [{"type": "text", "text": to_text(text_payload)}, *blocks],
         "isError": is_error,
     }
-    if isinstance(payload, dict):
-        result["structuredContent"] = payload
+    if isinstance(text_payload, dict):
+        result["structuredContent"] = text_payload
     return result
 
 

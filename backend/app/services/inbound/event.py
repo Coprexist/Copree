@@ -18,6 +18,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field, fields
 from typing import Any, Iterable
 
+from app.utils.pure.attachment_kind import attachment_kind
+
 # ── 类型 ──
 # 每一种触发对应一个 kind。前两个是「谁说了话」，其余是「平台主动叫醒」。
 KIND_MESSAGE = "message"
@@ -63,17 +65,22 @@ def _int(value: Any) -> int | None:
 
 @dataclass(frozen=True)
 class Attachment:
-    """消息附件的「可转述面」。
+    """消息附件的可转述信息。
 
-    平台存的是 `{file_id, path, name, size, mime_type}`，其中 `path` 是服务器内部
-    存储位置：外驻既拿不到也用不上，转述时必须丢掉。留下的四样刚好够渲染一句
-    「[图片] deyi.jpg」，以及让模型判断要不要用 file_fetch 去收这个文件。
+    平台存储字段中的 `path` 指向服务器内部位置，外驻无法使用，转述时丢弃。
+    保留 `file_id`、展示名、MIME、大小与类别：`file_id` 供外驻按需读取附件，
+    `kind` 由展示名与 MIME 派生，供渲染与预取按类别处理，不含字节、正文或渲染结果。
     """
 
     file_id: int | None = None
     name: str = ""
     mime_type: str = ""
     size: int = 0
+    # 类别由名称与 MIME 派生；不由调用方写入，避免同一附件在不同入口出现不同类别。
+    kind: str = field(default="", init=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "kind", attachment_kind(self.name, self.mime_type))
 
 
 def _attachments(raw: Iterable[Any] | None) -> tuple[Attachment, ...]:

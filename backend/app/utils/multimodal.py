@@ -18,6 +18,7 @@ import os
 
 from app.utils.message_serializer import normalize_attachments
 from app.utils.mime import IMAGE_MIMES
+from app.utils.pure.attachment_kind import TEXT_MIMES, TEXT_SUFFIXES, is_text_attachment_fields
 from app.utils.pure.message_block import (
     REVOKED_PREVIEW, Segment, clip_preview, duration_label, emoji_segment,
     file_segment, file_size_label, image_segment, voice_segment,
@@ -335,27 +336,16 @@ def strip_image_bytes(messages: list[dict], max_keep: int = 16) -> list[dict]:
 # ── 附件在上下文里的两种呈现：标记（每轮都可见）与正文（只给最新一条）──────
 # 图片走 image_placeholder/build_content（多模态），其余文件只能靠文字：渲染层铺
 # 一行标记，让模型至少知道"对方发了个什么文件"；文本类附件再把内容读进最新一条。
-TEXT_MIMES = frozenset({
-    "text/plain", "text/markdown", "text/csv", "text/html", "text/xml",
-    "application/json", "application/xml", "application/yaml",
-})
-TEXT_SUFFIXES = (
-    ".txt", ".md", ".csv", ".json", ".log", ".yaml", ".yml", ".xml",
-    ".html", ".py", ".js", ".ts", ".sql", ".ini", ".toml",
-)
 INLINE_MAX_BYTES = 64 * 1024     # 再大的文件内联进来只是烧 token
 INLINE_MAX_CHARS = 3000          # 一次最多贴这么多字，余下的让 AI 自己问
 
 
 def is_text_attachment(att: dict) -> bool:
     """这个附件能不能当文本读（按 mime，退一步按扩展名）。"""
-    mime = str(att.get("mime_type") or "").split(";")[0].strip().lower()
-    if mime in TEXT_MIMES:
-        return True
-    if mime and mime != "application/octet-stream":
-        return False
-    name = str(att.get("name") or att.get("path") or "").lower()
-    return name.endswith(TEXT_SUFFIXES)
+    return is_text_attachment_fields(
+        str(att.get("name") or att.get("path") or ""),
+        att.get("mime_type"),
+    )
 
 
 def with_transcripts(attachments, transcripts: dict[int, str] | None) -> list | None:

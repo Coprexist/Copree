@@ -31,6 +31,9 @@ import {
   withInstanceLanding,
   catalogSignature,
   dshToolName,
+  attachmentKindOf,
+  attachmentStoreOf,
+  prepareEventAttachments,
   eventFrame,
   isFrameRef,
   parseWakeFrameArgs,
@@ -1588,4 +1591,371 @@ test('接入已有会话的工作区解析：会话必须在工作区成员中�
       return true
     },
   )
+})
+
+
+// ── 附件：类别、预览与图片内联 ─────────────────────────────────────
+
+const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+const IMAGE_REF = {
+  attachmentId: 'att-1', mediaType: 'image/png', bytes: 3, width: 1, height: 1, name: 'deyi.png',
+}
+
+function attachmentEvent(attachments, content = '看附件') {
+  return {
+    seq: 7,
+    kind: 'dm',
+    frame: { ref: 'dm:1_253', type: 'dm', session_id: '1_253' },
+    message_id: 88,
+    content,
+    sender: { type: 'human', id: 1, name: '主人' },
+    attachments,
+  }
+}
+
+function fakeImageStore() {
+  const saved = []
+  return {
+    saved,
+    store: {
+      saveImage: async (input) => {
+        saved.push(input)
+        return { ...IMAGE_REF, mediaType: input.mediaType, bytes: input.data.byteLength }
+      },
+    },
+  }
+}
+
+test('附件类别优先取平台 kind，旧平台按 MIME 回退，未知 kind 归为文件', () => {
+  assert.equal(attachmentKindOf({ kind: 'document', mime_type: 'application/pdf' }), 'document')
+  assert.equal(attachmentKindOf({ kind: 'text', mime_type: 'text/plain' }), 'text')
+  assert.equal(attachmentKindOf({ mime_type: 'image/jpeg' }), 'image')
+  assert.equal(attachmentKindOf({ mime_type: 'audio/ogg' }), 'audio')
+  assert.equal(attachmentKindOf({ mime_type: 'video/mp4' }), 'file')
+  assert.equal(attachmentKindOf({ kind: 'future-kind', mime_type: 'image/png' }), 'image')
+  assert.equal(attachmentKindOf(null), 'file')
+})
+
+test('文档附件渲染类别、正文预览与续读提示', () => {
+  const text = renderEventPrompt(attachmentEvent([
+    { file_id: 613, name: '报告.docx', mime_type: DOCX_MIME, size: 13900, kind: 'document' },
+  ]), {
+    attachmentHints: {
+      613: {
+        preview: '第一段正文\n第二段正文',
+        previewNote: '已显示前 30 行预览；完整正文用 copree_attachment_read(file_id=613) 读取。',
+      },
+    },
+  })
+  assert.match(text, /\[文档\] 报告\.docx（14 KB，file_id=613）/)
+  assert.match(text, /正文预览：/)
+  assert.match(text, /第一段正文/)
+  assert.match(text, /已显示前 30 行预览；完整正文用 copree_attachment_read\(file_id=613\) 读取。/)
+})
+
+test('文档没有预览时仍给出读取与渲染工具提示', () => {
+  const text = renderEventPrompt(attachmentEvent([
+    { file_id: 613, name: '报告.pdf', mime_type: 'application/pdf', size: 1024, kind: 'document' },
+  ]))
+  assert.match(text, /\[文档\] 报告\.pdf/)
+  assert.match(text, /copree_attachment_read\(file_id=613\)/)
+  assert.match(text, /copree_attachment_render\(file_id=613\)/)
+})
+
+test('图片内联提示与预取失败说明出现在附件行下', () => {
+  const inline = renderEventPrompt(attachmentEvent([
+    { file_id: 212, name: 'deyi.jpg', mime_type: 'image/jpeg', size: 37750, kind: 'image' },
+  ]), { attachmentHints: { 212: { inline: true } } })
+  assert.match(inline, /\[图片\] deyi\.jpg（37 KB，file_id=212）/)
+  assert.match(inline, /图片已内联在本条消息中。/)
+
+  const failed = renderEventPrompt(attachmentEvent([
+    { file_id: 213, name: 'big.png', mime_type: 'image/png', size: 1024, kind: 'image' },
+  ]), { attachmentHints: { 213: { note: '图片未内联：宿主没有附件存储。' } } })
+  assert.match(failed, /图片未内联：宿主没有附件存储。/)
+})
+
+test('旧平台没有 kind 时图片与音频仍能渲染', () => {
+  const text = renderEventPrompt(attachmentEvent([
+    { file_id: 212, name: 'deyi.jpg', mime_type: 'image/jpeg', size: 37750 },
+    { file_id: 213, name: 'voice.ogg', mime_type: 'audio/ogg', size: 1024 },
+  ]))
+  assert.match(text, /\[图片\] deyi\.jpg/)
+  assert.match(text, /\[语音\] voice\.ogg/)
+})
+
+test('事件消息按附件顺序追加 image 内容块', () => {
+  const second = { ...IMAGE_REF, attachmentId: 'att-2', name: 'page.png' }
+  const message = buildCopreeEventMessage(attachmentEvent([]), '正文', { images: [IMAGE_REF, second] })
+  assert.equal(message.role, 'user')
+  assert.deepEqual(message.content[0], { type: 'text', text: '正文' })
+  assert.deepEqual(message.content[1], { type: 'image', attachment: IMAGE_REF })
+  assert.deepEqual(message.content[2], { type: 'image', attachment: second })
+})
+
+test('事件附件预取：图片内联、文档取预览、音频不请求', async () => {
+  const calls = []
+  const { store, saved } = fakeImageStore()
+  const caller = {
+    callTool: async (name, args) => {
+      calls.push({ name, args })
+      if (name === 'attachment_render') {
+        return {
+          isError: false,
+          text: '',
+          structured: { name: 'deyi.png' },
+          images: [{ data: Buffer.from([1, 2, 3]).toString('base64'), mediaType: 'image/png' }],
+        }
+      }
+      if (name === 'attachment_read') {
+        return {
+          isError: false,
+          text: '',
+          structured: {
+            file_id: 2, name: 'b.docx', content: '第一行\n第二行',
+            total_lines: 50, start_line: 1, end_line: 2, truncated: false,
+          },
+          images: [],
+        }
+      }
+      throw new Error('不应调用 ' + name)
+    },
+  }
+  const event = attachmentEvent([
+    { file_id: 1, name: 'deyi.png', mime_type: 'image/png', size: 3, kind: 'image' },
+    { file_id: 2, name: 'b.docx', mime_type: DOCX_MIME, size: 100, kind: 'document' },
+    { file_id: 3, name: 'c.mp3', mime_type: 'audio/mpeg', size: 100, kind: 'audio' },
+  ])
+  const prepared = await prepareEventAttachments(event, { caller, store })
+  assert.equal(prepared.images.length, 1)
+  assert.deepEqual(prepared.images[0], { ...IMAGE_REF, name: 'deyi.png' })
+  assert.equal(saved.length, 1)
+  assert.deepEqual(Array.from(saved[0].data), [1, 2, 3])
+  assert.equal(saved[0].mediaType, 'image/png')
+  assert.equal(saved[0].name, 'deyi.png')
+  assert.equal(prepared.hints[1].inline, true)
+  assert.equal(prepared.hints[2].preview, '第一行\n第二行')
+  assert.match(prepared.hints[2].previewNote, /已显示前 2 行预览；完整正文用 copree_attachment_read\(file_id=2\) 读取。/)
+  assert.equal(prepared.hints[3], undefined)
+  assert.equal(calls.filter((call) => call.name === 'attachment_render').length, 1)
+  const readCall = calls.find((call) => call.name === 'attachment_read')
+  assert.deepEqual(readCall.args, { file_id: 2, start_line: 1, end_line: 30 })
+})
+
+test('事件附件预取：正文预览按字符上限截断并写明截断原因', async () => {
+  const caller = {
+    callTool: async () => ({
+      isError: false,
+      text: '',
+      structured: {
+        file_id: 2, name: 'long.txt', content: '字'.repeat(100),
+        total_lines: 1, start_line: 1, end_line: 1, truncated: false,
+      },
+      images: [],
+    }),
+  }
+  const event = attachmentEvent([
+    { file_id: 2, name: 'long.txt', mime_type: 'text/plain', size: 300, kind: 'text' },
+  ])
+  const prepared = await prepareEventAttachments(event, { caller, previewMaxChars: 20 })
+  assert.equal(prepared.hints[2].preview, '字'.repeat(20) + '…')
+  assert.match(prepared.hints[2].previewNote, /预览已截断（最多 20 字）/)
+  assert.match(prepared.hints[2].previewNote, /copree_attachment_read\(file_id=2\)/)
+})
+
+test('事件附件预取：单条失败写说明，不阻断其余附件', async () => {
+  const { store } = fakeImageStore()
+  const caller = {
+    callTool: async (name) => ({
+      isError: true,
+      text: name === 'attachment_render' ? '找不到这个附件' : '无法读取正文',
+      images: [],
+    }),
+  }
+  const event = attachmentEvent([
+    { file_id: 1, name: 'deyi.png', mime_type: 'image/png', size: 3, kind: 'image' },
+    { file_id: 2, name: 'b.docx', mime_type: DOCX_MIME, size: 100, kind: 'document' },
+  ])
+  const prepared = await prepareEventAttachments(event, { caller, store })
+  assert.deepEqual(prepared.images, [])
+  assert.match(prepared.hints[1].note, /图片未内联：找不到这个附件/)
+  assert.match(prepared.hints[2].note, /正文预取失败：无法读取正文/)
+})
+
+test('事件附件预取：宿主没有附件存储时不请求图片并说明原因', async () => {
+  let calls = 0
+  const caller = { callTool: async () => { calls += 1; throw new Error('不应调用') } }
+  const prepared = await prepareEventAttachments(attachmentEvent([
+    { file_id: 1, name: 'deyi.png', mime_type: 'image/png', size: 3, kind: 'image' },
+  ]), { caller })
+  assert.deepEqual(prepared.images, [])
+  assert.match(prepared.hints[1].note, /当前宿主没有附件存储/)
+  assert.equal(calls, 0)
+})
+
+test('宿主附件存储解析：优先 ctx.get，其次 ctx.attachments，缺少 saveImage 视为不可用', () => {
+  const store = { saveImage: async () => IMAGE_REF }
+  assert.equal(attachmentStoreOf({ get: () => store }), store)
+  assert.equal(attachmentStoreOf({ attachments: store }), store)
+  assert.equal(attachmentStoreOf({ get: () => ({}) }), undefined)
+  assert.equal(attachmentStoreOf(undefined), undefined)
+})
+
+test('工具返回图片时存入宿主附件并渲染成 image 内容块', async () => {
+  const { store, saved } = fakeImageStore()
+  const definition = toToolDefinition(
+    { name: 'attachment_render', description: '查看图片', inputSchema: {} },
+    {
+      sessionId: 's1', endpointLabel: 'endpoint_id=2', memory: 'platform',
+      caller: {
+        callTool: async () => ({
+          isError: false,
+          text: '已返回图片 deyi.png 的原图。',
+          structured: { name: 'deyi.png' },
+          images: [{ data: Buffer.from([1, 2, 3]).toString('base64'), mediaType: 'image/png' }],
+        }),
+      },
+      attachments: store,
+      log: () => undefined,
+    },
+  )
+  const value = await definition.execute({ file_id: 1 }, {
+    agent: { session: { id: 's1' } }, signal: AbortSignal.timeout(1000),
+  })
+  assert.deepEqual(value, { text: '已返回图片 deyi.png 的原图。', images: [IMAGE_REF] })
+  assert.equal(saved.length, 1)
+  assert.equal(saved[0].name, 'deyi.png')
+  assert.deepEqual(Array.from(saved[0].data), [1, 2, 3])
+  const content = definition.output.render({}, value)
+  assert.equal(content[0].type, 'text')
+  assert.match(content[0].text, /已返回图片 deyi\.png 的原图/)
+  assert.deepEqual(content[1], { type: 'image', attachment: IMAGE_REF })
+})
+
+test('工具返回图片但宿主没有附件存储时保留文本并说明图片未显示', async () => {
+  const definition = toToolDefinition(
+    { name: 'attachment_render', description: '查看图片', inputSchema: {} },
+    {
+      sessionId: 's1', endpointLabel: 'endpoint_id=2', memory: 'platform',
+      caller: {
+        callTool: async () => ({
+          isError: false,
+          text: '已返回 1 张图片。',
+          images: [{ data: Buffer.from([1, 2, 3]).toString('base64'), mediaType: 'image/png' }],
+        }),
+      },
+      log: () => undefined,
+    },
+  )
+  const value = await definition.execute({ file_id: 1 }, {
+    agent: { session: { id: 's1' } }, signal: AbortSignal.timeout(1000),
+  })
+  assert.equal(typeof value, 'string')
+  assert.match(value, /已返回 1 张图片。/)
+  assert.match(value, /当前宿主没有附件存储，无法显示/)
+})
+
+test('事件循环：图片附件内联到消息，文档预览进入事件提示', async () => {
+  const delivered = []
+  const { store } = fakeImageStore()
+  const logs = captureLogs()
+  const agent = {
+    id: 's1',
+    session: { id: 's1' },
+    ctx: { get: (name) => name === 'attachments' ? store : undefined },
+    steer: (message) => delivered.push(message),
+    cancel: () => undefined,
+    whenIdle: async () => undefined,
+  }
+  const event = attachmentEvent([
+    { file_id: 1, name: 'deyi.png', mime_type: 'image/png', size: 3, kind: 'image' },
+    { file_id: 2, name: 'b.docx', mime_type: DOCX_MIME, size: 100, kind: 'document' },
+  ])
+  const loop = new EventLoop({
+    ctx: {
+      logger: () => logs,
+      on: () => () => undefined,
+      agents: { get: (id) => id === 's1' ? agent : undefined },
+    },
+    mcp: {
+      initialize: async () => undefined,
+      listTools: async () => [],
+      callTool: async (name, args) => {
+        if (name === 'attachment_render') {
+          return {
+            isError: false, text: '', structured: { name: 'deyi.png' },
+            images: [{ data: Buffer.from([1, 2, 3]).toString('base64'), mediaType: 'image/png' }],
+          }
+        }
+        if (name === 'attachment_read' && args.file_id === 2) {
+          return {
+            isError: false, text: '',
+            structured: {
+              file_id: 2, name: 'b.docx', content: '文档第一行',
+              total_lines: 1, start_line: 1, end_line: 1, truncated: false,
+            },
+            images: [],
+          }
+        }
+        throw new Error('不应调用 ' + name)
+      },
+      fetchEvents: async (after) => after === 0
+        ? { events: [event], nextCursor: 1 }
+        : { events: [], nextCursor: 1 },
+    },
+    profile: {
+      fetch: async () => ({
+        identity: { name: '大肥鱼', state: 'active', id: 73, user_id: 253 },
+        groups: [],
+        avatar: { url: '', etag: '' },
+        endpoint: { id: 3 },
+      }),
+    },
+    ring: undefined,
+    store: {},
+    landings: {
+      isFirstRun: false,
+      agentState: { landing: 'single', memory: 'platform', cursor: 0, endpointId: 3, agentId: 73 },
+      sessionId: '',
+      load: async () => undefined,
+      saveAgent: async () => undefined,
+      keyFor: () => 'single',
+      ensure: async () => ({ sessionId: 's1' }),
+      touch: async () => undefined,
+      get: () => ({ sessionId: 's1', frameType: 'group', lastSeq: 7, status: 'running', createdAt: '', updatedAt: '' }),
+      snapshot: () => [],
+    },
+    deliverer: {
+      clear: () => undefined,
+      resolve: async () => agent,
+      deliver: (_agent, message) => delivered.push(message),
+    },
+    presence: { begin: () => undefined, end: () => undefined, stop: () => undefined },
+    log: logs,
+    presetId: 'copree-perch',
+    memory: 'platform',
+    pollIntervalMs: 10,
+    toolRefreshMs: 60_000,
+    maxEventsPerFetch: 50,
+    maxRetries: 0,
+    allowWakeFrame: false,
+  })
+  try {
+    assert.equal(await loop.start(), true)
+    const deadline = Date.now() + 2000
+    while (delivered.length === 0 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+    assert.equal(delivered.length, 1, '事件应在超时前投递')
+    const message = delivered[0]
+    assert.equal(message.content[0].type, 'text')
+    assert.match(message.content[0].text, /\[文档\] b\.docx/)
+    assert.match(message.content[0].text, /正文预览：/)
+    assert.match(message.content[0].text, /文档第一行/)
+    assert.match(message.content[0].text, /图片已内联在本条消息中。/)
+    assert.equal(message.content[1].type, 'image')
+    assert.equal(message.content[1].attachment.attachmentId, 'att-1')
+  } finally {
+    await loop.stop()
+  }
 })

@@ -28,6 +28,10 @@ from datetime import datetime, timezone
 from typing import Callable
 
 from app.utils.multimodal import is_file_attachment
+from app.utils.pure.attachment_kind import (
+    LEGACY_BY_EXT as _LEGACY_BY_EXT,
+    detect_document_format,
+)
 from app.utils.pure.document_index import FORMAT_LABELS
 
 logger = logging.getLogger(__name__)
@@ -50,22 +54,7 @@ class DocumentExtractError(ValueError):
     """抽取器主动报出的可读失败原因（加密、空文档等），不走「损坏」兜底。"""
 
 
-# 扩展名 → 内部格式键
-_FORMATS_BY_EXT = {".docx": "docx", ".pptx": "pptx", ".xlsx": "xlsx", ".pdf": "pdf"}
-_LEGACY_BY_EXT = {
-    ".doc": ("legacy-doc", ".docx", "旧版 .doc 文档"),
-    ".ppt": ("legacy-ppt", ".pptx", "旧版 .ppt 演示文稿"),
-    ".xls": ("legacy-xls", ".xlsx", "旧版 .xls 工作簿"),
-}
-_MIME_FORMATS = {
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
-    "application/vnd.openxmlformats-officedocument.presentationml.presentation": "pptx",
-    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",
-    "application/pdf": "pdf",
-    "application/msword": "legacy-doc",
-    "application/vnd.ms-powerpoint": "legacy-ppt",
-    "application/vnd.ms-excel": "legacy-xls",
-}
+# 旧格式格式键 → (转换目标格式键, 展示名)；格式表本身在 utils.pure.attachment_kind。
 _LEGACY_KEYS = {key: (target, label) for key, target, label in _LEGACY_BY_EXT.values()}
 _ZIP_FORMATS = frozenset({"docx", "pptx", "xlsx"})
 
@@ -82,17 +71,6 @@ class DocumentText:
     @property
     def error(self) -> str:
         return str(self.meta.get("error") or "")
-
-
-def detect_document_format(name: str | None, mime_type: str | None = None) -> str | None:
-    """按文件名扩展名优先、MIME 兜底判断文档格式；不是文档返回 None。"""
-    ext = os.path.splitext(str(name or ""))[1].lower()
-    if ext in _FORMATS_BY_EXT:
-        return _FORMATS_BY_EXT[ext]
-    if ext in _LEGACY_BY_EXT:
-        return _LEGACY_BY_EXT[ext][0]
-    mime = str(mime_type or "").split(";")[0].strip().lower()
-    return _MIME_FORMATS.get(mime)
 
 
 def is_document_attachment(att: dict) -> bool:

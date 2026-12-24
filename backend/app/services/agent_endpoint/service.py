@@ -396,6 +396,9 @@ async def execute_tool(
         "_agent": agent,
         "agent_name": agent.name,
         "turn_id": f"endpoint:{endpoint.id}:{uuid.uuid4().hex}",
+        # 外驻没有平台会话上下文：附件工具按 AI 可访问的消息附件校验，抓取工具按 file_ids 取数。
+        "external": True,
+        "endpoint_id": endpoint.id,
     }
     return await dispatch_tool_call(
         db,

@@ -82,8 +82,8 @@ def sender_payload(event: InboundEvent) -> dict | None:
 def attachments_payload(event: InboundEvent) -> list[dict] | None:
     """附件的转述形状；没有附件返回 None，让调用方决定写不写这个键。
 
-    不带 path：那是平台内部的存储位置。file_id 留着——外驻可以用它调
-    file_fetch 把附件收进自己的文件空间，而不是只知道「对方发了张图」。
+    不输出 `path`，该字段是平台内部的存储位置。输出归一化层派生的 `kind`，
+    以及 `file_id` 供外驻按需读取；字节与抽取正文不进入事件载荷。
     """
     if not event.attachments:
         return None
@@ -93,6 +93,7 @@ def attachments_payload(event: InboundEvent) -> list[dict] | None:
             "name": item.name,
             "mime_type": item.mime_type,
             "size": item.size,
+            "kind": item.kind,
         }
         for item in event.attachments
     ]

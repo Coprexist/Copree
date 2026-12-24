@@ -15,8 +15,20 @@
  * 路由与渲染都只认 `frame.ref`：帧的拼法只有契约那一份，这里不重新拼。
  * 未知 kind 不丢：把整条载荷原样贴出来，保证前向兼容；但绝不替平台发明字段。
  */
-import type { CopreeEvent, FramePointer } from '../types.ts'
-import { isFrameRef } from '../types.ts'
+import type { CopreeAttachment, CopreeEvent, FramePointer } from '../types.ts'
+import { attachmentKindOf, isFrameRef } from '../types.ts'
+
+/** 单个附件的预取结果；由事件循环在投递前取得，渲染层只负责排版。 */
+export interface AttachmentHint {
+  /** 图片已存入宿主附件存储，并内联在消息内容里。 */
+  inline?: boolean
+  /** 文档或文本附件的正文预览。 */
+  preview?: string
+  /** 预览后的续读说明。 */
+  previewNote?: string
+  /** 预取失败或宿主能力缺失时的说明。 */
+  note?: string
+}
 
 function text(value: unknown): string | undefined {
   return typeof value === 'string' && value.length > 0 ? value : undefined
@@ -62,16 +74,20 @@ function senderLine(sender: unknown): string | undefined {
   return `发送者：${head}${who === undefined ? '' : `（id=${who}）`}`
 }
 
-/** 附件按 MIME 说成人话；认不出的统一叫「文件」。 */
-function attachmentKind(mime: string | undefined): string {
-  if (mime === undefined) return '文件'
-  if (mime.startsWith('image/')) return '图片'
-  if (mime.startsWith('audio/')) return '语音'
-  if (mime.startsWith('video/')) return '视频'
-  return '文件'
+const ATTACHMENT_KIND_LABEL: Record<string, string> = {
+  image: '图片',
+  audio: '语音',
+  document: '文档',
+  text: '文本',
+  file: '文件',
 }
 
-/** 文件大小说成人话：过了 KB 就换单位，别让模型去读一串字节数。 */
+/** 附件类别显示名；类别口径与平台归一化层一致。 */
+function attachmentKindLabel(item: unknown): string {
+  return ATTACHMENT_KIND_LABEL[attachmentKindOf(item)] ?? '文件'
+}
+
+/** 文件大小按 B / KB / MB 显示；非正数不显示。 */
 function sizeText(bytes: number | undefined): string | undefined {
   if (bytes === undefined || bytes <= 0) return undefined
   if (bytes < 1024) return String(bytes) + " B"
@@ -90,20 +106,59 @@ function attachmentLine(item: unknown): string | undefined {
     fileId === undefined ? undefined : 'file_id=' + String(fileId),
   ].filter((fact): fact is string => fact !== undefined)
   const detail = facts.length === 0 ? "" : "（" + facts.join("，") + "）"
-  return "[" + attachmentKind(text(raw.mime_type)) + "] " + name + detail
+  return "[" + attachmentKindLabel(item) + "] " + name + detail
+}
+
+/** 附件说明行：预取到的预览、内联标记与读取工具的续读提示。 */
+function attachmentHintLines(item: unknown, hint: AttachmentHint | undefined): string[] {
+  if (typeof item !== 'object' || item === null) return []
+  const raw = item as CopreeAttachment
+  const fileId = num(raw.file_id)
+  const kind = attachmentKindOf(item)
+  const lines: string[] = []
+  if (hint?.inline === true) lines.push('    图片已内联在本条消息中。')
+  if (hint?.preview !== undefined && hint.preview.length > 0) {
+    lines.push('    正文预览：')
+    for (const line of hint.preview.split('\n')) lines.push('      ' + line)
+    if (hint.previewNote !== undefined && hint.previewNote.length > 0) {
+      lines.push('    ' + hint.previewNote)
+    } else if (fileId !== undefined) {
+      lines.push('    完整正文用 copree_attachment_read(file_id=' + String(fileId) + ') 读取。')
+    }
+  } else if (fileId !== undefined && (kind === 'document' || kind === 'text')) {
+    const document = kind === 'document'
+      ? '；页面截图或内嵌图片用 copree_attachment_render(file_id=' + String(fileId) + ') 查看'
+      : ''
+    lines.push('    完整正文用 copree_attachment_read(file_id=' + String(fileId) + ') 读取' + document + '。')
+  }
+  if (hint?.note !== undefined && hint.note.length > 0) lines.push('    ' + hint.note)
+  return lines
 }
 
 /** 附件块：没有附件就不占行。 */
-function attachmentLines(event: CopreeEvent): string[] {
+function attachmentLines(event: CopreeEvent, hints: Readonly<Record<number, AttachmentHint>> | undefined): string[] {
   const raw = event.attachments
   if (!Array.isArray(raw)) return []
-  const rows = raw.map(attachmentLine).filter((row): row is string => row !== undefined)
-  return rows.length === 0 ? [] : ["附件：", ...rows.map((row) => "  " + row)]
+  const rows: string[] = []
+  for (const item of raw) {
+    const line = attachmentLine(item)
+    if (line === undefined) continue
+    rows.push('  ' + line)
+    const fileId = typeof item === 'object' && item !== null
+      ? num((item as CopreeAttachment).file_id)
+      : undefined
+    const hint = fileId === undefined ? undefined : hints?.[fileId]
+    rows.push(...attachmentHintLines(item, hint))
+  }
+  return rows.length === 0 ? [] : ["附件：", ...rows]
 }
 
 /** 消息类事件的正文块：正文 + 附件。群消息与私信形状相同，只有帧不同。 */
-function messageBodyLines(event: CopreeEvent): string[] {
-  const attachments = attachmentLines(event)
+function messageBodyLines(
+  event: CopreeEvent,
+  hints: Readonly<Record<number, AttachmentHint>> | undefined,
+): string[] {
+  const attachments = attachmentLines(event, hints)
   const body = text(event.content)
   const empty = attachments.length > 0 ? "（无正文，见附件）" : "（事件里没有 content 字段）"
   return ["内容：", body ?? empty, ...attachments]
@@ -131,6 +186,8 @@ export interface RenderOptions {
   presetId?: string
   /** 记忆归属：local 时不引导模型去用平台记忆工具。 */
   memory?: 'platform' | 'local'
+  /** 事件循环预取的附件结果，按 file_id 索引。 */
+  attachmentHints?: Readonly<Record<number, AttachmentHint>>
   /**
    * 平台持有的现役人设（`agents.current_system_prompt`），仅用于回退路径。
    *
@@ -193,7 +250,7 @@ export function renderEventPrompt(event: CopreeEvent, options: RenderOptions = {
       lines.push(
         field('消息 ID', num(event.message_id)) ?? '',
         senderLine(event.sender) ?? '',
-        ...messageBodyLines(event),
+        ...messageBodyLines(event, options.attachmentHints),
       )
       break
     }

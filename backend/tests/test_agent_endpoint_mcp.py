@@ -139,3 +139,36 @@ def test_error_and_result_envelopes():
     }
     ok = mcp.result(7, {"tools": []})
     assert ok == {"jsonrpc": "2.0", "id": 7, "result": {"tools": []}}
+
+
+def test_tool_call_result_turns_image_data_urls_into_content_blocks():
+    """图片 data URL 转成 MCP image 内容块；文本与结构化结果只保留元数据。"""
+    result = mcp.tool_call_result({
+        "success": True,
+        "kind": "attachment",
+        "images": [{
+            "id": "original",
+            "url": "data:image/png;base64,AAAA",
+            "label": "图片 deyi.jpg",
+        }],
+        "note": "已返回原图。",
+    })
+    assert result["isError"] is False
+    assert result["content"][0]["type"] == "text"
+    assert "data:image/" not in result["content"][0]["text"]
+    assert result["content"][1] == {
+        "type": "image", "data": "AAAA", "mimeType": "image/png",
+    }
+    structured = result["structuredContent"]
+    assert structured["images"] == [{
+        "id": "original", "label": "图片 deyi.jpg", "media_type": "image/png",
+    }]
+    assert "url" not in structured["images"][0]
+
+
+def test_tool_call_result_keeps_non_data_image_urls_in_text():
+    """非 data URL 的图片地址不转内容块，文本与结构化结果保持原样。"""
+    payload = {"success": True, "images": [{"id": "x", "url": "https://example.test/a.png"}]}
+    result = mcp.tool_call_result(payload)
+    assert len(result["content"]) == 1
+    assert result["structuredContent"] == payload

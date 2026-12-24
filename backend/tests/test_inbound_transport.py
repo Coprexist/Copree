@@ -143,7 +143,7 @@ def test_attachment_only_message_still_carries_the_file():
     assert payload["content"] == ""
     assert payload["attachments"] == [{
         "file_id": 212, "name": "deyi.jpg",
-        "mime_type": "image/jpeg", "size": 37750,
+        "mime_type": "image/jpeg", "size": 37750, "kind": "image",
     }]
     assert "path" not in payload["attachments"][0]
 
@@ -168,6 +168,7 @@ def test_from_raw_normalizes_platform_attachments():
     assert event.attachments[0].name == "y.png"
     assert event.attachments[0].mime_type == "image/png"
     assert event.attachments[0].size == 12
+    assert event.attachments[0].kind == "image"
 
 
 
@@ -255,3 +256,27 @@ def test_attachments_survive_a_second_normalization():
     assert again.attachments == first.attachments
     assert first.attachments[0].file_id == 3
 
+
+
+@pytest.mark.parametrize("name, mime, expected", [
+    ("deyi.jpg", "image/jpeg", "image"),
+    ("voice.ogg", "audio/ogg; codecs=opus", "audio"),
+    ("报告.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "document"),
+    ("旧报告.doc", "application/msword", "document"),
+    ("说明.pdf", "application/octet-stream", "document"),
+    ("笔记.txt", "text/plain", "text"),
+    ("配置.json", "application/octet-stream", "text"),
+    ("归档.tar.gz", "application/octet-stream", "file"),
+    ("视频.mp4", "video/mp4", "file"),
+])
+def test_attachment_kind_is_derived_from_name_and_mime(name, mime, expected):
+    """附件类别只由归一化层派生；相同名称与 MIME 在工厂与旧形状入口得到同一类别。"""
+    built = InboundEvent.message(group_id=1, content="", attachments=[
+        {"file_id": 1, "name": name, "mime_type": mime, "size": 1},
+    ])
+    raw = InboundEvent.from_raw({
+        "kind": "message", "group_id": "1",
+        "attachments": [{"file_id": 1, "name": name, "mime_type": mime, "size": 1}],
+    })
+    assert built.attachments[0].kind == expected
+    assert raw.attachments == built.attachments

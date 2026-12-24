@@ -28,6 +28,13 @@ export {
   WAKE_FRAME_TOOL, isFrameRef, parseWakeFrameArgs,
 } from './tools/wake-frame.ts'
 export { McpClient, McpHttpError, McpProtocolError } from './platform/mcp.ts'
+export {
+  ATTACHMENT_PREVIEW_LINES,
+  ATTACHMENT_PREVIEW_MAX_CHARS,
+  admitMcpImages,
+  attachmentStoreOf,
+  prepareEventAttachments,
+} from './platform/attachments.ts'
 export { RingClient, RingTicketError, parseRingFrame } from './platform/ring.ts'
 export { renderPanelHtml, statusPayload } from './panel.ts'
 export { summaryOfSession } from './sessions.ts'
@@ -49,12 +56,13 @@ export type {
   SwitchWorkspaceLike,
 } from './core/switch.ts'
 export {
-  AI_FRAME_KEY, SINGLE_FRAME_KEY, emptyAgentState, emptyFrameState,
+  AI_FRAME_KEY, SINGLE_FRAME_KEY, attachmentKindOf, emptyAgentState, emptyFrameState,
 } from './types.ts'
 export type {
-  AgentState, CopreeEvent, FramePointer, FrameRecord, FrameState, LandingMode,
-  MemoryMode, PerchSnapshot, RingFrame,
+  AgentState, CopreeAttachment, CopreeEvent, FramePointer, FrameRecord, FrameState,
+  LandingMode, MemoryMode, PerchSnapshot, RingFrame,
 } from './types.ts'
+export type { AttachmentHint } from './prompt/render.ts'
 export type { SessionSummary } from './sessions.ts'
 export {
   MANAGED_STORE_VERSION,

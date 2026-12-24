@@ -244,6 +244,7 @@ Slack 之所以要 `envelope_id` + ack + 重投，是因为它每条事件独立
   是必要的：运行时停摆后一次取回十条旧事件，只有绝对时刻，模型会把前几天的旧事当成刚来的回。
   时区取 `settings.display_timezone`，与站内提示词同一个来源。
 - **返回形状按 MCP 规范双写**：`structuredContent` 放上面这个 JSON，同时把同一份 JSON 序列化成一个 `text` 内容块放进 `content`。规范原文是「a tool that returns structured content SHOULD also return the serialized JSON in a TextContent block」——只给 `structuredContent` 会让旧 client 拿到空结果。
+- **图片走 MCP `image` 内容块**：工具结果带图片时，在文本块之后追加 `{"type":"image","data":"<base64>","mimeType":"image/png"}`；`structuredContent` 与文本块保留 `id`、`label`、`media_type`，不重复输出 data URL。
 - 工具名合规：1–128 字符，只许 `A-Za-z0-9_.-`，服务内唯一（`send_message` / `fetch_events` / `report_notice` / `update_config` 均合规）。
 
 **v0.1 实现（与上面设计的差距，如实记）**：
@@ -290,6 +291,12 @@ Slack 之所以要 `envelope_id` + ack + 重投，是因为它每条事件独立
 技能按绑定类型过滤，同名技能只留一份并可带 `world_id` 参数选择世界。执行走
 `ToolRegistry.dispatch` 已有世界技能分支；`tool_scope=none` 与 `blocked` 状态不追加。
 世界 AI（造物主）的设计侧技能不进入外驻工具面。
+
+外驻调用附件工具时，`execute_tool` 在工具上下文中写入 `external=True` 与 `endpoint_id`。附件访问层
+`app/services/content/attachment_access.py` 按该 AI 可访问的消息附件校验 `file_id`，覆盖群聊与私聊；
+`attachment_read` 返回文本与文档正文，`attachment_render` 返回图片附件原图或文档页图与内嵌图片。
+`file_fetch` 在外驻上下文中按 `file_ids` 收附件；`message_id` 与 `indexes` 只在平台会话上下文内可用。
+附件类别由 `app/utils/pure/attachment_kind.py` 派生，事件载荷字段见 `docs/spec/runtime-integration.md` §3.2。
 
 ### 4.3 记忆（可选）
 

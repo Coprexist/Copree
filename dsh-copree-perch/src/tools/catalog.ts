@@ -12,6 +12,9 @@
  * 就不该再把写平台的动作交给模型。
  */
 import type { McpToolInfo, McpToolResult } from '../platform/mcp.ts'
+import type { ImageAdmissionStore } from '../platform/attachments.ts'
+import { admitMcpImages, attachmentStoreOf } from '../platform/attachments.ts'
+import type { CopreeImageAttachment } from '../prompt/message.ts'
 import type { MemoryMode } from '../types.ts'
 import {
   WAKE_FRAME_DESCRIPTION, WAKE_FRAME_PARAMETERS, WAKE_FRAME_TOOL, parseWakeFrameArgs,
@@ -46,7 +49,38 @@ interface Installed {
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type ToolDefinitionLike = Record<string, any>
-type ToolHostCtx = { tools?: { register?: (definition: ToolDefinitionLike) => () => void } }
+type ToolHostCtx = {
+  tools?: { register?: (definition: ToolDefinitionLike) => () => void }
+  get?: (name: string) => unknown
+  attachments?: unknown
+}
+
+interface ImageToolValue {
+  text: string
+  images: CopreeImageAttachment[]
+}
+
+function isImageToolValue(value: unknown): value is ImageToolValue {
+  if (typeof value !== 'object' || value === null) return false
+  const candidate = value as { text?: unknown; images?: unknown }
+  return typeof candidate.text === 'string'
+    && Array.isArray(candidate.images)
+    && candidate.images.every((item) => typeof item === 'object' && item !== null)
+}
+
+/** 工具输出渲染：有已保存图片时追加 DSH image 内容块，其余情况输出文本。 */
+function renderToolContent(value: unknown): unknown[] {
+  if (isImageToolValue(value)) {
+    return [
+      { type: 'text', text: value.text },
+      ...value.images.map((attachment) => ({ type: 'image', attachment })),
+    ]
+  }
+  return [{
+    type: 'text',
+    text: typeof value === 'string' ? value : JSON.stringify(value, null, 2),
+  }]
+}
 
 export interface InstallOptions {
   /** 该会话的 sessionId；执行时用 `exec.agent.session.id` 交叉核对。 */
@@ -58,6 +92,8 @@ export interface InstallOptions {
   log: (message: string) => void
   /** `copree_wake_frame` 的执行回调；不提供则不注册该工具（single 落点）。 */
   wakeFrame?: (args: unknown) => Promise<string>
+  /** 宿主附件存储；工具返回图片时用于保存图片并生成内联内容块。 */
+  attachments?: ImageAdmissionStore
   /**
    * 某个平台工具**成功执行后**的钩子，用于「这次调用可能改了我的资料」。
    *
@@ -109,12 +145,12 @@ export function toToolDefinition(tool: McpToolInfo, options: InstallOptions): To
     output: {
       // 输出不约束形状：Copree 的 structuredContent 各异，模型读的是渲染后的文本。
       schema: {},
-      render: (_args: unknown, value: unknown) => [{
-        type: 'text',
-        text: typeof value === 'string' ? value : JSON.stringify(value, null, 2),
-      }],
+      render: (_args: unknown, value: unknown) => renderToolContent(value),
     },
-    async execute(args: unknown, exec: { agent?: { session?: { id?: string } }; signal: AbortSignal }): Promise<unknown> {
+    async execute(args: unknown, exec: {
+      agent?: { session?: { id?: string }; ctx?: unknown }
+      signal: AbortSignal
+    }): Promise<unknown> {
       const sessionId = exec.agent?.session?.id
       if (sessionId !== undefined && sessionId !== options.sessionId) {
         throw new Error(
@@ -128,7 +164,30 @@ export function toToolDefinition(tool: McpToolInfo, options: InstallOptions): To
       }
       // 写资料成功即刷新：事件前缀取自资料，不应等到下一次轮询才更新
       if (PROFILE_MUTATING_TOOLS.has(tool.name)) options.onProfileMutated?.(tool.name)
-      return result.text
+      const images = result.images ?? []
+      if (images.length === 0) return result.text
+      const store = options.attachments ?? attachmentStoreOf(exec.agent?.ctx)
+      if (store === undefined) {
+        return result.text + '\n\n（工具返回 ' + String(images.length)
+          + ' 张图片，但当前宿主没有附件存储，无法显示。）'
+      }
+      const structured = typeof result.structured === 'object' && result.structured !== null
+        ? result.structured as { name?: unknown }
+        : undefined
+      const name = typeof structured?.name === 'string' && structured.name.length > 0
+        ? structured.name
+        : undefined
+      const admitted = await admitMcpImages(images, store, {
+        ...(name === undefined ? {} : { name }),
+        ...(options.log === undefined ? {} : { log: options.log }),
+      })
+      if (admitted.refs.length === 0) {
+        return result.text + '\n\n（工具返回的图片未能显示：' + admitted.notes.join('；') + '）'
+      }
+      const text = admitted.notes.length === 0
+        ? result.text
+        : result.text + '\n\n（部分图片未能显示：' + admitted.notes.join('；') + '）'
+      return { text, images: admitted.refs }
     },
   }
 }
@@ -182,12 +241,16 @@ export class ToolInstaller {
     // 必须保留方法调用形态（不要解构成裸函数）：register 内部读 this，
     // 解构会把 this 丢掉，注册时抛 "Cannot read properties of undefined"。
     const register = (definition: ToolDefinitionLike) => tools.register!(definition)
+    const store = attachmentStoreOf(agentCtx)
+    const options: InstallOptions = store === undefined
+      ? this.options
+      : { ...this.options, attachments: this.options.attachments ?? store }
     for (const tool of catalog) {
       if (!toolVisible(tool.name, this.options.memory)) continue
-      this.registerOne(register, toToolDefinition(tool, this.options))
+      this.registerOne(register, toToolDefinition(tool, options))
     }
     if (this.options.wakeFrame !== undefined) {
-      this.registerOne(register, wakeFrameDefinition(this.options))
+      this.registerOne(register, wakeFrameDefinition(options))
     }
     this.signature = catalogSignature(catalog)
     this.options.log(

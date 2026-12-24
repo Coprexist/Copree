@@ -1,5 +1,6 @@
-"""文档页图与内嵌图片（attachment_render 的共享服务）。
+"""附件原图、文档页图与内嵌图片（attachment_render 的共享服务）。
 
+- 图片附件：返回原图；格式不在视觉接口支持范围内时转为 PNG；
 - 页图：PDF 直接用 PyMuPDF 渲染；Office 文档先经 LibreOffice 组件导出 PDF，再渲染指定页；
 - 内嵌图片：按 ``document_meta.images`` 的 id 从源文件提取，格式不在视觉接口支持范围内时转 PNG；
 - 缓存：Office 导出的 PDF 按文件标识缓存在 ``$DATA_DIR/derived/office/{file_id}/``，
@@ -134,7 +135,7 @@ def _data_url(blob: bytes, mime: str) -> str:
 
 
 def _to_visual_image(blob: bytes, mime: str, label: str) -> tuple[bytes, str]:
-    """把内嵌图片转成视觉接口接受的格式；转不了给出可读原因。"""
+    """把图片转成视觉接口接受的格式；无法转换时抛出带原因的错误。"""
     from app.utils.multimodal import VISION_MIMES
 
     normalized = str(mime or "").split(";")[0].strip().lower()
@@ -331,13 +332,43 @@ async def attachment_render_payload(
     db, att: dict, *, pages=None, images=None,
     data_dir: str | os.PathLike | None = None, engine=None,
 ) -> dict:
-    """渲染指定页或内嵌图片，返回工具结果（images 数组由调用方转为附图）。"""
-    from app.services.content.document_text import document_text_for
-    from app.utils.multimodal import file_id_of
+    """渲染图片原图、指定页或内嵌图片，返回工具结果（images 数组由调用方转为附图）。"""
+    from app.services.content.document_text import MAX_SOURCE_BYTES, document_text_for
+    from app.utils.multimodal import file_id_of, is_image
 
     base = str(data_dir if data_dir is not None else settings.data_dir)
     fid = file_id_of(att)
     name = str(att.get("name") or att.get("path") or "文档")
+    if is_image(att):
+        if pages is not None or images is not None:
+            raise DocumentRenderError("图片附件没有页码或内嵌图片；不传 pages 与 images 即返回原图")
+        physical = _physical_path(att, base)
+        try:
+            size = os.path.getsize(physical)
+        except OSError as e:
+            raise DocumentRenderError("文件不存在或无法访问") from e
+        if size > MAX_SOURCE_BYTES:
+            limit_mb = MAX_SOURCE_BYTES // (1024 * 1024)
+            raise DocumentRenderError(f"图片过大（上限 {limit_mb} MB）")
+        try:
+            with open(physical, "rb") as handle:
+                blob = handle.read()
+        except OSError as e:
+            raise DocumentRenderError("读取图片失败") from e
+        blob, mime = _to_visual_image(blob, att.get("mime_type"), f"图片 {name}")
+        return {
+            "success": True,
+            "file_id": fid,
+            "name": name,
+            "kind": "attachment",
+            "image_ids": ["original"],
+            "images": [{
+                "id": "original",
+                "url": _data_url(blob, mime),
+                "label": f"图片 {name}",
+            }],
+            "note": f"已返回图片 {name} 的原图；图片作为附图发送。",
+        }
     physical = _physical_path(att, base)
     result = await document_text_for(
         db, fid, name=name, mime_type=att.get("mime_type"),

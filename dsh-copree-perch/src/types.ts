@@ -24,6 +24,34 @@ export interface ActorPointer {
   name?: string
 }
 
+/**
+ * 消息附件在事件载荷里的形状。
+ *
+ * 平台输出 `kind`；旧平台没有该字段时，按 MIME 回退为 image / audio / file。
+ * `name` 与 MIME 只用于展示；图片字节与文档正文由附件工具按需读取。
+ */
+export interface CopreeAttachment {
+  file_id?: number
+  name?: string
+  mime_type?: string
+  size?: number
+  kind?: string
+  [key: string]: unknown
+}
+
+const KNOWN_ATTACHMENT_KINDS = new Set(['image', 'audio', 'document', 'text', 'file'])
+
+/** 附件类别：优先取平台字段；旧平台缺字段时按 MIME 回退为 image / audio / file。 */
+export function attachmentKindOf(item: unknown): string {
+  if (typeof item !== 'object' || item === null) return 'file'
+  const raw = item as { kind?: unknown; mime_type?: unknown }
+  if (typeof raw.kind === 'string' && KNOWN_ATTACHMENT_KINDS.has(raw.kind)) return raw.kind
+  const mime = typeof raw.mime_type === 'string' ? raw.mime_type.toLowerCase() : ''
+  if (mime.startsWith('image/')) return 'image'
+  if (mime.startsWith('audio/')) return 'audio'
+  return 'file'
+}
+
 /** `fetch_events` 返回的一条事件。未知字段保留，前向兼容。 */
 export interface CopreeEvent {
   seq: number
