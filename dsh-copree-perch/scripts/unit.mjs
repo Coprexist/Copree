@@ -371,22 +371,32 @@ test('跨帧唤醒工具校验入参，single 落点不注册', async () => {
 function fakeHost() {
   const created = []
   const attached = []
+  const renames = []
   return {
     created,
     attached,
+    renames,
     registry: {
-      create: async (path, title) => ({
-        id: 'w1',
-        path,
-        title: title ?? 'w',
-        attachSession: async (sessionId) => { attached.push(sessionId) },
-      }),
+      create: async (path, title) => {
+        const workspace = {
+          id: 'w1',
+          path,
+          title: title ?? 'w',
+          attachSession: async (sessionId) => { attached.push(sessionId) },
+          setTitle: async (nextTitle) => { workspace.title = nextTitle },
+        }
+        return workspace
+      },
     },
     sessions: {
       create: async (request) => {
         const sessionId = 's' + (created.length + 1)
         created.push({ sessionId, ...request })
         return { sessionId, agentPreset: request.agentPreset }
+      },
+      rename: async (request) => {
+        renames.push(request)
+        return { title: request.title, seq: 1 }
       },
     },
   }
@@ -429,6 +439,133 @@ test('per-frame：一帧一会话，重复投递不再建会话', async () => {
   const ai = await landings.ensure(AI_FRAME_KEY, 'ai')
   assert.notEqual(ai.sessionId, first.sessionId)
   assert.equal(host.created.length, 2)
+})
+
+test('工作区与会话默认命名：工作区用 AI 名，会话用 AI 名 · 帧标签', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'perch-names-'))
+  const host = fakeHost()
+  const store = new StateStore(dir)
+  const landings = new Landings({
+    registry: host.registry,
+    sessions: host.sessions,
+    store,
+    mode: 'per-frame',
+    memory: 'platform',
+    presetId: '',
+    sessionId: '',
+    workspaceMode: 'dedicated',
+    workspaceRoot: join(dir, 'Copree'),
+    defaultCwd: dir,
+    workspaceTitle: '',
+    agentId: 78,
+    agentName: '少宇老师',
+    log: () => undefined,
+  })
+  await landings.load()
+  const group = await landings.ensure('group:91', 'group')
+  const ai = await landings.ensure(AI_FRAME_KEY, 'ai')
+  assert.equal(landings.agentState.workspace?.path, join(dir, 'Copree', '少宇老师'))
+  assert.equal(host.created[0].agentPreset, undefined, '模式留空时不传 agentPreset，沿用 DSH 默认')
+  assert.deepEqual(host.renames, [
+    { sessionId: group.sessionId, title: '少宇老师 · 群聊 91' },
+    { sessionId: ai.sessionId, title: '少宇老师 · AI 级' },
+  ])
+})
+
+test('启动时只给空标题工作区补 AI 名，自定义标题保持不变', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'perch-title-repair-'))
+  const path = join(dir, 'Copree', 'copree-ai-78')
+  for (const [initial, expected] of [['', ['少宇老师']], ['自定义工作区', []]]) {
+    const touched = []
+    const workspace = {
+      id: 'w-old',
+      path,
+      title: initial,
+      attachSession: async () => undefined,
+      setTitle: async (title) => { touched.push(title); workspace.title = title },
+    }
+    const store = new StateStore(await mkdtemp(join(tmpdir(), 'perch-title-store-')))
+    await store.saveAgent({
+      version: 2,
+      cursor: 0,
+      landing: 'per-frame',
+      memory: 'platform',
+      workspace: { id: 'w-old', path },
+    })
+    const landings = new Landings({
+      registry: {
+        create: async (target, title) => ({ ...workspace, path: target, title: title ?? '' }),
+        resolveByPath: async (target) => target === path ? workspace : undefined,
+      },
+      sessions: { create: async () => ({ sessionId: 's1' }) },
+      store,
+      mode: 'per-frame',
+      memory: 'platform',
+      presetId: '',
+      sessionId: '',
+      workspaceMode: 'dedicated',
+      workspaceRoot: join(dir, 'Copree'),
+      defaultCwd: dir,
+      workspaceTitle: '',
+      agentId: 78,
+      agentName: '少宇老师',
+      log: () => undefined,
+    })
+    await landings.load()
+    assert.deepEqual(touched, expected)
+  }
+})
+
+test('启动时补齐专用工作区里的空标题会话，不动已有标题', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'perch-session-repair-'))
+  const path = join(dir, 'Copree', 'copree-ai-72')
+  const renames = []
+  const workspace = {
+    id: 'w-old',
+    path,
+    title: '文档评审',
+    sessionIds: ['s-blank', 's-named'],
+    attachSession: async () => undefined,
+    setTitle: async () => undefined,
+  }
+  const store = new StateStore(await mkdtemp(join(tmpdir(), 'perch-session-store-')))
+  await store.saveAgent({
+    version: 2,
+    cursor: 0,
+    landing: 'single',
+    memory: 'platform',
+    workspace: { id: 'w-old', path },
+  })
+  const landings = new Landings({
+    registry: {
+      create: async (target, title) => ({ ...workspace, path: target, title: title ?? '' }),
+      resolveByPath: async () => workspace,
+    },
+    sessions: {
+      create: async () => ({ sessionId: 's-new' }),
+      rename: async (request) => { renames.push(request); return { title: request.title, seq: 1 } },
+      list: async () => ({
+        items: [
+          { sessionId: 's-blank', projections: { values: { title: '' } } },
+          { sessionId: 's-named', projections: { values: { title: '已有标题' } } },
+        ],
+      }),
+    },
+    store,
+    mode: 'single',
+    memory: 'platform',
+    presetId: '',
+    sessionId: '',
+    workspaceMode: 'dedicated',
+    workspaceRoot: join(dir, 'Copree'),
+    defaultCwd: dir,
+    workspaceTitle: '',
+    agentId: 72,
+    agentName: '文档评审',
+    log: () => undefined,
+  })
+  await landings.load()
+  assert.deepEqual(renames, [{ sessionId: 's-blank', title: '文档评审 · 对话' }])
 })
 
 test('single + 指定会话：直接落到该会话，不建会话、不建工作区', async () => {
@@ -788,11 +925,49 @@ test('管理器配置：坏版本、重复键与非法字段整份拒绝', async
 test('新增接入请求：只接受 http(s) 地址与令牌，拒绝带凭据的地址', async () => {
   const { parseAddInstanceRequest } = await import('../lib/internal.js')
   const ok = parseAddInstanceRequest({ baseUrl: 'http://127.0.0.1:5228/', token: ' cpe_abc ' }, 'http://127.0.0.1:5228')
-  assert.deepEqual(ok, { ok: true, baseUrl: 'http://127.0.0.1:5228', token: 'cpe_abc' })
+  assert.deepEqual(ok, { ok: true, baseUrl: 'http://127.0.0.1:5228', token: 'cpe_abc', presetId: '', workspaceTitle: '' })
   assert.equal(parseAddInstanceRequest({ token: '' }, 'http://127.0.0.1:5228').ok, false)
   assert.equal(parseAddInstanceRequest({ baseUrl: 'ftp://x', token: 'cpe_abc' }, 'http://127.0.0.1:5228').ok, false)
   assert.equal(parseAddInstanceRequest({ baseUrl: 'http://u:p@x', token: 'cpe_abc' }, 'http://127.0.0.1:5228').ok, false)
   assert.equal(parseAddInstanceRequest({ baseUrl: 'http://x:5228', token: 'cpe_abc' }, 'http://127.0.0.1:5228').ok, true)
+})
+
+test('统一地址与导入参数：接受 MCP 地址并归一到服务根，模式与工作区名随请求保存', async () => {
+  const {
+    managerSettingsPath,
+    normalizeCopreeBaseUrl,
+    parseAddInstanceRequest,
+    parseManagerSettings,
+    serializeManagerSettings,
+    validateCopreeBaseUrl,
+  } = await import('../lib/internal.js')
+  assert.equal(normalizeCopreeBaseUrl('https://site.example/agent-endpoint/mcp'), 'https://site.example')
+  assert.equal(normalizeCopreeBaseUrl('https://site.example/api/agent-endpoint/mcp'), 'https://site.example/api')
+  assert.equal(normalizeCopreeBaseUrl('http://127.0.0.1:5228/'), 'http://127.0.0.1:5228')
+  const parsed = parseAddInstanceRequest({
+    token: ' cpe_abc ',
+    baseUrl: 'https://site.example/agent-endpoint/mcp',
+    presetId: ' ptc ',
+    workspaceTitle: ' 小A ',
+  }, 'http://127.0.0.1:5228')
+  assert.deepEqual(parsed, {
+    ok: true,
+    baseUrl: 'https://site.example',
+    token: 'cpe_abc',
+    presetId: 'ptc',
+    workspaceTitle: '小A',
+  })
+  assert.deepEqual(
+    parseAddInstanceRequest({ token: 'cpe_abc' }, 'http://127.0.0.1:5228/agent-endpoint/mcp'),
+    { ok: true, baseUrl: 'http://127.0.0.1:5228', token: 'cpe_abc', presetId: '', workspaceTitle: '' },
+  )
+  assert.equal(parseAddInstanceRequest({ token: 'cpe_abc', presetId: 3 }, 'http://x').ok, false)
+  assert.equal(parseAddInstanceRequest({ token: 'cpe_abc', workspaceTitle: 'x'.repeat(81) }, 'http://x').ok, false)
+  assert.equal(validateCopreeBaseUrl('ftp://x').ok, false)
+  assert.deepEqual(parseManagerSettings({ baseUrl: 'https://site.example/agent-endpoint/mcp' }), { baseUrl: 'https://site.example' })
+  assert.equal(parseManagerSettings({ baseUrl: 'ftp://x' }), null)
+  assert.equal(JSON.parse(serializeManagerSettings({ baseUrl: 'https://site.example' })).baseUrl, 'https://site.example')
+  assert.ok(managerSettingsPath('/home/a', '/home/a/.dsh').endsWith('/copree-perch/settings.json'))
 })
 
 test('重复接入判定：同令牌、同 AI 或同外驻都拒绝；按 AI 编号生成实例键', async () => {

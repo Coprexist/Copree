@@ -74,20 +74,43 @@ var import_react = require("react");
 var import_jsx_runtime = require("react/jsx-runtime");
 function AddInstanceForm({ onCancel, onSaved }) {
   const uid = (0, import_react.useId)();
-  const [baseUrl, setBaseUrl] = (0, import_react.useState)("http://127.0.0.1:5228");
+  const [baseUrl, setBaseUrl] = (0, import_react.useState)("");
+  const [presets, setPresets] = (0, import_react.useState)([]);
+  const [settingsError, setSettingsError] = (0, import_react.useState)(null);
+  const [presetId, setPresetId] = (0, import_react.useState)("");
+  const [workspaceTitle, setWorkspaceTitle] = (0, import_react.useState)("");
   const [token, setToken] = (0, import_react.useState)("");
   const [busy, setBusy] = (0, import_react.useState)(false);
   const [error, setError] = (0, import_react.useState)(null);
   const baseId = "perch-add-base-" + uid;
   const tokenId = "perch-add-token-" + uid;
+  const presetIdAttr = "perch-add-preset-" + uid;
+  const workspaceId = "perch-add-workspace-" + uid;
+  (0, import_react.useEffect)(() => {
+    let alive = true;
+    void apiJson("/copree-perch/settings").then((result) => {
+      if (!alive) return;
+      setBaseUrl(typeof result.baseUrl === "string" ? result.baseUrl : "");
+      setPresets(Array.isArray(result.presets) ? result.presets : []);
+    }).catch((reason) => {
+      if (alive) setSettingsError(reason instanceof Error ? reason.message : String(reason));
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
   const submit = async () => {
-    if (busy || token.trim() === "" || baseUrl.trim() === "") return;
+    if (busy || token.trim() === "") return;
     setBusy(true);
     setError(null);
     try {
       const result = await apiJson("/copree-perch/instances", {
         method: "POST",
-        body: JSON.stringify({ baseUrl: baseUrl.trim(), token: token.trim() })
+        body: JSON.stringify({
+          token: token.trim(),
+          presetId,
+          workspaceTitle: workspaceTitle.trim()
+        })
       });
       setToken("");
       await onSaved(result.key ?? "");
@@ -106,21 +129,17 @@ function AddInstanceForm({ onCancel, onSaved }) {
     /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("section", { className: panel_default.panel, children: [
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { className: panel_default.hint + " " + panel_default.panelLead, children: "\u5728 Copree \u5BF9\u5E94 AI \u7684\u300C\u5916\u9A7B\u300D\u9875\u7B7E\u521B\u5EFA\u5916\u9A7B\uFF0C\u590D\u5236\u4EE4\u724C\u5E76\u586B\u5165\u3002\u4EE4\u724C\u53EA\u4FDD\u5B58\u5728\u5BBF\u4E3B\u4FA7\uFF0C\u4FDD\u5B58\u540E\u4E0D\u518D\u663E\u793A\u3002" }),
       /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: panel_default.fieldRow, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", { className: panel_default.fieldLabel, htmlFor: baseId, children: "Copree \u5730\u5740" }),
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", { className: panel_default.fieldLabel, htmlFor: baseId, children: "Copree \u5730\u5740\uFF08\u7EDF\u4E00\uFF09" }),
         /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
           "input",
           {
             id: baseId,
             className: panel_default.field,
-            value: baseUrl,
-            placeholder: "http://127.0.0.1:5228",
-            spellCheck: false,
-            onChange: (event) => {
-              setBaseUrl(event.target.value);
-            }
+            value: baseUrl === "" ? "\u8BFB\u53D6\u4E2D\u2026" : baseUrl,
+            readOnly: true
           }
         ),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: panel_default.hint, children: "\u5BBF\u4E3B\u673A\u8BBF\u95EE Copree \u540E\u7AEF\u7684\u5730\u5740\uFF0C\u9ED8\u8BA4 http://127.0.0.1:5228\u3002" })
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: panel_default.hint, children: settingsError === null ? "\u6240\u6709 AI \u5171\u7528\u8FD9\u4E00\u4E2A\u5730\u5740\uFF0C\u53EF\u5728\u8BBE\u7F6E\u9875\u300C\u6816\u6728\u300D\u5206\u533A\u4FEE\u6539\uFF1B\u53EF\u7C98\u8D34 Copree \u5916\u9A7B\u9875\u9762\u7ED9\u51FA\u7684 MCP \u5730\u5740\u3002" : "\u8BFB\u53D6\u7EDF\u4E00\u5730\u5740\u5931\u8D25\uFF1A" + settingsError + "\u3002\u4FDD\u5B58\u65F6\u5BBF\u4E3B\u4ECD\u4F7F\u7528\u8BBE\u7F6E\u9875\u91CC\u7684\u7EDF\u4E00\u5730\u5740\u3002" })
       ] }),
       /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: panel_default.fieldRow, children: [
         /* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", { className: panel_default.fieldLabel, htmlFor: tokenId, children: "\u5916\u9A7B\u4EE4\u724C" }),
@@ -144,13 +163,49 @@ function AddInstanceForm({ onCancel, onSaved }) {
         ),
         /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: panel_default.hint, children: "\u4EE4\u724C\u4EE5 cpe_ \u5F00\u5934\uFF1B\u660E\u6587\u53EA\u5728 Copree \u521B\u5EFA\u5916\u9A7B\u65F6\u663E\u793A\u4E00\u6B21\u3002" })
       ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: panel_default.fieldRow, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", { className: panel_default.fieldLabel, htmlFor: presetIdAttr, children: "\u6A21\u5F0F" }),
+        /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
+          "select",
+          {
+            id: presetIdAttr,
+            className: panel_default.field,
+            value: presetId,
+            onChange: (event) => {
+              setPresetId(event.target.value);
+            },
+            children: [
+              /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: "", children: "\u9ED8\u8BA4" }),
+              presets.map((preset) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: preset.id, children: preset.name === preset.id ? preset.id : preset.name + "\uFF08" + preset.id + "\uFF09" }, preset.id))
+            ]
+          }
+        ),
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: panel_default.hint, children: "\u65B0\u5EFA\u5BF9\u8BDD\u4F7F\u7528\u6B64\u6A21\u5F0F\uFF1B\u300C\u9ED8\u8BA4\u300D\u6CBF\u7528 DSH \u5F53\u524D\u9ED8\u8BA4\u6A21\u5F0F\u3002\u5DF2\u6709\u5BF9\u8BDD\u4E0D\u6539\u6A21\u5F0F\u3002" })
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: panel_default.fieldRow, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", { className: panel_default.fieldLabel, htmlFor: workspaceId, children: "\u5DE5\u4F5C\u533A\u540D\u79F0" }),
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+          "input",
+          {
+            id: workspaceId,
+            className: panel_default.field,
+            value: workspaceTitle,
+            placeholder: "\u7559\u7A7A\u4F7F\u7528\u5E73\u53F0 AI \u540D",
+            spellCheck: false,
+            onChange: (event) => {
+              setWorkspaceTitle(event.target.value);
+            }
+          }
+        ),
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: panel_default.hint, children: "\u5DE5\u4F5C\u533A\u6807\u9898\uFF1B\u65B0\u5EFA\u5BF9\u8BDD\u81EA\u52A8\u547D\u540D\u4E3A\u300CAI \u540D \xB7 \u5E27\u6807\u7B7E\u300D\u6216\u300CAI \u540D \xB7 \u5355\u4F1A\u8BDD\u300D\u3002" })
+      ] }),
       /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: panel_default.actions, children: [
         /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
           "button",
           {
             type: "button",
             className: panel_default.btn + " " + panel_default.btnPrimary,
-            disabled: busy || token.trim() === "" || baseUrl.trim() === "",
+            disabled: busy || token.trim() === "",
             onClick: () => {
               void submit();
             },
@@ -191,7 +246,7 @@ var SESSION_LIST_UNAVAILABLE = "\u4F1A\u8BDD\u5217\u8868\u6682\u4E0D\u53EF\u7528
 var import_jsx_runtime2 = require("react/jsx-runtime");
 var CARD_TWO_COLUMN_MIN = 648;
 var TITLE = "\u6816\u6728";
-var BUILD_TAG = "v3";
+var BUILD_TAG = "v4";
 var ENTRY_KEY = "copree-perch:entry";
 var TAB_ID = "copree-perch-tab";
 var TAB_KIND = "copree-perch";
@@ -1232,9 +1287,90 @@ function PerchBody({ compact = false }) {
     )) })
   ] });
 }
+function UnifiedAddressSection() {
+  const [baseUrl, setBaseUrl] = (0, import_react3.useState)("");
+  const [loaded, setLoaded] = (0, import_react3.useState)(false);
+  const [busy, setBusy] = (0, import_react3.useState)(false);
+  const [note, setNote] = (0, import_react3.useState)(null);
+  const [error, setError] = (0, import_react3.useState)(null);
+  (0, import_react3.useEffect)(() => {
+    let alive = true;
+    void apiJson("/copree-perch/settings").then((result) => {
+      if (!alive) return;
+      setBaseUrl(typeof result.baseUrl === "string" ? result.baseUrl : "");
+      setLoaded(true);
+    }).catch((reason) => {
+      if (!alive) return;
+      setError(reason instanceof Error ? reason.message : String(reason));
+      setLoaded(true);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+  const save = async () => {
+    const next = baseUrl.trim();
+    if (busy || next === "") return;
+    setBusy(true);
+    setNote(null);
+    setError(null);
+    try {
+      const result = await apiJson("/copree-perch/settings", {
+        method: "POST",
+        body: JSON.stringify({ baseUrl: next })
+      });
+      setBaseUrl(typeof result.baseUrl === "string" ? result.baseUrl : next);
+      setNote(result.warnings !== void 0 && result.warnings.length > 0 ? "\u5DF2\u4FDD\u5B58\uFF1B" + result.warnings.join(" ") : "\u5DF2\u4FDD\u5B58\uFF0C\u6240\u6709\u5B9E\u4F8B\u5DF2\u4F7F\u7528\u65B0\u5730\u5740\u3002");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(import_jsx_runtime2.Fragment, { children: [
+    /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: panel_default.head, style: { marginBottom: 6 }, children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: panel_default.title, style: { fontSize: 13.5 }, children: "Copree \u5730\u5740" }) }),
+    /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("section", { className: panel_default.panel, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("p", { className: panel_default.hint + " " + panel_default.panelLead, children: "\u6240\u6709 AI \u5171\u7528\u8FD9\u4E00\u4E2A\u5730\u5740\u3002\u53EF\u586B Copree \u540E\u7AEF\u5730\u5740\uFF0C\u4E5F\u53EF\u76F4\u63A5\u7C98\u8D34 Copree \u5916\u9A7B\u9875\u9762\u7ED9\u51FA\u7684 MCP \u5730\u5740\uFF1B\u4FDD\u5B58\u65F6\u6362\u7B97\u4E3A\u670D\u52A1\u6839\u5730\u5740\u3002" }),
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: panel_default.fieldRow, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("label", { className: panel_default.fieldLabel, htmlFor: "perch-unified-base", children: "\u7EDF\u4E00 Copree \u5730\u5740" }),
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+          "input",
+          {
+            id: "perch-unified-base",
+            className: panel_default.field,
+            value: loaded ? baseUrl : "\u8BFB\u53D6\u4E2D\u2026",
+            placeholder: "http://127.0.0.1:5228 \u6216 https://\u7AD9\u70B9/agent-endpoint/mcp",
+            spellCheck: false,
+            onChange: (event) => {
+              setBaseUrl(event.target.value);
+            }
+          }
+        ),
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: panel_default.hint, children: "\u4FEE\u6539\u540E\u6240\u6709\u5B9E\u4F8B\u540C\u6B65\u65B0\u5730\u5740\u5E76\u91CD\u542F\u4E8B\u4EF6\u5FAA\u73AF\uFF1B\u6E38\u6807\u3001\u5E27\u8868\u4E0E\u4F1A\u8BDD\u4FDD\u6301\u4E0D\u53D8\u3002" })
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: panel_default.actions, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+          "button",
+          {
+            type: "button",
+            className: panel_default.btn + " " + panel_default.btnPrimary,
+            disabled: busy || !loaded || baseUrl.trim() === "",
+            onClick: () => {
+              void save();
+            },
+            children: busy ? "\u6B63\u5728\u4FDD\u5B58\u5E76\u91CD\u542F\u5B9E\u4F8B\u2026" : "\u4FDD\u5B58\u7EDF\u4E00\u5730\u5740"
+          }
+        ),
+        error !== null ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: panel_default.err, children: error }) : note !== null ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: panel_default.note, children: note }) : /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: panel_default.note, children: "\u4FDD\u5B58\u540E\u7ACB\u5373\u751F\u6548\uFF0C\u65E0\u9700\u91CD\u542F DSH" })
+      ] })
+    ] })
+  ] });
+}
 function SettingsSection() {
   return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: panel_default.root, children: [
     /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(PerchBody, {}),
+    /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: panel_default.divider }),
+    /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(UnifiedAddressSection, {}),
     /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: panel_default.divider }),
     /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: panel_default.head, style: { marginBottom: 6 }, children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: panel_default.title, style: { fontSize: 13.5 }, children: "\u5165\u53E3\u65B9\u5F0F" }) }),
     /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(EntryPicker, {})

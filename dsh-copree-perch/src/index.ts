@@ -14,7 +14,7 @@ import os from 'node:os'
 import type { ServerResponse } from 'node:http'
 import type { Config } from './config.ts'
 import { Config as ConfigSchema } from './config.ts'
-import { normalizeBaseUrl, resolveConfig } from './paths.ts'
+import { normalizeCopreeBaseUrl, resolveConfig } from './paths.ts'
 import { ProfileClient } from './platform/profile.ts'
 import type { AgentProfile } from './platform/profile.ts'
 import { listInstances, removeInstanceRecord } from './instances.ts'
@@ -28,13 +28,17 @@ import {
   findDuplicateInstance,
   instanceFromLegacyConfig,
   instanceKeyForAgent,
+  managerSettingsPath,
   managerStorePath,
   parseAddInstanceRequest,
   parseRemoveInstanceRequest,
   persistInstanceLanding,
   readManagedStore,
+  readManagerSettings,
   toRuntimeConfig,
+  validateCopreeBaseUrl,
   writeManagedStore,
+  writeManagerSettings,
 } from './managed.ts'
 import type { ManagedInstanceConfig } from './managed.ts'
 
@@ -48,6 +52,7 @@ export { ConfigSchema as Config }
 const DEFAULT_BASE_URL = 'http://127.0.0.1:5228'
 const SESSION_ROUTE = '/copree-perch/sessions'
 const INSTANCES_ROUTE = '/copree-perch/instances'
+const SETTINGS_ROUTE = '/copree-perch/settings'
 
 function reasonOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
@@ -71,8 +76,11 @@ export function apply(ctx: HostContextLike, config: Config): void {
     return
   }
 
-  const baseUrl = normalizeBaseUrl(config.baseUrl.trim() || DEFAULT_BASE_URL)
+  const baseUrl = normalizeCopreeBaseUrl(config.baseUrl.trim() || DEFAULT_BASE_URL)
   const storePath = managerStorePath(os.homedir())
+  const settingsPath = managerSettingsPath(os.homedir())
+  // 统一的 Copree 地址：管理器设置优先，首次启动回退到 Cordis 条目的 baseUrl。
+  let unifiedBaseUrl = baseUrl
   const runtimes = new Map<string, PerchRuntime>()
   let disposed = false
   // 管理写操作串行执行：并发添加与删除不会互相覆盖配置或留下半启动实例。
@@ -124,8 +132,14 @@ export function apply(ctx: HostContextLike, config: Config): void {
     return runtime
   }
 
-  /** 启动初始化：读取配置、迁移旧单实例配置、恢复实例并清理过期台账。 */
+  /** 启动初始化：读取统一地址与配置、迁移旧单实例配置、恢复实例并清理过期台账。 */
   const ready = (async (): Promise<void> => {
+    try {
+      const saved = await readManagerSettings(settingsPath)
+      if (saved !== null) unifiedBaseUrl = saved.baseUrl
+    } catch (error) {
+      log.warn(`读取管理器设置失败，使用 Cordis 配置地址：${reasonOf(error)}`)
+    }
     let instances = await readManagedStore(storePath)
     if (instances.length === 0 && entry.token.length > 0) {
       const migrated = instanceFromLegacyConfig(config, os.homedir())
@@ -169,10 +183,17 @@ export function apply(ctx: HostContextLike, config: Config): void {
       writeJson(res, 400, { ok: false, reason: '请求体不是合法 JSON' })
       return
     }
-    const parsed = parseAddInstanceRequest(body, baseUrl)
+    const parsed = parseAddInstanceRequest(body, unifiedBaseUrl)
     if (!parsed.ok) {
       writeJson(res, 400, { ok: false, reason: parsed.reason })
       return
+    }
+    if (parsed.presetId !== '') {
+      const settings = await readSettings()
+      if (settings.presets.length > 0 && !settings.presets.some((preset) => preset.id === parsed.presetId)) {
+        writeJson(res, 400, { ok: false, reason: `模式 ${parsed.presetId} 不在宿主可用模式中` })
+        return
+      }
     }
     const instances = await readManagedStore(storePath)
     let profile: AgentProfile
@@ -202,6 +223,8 @@ export function apply(ctx: HostContextLike, config: Config): void {
     const key = instanceKeyForAgent(profile.identity.id)
     const instance: ManagedInstanceConfig = {
       ...defaultManagedInstance(key, parsed.baseUrl, parsed.token),
+      presetId: parsed.presetId,
+      workspaceTitle: parsed.workspaceTitle,
       agentId: profile.identity.id,
       endpointId: profile.endpoint.id,
       agentName: profile.identity.name,
@@ -266,6 +289,135 @@ export function apply(ctx: HostContextLike, config: Config): void {
     log.info(`实例已移除：key=${parsed.key}（数据目录保留）`)
     writeJson(res, 200, { ok: true })
   })
+
+  /** 读取面板需要的管理器设置：统一地址与宿主可用模式清单。 */
+  const readSettings = async (): Promise<{
+    baseUrl: string
+    presets: { id: string; name: string; description?: string }[]
+    defaultPresetId: string
+  }> => {
+    const service = typeof ctx.get === 'function'
+      ? ctx.get('agentPresets') as {
+          list?: () => Promise<unknown[]>
+          defaultId?: unknown
+        } | undefined
+      : undefined
+    const presets: { id: string; name: string; description?: string }[] = []
+    let defaultPresetId = ''
+    if (service !== undefined && typeof service.list === 'function') {
+      try {
+        const rows = await service.list()
+        for (const row of Array.isArray(rows) ? rows : []) {
+          if (row === null || typeof row !== 'object') continue
+          const item = row as { id?: unknown; name?: unknown; description?: unknown; broken?: unknown }
+          if (typeof item.id !== 'string' || item.id.trim() === '' || item.broken !== undefined) continue
+          presets.push({
+            id: item.id,
+            name: typeof item.name === 'string' && item.name.trim() !== '' ? item.name : item.id,
+            ...(typeof item.description === 'string' && item.description.trim() !== ''
+              ? { description: item.description }
+              : {}),
+          })
+        }
+        if (typeof service.defaultId === 'string') defaultPresetId = service.defaultId
+      } catch (error) {
+        log.warn(`读取宿主模式清单失败：${reasonOf(error)}`)
+      }
+    }
+    return { baseUrl: unifiedBaseUrl, presets, defaultPresetId }
+  }
+
+  /** 更新统一 Copree 地址：写入设置、同步所有实例地址并重启运行时。 */
+  const handleSettings = (req: unknown, res: ServerResponse): Promise<void> => withMutation(async () => {
+    await ready
+    if (!isJsonRequest(req)) {
+      writeJson(res, 415, { ok: false, reason: '请求体必须使用 application/json' })
+      return
+    }
+    let body: unknown
+    try {
+      body = await readJsonBody(req)
+    } catch {
+      writeJson(res, 400, { ok: false, reason: '请求体不是合法 JSON' })
+      return
+    }
+    if (body === null || typeof body !== 'object' || Array.isArray(body)
+      || typeof (body as { baseUrl?: unknown }).baseUrl !== 'string') {
+      writeJson(res, 400, { ok: false, reason: '缺少 Copree 地址' })
+      return
+    }
+    const validated = validateCopreeBaseUrl((body as { baseUrl: string }).baseUrl)
+    if (!validated.ok) {
+      writeJson(res, 400, { ok: false, reason: validated.reason })
+      return
+    }
+    const nextBaseUrl = validated.baseUrl
+    const previousBaseUrl = unifiedBaseUrl
+    if (nextBaseUrl === previousBaseUrl) {
+      writeJson(res, 200, { ok: true, baseUrl: nextBaseUrl, warnings: [] as string[] })
+      return
+    }
+    const instances = await readManagedStore(storePath)
+    const next = instances.map((item) => (
+      item.baseUrl === nextBaseUrl ? item : { ...item, baseUrl: nextBaseUrl }
+    ))
+    try {
+      await writeManagerSettings(settingsPath, { baseUrl: nextBaseUrl })
+      try {
+        await writeManagedStore(storePath, next)
+      } catch (error) {
+        await writeManagerSettings(settingsPath, { baseUrl: previousBaseUrl }).catch(() => undefined)
+        throw error
+      }
+    } catch (error) {
+      writeJson(res, 500, { ok: false, reason: `保存统一地址失败：${reasonOf(error)}` })
+      return
+    }
+    unifiedBaseUrl = nextBaseUrl
+    const warnings: string[] = []
+    for (const item of next) {
+      if (item.baseUrl !== nextBaseUrl) continue
+      const runtime = runtimes.get(item.key)
+      if (runtime === undefined) continue
+      runtimes.delete(item.key)
+      await runtime.stop().catch((error: unknown) => {
+        log.warn(`停止实例 ${item.key} 失败：${reasonOf(error)}`)
+      })
+    }
+    for (const item of next) {
+      if (disposed) break
+      if (runtimes.has(item.key)) continue
+      try {
+        await startInstance(item)
+      } catch (error) {
+        warnings.push(`实例 ${item.key} 重启失败：${reasonOf(error)}`)
+        log.error(`统一地址生效后重启实例 ${item.key} 失败：${reasonOf(error)}`)
+      }
+    }
+    log.info(`统一 Copree 地址已更新：${nextBaseUrl}，已同步 ${next.length} 个实例`)
+    writeJson(res, 200, { ok: true, baseUrl: nextBaseUrl, warnings })
+  })
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: SETTINGS_ROUTE,
+    handler: (req: unknown, res: ServerResponse) => {
+      const method = (req as { method?: string }).method ?? 'GET'
+      if (method === 'GET') {
+        void (async () => {
+          try {
+            await ready
+            writeJson(res, 200, { ok: true, ...await readSettings() })
+          } catch (error) {
+            writeJson(res, 500, { ok: false, reason: reasonOf(error) })
+          }
+        })()
+        return
+      }
+      if (method === 'POST' || method === 'PUT') { void handleSettings(req, res); return }
+      writeJson(res, 405, { ok: false, reason: '只支持 GET、POST 与 PUT' })
+    },
+  }), 'copree-perch: settings route')
 
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',

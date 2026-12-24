@@ -2,6 +2,10 @@
 function normalizeBaseUrl(baseUrl) {
   return baseUrl.replace(/\/+$/, "");
 }
+function normalizeCopreeBaseUrl(raw) {
+  const trimmed = normalizeBaseUrl(raw.trim());
+  return normalizeBaseUrl(trimmed.replace(/\/agent-endpoint(?:\/.*)?$/i, ""));
+}
 function expandHome(dir, home) {
   if (dir === "~") return home;
   if (dir.startsWith("~/")) return `${home}/${dir.slice(2)}`;
@@ -157,7 +161,27 @@ function sanitizeFrame(value) {
 
 // src/core/landing.ts
 import { mkdir as mkdir2 } from "node:fs/promises";
-import { join as join2 } from "node:path";
+import { join as join2, sep } from "node:path";
+
+// src/sessions.ts
+function summaryOfSession(item) {
+  if (item === null || typeof item !== "object") return void 0;
+  const record = item;
+  const sessionId = typeof record.sessionId === "string" ? record.sessionId.trim() : "";
+  if (sessionId === "") return void 0;
+  const projections = record.projections;
+  const projected = projections !== null && typeof projections === "object" ? projections.values?.title : void 0;
+  const title = typeof projected === "string" && projected.trim() !== "" ? projected : typeof record.title === "string" ? record.title : "";
+  return {
+    sessionId,
+    title,
+    cwd: typeof record.cwd === "string" ? record.cwd : "",
+    updatedAt: typeof record.updatedAt === "number" && Number.isFinite(record.updatedAt) ? record.updatedAt : 0,
+    running: record.running === true
+  };
+}
+
+// src/core/landing.ts
 var Landings = class {
   constructor(options) {
     this.options = options;
@@ -214,6 +238,7 @@ var Landings = class {
       this.options.log
     );
     this.frames = await this.options.store.loadFrames(this.options.log);
+    await this.repairWorkspaceTitle();
     if (this.state.sessionId !== void 0) this.options.sessionId = this.state.sessionId;
     if (this.options.mode === "single" && this.state.sessionId === void 0 && this.options.sessionId.trim() !== "") {
       this.state = { ...this.state, landing: "single", sessionId: this.options.sessionId.trim() };
@@ -304,7 +329,11 @@ var Landings = class {
       this.options.log(`single \u843D\u70B9\u4F7F\u7528\u5DF2\u6709\u4F1A\u8BDD ${record2.sessionId}`);
       return record2;
     }
-    const created = await this.createSessionForSwitch(this.options.presetId);
+    const created = await this.createSessionForSwitch(
+      this.options.presetId,
+      void 0,
+      this.sessionTitle(key)
+    );
     const record = this.frameRecord(created.sessionId, frameType, (/* @__PURE__ */ new Date()).toISOString());
     if (this.options.mode === "single") {
       await this.bindEnsuredSingle(key, record);
@@ -313,7 +342,7 @@ var Landings = class {
       await this.options.store.saveFrames(this.frames);
     }
     this.options.log(
-      `\u65B0\u5EFA\u4F1A\u8BDD ${created.sessionId}\uFF08\u843D\u70B9 ${key}\uFF0Cpreset=${created.agentPreset ?? (this.options.presetId.trim() || "\u9ED8\u8BA4\u6A21\u5F0F")}\uFF09`
+      `\u65B0\u5EFA\u4F1A\u8BDD ${created.sessionId}\uFF08\u843D\u70B9 ${key}\uFF0Cpreset=${created.agentPreset ?? (this.options.presetId.trim() || "\u9ED8\u8BA4\u6A21\u5F0F")}\uFF0C\u6807\u9898=${this.sessionTitle(key)}\uFF09`
     );
     return record;
   }
@@ -346,7 +375,7 @@ var Landings = class {
    * 传入 `workspace` 时在该工作区创建会话：切换事务使用旧会话所属的工作区；无法挂入
    * 工作区时视为失败（错误携带新会话 id），不保留未挂入工作区的会话。
    */
-  async createSessionForSwitch(agentPreset, workspace) {
+  async createSessionForSwitch(agentPreset, workspace, title) {
     const target = workspace ?? await this.ensureWorkspace();
     const preset = (agentPreset ?? "").trim();
     const created = await this.options.sessions.create({
@@ -364,6 +393,7 @@ var Landings = class {
       }
       this.options.log(`\u4F1A\u8BDD ${created.sessionId} \u6302\u5165\u5DE5\u4F5C\u533A\u5931\u8D25\uFF1A${String(error)}`);
     }
+    await this.nameSession(created.sessionId, title ?? this.sessionTitle(SINGLE_FRAME_KEY));
     return created;
   }
   /**
@@ -509,36 +539,130 @@ var Landings = class {
         return existing;
       }
       await mkdir2(cwd, { recursive: true }).catch(() => void 0);
-      const created = await this.options.registry.create(
-        cwd,
-        this.options.workspaceTitle.trim() || void 0
-      );
+      const created = await this.options.registry.create(cwd, this.workspaceLabel());
       this.workspace = created;
-      this.options.log(`\u6309\u76EE\u5F55\u5EFA\u7ACB\u5DE5\u4F5C\u533A\uFF1A${created.title}\uFF08${created.path}\uFF09`);
+      this.options.log(`\u6309\u76EE\u5F55\u5EFA\u7ACB\u5DE5\u4F5C\u533A\uFF1A${created.title || this.workspaceLabel()}\uFF08${created.path}\uFF09`);
       return created;
     }
     if (this.state.workspace !== void 0) {
       await mkdir2(this.state.workspace.path, { recursive: true }).catch(() => void 0);
-      this.workspace = await this.options.registry.create(
-        this.state.workspace.path,
-        this.options.workspaceTitle
-      );
+      const title2 = this.workspaceLabel();
+      const workspace2 = await this.options.registry.create(this.state.workspace.path, title2);
+      await this.adoptWorkspaceTitle(workspace2, title2);
+      this.workspace = workspace2;
       return this.workspace;
     }
+    const title = this.workspaceLabel();
     const dir = join2(this.options.workspaceRoot, this.workspaceDirName());
     await mkdir2(dir, { recursive: true });
-    const workspace = await this.options.registry.create(dir, this.options.workspaceTitle);
+    const workspace = await this.options.registry.create(dir, title);
+    await this.adoptWorkspaceTitle(workspace, title);
     this.workspace = workspace;
     this.state.workspace = { id: workspace.id, path: workspace.path };
     await this.options.store.saveAgent(this.state);
-    this.options.log(`\u5DE5\u4F5C\u533A\u5C31\u7EEA\uFF1A${workspace.title}\uFF08${workspace.path}\uFF09`);
+    this.options.log(`\u5DE5\u4F5C\u533A\u5C31\u7EEA\uFF1A${title}\uFF08${workspace.path}\uFF09`);
     return workspace;
   }
+  /** 平台 AI 名；没有时退回显式工作区名、agentId 或通用名，供会话标题使用。 */
+  aiName() {
+    const name = (this.state.agentName ?? this.options.agentName ?? "").trim();
+    if (name !== "") return name;
+    const configured = this.options.workspaceTitle.trim();
+    if (configured !== "") return configured;
+    const id = this.state.agentId ?? this.options.agentId;
+    return id === void 0 ? "Copree AI" : `\u5E73\u53F0 AI #${id}`;
+  }
+  /** 工作区显示名：显式配置优先，其次 AI 名，最后平台 AI #id。 */
+  workspaceLabel() {
+    const configured = this.options.workspaceTitle.trim();
+    if (configured !== "") return configured;
+    const name = (this.state.agentName ?? this.options.agentName ?? "").trim();
+    if (name !== "") return name;
+    const id = this.state.agentId ?? this.options.agentId;
+    return id === void 0 ? "Copree AI" : `\u5E73\u53F0 AI #${id}`;
+  }
+  /** 新建会话标题：AI 名 · 帧标签；单会话为「AI 名 · 单会话」。 */
+  sessionTitle(key) {
+    const base = this.aiName();
+    if (key === SINGLE_FRAME_KEY) return `${base} \xB7 \u5355\u4F1A\u8BDD`;
+    if (key === AI_FRAME_KEY) return `${base} \xB7 AI \u7EA7`;
+    if (key.startsWith("group:")) return `${base} \xB7 \u7FA4\u804A ${key.slice("group:".length)}`;
+    if (key.startsWith("dm:")) {
+      const suffix = key.slice("dm:".length);
+      return suffix === "" ? `${base} \xB7 \u79C1\u804A` : `${base} \xB7 \u79C1\u804A ${suffix}`;
+    }
+    return `${base} \xB7 \u5BF9\u8BDD`;
+  }
+  /** 写入会话标题；失败只记日志，不阻断事件投递。 */
+  async nameSession(sessionId, title) {
+    const rename3 = this.options.sessions.rename;
+    if (typeof rename3 !== "function" || title.trim() === "") return;
+    try {
+      await rename3.call(this.options.sessions, { sessionId, title });
+    } catch (error) {
+      this.options.log(`\u4F1A\u8BDD ${sessionId} \u547D\u540D\u5931\u8D25\uFF08${title}\uFF09\uFF1A${String(error)}`);
+    }
+  }
+  /** 只在工作区标题为空时补名，不覆盖用户或已有配置的自定义标题。 */
+  async adoptWorkspaceTitle(workspace, title) {
+    if (title.trim() === "" || workspace.title.trim() !== "") return;
+    if (typeof workspace.setTitle !== "function") return;
+    try {
+      await workspace.setTitle(title);
+    } catch (error) {
+      this.options.log(`\u5DE5\u4F5C\u533A ${workspace.path} \u547D\u540D\u5931\u8D25\uFF08${title}\uFF09\uFF1A${String(error)}`);
+    }
+  }
+  /** 启动时补齐已绑定工作区的空标题与其中的空标题会话；不阻断启动。 */
+  async repairWorkspaceTitle() {
+    const bound = this.state.workspace;
+    if (bound === void 0) return;
+    try {
+      const lookup = this.options.registry.resolveByPath;
+      if (lookup === void 0) return;
+      const workspace = await lookup(bound.path);
+      if (workspace === void 0) return;
+      await this.adoptWorkspaceTitle(workspace, this.workspaceLabel());
+      await this.repairWorkspaceSessions(workspace);
+    } catch (error) {
+      this.options.log(`\u5DF2\u7ED1\u5B9A\u5DE5\u4F5C\u533A\u8865\u540D\u5931\u8D25\uFF08${bound.path}\uFF09\uFF1A${String(error)}`);
+    }
+  }
+  /** 是否为栖木专用工作区：只修复 workspaceRoot 下的工作区，不动复用工作区里的用户会话。 */
+  ownsWorkspace(path) {
+    if (this.options.workspaceMode !== "dedicated") return false;
+    const root = this.options.workspaceRoot.replace(/\/+$/, "");
+    return path === root || path.startsWith(root + sep);
+  }
+  /** 补齐已绑定专用工作区里的空标题会话；标题按帧映射或通用对话名生成。 */
+  async repairWorkspaceSessions(workspace) {
+    if (!this.ownsWorkspace(workspace.path)) return;
+    const list = this.options.sessions.list;
+    const rename3 = this.options.sessions.rename;
+    if (typeof list !== "function" || typeof rename3 !== "function") return;
+    const rows = (await list.call(this.options.sessions, {})).items;
+    const titles = /* @__PURE__ */ new Map();
+    for (const row of rows) {
+      const summary = summaryOfSession(row);
+      if (summary !== void 0) titles.set(summary.sessionId, summary.title);
+    }
+    const frameKeys = /* @__PURE__ */ new Map();
+    for (const [key, record] of Object.entries(this.frames.frames)) {
+      frameKeys.set(record.sessionId, key);
+    }
+    const counts = /* @__PURE__ */ new Map();
+    for (const sessionId of workspace.sessionIds ?? []) {
+      const title = titles.get(sessionId);
+      if (title === void 0 || title.trim() !== "") continue;
+      const key = frameKeys.get(sessionId);
+      const base = key === void 0 ? `${this.aiName()} \xB7 \u5BF9\u8BDD` : this.sessionTitle(key);
+      const seen = (counts.get(base) ?? 0) + 1;
+      counts.set(base, seen);
+      await this.nameSession(sessionId, seen === 1 ? base : `${base} ${seen}`);
+    }
+  }
   workspaceDirName() {
-    const label = this.options.workspaceTitle.trim();
-    if (label.length > 0) return safeSegment(label);
-    const agentId = this.state.agentId;
-    return agentId === void 0 ? "copree-ai" : `copree-ai-${agentId}`;
+    return safeSegment(this.workspaceLabel());
   }
   /** 身份变化后刷新 AI 级状态（游标/身份由 loop 维护，这里只落盘）。 */
   async saveAgent(state) {
@@ -2145,24 +2269,6 @@ function renderPanelHtml(snapshot) {
   ].join("\n");
 }
 
-// src/sessions.ts
-function summaryOfSession(item) {
-  if (item === null || typeof item !== "object") return void 0;
-  const record = item;
-  const sessionId = typeof record.sessionId === "string" ? record.sessionId.trim() : "";
-  if (sessionId === "") return void 0;
-  const projections = record.projections;
-  const projected = projections !== null && typeof projections === "object" ? projections.values?.title : void 0;
-  const title = typeof projected === "string" && projected.trim() !== "" ? projected : typeof record.title === "string" ? record.title : "";
-  return {
-    sessionId,
-    title,
-    cwd: typeof record.cwd === "string" ? record.cwd : "",
-    updatedAt: typeof record.updatedAt === "number" && Number.isFinite(record.updatedAt) ? record.updatedAt : 0,
-    running: record.running === true
-  };
-}
-
 // src/core/switch.ts
 var SessionSwitchError = class extends Error {
   status;
@@ -2572,7 +2678,7 @@ function instanceKeyForAgent(agentId) {
 function defaultManagedInstance(key, baseUrl, token) {
   return {
     key,
-    baseUrl: normalizeBaseUrl(baseUrl.trim()),
+    baseUrl: normalizeCopreeBaseUrl(baseUrl),
     token: token.trim(),
     landing: "per-frame",
     memory: "platform",
@@ -2662,10 +2768,12 @@ function parseManagedInstance(raw) {
   const endpointId = optionalNumber(raw.endpointId);
   const agentName = optionalString(raw.agentName);
   if (dataDir === null || agentId === null || endpointId === null || agentName === null) return null;
-  const baseUrl = normalizeBaseUrl(raw.baseUrl.trim());
+  const baseUrl = normalizeCopreeBaseUrl(raw.baseUrl);
+  if (baseUrl === "") return null;
   try {
     const parsed = new URL(baseUrl);
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    if (parsed.username !== "" || parsed.password !== "") return null;
   } catch {
     return null;
   }
@@ -2736,13 +2844,9 @@ async function writeManagedStore(path, instances) {
   await chmod(temp, 384);
   await rename2(temp, path);
 }
-function parseAddInstanceRequest(body, defaultBaseUrl) {
-  if (!isRecord(body)) return { ok: false, reason: "\u8BF7\u6C42\u4F53\u5FC5\u987B\u662F\u4E00\u4E2A\u5BF9\u8C61" };
-  const token = typeof body.token === "string" ? body.token.trim() : "";
-  if (token === "") return { ok: false, reason: "\u7F3A\u5C11\u5916\u9A7B\u4EE4\u724C" };
-  if (token.length > 256) return { ok: false, reason: "\u5916\u9A7B\u4EE4\u724C\u8FC7\u957F" };
-  const rawBase = typeof body.baseUrl === "string" ? body.baseUrl.trim() : "";
-  const baseUrl = normalizeBaseUrl(rawBase === "" ? defaultBaseUrl.trim() : rawBase);
+function validateCopreeBaseUrl(raw) {
+  const baseUrl = normalizeCopreeBaseUrl(raw);
+  if (baseUrl === "") return { ok: false, reason: "Copree \u5730\u5740\u683C\u5F0F\u4E0D\u6B63\u786E" };
   try {
     const parsed = new URL(baseUrl);
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
@@ -2754,7 +2858,42 @@ function parseAddInstanceRequest(body, defaultBaseUrl) {
   } catch {
     return { ok: false, reason: "Copree \u5730\u5740\u683C\u5F0F\u4E0D\u6B63\u786E" };
   }
-  return { ok: true, baseUrl, token };
+  return { ok: true, baseUrl };
+}
+function parseAddInstanceRequest(body, defaultBaseUrl) {
+  if (!isRecord(body)) return { ok: false, reason: "\u8BF7\u6C42\u4F53\u5FC5\u987B\u662F\u4E00\u4E2A\u5BF9\u8C61" };
+  const token = typeof body.token === "string" ? body.token.trim() : "";
+  if (token === "") return { ok: false, reason: "\u7F3A\u5C11\u5916\u9A7B\u4EE4\u724C" };
+  if (token.length > 256) return { ok: false, reason: "\u5916\u9A7B\u4EE4\u724C\u8FC7\u957F" };
+  if (body.baseUrl !== void 0 && typeof body.baseUrl !== "string") {
+    return { ok: false, reason: "Copree \u5730\u5740\u683C\u5F0F\u4E0D\u6B63\u786E" };
+  }
+  const rawBase = typeof body.baseUrl === "string" ? body.baseUrl.trim() : "";
+  const validated = validateCopreeBaseUrl(rawBase === "" ? defaultBaseUrl : rawBase);
+  if (!validated.ok) return validated;
+  if (body.presetId !== void 0 && typeof body.presetId !== "string") {
+    return { ok: false, reason: "\u6A21\u5F0F\u5FC5\u987B\u662F\u5B57\u7B26\u4E32" };
+  }
+  if (body.workspaceTitle !== void 0 && typeof body.workspaceTitle !== "string") {
+    return { ok: false, reason: "\u5DE5\u4F5C\u533A\u540D\u79F0\u5FC5\u987B\u662F\u5B57\u7B26\u4E32" };
+  }
+  const presetId = typeof body.presetId === "string" ? body.presetId.trim() : "";
+  if (presetId.length > 120) return { ok: false, reason: "\u6A21\u5F0F\u6807\u8BC6\u8FC7\u957F" };
+  const workspaceTitle2 = typeof body.workspaceTitle === "string" ? body.workspaceTitle.trim() : "";
+  if (workspaceTitle2.length > 80) return { ok: false, reason: "\u5DE5\u4F5C\u533A\u540D\u79F0\u8FC7\u957F\uFF08\u6700\u591A 80 \u5B57\uFF09" };
+  return { ok: true, baseUrl: validated.baseUrl, token, presetId, workspaceTitle: workspaceTitle2 };
+}
+function managerSettingsPath(home = homedir(), dshHome) {
+  const root = (dshHome ?? process.env.DSH_HOME ?? "").trim() || join3(home, ".dsh");
+  return join3(root, "copree-perch", "settings.json");
+}
+function parseManagerSettings(raw) {
+  if (!isRecord(raw) || typeof raw.baseUrl !== "string") return null;
+  const validated = validateCopreeBaseUrl(raw.baseUrl);
+  return validated.ok ? { baseUrl: validated.baseUrl } : null;
+}
+function serializeManagerSettings(settings) {
+  return JSON.stringify({ baseUrl: settings.baseUrl }, null, 2) + "\n";
 }
 function findDuplicateInstance(instances, candidate) {
   const token = candidate.token.trim();
@@ -2817,11 +2956,14 @@ export {
   instanceFromLegacyConfig,
   instanceKeyForAgent,
   isFrameRef,
+  managerSettingsPath,
   managerStorePath,
   normalizeBaseUrl,
+  normalizeCopreeBaseUrl,
   parseAddInstanceRequest,
   parseManagedInstance,
   parseManagedStore,
+  parseManagerSettings,
   parseRemoveInstanceRequest,
   parseRingFrame,
   parseWakeFrameArgs,
@@ -2835,12 +2977,14 @@ export {
   safeSegment,
   sameModelSelection,
   serializeManagedStore,
+  serializeManagerSettings,
   statusPayload,
   summarizeEvent,
   summaryOfSession,
   toRuntimeConfig,
   toToolDefinition,
   toolVisible,
+  validateCopreeBaseUrl,
   wakeFrameDefinition,
   withInstanceLanding
 };

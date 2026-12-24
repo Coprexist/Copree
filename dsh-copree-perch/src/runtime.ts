@@ -48,6 +48,7 @@ export interface HostContextLike {
   agents: { get: (sessionId: string) => unknown }
   sessionController: {
     create: (request: { cwd?: string; agentPreset?: string }) => Promise<{ sessionId: string; agentPreset?: string }>
+    rename?: (request: { sessionId: string; title: string }) => Promise<unknown>
     resolveAgent: (sessionId: string) => Promise<unknown>
     list?: (query: Record<string, unknown>) => Promise<{ items: unknown[] }>
     selectModel?: (request: {
@@ -196,6 +197,8 @@ export class PerchRuntime {
       mode: this.resolved.landing,
       memory: this.resolved.memory,
       presetId: this.resolved.presetId,
+      ...(this.meta.agentId === undefined ? {} : { agentId: this.meta.agentId }),
+      ...(this.meta.agentName === undefined ? {} : { agentName: this.meta.agentName }),
       sessionId: this.resolved.sessionId,
       workspaceMode: this.resolved.workspaceMode,
       workspaceRoot: this.resolved.workspaceRoot,

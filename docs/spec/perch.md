@@ -74,9 +74,14 @@ flowchart LR
 
 - 一个目录，一只有意义的 cwd（文件工具、bash 需要）
 - 一个会话账本，这只 AI 的所有会话挂在这里
-- 侧边栏显示成一段，标题是 AI 名
+- 侧边栏显示成一段，标题是 AI 名（添加 AI 时可填自定义名称）
 
 不要一帧建一个工作区。一个在二十个群里的 AI 会在侧边栏炸出二十段。
+
+新建会话创建后写入用户标题：群聊 `AI 名 · 群聊 <id>`、私聊 `AI 名 · 私聊 <session_id>`、
+AI 级 `AI 名 · AI 级`、单会话 `AI 名 · 单会话`。启动时只补齐空标题：专用工作区的标题用 AI 名，
+其中的空标题会话按帧映射命名或退回 `AI 名 · 对话`（同名追加序号）；已有标题与复用工作区里的
+用户会话不改。
 
 ### 3.3 两层状态
 
@@ -323,10 +328,21 @@ key_note 天生属于 AI 级，且自带场景溯源；敏感信息走 `store_me
 **实例管理由管理器承担。** 一个 Cordis 条目（默认 `pluginKey=copree-perch`）作为管理器，
 实例配置保存在 `~/.dsh/copree-perch/instances.json`（权限 0600）。面板首页提供「添加 AI」，
 详情底部提供「移除接入」：分别经 `POST /copree-perch/instances` 与
-`DELETE /copree-perch/instances` 完成。宿主先请求平台资料接口校验令牌并取得 AI 编号，再写入
-管理器配置并立即启动或停止对应运行时；不修改 `cordis.patch.yml`，无需重启。浏览器不持有
-令牌，响应与台账只返回身份与运行状态。旧版单实例配置在首次启动时自动迁入管理器；
-`pluginKey` 不是默认键的旧多实例条目不自行启动，避免同一只 AI 被两个事件循环处理。
+`DELETE /copree-perch/instances` 完成。添加时提交外驻令牌、模式与可选工作区名称；宿主先请求
+平台资料接口校验令牌并取得 AI 编号，再写入管理器配置并立即启动或停止对应运行时；不修改
+`cordis.patch.yml`，无需重启。浏览器不持有令牌，响应与台账只返回身份与运行状态。旧版单实例
+配置在首次启动时自动迁入管理器；`pluginKey` 不是默认键的旧多实例条目不自行启动，避免同一只
+AI 被两个事件循环处理。
+
+**统一 Copree 地址。** 设置页「栖木」分区的「Copree 地址」是所有 AI 共用的唯一地址入口，
+保存在 `~/.dsh/copree-perch/settings.json`（权限 0600），未设置时回退到 Cordis 条目的
+`baseUrl`。输入可以是后端根地址，也可以是 Copree 外驻页面给出的 MCP 地址；宿主去掉
+`/agent-endpoint` 及之后的路径后保存。修改后同步所有实例地址并重启事件循环。
+`GET /copree-perch/settings` 返回统一地址、宿主 `agentPresets.list()` 的可用模式清单与默认
+模式标识；`POST /copree-perch/settings` 修改统一地址，返回的 `warnings` 列出重启失败的实例。
+
+模式来自宿主 `agentPresets.list()`：第一项「默认」不传 `agentPreset`，沿用 DSH 默认模式；其余
+项按 id 写入实例 `presetId`，新建帧会话时带上。已有会话不改模式。
 
 client 面板是**包级**的（一份 bundle 服务所有实例），它不假设自己知道接入了几只栖木：
 管理器把每个实例的身份写进台账 `~/.dsh/copree-perch-instances/<key>.json`，面板先读

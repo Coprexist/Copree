@@ -10,7 +10,8 @@
  * 编排在 loop.ts。会话失效（宿主侧被删）由调用方 invalidate 后重建。
  */
 import { mkdir } from 'node:fs/promises'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
+import { summaryOfSession } from '../sessions.ts'
 import type {
   AgentState, FrameRecord, FrameSnapshot, FrameState, LandingMode,
 } from '../types.ts'
@@ -22,6 +23,10 @@ interface WorkspaceHandle {
   path: string
   title: string
   attachSession(sessionId: string): Promise<void>
+  /** 工作区成员查询；宿主实体提供时用于补齐空标题会话。 */
+  sessionIds?: readonly string[]
+  /** 宿主工作区实体支持改名；旧宿主没有该方法时跳过补名。 */
+  setTitle?(title: string): Promise<void>
 }
 
 interface CreatedSession {
@@ -37,6 +42,10 @@ interface WorkspaceRegistryLike {
 
 interface SessionControllerLike {
   create(request: { cwd?: string; agentPreset?: string }): Promise<CreatedSession>
+  /** 给新会话一个可读标题（DSH 的 user-owned title）；旧宿主没有该方法时跳过。 */
+  rename?(request: { sessionId: string; title: string }): Promise<unknown>
+  /** 会话列表：启动时用来检查已绑定工作区的空标题会话。 */
+  list?(query: Record<string, unknown>): Promise<{ items: unknown[] }>
 }
 
 export interface LandingOptions {
@@ -46,6 +55,9 @@ export interface LandingOptions {
   mode: LandingMode
   memory: 'platform' | 'local'
   presetId: string
+  /** 平台 AI 身份：工作区与新建会话的默认名称来源。 */
+  agentId?: number
+  agentName?: string
   /** `single` 落点直接使用的已有会话 id（空 = 新建会话）。 */
   sessionId: string
   /** `dedicated`：AI 专用工作区；`default`：复用 `defaultCwd` 所在的工作区。 */
@@ -144,6 +156,8 @@ export class Landings {
       this.options.mode, this.options.memory, this.options.log,
     )
     this.frames = await this.options.store.loadFrames(this.options.log)
+    // 已绑定的工作区若标题为空（早期创建时未传标题），启动时补上 AI 名；不改用户自定义标题。
+    await this.repairWorkspaceTitle()
     // 状态里的会话优先于配置：配置只是启动默认值，面板改过的以状态为准。
     if (this.state.sessionId !== undefined) this.options.sessionId = this.state.sessionId
     if (this.options.mode === 'single' && this.state.sessionId === undefined && this.options.sessionId.trim() !== '') {
@@ -247,7 +261,9 @@ export class Landings {
       return record
     }
 
-    const created = await this.createSessionForSwitch(this.options.presetId)
+    const created = await this.createSessionForSwitch(
+      this.options.presetId, undefined, this.sessionTitle(key),
+    )
     const record = this.frameRecord(created.sessionId, frameType, new Date().toISOString())
     if (this.options.mode === 'single') {
       await this.bindEnsuredSingle(key, record)
@@ -257,7 +273,8 @@ export class Landings {
     }
     this.options.log(
       `新建会话 ${created.sessionId}（落点 ${key}，`
-      + `preset=${created.agentPreset ?? (this.options.presetId.trim() || '默认模式')}）`,
+      + `preset=${created.agentPreset ?? (this.options.presetId.trim() || '默认模式')}，`
+      + `标题=${this.sessionTitle(key)}）`,
     )
     return record
   }
@@ -296,6 +313,7 @@ export class Landings {
   async createSessionForSwitch(
     agentPreset: string | undefined,
     workspace?: WorkspaceHandle,
+    title?: string,
   ): Promise<CreatedSession> {
     const target = workspace ?? await this.ensureWorkspace()
     const preset = (agentPreset ?? '').trim()
@@ -315,6 +333,7 @@ export class Landings {
       // ensure 路径下挂入工作区失败只影响侧边栏显示，会话本身可用；记录日志，不阻断投递。
       this.options.log(`会话 ${created.sessionId} 挂入工作区失败：${String(error)}`)
     }
+    await this.nameSession(created.sessionId, title ?? this.sessionTitle(SINGLE_FRAME_KEY))
     return created
   }
 
@@ -490,38 +509,142 @@ export class Landings {
         return existing
       }
       await mkdir(cwd, { recursive: true }).catch(() => undefined)
-      const created = await this.options.registry.create(
-        cwd, this.options.workspaceTitle.trim() || undefined,
-      )
+      const created = await this.options.registry.create(cwd, this.workspaceLabel())
       this.workspace = created
-      this.options.log(`按目录建立工作区：${created.title}（${created.path}）`)
+      this.options.log(`按目录建立工作区：${created.title || this.workspaceLabel()}（${created.path}）`)
       return created
     }
 
     if (this.state.workspace !== undefined) {
       // 已有记录：目录可能被用户搬走，重建目录再交给宿主校验。
       await mkdir(this.state.workspace.path, { recursive: true }).catch(() => undefined)
-      this.workspace = await this.options.registry.create(
-        this.state.workspace.path, this.options.workspaceTitle,
-      )
+      const title = this.workspaceLabel()
+      const workspace = await this.options.registry.create(this.state.workspace.path, title)
+      await this.adoptWorkspaceTitle(workspace, title)
+      this.workspace = workspace
       return this.workspace
     }
 
+    const title = this.workspaceLabel()
     const dir = join(this.options.workspaceRoot, this.workspaceDirName())
     await mkdir(dir, { recursive: true })
-    const workspace = await this.options.registry.create(dir, this.options.workspaceTitle)
+    const workspace = await this.options.registry.create(dir, title)
+    await this.adoptWorkspaceTitle(workspace, title)
     this.workspace = workspace
     this.state.workspace = { id: workspace.id, path: workspace.path }
     await this.options.store.saveAgent(this.state)
-    this.options.log(`工作区就绪：${workspace.title}（${workspace.path}）`)
+    this.options.log(`工作区就绪：${title}（${workspace.path}）`)
     return workspace
   }
 
+  /** 平台 AI 名；没有时退回显式工作区名、agentId 或通用名，供会话标题使用。 */
+  private aiName(): string {
+    const name = (this.state.agentName ?? this.options.agentName ?? '').trim()
+    if (name !== '') return name
+    const configured = this.options.workspaceTitle.trim()
+    if (configured !== '') return configured
+    const id = this.state.agentId ?? this.options.agentId
+    return id === undefined ? 'Copree AI' : `平台 AI #${id}`
+  }
+
+  /** 工作区显示名：显式配置优先，其次 AI 名，最后平台 AI #id。 */
+  private workspaceLabel(): string {
+    const configured = this.options.workspaceTitle.trim()
+    if (configured !== '') return configured
+    const name = (this.state.agentName ?? this.options.agentName ?? '').trim()
+    if (name !== '') return name
+    const id = this.state.agentId ?? this.options.agentId
+    return id === undefined ? 'Copree AI' : `平台 AI #${id}`
+  }
+
+  /** 新建会话标题：AI 名 · 帧标签；单会话为「AI 名 · 单会话」。 */
+  private sessionTitle(key: string): string {
+    const base = this.aiName()
+    if (key === SINGLE_FRAME_KEY) return `${base} · 单会话`
+    if (key === AI_FRAME_KEY) return `${base} · AI 级`
+    if (key.startsWith('group:')) return `${base} · 群聊 ${key.slice('group:'.length)}`
+    if (key.startsWith('dm:')) {
+      const suffix = key.slice('dm:'.length)
+      return suffix === '' ? `${base} · 私聊` : `${base} · 私聊 ${suffix}`
+    }
+    return `${base} · 对话`
+  }
+
+  /** 写入会话标题；失败只记日志，不阻断事件投递。 */
+  private async nameSession(sessionId: string, title: string): Promise<void> {
+    const rename = this.options.sessions.rename
+    if (typeof rename !== 'function' || title.trim() === '') return
+    try {
+      await rename.call(this.options.sessions, { sessionId, title })
+    } catch (error) {
+      this.options.log(`会话 ${sessionId} 命名失败（${title}）：${String(error)}`)
+    }
+  }
+
+  /** 只在工作区标题为空时补名，不覆盖用户或已有配置的自定义标题。 */
+  private async adoptWorkspaceTitle(workspace: WorkspaceHandle, title: string): Promise<void> {
+    if (title.trim() === '' || workspace.title.trim() !== '') return
+    if (typeof workspace.setTitle !== 'function') return
+    try {
+      await workspace.setTitle(title)
+    } catch (error) {
+      this.options.log(`工作区 ${workspace.path} 命名失败（${title}）：${String(error)}`)
+    }
+  }
+
+  /** 启动时补齐已绑定工作区的空标题与其中的空标题会话；不阻断启动。 */
+  private async repairWorkspaceTitle(): Promise<void> {
+    const bound = this.state.workspace
+    if (bound === undefined) return
+    try {
+      const lookup = this.options.registry.resolveByPath
+      if (lookup === undefined) return
+      const workspace = await lookup(bound.path)
+      if (workspace === undefined) return
+      await this.adoptWorkspaceTitle(workspace, this.workspaceLabel())
+      await this.repairWorkspaceSessions(workspace)
+    } catch (error) {
+      this.options.log(`已绑定工作区补名失败（${bound.path}）：${String(error)}`)
+    }
+  }
+
+  /** 是否为栖木专用工作区：只修复 workspaceRoot 下的工作区，不动复用工作区里的用户会话。 */
+  private ownsWorkspace(path: string): boolean {
+    if (this.options.workspaceMode !== 'dedicated') return false
+    const root = this.options.workspaceRoot.replace(/\/+$/, '')
+    return path === root || path.startsWith(root + sep)
+  }
+
+  /** 补齐已绑定专用工作区里的空标题会话；标题按帧映射或通用对话名生成。 */
+  private async repairWorkspaceSessions(workspace: WorkspaceHandle): Promise<void> {
+    if (!this.ownsWorkspace(workspace.path)) return
+    const list = this.options.sessions.list
+    const rename = this.options.sessions.rename
+    if (typeof list !== 'function' || typeof rename !== 'function') return
+    const rows = (await list.call(this.options.sessions, {})).items
+    const titles = new Map<string, string>()
+    for (const row of rows) {
+      const summary = summaryOfSession(row)
+      if (summary !== undefined) titles.set(summary.sessionId, summary.title)
+    }
+    const frameKeys = new Map<string, string>()
+    for (const [key, record] of Object.entries(this.frames.frames)) {
+      frameKeys.set(record.sessionId, key)
+    }
+    const counts = new Map<string, number>()
+    for (const sessionId of workspace.sessionIds ?? []) {
+      const title = titles.get(sessionId)
+      if (title === undefined || title.trim() !== '') continue
+      const key = frameKeys.get(sessionId)
+      const base = key === undefined ? `${this.aiName()} · 对话` : this.sessionTitle(key)
+      const seen = (counts.get(base) ?? 0) + 1
+      counts.set(base, seen)
+      await this.nameSession(sessionId, seen === 1 ? base : `${base} ${seen}`)
+    }
+  }
+
   private workspaceDirName(): string {
-    const label = this.options.workspaceTitle.trim()
-    if (label.length > 0) return safeSegment(label)
-    const agentId = this.state.agentId
-    return agentId === undefined ? 'copree-ai' : `copree-ai-${agentId}`
+    return safeSegment(this.workspaceLabel())
   }
 
   /** 身份变化后刷新 AI 级状态（游标/身份由 loop 维护，这里只落盘）。 */

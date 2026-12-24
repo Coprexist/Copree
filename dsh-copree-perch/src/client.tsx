@@ -29,7 +29,7 @@ const CARD_TWO_COLUMN_MIN = 648
 
 const TITLE = '栖木'
 /** 构建标记：面板上直接看得到，用来确认浏览器加载的是不是刚部署的那份代码。 */
-const BUILD_TAG = 'v3'
+const BUILD_TAG = 'v4'
 const ENTRY_KEY = 'copree-perch:entry'
 const TAB_ID = 'copree-perch-tab'
 const TAB_KIND = 'copree-perch'
@@ -1290,10 +1290,99 @@ function PerchBody({ compact = false }: { compact?: boolean }) {
   )
 }
 
+/** 统一 Copree 地址：所有 AI 共用一处；可直接粘贴 Copree 外驻页面给出的 MCP 地址。 */
+function UnifiedAddressSection() {
+  const [baseUrl, setBaseUrl] = useState('')
+  const [loaded, setLoaded] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [note, setNote] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    let alive = true
+    void apiJson<{ baseUrl?: string }>('/copree-perch/settings')
+      .then((result) => {
+        if (!alive) return
+        setBaseUrl(typeof result.baseUrl === 'string' ? result.baseUrl : '')
+        setLoaded(true)
+      })
+      .catch((reason: unknown) => {
+        if (!alive) return
+        setError(reason instanceof Error ? reason.message : String(reason))
+        setLoaded(true)
+      })
+    return () => { alive = false }
+  }, [])
+
+  const save = async () => {
+    const next = baseUrl.trim()
+    if (busy || next === '') return
+    setBusy(true)
+    setNote(null)
+    setError(null)
+    try {
+      const result = await apiJson<{ baseUrl?: string; warnings?: string[] }>('/copree-perch/settings', {
+        method: 'POST',
+        body: JSON.stringify({ baseUrl: next }),
+      })
+      setBaseUrl(typeof result.baseUrl === 'string' ? result.baseUrl : next)
+      setNote(result.warnings !== undefined && result.warnings.length > 0
+        ? '已保存；' + result.warnings.join(' ')
+        : '已保存，所有实例已使用新地址。')
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <>
+      <div className={styles.head} style={{ marginBottom: 6 }}>
+        <span className={styles.title} style={{ fontSize: 13.5 }}>Copree 地址</span>
+      </div>
+      <section className={styles.panel}>
+        <p className={styles.hint + ' ' + styles.panelLead}>
+          所有 AI 共用这一个地址。可填 Copree 后端地址，也可直接粘贴 Copree 外驻页面给出的 MCP 地址；保存时换算为服务根地址。
+        </p>
+        <div className={styles.fieldRow}>
+          <label className={styles.fieldLabel} htmlFor="perch-unified-base">统一 Copree 地址</label>
+          <input
+            id="perch-unified-base"
+            className={styles.field}
+            value={loaded ? baseUrl : '读取中…'}
+            placeholder="http://127.0.0.1:5228 或 https://站点/agent-endpoint/mcp"
+            spellCheck={false}
+            onChange={(event) => { setBaseUrl(event.target.value) }}
+          />
+          <span className={styles.hint}>修改后所有实例同步新地址并重启事件循环；游标、帧表与会话保持不变。</span>
+        </div>
+        <div className={styles.actions}>
+          <button
+            type="button"
+            className={styles.btn + ' ' + styles.btnPrimary}
+            disabled={busy || !loaded || baseUrl.trim() === ''}
+            onClick={() => { void save() }}
+          >
+            {busy ? '正在保存并重启实例…' : '保存统一地址'}
+          </button>
+          {error !== null
+            ? <span className={styles.err}>{error}</span>
+            : note !== null
+              ? <span className={styles.note}>{note}</span>
+              : <span className={styles.note}>保存后立即生效，无需重启 DSH</span>}
+        </div>
+      </section>
+    </>
+  )
+}
+
 function SettingsSection() {
   return (
     <div className={styles.root}>
       <PerchBody />
+      <div className={styles.divider} />
+      <UnifiedAddressSection />
       <div className={styles.divider} />
       <div className={styles.head} style={{ marginBottom: 6 }}>
         <span className={styles.title} style={{ fontSize: 13.5 }}>入口方式</span>

@@ -5,7 +5,7 @@
  * `scripts/unit.mjs` 用 node:test 直接跑这个 bundle：不需要 Copree 后端，
  * 也不需要 DSH 宿主。装配相关的 index.ts 不在这里。
  */
-export { resolveConfig, normalizeBaseUrl, expandHome } from './paths.ts'
+export { resolveConfig, normalizeBaseUrl, normalizeCopreeBaseUrl, expandHome } from './paths.ts'
 export { StateStore } from './core/store.ts'
 export { Landings, safeSegment } from './core/landing.ts'
 export { Deliverer, SessionGone } from './core/delivery.ts'
@@ -63,13 +63,17 @@ export {
   findDuplicateInstance,
   instanceFromLegacyConfig,
   instanceKeyForAgent,
+  managerSettingsPath,
   managerStorePath,
   parseAddInstanceRequest,
   parseManagedInstance,
   parseManagedStore,
+  parseManagerSettings,
   parseRemoveInstanceRequest,
   persistInstanceLanding,
   serializeManagedStore,
+  serializeManagerSettings,
   toRuntimeConfig,
+  validateCopreeBaseUrl,
   withInstanceLanding,
 } from './managed.ts'

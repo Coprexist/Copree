@@ -11,7 +11,7 @@ import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { Config } from './config.ts'
-import { normalizeBaseUrl, resolveConfig } from './paths.ts'
+import { normalizeCopreeBaseUrl, resolveConfig } from './paths.ts'
 
 export const MANAGED_STORE_VERSION = 1 as const
 
@@ -59,7 +59,7 @@ export function instanceKeyForAgent(agentId: number): string {
 export function defaultManagedInstance(key: string, baseUrl: string, token: string): ManagedInstanceConfig {
   return {
     key,
-    baseUrl: normalizeBaseUrl(baseUrl.trim()),
+    baseUrl: normalizeCopreeBaseUrl(baseUrl),
     token: token.trim(),
     landing: 'per-frame',
     memory: 'platform',
@@ -170,10 +170,12 @@ export function parseManagedInstance(raw: unknown): ManagedInstanceConfig | null
   const agentName = optionalString(raw.agentName)
   if (dataDir === null || agentId === null || endpointId === null || agentName === null) return null
 
-  const baseUrl = normalizeBaseUrl(raw.baseUrl.trim())
+  const baseUrl = normalizeCopreeBaseUrl(raw.baseUrl)
+  if (baseUrl === '') return null
   try {
     const parsed = new URL(baseUrl)
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null
+    if (parsed.username !== '' || parsed.password !== '') return null
   } catch {
     return null
   }
@@ -250,18 +252,14 @@ export async function writeManagedStore(path: string, instances: ManagedInstance
   await rename(temp, path)
 }
 
-export type AddRequestResult =
-  | { ok: true; baseUrl: string; token: string }
+export type CopreeBaseUrlResult =
+  | { ok: true; baseUrl: string }
   | { ok: false; reason: string }
 
-/** 校验面板提交的新增接入请求：只接受 Copree 地址与外驻令牌。 */
-export function parseAddInstanceRequest(body: unknown, defaultBaseUrl: string): AddRequestResult {
-  if (!isRecord(body)) return { ok: false, reason: '请求体必须是一个对象' }
-  const token = typeof body.token === 'string' ? body.token.trim() : ''
-  if (token === '') return { ok: false, reason: '缺少外驻令牌' }
-  if (token.length > 256) return { ok: false, reason: '外驻令牌过长' }
-  const rawBase = typeof body.baseUrl === 'string' ? body.baseUrl.trim() : ''
-  const baseUrl = normalizeBaseUrl(rawBase === '' ? defaultBaseUrl.trim() : rawBase)
+/** 校验并归一一个 Copree 地址；接受后端根地址或外驻页面给出的 MCP 地址。 */
+export function validateCopreeBaseUrl(raw: string): CopreeBaseUrlResult {
+  const baseUrl = normalizeCopreeBaseUrl(raw)
+  if (baseUrl === '') return { ok: false, reason: 'Copree 地址格式不正确' }
   try {
     const parsed = new URL(baseUrl)
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
@@ -273,7 +271,80 @@ export function parseAddInstanceRequest(body: unknown, defaultBaseUrl: string): 
   } catch {
     return { ok: false, reason: 'Copree 地址格式不正确' }
   }
-  return { ok: true, baseUrl, token }
+  return { ok: true, baseUrl }
+}
+
+/** 校验面板提交的新增接入请求：地址可省略（用统一地址），也可粘贴外驻 MCP 地址。 */
+export function parseAddInstanceRequest(body: unknown, defaultBaseUrl: string): AddRequestResult {
+  if (!isRecord(body)) return { ok: false, reason: '请求体必须是一个对象' }
+  const token = typeof body.token === 'string' ? body.token.trim() : ''
+  if (token === '') return { ok: false, reason: '缺少外驻令牌' }
+  if (token.length > 256) return { ok: false, reason: '外驻令牌过长' }
+  if (body.baseUrl !== undefined && typeof body.baseUrl !== 'string') {
+    return { ok: false, reason: 'Copree 地址格式不正确' }
+  }
+  const rawBase = typeof body.baseUrl === 'string' ? body.baseUrl.trim() : ''
+  const validated = validateCopreeBaseUrl(rawBase === '' ? defaultBaseUrl : rawBase)
+  if (!validated.ok) return validated
+  if (body.presetId !== undefined && typeof body.presetId !== 'string') {
+    return { ok: false, reason: '模式必须是字符串' }
+  }
+  if (body.workspaceTitle !== undefined && typeof body.workspaceTitle !== 'string') {
+    return { ok: false, reason: '工作区名称必须是字符串' }
+  }
+  const presetId = typeof body.presetId === 'string' ? body.presetId.trim() : ''
+  if (presetId.length > 120) return { ok: false, reason: '模式标识过长' }
+  const workspaceTitle = typeof body.workspaceTitle === 'string' ? body.workspaceTitle.trim() : ''
+  if (workspaceTitle.length > 80) return { ok: false, reason: '工作区名称过长（最多 80 字）' }
+  return { ok: true, baseUrl: validated.baseUrl, token, presetId, workspaceTitle }
+}
+
+/** 管理器级设置：统一 Copree 地址（所有新接入实例与未单独配置地址的实例共用）。 */
+export interface ManagerSettings {
+  baseUrl: string
+}
+
+/** 管理器设置路径：`{DSH_HOME}/copree-perch/settings.json`。 */
+export function managerSettingsPath(home: string = homedir(), dshHome?: string): string {
+  const root = (dshHome ?? process.env.DSH_HOME ?? '').trim() || join(home, '.dsh')
+  return join(root, 'copree-perch', 'settings.json')
+}
+
+export function parseManagerSettings(raw: unknown): ManagerSettings | null {
+  if (!isRecord(raw) || typeof raw.baseUrl !== 'string') return null
+  const validated = validateCopreeBaseUrl(raw.baseUrl)
+  return validated.ok ? { baseUrl: validated.baseUrl } : null
+}
+
+export function serializeManagerSettings(settings: ManagerSettings): string {
+  return JSON.stringify({ baseUrl: settings.baseUrl }, null, 2) + '\n'
+}
+
+/** 读取管理器设置；没有文件或内容非法时返回 null（由调用方回退到 Cordis 配置）。 */
+export async function readManagerSettings(path: string): Promise<ManagerSettings | null> {
+  let text: string
+  try {
+    text = await readFile(path, 'utf8')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw error
+  }
+  let raw: unknown = null
+  try {
+    raw = JSON.parse(text)
+  } catch {
+    raw = null
+  }
+  return parseManagerSettings(raw)
+}
+
+/** 原子写入管理器设置，权限固定为 0600。 */
+export async function writeManagerSettings(path: string, settings: ManagerSettings): Promise<void> {
+  await mkdir(dirname(path), { recursive: true, mode: 0o700 })
+  const temp = `${path}.${process.pid}.tmp`
+  await writeFile(temp, serializeManagerSettings(settings), { encoding: 'utf8', mode: 0o600 })
+  await chmod(temp, 0o600)
+  await rename(temp, path)
 }
 
 /** 同一只 AI、同一个外驻或同一令牌只允许接入一次。 */

@@ -8,6 +8,10 @@ import z from "@deepseek-ai/schemastery";
 function normalizeBaseUrl(baseUrl) {
   return baseUrl.replace(/\/+$/, "");
 }
+function normalizeCopreeBaseUrl(raw) {
+  const trimmed = normalizeBaseUrl(raw.trim());
+  return normalizeBaseUrl(trimmed.replace(/\/agent-endpoint(?:\/.*)?$/i, ""));
+}
 function expandHome(dir, home) {
   if (dir === "~") return home;
   if (dir.startsWith("~/")) return `${home}/${dir.slice(2)}`;
@@ -396,7 +400,7 @@ function sanitizeFrame(value) {
 
 // src/core/landing.ts
 import { mkdir as mkdir3 } from "node:fs/promises";
-import { join as join3 } from "node:path";
+import { join as join3, sep } from "node:path";
 var Landings = class {
   constructor(options) {
     this.options = options;
@@ -453,6 +457,7 @@ var Landings = class {
       this.options.log
     );
     this.frames = await this.options.store.loadFrames(this.options.log);
+    await this.repairWorkspaceTitle();
     if (this.state.sessionId !== void 0) this.options.sessionId = this.state.sessionId;
     if (this.options.mode === "single" && this.state.sessionId === void 0 && this.options.sessionId.trim() !== "") {
       this.state = { ...this.state, landing: "single", sessionId: this.options.sessionId.trim() };
@@ -543,7 +548,11 @@ var Landings = class {
       this.options.log(`single \u843D\u70B9\u4F7F\u7528\u5DF2\u6709\u4F1A\u8BDD ${record2.sessionId}`);
       return record2;
     }
-    const created = await this.createSessionForSwitch(this.options.presetId);
+    const created = await this.createSessionForSwitch(
+      this.options.presetId,
+      void 0,
+      this.sessionTitle(key)
+    );
     const record = this.frameRecord(created.sessionId, frameType, (/* @__PURE__ */ new Date()).toISOString());
     if (this.options.mode === "single") {
       await this.bindEnsuredSingle(key, record);
@@ -552,7 +561,7 @@ var Landings = class {
       await this.options.store.saveFrames(this.frames);
     }
     this.options.log(
-      `\u65B0\u5EFA\u4F1A\u8BDD ${created.sessionId}\uFF08\u843D\u70B9 ${key}\uFF0Cpreset=${created.agentPreset ?? (this.options.presetId.trim() || "\u9ED8\u8BA4\u6A21\u5F0F")}\uFF09`
+      `\u65B0\u5EFA\u4F1A\u8BDD ${created.sessionId}\uFF08\u843D\u70B9 ${key}\uFF0Cpreset=${created.agentPreset ?? (this.options.presetId.trim() || "\u9ED8\u8BA4\u6A21\u5F0F")}\uFF0C\u6807\u9898=${this.sessionTitle(key)}\uFF09`
     );
     return record;
   }
@@ -585,7 +594,7 @@ var Landings = class {
    * 传入 `workspace` 时在该工作区创建会话：切换事务使用旧会话所属的工作区；无法挂入
    * 工作区时视为失败（错误携带新会话 id），不保留未挂入工作区的会话。
    */
-  async createSessionForSwitch(agentPreset, workspace) {
+  async createSessionForSwitch(agentPreset, workspace, title) {
     const target = workspace ?? await this.ensureWorkspace();
     const preset = (agentPreset ?? "").trim();
     const created = await this.options.sessions.create({
@@ -603,6 +612,7 @@ var Landings = class {
       }
       this.options.log(`\u4F1A\u8BDD ${created.sessionId} \u6302\u5165\u5DE5\u4F5C\u533A\u5931\u8D25\uFF1A${String(error)}`);
     }
+    await this.nameSession(created.sessionId, title ?? this.sessionTitle(SINGLE_FRAME_KEY));
     return created;
   }
   /**
@@ -748,36 +758,130 @@ var Landings = class {
         return existing;
       }
       await mkdir3(cwd, { recursive: true }).catch(() => void 0);
-      const created = await this.options.registry.create(
-        cwd,
-        this.options.workspaceTitle.trim() || void 0
-      );
+      const created = await this.options.registry.create(cwd, this.workspaceLabel());
       this.workspace = created;
-      this.options.log(`\u6309\u76EE\u5F55\u5EFA\u7ACB\u5DE5\u4F5C\u533A\uFF1A${created.title}\uFF08${created.path}\uFF09`);
+      this.options.log(`\u6309\u76EE\u5F55\u5EFA\u7ACB\u5DE5\u4F5C\u533A\uFF1A${created.title || this.workspaceLabel()}\uFF08${created.path}\uFF09`);
       return created;
     }
     if (this.state.workspace !== void 0) {
       await mkdir3(this.state.workspace.path, { recursive: true }).catch(() => void 0);
-      this.workspace = await this.options.registry.create(
-        this.state.workspace.path,
-        this.options.workspaceTitle
-      );
+      const title2 = this.workspaceLabel();
+      const workspace2 = await this.options.registry.create(this.state.workspace.path, title2);
+      await this.adoptWorkspaceTitle(workspace2, title2);
+      this.workspace = workspace2;
       return this.workspace;
     }
+    const title = this.workspaceLabel();
     const dir = join3(this.options.workspaceRoot, this.workspaceDirName());
     await mkdir3(dir, { recursive: true });
-    const workspace = await this.options.registry.create(dir, this.options.workspaceTitle);
+    const workspace = await this.options.registry.create(dir, title);
+    await this.adoptWorkspaceTitle(workspace, title);
     this.workspace = workspace;
     this.state.workspace = { id: workspace.id, path: workspace.path };
     await this.options.store.saveAgent(this.state);
-    this.options.log(`\u5DE5\u4F5C\u533A\u5C31\u7EEA\uFF1A${workspace.title}\uFF08${workspace.path}\uFF09`);
+    this.options.log(`\u5DE5\u4F5C\u533A\u5C31\u7EEA\uFF1A${title}\uFF08${workspace.path}\uFF09`);
     return workspace;
   }
+  /** 平台 AI 名；没有时退回显式工作区名、agentId 或通用名，供会话标题使用。 */
+  aiName() {
+    const name2 = (this.state.agentName ?? this.options.agentName ?? "").trim();
+    if (name2 !== "") return name2;
+    const configured = this.options.workspaceTitle.trim();
+    if (configured !== "") return configured;
+    const id = this.state.agentId ?? this.options.agentId;
+    return id === void 0 ? "Copree AI" : `\u5E73\u53F0 AI #${id}`;
+  }
+  /** 工作区显示名：显式配置优先，其次 AI 名，最后平台 AI #id。 */
+  workspaceLabel() {
+    const configured = this.options.workspaceTitle.trim();
+    if (configured !== "") return configured;
+    const name2 = (this.state.agentName ?? this.options.agentName ?? "").trim();
+    if (name2 !== "") return name2;
+    const id = this.state.agentId ?? this.options.agentId;
+    return id === void 0 ? "Copree AI" : `\u5E73\u53F0 AI #${id}`;
+  }
+  /** 新建会话标题：AI 名 · 帧标签；单会话为「AI 名 · 单会话」。 */
+  sessionTitle(key) {
+    const base = this.aiName();
+    if (key === SINGLE_FRAME_KEY) return `${base} \xB7 \u5355\u4F1A\u8BDD`;
+    if (key === AI_FRAME_KEY) return `${base} \xB7 AI \u7EA7`;
+    if (key.startsWith("group:")) return `${base} \xB7 \u7FA4\u804A ${key.slice("group:".length)}`;
+    if (key.startsWith("dm:")) {
+      const suffix = key.slice("dm:".length);
+      return suffix === "" ? `${base} \xB7 \u79C1\u804A` : `${base} \xB7 \u79C1\u804A ${suffix}`;
+    }
+    return `${base} \xB7 \u5BF9\u8BDD`;
+  }
+  /** 写入会话标题；失败只记日志，不阻断事件投递。 */
+  async nameSession(sessionId, title) {
+    const rename3 = this.options.sessions.rename;
+    if (typeof rename3 !== "function" || title.trim() === "") return;
+    try {
+      await rename3.call(this.options.sessions, { sessionId, title });
+    } catch (error) {
+      this.options.log(`\u4F1A\u8BDD ${sessionId} \u547D\u540D\u5931\u8D25\uFF08${title}\uFF09\uFF1A${String(error)}`);
+    }
+  }
+  /** 只在工作区标题为空时补名，不覆盖用户或已有配置的自定义标题。 */
+  async adoptWorkspaceTitle(workspace, title) {
+    if (title.trim() === "" || workspace.title.trim() !== "") return;
+    if (typeof workspace.setTitle !== "function") return;
+    try {
+      await workspace.setTitle(title);
+    } catch (error) {
+      this.options.log(`\u5DE5\u4F5C\u533A ${workspace.path} \u547D\u540D\u5931\u8D25\uFF08${title}\uFF09\uFF1A${String(error)}`);
+    }
+  }
+  /** 启动时补齐已绑定工作区的空标题与其中的空标题会话；不阻断启动。 */
+  async repairWorkspaceTitle() {
+    const bound = this.state.workspace;
+    if (bound === void 0) return;
+    try {
+      const lookup = this.options.registry.resolveByPath;
+      if (lookup === void 0) return;
+      const workspace = await lookup(bound.path);
+      if (workspace === void 0) return;
+      await this.adoptWorkspaceTitle(workspace, this.workspaceLabel());
+      await this.repairWorkspaceSessions(workspace);
+    } catch (error) {
+      this.options.log(`\u5DF2\u7ED1\u5B9A\u5DE5\u4F5C\u533A\u8865\u540D\u5931\u8D25\uFF08${bound.path}\uFF09\uFF1A${String(error)}`);
+    }
+  }
+  /** 是否为栖木专用工作区：只修复 workspaceRoot 下的工作区，不动复用工作区里的用户会话。 */
+  ownsWorkspace(path) {
+    if (this.options.workspaceMode !== "dedicated") return false;
+    const root = this.options.workspaceRoot.replace(/\/+$/, "");
+    return path === root || path.startsWith(root + sep);
+  }
+  /** 补齐已绑定专用工作区里的空标题会话；标题按帧映射或通用对话名生成。 */
+  async repairWorkspaceSessions(workspace) {
+    if (!this.ownsWorkspace(workspace.path)) return;
+    const list = this.options.sessions.list;
+    const rename3 = this.options.sessions.rename;
+    if (typeof list !== "function" || typeof rename3 !== "function") return;
+    const rows = (await list.call(this.options.sessions, {})).items;
+    const titles = /* @__PURE__ */ new Map();
+    for (const row of rows) {
+      const summary = summaryOfSession(row);
+      if (summary !== void 0) titles.set(summary.sessionId, summary.title);
+    }
+    const frameKeys = /* @__PURE__ */ new Map();
+    for (const [key, record] of Object.entries(this.frames.frames)) {
+      frameKeys.set(record.sessionId, key);
+    }
+    const counts = /* @__PURE__ */ new Map();
+    for (const sessionId of workspace.sessionIds ?? []) {
+      const title = titles.get(sessionId);
+      if (title === void 0 || title.trim() !== "") continue;
+      const key = frameKeys.get(sessionId);
+      const base = key === void 0 ? `${this.aiName()} \xB7 \u5BF9\u8BDD` : this.sessionTitle(key);
+      const seen = (counts.get(base) ?? 0) + 1;
+      counts.set(base, seen);
+      await this.nameSession(sessionId, seen === 1 ? base : `${base} ${seen}`);
+    }
+  }
   workspaceDirName() {
-    const label = this.options.workspaceTitle.trim();
-    if (label.length > 0) return safeSegment(label);
-    const agentId = this.state.agentId;
-    return agentId === void 0 ? "copree-ai" : `copree-ai-${agentId}`;
+    return safeSegment(this.workspaceLabel());
   }
   /** 身份变化后刷新 AI 级状态（游标/身份由 loop 维护，这里只落盘）。 */
   async saveAgent(state) {
@@ -3058,6 +3162,8 @@ var PerchRuntime = class {
       mode: this.resolved.landing,
       memory: this.resolved.memory,
       presetId: this.resolved.presetId,
+      ...this.meta.agentId === void 0 ? {} : { agentId: this.meta.agentId },
+      ...this.meta.agentName === void 0 ? {} : { agentName: this.meta.agentName },
       sessionId: this.resolved.sessionId,
       workspaceMode: this.resolved.workspaceMode,
       workspaceRoot: this.resolved.workspaceRoot,
@@ -3368,7 +3474,7 @@ function instanceKeyForAgent(agentId) {
 function defaultManagedInstance(key, baseUrl, token) {
   return {
     key,
-    baseUrl: normalizeBaseUrl(baseUrl.trim()),
+    baseUrl: normalizeCopreeBaseUrl(baseUrl),
     token: token.trim(),
     landing: "per-frame",
     memory: "platform",
@@ -3458,10 +3564,12 @@ function parseManagedInstance(raw) {
   const endpointId = optionalNumber(raw.endpointId);
   const agentName = optionalString(raw.agentName);
   if (dataDir === null || agentId === null || endpointId === null || agentName === null) return null;
-  const baseUrl = normalizeBaseUrl(raw.baseUrl.trim());
+  const baseUrl = normalizeCopreeBaseUrl(raw.baseUrl);
+  if (baseUrl === "") return null;
   try {
     const parsed = new URL(baseUrl);
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    if (parsed.username !== "" || parsed.password !== "") return null;
   } catch {
     return null;
   }
@@ -3532,13 +3640,9 @@ async function writeManagedStore(path, instances) {
   await chmod(temp, 384);
   await rename2(temp, path);
 }
-function parseAddInstanceRequest(body, defaultBaseUrl) {
-  if (!isRecord(body)) return { ok: false, reason: "\u8BF7\u6C42\u4F53\u5FC5\u987B\u662F\u4E00\u4E2A\u5BF9\u8C61" };
-  const token = typeof body.token === "string" ? body.token.trim() : "";
-  if (token === "") return { ok: false, reason: "\u7F3A\u5C11\u5916\u9A7B\u4EE4\u724C" };
-  if (token.length > 256) return { ok: false, reason: "\u5916\u9A7B\u4EE4\u724C\u8FC7\u957F" };
-  const rawBase = typeof body.baseUrl === "string" ? body.baseUrl.trim() : "";
-  const baseUrl = normalizeBaseUrl(rawBase === "" ? defaultBaseUrl.trim() : rawBase);
+function validateCopreeBaseUrl(raw) {
+  const baseUrl = normalizeCopreeBaseUrl(raw);
+  if (baseUrl === "") return { ok: false, reason: "Copree \u5730\u5740\u683C\u5F0F\u4E0D\u6B63\u786E" };
   try {
     const parsed = new URL(baseUrl);
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
@@ -3550,7 +3654,65 @@ function parseAddInstanceRequest(body, defaultBaseUrl) {
   } catch {
     return { ok: false, reason: "Copree \u5730\u5740\u683C\u5F0F\u4E0D\u6B63\u786E" };
   }
-  return { ok: true, baseUrl, token };
+  return { ok: true, baseUrl };
+}
+function parseAddInstanceRequest(body, defaultBaseUrl) {
+  if (!isRecord(body)) return { ok: false, reason: "\u8BF7\u6C42\u4F53\u5FC5\u987B\u662F\u4E00\u4E2A\u5BF9\u8C61" };
+  const token = typeof body.token === "string" ? body.token.trim() : "";
+  if (token === "") return { ok: false, reason: "\u7F3A\u5C11\u5916\u9A7B\u4EE4\u724C" };
+  if (token.length > 256) return { ok: false, reason: "\u5916\u9A7B\u4EE4\u724C\u8FC7\u957F" };
+  if (body.baseUrl !== void 0 && typeof body.baseUrl !== "string") {
+    return { ok: false, reason: "Copree \u5730\u5740\u683C\u5F0F\u4E0D\u6B63\u786E" };
+  }
+  const rawBase = typeof body.baseUrl === "string" ? body.baseUrl.trim() : "";
+  const validated = validateCopreeBaseUrl(rawBase === "" ? defaultBaseUrl : rawBase);
+  if (!validated.ok) return validated;
+  if (body.presetId !== void 0 && typeof body.presetId !== "string") {
+    return { ok: false, reason: "\u6A21\u5F0F\u5FC5\u987B\u662F\u5B57\u7B26\u4E32" };
+  }
+  if (body.workspaceTitle !== void 0 && typeof body.workspaceTitle !== "string") {
+    return { ok: false, reason: "\u5DE5\u4F5C\u533A\u540D\u79F0\u5FC5\u987B\u662F\u5B57\u7B26\u4E32" };
+  }
+  const presetId = typeof body.presetId === "string" ? body.presetId.trim() : "";
+  if (presetId.length > 120) return { ok: false, reason: "\u6A21\u5F0F\u6807\u8BC6\u8FC7\u957F" };
+  const workspaceTitle2 = typeof body.workspaceTitle === "string" ? body.workspaceTitle.trim() : "";
+  if (workspaceTitle2.length > 80) return { ok: false, reason: "\u5DE5\u4F5C\u533A\u540D\u79F0\u8FC7\u957F\uFF08\u6700\u591A 80 \u5B57\uFF09" };
+  return { ok: true, baseUrl: validated.baseUrl, token, presetId, workspaceTitle: workspaceTitle2 };
+}
+function managerSettingsPath(home = homedir2(), dshHome) {
+  const root = (dshHome ?? process.env.DSH_HOME ?? "").trim() || join5(home, ".dsh");
+  return join5(root, "copree-perch", "settings.json");
+}
+function parseManagerSettings(raw) {
+  if (!isRecord(raw) || typeof raw.baseUrl !== "string") return null;
+  const validated = validateCopreeBaseUrl(raw.baseUrl);
+  return validated.ok ? { baseUrl: validated.baseUrl } : null;
+}
+function serializeManagerSettings(settings) {
+  return JSON.stringify({ baseUrl: settings.baseUrl }, null, 2) + "\n";
+}
+async function readManagerSettings(path) {
+  let text2;
+  try {
+    text2 = await readFile4(path, "utf8");
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  }
+  let raw = null;
+  try {
+    raw = JSON.parse(text2);
+  } catch {
+    raw = null;
+  }
+  return parseManagerSettings(raw);
+}
+async function writeManagerSettings(path, settings) {
+  await mkdir5(dirname(path), { recursive: true, mode: 448 });
+  const temp = `${path}.${process.pid}.tmp`;
+  await writeFile4(temp, serializeManagerSettings(settings), { encoding: "utf8", mode: 384 });
+  await chmod(temp, 384);
+  await rename2(temp, path);
 }
 function findDuplicateInstance(instances, candidate) {
   const token = candidate.token.trim();
@@ -3579,6 +3741,7 @@ var inject = ["sessionController", "agents", "webServer", "workspaceRegistry"];
 var DEFAULT_BASE_URL = "http://127.0.0.1:5228";
 var SESSION_ROUTE = "/copree-perch/sessions";
 var INSTANCES_ROUTE = "/copree-perch/instances";
+var SETTINGS_ROUTE = "/copree-perch/settings";
 function reasonOf2(error) {
   return error instanceof Error ? error.message : String(error);
 }
@@ -3596,8 +3759,10 @@ function apply(ctx, config) {
     log.info(`\u6761\u76EE ${entryKey} \u7531\u7BA1\u7406\u5668\u63A5\u7BA1\uFF0C\u4E0D\u518D\u5355\u72EC\u542F\u52A8\u3002`);
     return;
   }
-  const baseUrl = normalizeBaseUrl(config.baseUrl.trim() || DEFAULT_BASE_URL);
+  const baseUrl = normalizeCopreeBaseUrl(config.baseUrl.trim() || DEFAULT_BASE_URL);
   const storePath = managerStorePath(os2.homedir());
+  const settingsPath = managerSettingsPath(os2.homedir());
+  let unifiedBaseUrl = baseUrl;
   const runtimes = /* @__PURE__ */ new Map();
   let disposed = false;
   let mutationTail = Promise.resolve();
@@ -3644,6 +3809,12 @@ function apply(ctx, config) {
     return runtime;
   };
   const ready = (async () => {
+    try {
+      const saved = await readManagerSettings(settingsPath);
+      if (saved !== null) unifiedBaseUrl = saved.baseUrl;
+    } catch (error) {
+      log.warn(`\u8BFB\u53D6\u7BA1\u7406\u5668\u8BBE\u7F6E\u5931\u8D25\uFF0C\u4F7F\u7528 Cordis \u914D\u7F6E\u5730\u5740\uFF1A${reasonOf2(error)}`);
+    }
     let instances = await readManagedStore(storePath);
     if (instances.length === 0 && entry.token.length > 0) {
       const migrated = instanceFromLegacyConfig(config, os2.homedir());
@@ -3686,10 +3857,17 @@ function apply(ctx, config) {
       writeJson(res, 400, { ok: false, reason: "\u8BF7\u6C42\u4F53\u4E0D\u662F\u5408\u6CD5 JSON" });
       return;
     }
-    const parsed = parseAddInstanceRequest(body, baseUrl);
+    const parsed = parseAddInstanceRequest(body, unifiedBaseUrl);
     if (!parsed.ok) {
       writeJson(res, 400, { ok: false, reason: parsed.reason });
       return;
+    }
+    if (parsed.presetId !== "") {
+      const settings = await readSettings();
+      if (settings.presets.length > 0 && !settings.presets.some((preset) => preset.id === parsed.presetId)) {
+        writeJson(res, 400, { ok: false, reason: `\u6A21\u5F0F ${parsed.presetId} \u4E0D\u5728\u5BBF\u4E3B\u53EF\u7528\u6A21\u5F0F\u4E2D` });
+        return;
+      }
     }
     const instances = await readManagedStore(storePath);
     let profile;
@@ -3719,6 +3897,8 @@ function apply(ctx, config) {
     const key = instanceKeyForAgent(profile.identity.id);
     const instance = {
       ...defaultManagedInstance(key, parsed.baseUrl, parsed.token),
+      presetId: parsed.presetId,
+      workspaceTitle: parsed.workspaceTitle,
       agentId: profile.identity.id,
       endpointId: profile.endpoint.id,
       agentName: profile.identity.name
@@ -3785,6 +3965,119 @@ function apply(ctx, config) {
     log.info(`\u5B9E\u4F8B\u5DF2\u79FB\u9664\uFF1Akey=${parsed.key}\uFF08\u6570\u636E\u76EE\u5F55\u4FDD\u7559\uFF09`);
     writeJson(res, 200, { ok: true });
   });
+  const readSettings = async () => {
+    const service = typeof ctx.get === "function" ? ctx.get("agentPresets") : void 0;
+    const presets = [];
+    let defaultPresetId = "";
+    if (service !== void 0 && typeof service.list === "function") {
+      try {
+        const rows = await service.list();
+        for (const row of Array.isArray(rows) ? rows : []) {
+          if (row === null || typeof row !== "object") continue;
+          const item = row;
+          if (typeof item.id !== "string" || item.id.trim() === "" || item.broken !== void 0) continue;
+          presets.push({
+            id: item.id,
+            name: typeof item.name === "string" && item.name.trim() !== "" ? item.name : item.id,
+            ...typeof item.description === "string" && item.description.trim() !== "" ? { description: item.description } : {}
+          });
+        }
+        if (typeof service.defaultId === "string") defaultPresetId = service.defaultId;
+      } catch (error) {
+        log.warn(`\u8BFB\u53D6\u5BBF\u4E3B\u6A21\u5F0F\u6E05\u5355\u5931\u8D25\uFF1A${reasonOf2(error)}`);
+      }
+    }
+    return { baseUrl: unifiedBaseUrl, presets, defaultPresetId };
+  };
+  const handleSettings = (req, res) => withMutation(async () => {
+    await ready;
+    if (!isJsonRequest(req)) {
+      writeJson(res, 415, { ok: false, reason: "\u8BF7\u6C42\u4F53\u5FC5\u987B\u4F7F\u7528 application/json" });
+      return;
+    }
+    let body;
+    try {
+      body = await readJsonBody(req);
+    } catch {
+      writeJson(res, 400, { ok: false, reason: "\u8BF7\u6C42\u4F53\u4E0D\u662F\u5408\u6CD5 JSON" });
+      return;
+    }
+    if (body === null || typeof body !== "object" || Array.isArray(body) || typeof body.baseUrl !== "string") {
+      writeJson(res, 400, { ok: false, reason: "\u7F3A\u5C11 Copree \u5730\u5740" });
+      return;
+    }
+    const validated = validateCopreeBaseUrl(body.baseUrl);
+    if (!validated.ok) {
+      writeJson(res, 400, { ok: false, reason: validated.reason });
+      return;
+    }
+    const nextBaseUrl = validated.baseUrl;
+    const previousBaseUrl = unifiedBaseUrl;
+    if (nextBaseUrl === previousBaseUrl) {
+      writeJson(res, 200, { ok: true, baseUrl: nextBaseUrl, warnings: [] });
+      return;
+    }
+    const instances = await readManagedStore(storePath);
+    const next = instances.map((item) => item.baseUrl === nextBaseUrl ? item : { ...item, baseUrl: nextBaseUrl });
+    try {
+      await writeManagerSettings(settingsPath, { baseUrl: nextBaseUrl });
+      try {
+        await writeManagedStore(storePath, next);
+      } catch (error) {
+        await writeManagerSettings(settingsPath, { baseUrl: previousBaseUrl }).catch(() => void 0);
+        throw error;
+      }
+    } catch (error) {
+      writeJson(res, 500, { ok: false, reason: `\u4FDD\u5B58\u7EDF\u4E00\u5730\u5740\u5931\u8D25\uFF1A${reasonOf2(error)}` });
+      return;
+    }
+    unifiedBaseUrl = nextBaseUrl;
+    const warnings = [];
+    for (const item of next) {
+      if (item.baseUrl !== nextBaseUrl) continue;
+      const runtime = runtimes.get(item.key);
+      if (runtime === void 0) continue;
+      runtimes.delete(item.key);
+      await runtime.stop().catch((error) => {
+        log.warn(`\u505C\u6B62\u5B9E\u4F8B ${item.key} \u5931\u8D25\uFF1A${reasonOf2(error)}`);
+      });
+    }
+    for (const item of next) {
+      if (disposed) break;
+      if (runtimes.has(item.key)) continue;
+      try {
+        await startInstance(item);
+      } catch (error) {
+        warnings.push(`\u5B9E\u4F8B ${item.key} \u91CD\u542F\u5931\u8D25\uFF1A${reasonOf2(error)}`);
+        log.error(`\u7EDF\u4E00\u5730\u5740\u751F\u6548\u540E\u91CD\u542F\u5B9E\u4F8B ${item.key} \u5931\u8D25\uFF1A${reasonOf2(error)}`);
+      }
+    }
+    log.info(`\u7EDF\u4E00 Copree \u5730\u5740\u5DF2\u66F4\u65B0\uFF1A${nextBaseUrl}\uFF0C\u5DF2\u540C\u6B65 ${next.length} \u4E2A\u5B9E\u4F8B`);
+    writeJson(res, 200, { ok: true, baseUrl: nextBaseUrl, warnings });
+  });
+  ctx.effect(() => ctx.webServer.register({
+    kind: "exact",
+    path: SETTINGS_ROUTE,
+    handler: (req, res) => {
+      const method = req.method ?? "GET";
+      if (method === "GET") {
+        void (async () => {
+          try {
+            await ready;
+            writeJson(res, 200, { ok: true, ...await readSettings() });
+          } catch (error) {
+            writeJson(res, 500, { ok: false, reason: reasonOf2(error) });
+          }
+        })();
+        return;
+      }
+      if (method === "POST" || method === "PUT") {
+        void handleSettings(req, res);
+        return;
+      }
+      writeJson(res, 405, { ok: false, reason: "\u53EA\u652F\u6301 GET\u3001POST \u4E0E PUT" });
+    }
+  }), "copree-perch: settings route");
   ctx.effect(() => ctx.webServer.register({
     kind: "exact",
     path: INSTANCES_ROUTE,

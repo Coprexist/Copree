@@ -12,6 +12,18 @@ export function normalizeBaseUrl(baseUrl: string): string {
   return baseUrl.replace(/\/+$/, '')
 }
 
+/**
+ * 统一的 Copree 服务地址。
+ *
+ * 接受后端根地址（`http://127.0.0.1:5228`、`https://站点/api`）与 Copree 外驻页面
+ * 给出的 MCP 地址（`https://站点/agent-endpoint/mcp`）。MCP 地址去掉
+ * `/agent-endpoint` 及之后的路径，得到同一服务根；各客户端再按自己的固定路径拼接。
+ */
+export function normalizeCopreeBaseUrl(raw: string): string {
+  const trimmed = normalizeBaseUrl(raw.trim())
+  return normalizeBaseUrl(trimmed.replace(/\/agent-endpoint(?:\/.*)?$/i, ''))
+}
+
 /** 展开 `~`（插件配置里常写 `~/.dsh/...`）。 */
 export function expandHome(dir: string, home: string): string {
   if (dir === '~') return home
