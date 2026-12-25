@@ -14,6 +14,7 @@ from app.services.protocols.base import SpeechAdapter
 from app.services.protocols.speech.common import (
     base_of, http_error, openai_speech_body, post_json_auth, require_audio, secret_values,
 )
+from app.utils.pure.voice_speed import ProtocolSpeed
 
 
 def build_synthesizer(
@@ -28,11 +29,11 @@ def build_synthesizer(
     async def synthesize(
         client: httpx.AsyncClient, *,
         base_url: str, credentials: Mapping[str, str], voice_id: str, text: str,
-        style: str = "", model: str = "",
+        style: str = "", model: str = "", speed: float | None = None,
     ) -> bytes:
         resp = await post_json_auth(
             client, f"{base_of(base_url)}/audio/speech",
-            body=openai_speech_body(text=text, voice_id=voice_id, model=model),
+            body=openai_speech_body(text=text, voice_id=voice_id, model=model, speed=speed),
             auth_scheme="api-key", credentials=credentials, params=config,
         )
         if resp.status_code != 200:
@@ -51,4 +52,5 @@ ADAPTER = SpeechAdapter(
     auth_scheme="api-key",
     auth_params=header_placement(),
     synthesize=build_synthesizer(placement=header_placement()),
+    speed=ProtocolSpeed(field="speed", minimum=0.25, maximum=4.0),
 )

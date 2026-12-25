@@ -22,11 +22,13 @@ async def synthesize_style(
     client: httpx.AsyncClient, *,
     base_url: str, credentials: Mapping[str, str], voice_id: str, text: str,
     style: str = "", model: str = "", output_format: str = "mp3",
-    what: str = "语音合成",
+    what: str = "语音合成", speed: float | None = None,
 ) -> bytes:
     body: dict = {"text": text}
     if style.strip():
         body["instructions"] = style.strip()
+    if speed is not None:
+        body["voice_settings"] = {"speed": speed}
     if model.strip():
         body["model_id"] = model.strip()
     resp = await post_json_auth(

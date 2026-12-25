@@ -515,8 +515,19 @@ def _ai_url_of(aid: int, cid: int, url: str) -> bool:
 
 
 async def _subtitle_tracks(aid: int, cid: int, bvid: str, cookie: str = "") -> list[dict]:
-    """这段视频有哪些稿子。B 站把稿件列表塞在播放器配置里，不在 view 里。"""
-    data = await _get(f"{API}/x/player/v2", {"aid": aid, "cid": cid, "bvid": bvid}, cookie)
+    """这段视频有哪些稿子。B 站把稿件列表塞在播放器配置里，不在 view 里。
+
+    走 WBI 签名的 /x/player/wbi/v2：未签名的 /x/player/v2 会间歇返回全部
+    subtitle_url 为空的清单，或把别的视频的稿子挂到这条视频上（2026-12-25 实测，
+    同一视频连续六次只有一次正确）；WBI 接口同一时段连续六次都返回本条视频的稿子。
+    WBI 接口失败时回退到旧接口，仍由 _ai_url_of 校验稿件归属。
+    """
+    params = {"aid": aid, "cid": cid, "bvid": bvid}
+    try:
+        data = await _signed_get("/x/player/wbi/v2", params, cookie)
+    except BiliError as e:
+        logger.debug("WBI 播放器接口取字幕清单失败，改用旧接口重试: %s", e)
+        data = await _get(f"{API}/x/player/v2", params, cookie)
     return list(((data.get("subtitle") or {}).get("subtitles")) or [])
 
 
@@ -2628,10 +2639,16 @@ class BiliSubtitle(_BiliTool):
                 "error": "这条视频没有字幕稿（B 站没给这段做语音识别），读不了原话；可以改看弹幕或评论。",
             }
         if not rows:
+            if tracks and not any(_sub_url(track) for track in tracks):
+                return {
+                    "ok": False,
+                    "error": "这条视频有字幕清单，但几次取到的稿件地址都是空的（没有拿到正文）。"
+                             "过一会儿再读一次；需要时先看弹幕或评论。",
+                }
             return {
                 "ok": False,
-                "error": "这条视频有稿件，但 B 站现在挂出来的内容和它对不上（重试几次都是别人的稿子）；"
-                         "过一会儿再读一次，急的话先看弹幕或评论。",
+                "error": "这条视频有稿件，但几次取到的稿件都和它对不上（不是这条视频的稿子）。"
+                         "过一会儿再读一次；需要时先看弹幕或评论。",
             }
 
         start = _seconds(arguments.get("from"))

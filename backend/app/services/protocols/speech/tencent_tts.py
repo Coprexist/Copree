@@ -16,6 +16,7 @@ from app.services.protocols.base import SpeechAdapter
 from app.services.protocols.speech.common import (
     VoiceSynthError, base_of, http_error, post_json_auth, redact, require_audio, secret_values,
 )
+from app.utils.pure.voice_speed import ProtocolSpeed
 
 DEFAULT_BASE_URL = "https://tts.tencentcloudapi.com"
 
@@ -40,7 +41,7 @@ def _raise_response_error(error: dict, secrets: tuple[str, ...]) -> None:
 async def synthesize(
     client: httpx.AsyncClient, *,
     base_url: str, credentials: Mapping[str, str], voice_id: str, text: str,
-    style: str = "", model: str = "",
+    style: str = "", model: str = "", speed: float | None = None,
 ) -> bytes:
     try:
         voice_type = int(str(voice_id).strip())
@@ -54,6 +55,8 @@ async def synthesize(
         "ModelType": 1,
         "SampleRate": 24000,
     }
+    if speed is not None:
+        body["Speed"] = speed
     base = base_of(base_url) or DEFAULT_BASE_URL
     resp = await post_json_auth(
         client, f"{base}/",
@@ -88,4 +91,5 @@ ADAPTER = SpeechAdapter(
     branch_summary="TC3-HMAC-SHA256 签名；Action=TextToVoice，Codec=mp3；业务错误在 HTTP 200 的 Response.Error 里。",
     auth_scheme="tencent-tc3",
     synthesize=synthesize,
+    speed=ProtocolSpeed(field="Speed", minimum=0.6, maximum=2.5),
 )

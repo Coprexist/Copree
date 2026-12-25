@@ -133,14 +133,21 @@ def http_error(resp: httpx.Response, secret: str | Sequence[str] | None, what: s
     )
 
 
-def openai_speech_body(*, text: str, voice_id: str, model: str) -> dict:
-    """OpenAI /audio/speech 的请求体：Azure 与 OpenAI 同形，只有凭据位置不同。"""
-    return {
+def openai_speech_body(*, text: str, voice_id: str, model: str,
+                       speed: float | None = None) -> dict:
+    """OpenAI /audio/speech 的请求体：Azure 与 OpenAI 同形，只有凭据位置不同。
+
+    speed 只在调用方传入时写入；未传时不写该字段，由平台使用默认语速。
+    """
+    body = {
         "model": (model or "").strip() or "tts-1",
         "input": text,
         "voice": voice_id,
         "response_format": "mp3",
     }
+    if speed is not None:
+        body["speed"] = speed
+    return body
 
 
 def require_audio(data: bytes, what: str) -> bytes:

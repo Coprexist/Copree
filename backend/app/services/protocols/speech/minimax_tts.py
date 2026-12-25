@@ -15,6 +15,7 @@ from app.services.protocols.base import SpeechAdapter
 from app.services.protocols.speech.common import (
     VoiceSynthError, base_of, http_error, post_json_auth, redact, secret_values,
 )
+from app.utils.pure.voice_speed import ProtocolSpeed
 
 MINIMAX_DEFAULT_MODEL = "speech-02-hd"
 PLACEMENT = header_placement()
@@ -40,15 +41,18 @@ def _check_body(payload, secret: str | tuple[str, ...] | None) -> None:
 async def synthesize(
     client: httpx.AsyncClient, *,
     base_url: str, credentials: Mapping[str, str], voice_id: str, text: str,
-    style: str = "", model: str = "",
+    style: str = "", model: str = "", speed: float | None = None,
 ) -> bytes:
+    voice_setting: dict = {"voice_id": voice_id, "vol": 1, "pitch": 0}
+    if speed is not None:
+        voice_setting["speed"] = speed
     resp = await post_json_auth(
         client, f"{base_of(base_url)}/t2a_v2",
         body={
             "model": (model or "").strip() or MINIMAX_DEFAULT_MODEL,
             "text": text,
             "stream": False,
-            "voice_setting": {"voice_id": voice_id, "speed": 1, "vol": 1, "pitch": 0},
+            "voice_setting": voice_setting,
             "audio_setting": {"sample_rate": 24000, "bitrate": 128000,
                               "format": "mp3", "channel": 1},
         },
@@ -80,4 +84,5 @@ ADAPTER = SpeechAdapter(
     auth_scheme="api-key",
     auth_params=PLACEMENT,
     synthesize=synthesize,
+    speed=ProtocolSpeed(field="voice_setting.speed", minimum=0.5, maximum=2.0),
 )

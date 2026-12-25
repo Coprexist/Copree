@@ -44,6 +44,9 @@ get_all_presets(kind="llm") -> list[...]      # 一批（kind="*" 取全部）
   实时语音（`kind="realtime"`）预设可以写模型清单与建议音色
 - 语音与实时语音预设必须显式写 `protocol`（协议分支的 key）；凭据字段由该分支引用的认证方案声明，
   预设里不写任何密钥或字段值
+- 语音预设的 `speed` 声明可选语速范围（平台原生刻度）：`{"minimum": 下界, "maximum": 上界}` 覆盖
+  协议分支的兜底范围；`False` 表示该厂商不支持 `speed`；省略时沿用协议分支默认。
+  范围由 `services/agent/voice_speed.py` 解析后同时用于 `send_voice` 的工具 schema 与执行校验
 
 ## 取舍：为什么是一个「胖」形状，而不是两个 TypedDict
 

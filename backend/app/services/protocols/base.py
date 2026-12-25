@@ -21,6 +21,7 @@ from typing import Awaitable, Callable, Mapping
 # 事件映射的接口定义在 realtime/session.py，这里只是引用类型：session 不 import 协议注册表，
 # providers 也不 import，依赖是单向的（协议层 → realtime 层的接口，不是反向）。
 from app.services.realtime.session import ProviderAdapter
+from app.utils.pure.voice_speed import ProtocolSpeed
 
 
 @dataclass(frozen=True)
@@ -63,6 +64,8 @@ class SpeechAdapter:
     auth_scheme: str
     synthesize: Callable[..., Awaitable[bytes]]
     auth_params: Mapping[str, str] = field(default_factory=dict)
+    # speed 的协议声明：字段位置、数值类型与兜底范围；None 表示该协议不对外暴露 speed
+    speed: ProtocolSpeed | None = None
 
 
 @dataclass(frozen=True)

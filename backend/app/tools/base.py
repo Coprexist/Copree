@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.tools.errors import ToolError
 from app.utils.pure.tool_spec import ToolSpec, openai_definition
+from app.utils.pure.voice_speed import VoiceTooling, speed_parameter, speed_tool_note
 
 logger = logging.getLogger(__name__)
 
@@ -464,6 +465,7 @@ class ToolRegistry:
         delay_reply_allowed: bool = True,
         tool_scope: str = "all",
         caps: frozenset[str] = frozenset(),
+        voice: VoiceTooling | None = None,
     ) -> list[ToolSpec]:
         """根据 AI 状态返回允许使用的工具语义列表。
 
@@ -474,6 +476,10 @@ class ToolRegistry:
         caps 是这个会话**当前确实具备**的通道能力标签（见 services/plugin/channel.py
         的 channel_caps）。缺省空集的含义是「不知道」：调用方没算过能力的场景（定时唤醒、
         后台任务、管理面板预览）不该白拿管理工具——未知一律按没有处理。
+
+        voice 是调用方按当前 AI 解析出的语音能力与 speed 规格：available=False 时
+        send_voice 从列表移除；提供 speed 规格时 send_voice 的 speed 参数按平台生成。
+        None 表示调用方不参与语音裁剪（目录预览等），保持静态工具集。
         """
         whitelist = cls._build_whitelist()
         allowed_names = set(whitelist.get(state, []))
@@ -501,6 +507,8 @@ class ToolRegistry:
             return []
         if tool_scope == "minimal":
             plugins = [p for p in plugins if p.name in MINIMAL_TOOL_NAMES]
+        if voice is not None and not voice.available:
+            plugins = [p for p in plugins if p.name != "send_voice"]
 
         # thinking_enabled=False 时隐藏 toggle_thinking
         if thinking_enabled is not None and not thinking_enabled:
@@ -511,6 +519,8 @@ class ToolRegistry:
         # delay_reply_allowed=False 时从 manage_skills 的**语义**里移除相关类型
         if not delay_reply_allowed:
             specs = _strip_delay_reply(specs)
+        if voice is not None and voice.available:
+            specs = _apply_voice_specs(specs, voice)
 
         return specs
 
@@ -520,6 +530,7 @@ class ToolRegistry:
         delay_reply_allowed: bool = True,
         tool_scope: str = "all",
         caps: frozenset[str] = frozenset(),
+        voice: VoiceTooling | None = None,
     ) -> list[dict]:
         """根据 AI 状态返回允许使用的工具定义列表（OpenAI 编码）。
 
@@ -528,7 +539,7 @@ class ToolRegistry:
         return [
             openai_definition(spec)
             for spec in cls.get_allowed_specs(
-                state, thinking_enabled, delay_reply_allowed, tool_scope, caps,
+                state, thinking_enabled, delay_reply_allowed, tool_scope, caps, voice,
             )
         ]
 
@@ -915,6 +926,29 @@ def _type_compatible(value, expected: str) -> bool:
     if isinstance(compat, tuple):
         return isinstance(value, compat)
     return isinstance(value, compat)
+
+
+def _apply_voice_specs(specs: list[ToolSpec], voice: VoiceTooling) -> list[ToolSpec]:
+    """按当前语音平台为 send_voice 注入 speed 参数与范围说明。
+
+    不修改注册表里的静态 spec：返回替换后的新对象，其他 AI 与其他平台不受影响。
+    """
+    speed = voice.speed
+    if speed is None:
+        return specs
+    result: list[ToolSpec] = []
+    for spec in specs:
+        if spec.name != "send_voice":
+            result.append(spec)
+            continue
+        params = dict(spec.parameters)
+        params["speed"] = speed_parameter(speed)
+        result.append(replace(
+            spec,
+            parameters=params,
+            description=f"{spec.description} {speed_tool_note(speed)}",
+        ))
+    return result
 
 
 def _strip_delay_reply(specs: list[ToolSpec]) -> list[ToolSpec]:

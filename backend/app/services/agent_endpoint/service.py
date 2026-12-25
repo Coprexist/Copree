@@ -321,12 +321,16 @@ async def allowed_specs(db: AsyncSession, endpoint: AgentEndpoint) -> list[ToolS
     delay_allowed = await _is_delay_reply_allowed(db, agent)
 
     from app.tools.base import ToolRegistry
+    from app.services.agent.voice_speed import voice_tooling
+    # 内置群聊/私信与闹钟使用同一份语音门控与 speed 规格，外驻工具面与它们一致。
+    voice = await voice_tooling(db, endpoint.agent_id)
     specs = ToolRegistry.get_allowed_specs(
         agent.state or "active",
         thinking_enabled=bool(agent.thinking_enabled),
         delay_reply_allowed=delay_allowed,
         tool_scope=endpoint.tool_scope or "all",
         caps=caps,
+        voice=voice,
     )
 
     # 世界侧技能与平台内置群 AI 同一份来源（绑定世界 + 绑定类型）；

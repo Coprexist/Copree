@@ -42,7 +42,7 @@ class SendVoice(ToolPlugin):
         "text": {"type": "string", "description": "要念出来的话（口语化，一到三句最好）"},
         "style": {
             "type": "string", "nullable": True,
-            "description": "语气描述：快慢、情绪、像在做什么。留空 = 供应商默认",
+            "description": "语气描述：情绪、重音、像在做什么。留空 = 供应商默认",
         },
         "group_id": {"type": "integer", "nullable": True, "description": "目标群聊 ID（群聊时填写）"},
         "target_user_id": {"type": "integer", "nullable": True, "description": "目标用户 ID（私信时填写）"},
@@ -71,13 +71,14 @@ class SendVoice(ToolPlugin):
         from app.chat.dm import get_or_create_dm_session
         from app.chat.gm import ai_sender_id
         from app.services.agent.voice_config import voice_of
+        from app.services.agent.voice_speed import platform_name, resolve_voice_speed
         from app.services.agent.voice_tts import VoiceSynthError, synthesize
         from app.services.content.file_service import ai_stored_path, upload_file
+        from app.tools.chat_social.targets import resolve_target
+        from app.utils.pure.voice_speed import validate_speed
 
         text = str(arguments.get("text") or "").strip()
         style = str(arguments.get("style") or "").strip()
-        target_group = arguments.get("group_id", group_id)
-        target_user = arguments.get("target_user_id")
 
         if not text:
             return {"error": True, "message": "要念的内容（text）是空的"}
@@ -87,10 +88,9 @@ class SendVoice(ToolPlugin):
                 "message": f"这段话有 {len(text)} 字，太长了（上限 {MAX_TEXT}）。"
                            f"挑最要紧的一两句说，剩下的用文字，或者分几条发。",
             }
-        if target_group is not None and target_user is not None:
-            return {"error": True, "message": "不能同时指定 group_id 和 target_user_id，请二选一"}
-        if target_group is None and target_user is None:
-            return {"error": True, "message": "请指定 group_id（群聊）或 target_user_id（私信）"}
+        target_group, target_user, target_error = resolve_target(arguments, group_id)
+        if target_error:
+            return {"error": True, "message": target_error}
 
         # 行 + 生效配置一次取齐：选了配置档就用档里的，否则用这行手填的（与门控同一处）
         cfg, eff = await voice_of(db, agent_id)
@@ -112,6 +112,13 @@ class SendVoice(ToolPlugin):
                 ),
             }
 
+        # speed 的范围与工具 schema 共用同一份规格；不支持 speed 的平台收到该参数时报错。
+        platform = platform_name(eff.provider, eff.protocol)
+        speed_spec = resolve_voice_speed(eff.provider, eff.protocol, model=eff.model or "")
+        speed, speed_error = validate_speed(arguments.get("speed"), speed_spec, platform)
+        if speed_error:
+            return {"error": True, "message": speed_error}
+
         # ── 合成 ──
         # 合成是几十秒到一两分钟的 HTTP 调用，**不能占着事务**：一边白白握着连接，
         # 一边可能撞上 idle_in_transaction 超时；更隐蔽的是 PostgreSQL 的 now() 是事务
@@ -129,7 +136,7 @@ class SendVoice(ToolPlugin):
             audio = await synthesize(
                 provider=provider, protocol=protocol, base_url=base_url,
                 credentials=credentials, voice_id=voice_id, text=text,
-                style=style, model=model,
+                style=style, model=model, speed=speed,
             )
         except VoiceSynthError as e:
             logger.warning(f"send_voice 合成失败（agent={agent_id}, kind={e.kind}）: {e.message}")

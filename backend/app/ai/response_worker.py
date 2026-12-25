@@ -1398,17 +1398,15 @@ async def _maybe_trigger_ai_reply(
     # requires 闸门）。为什么每轮算而不是用锁定快照——tools 数组在请求最后，改名只重算
     # 工具段；而能力是探测来的运行期观测，锁进会话前缀就得等解锁点才生效。
     from app.services.plugin import channel as channel_service
+    from app.services.agent.voice_speed import voice_tooling
     caps = await channel_service.channel_caps(db, group_id)
+    # 语音能力与 speed 规格一次查齐：不可用时 send_voice 从工具表移除，
+    # 可用时按当前平台生成 send_voice 的 speed 参数与范围。
+    voice = await voice_tooling(db, agent.id)
     current_tools = get_allowed_tools(agent.state, thinking_enabled=effective_cfg["thinking_enabled"],
                                      delay_reply_allowed=delay_allowed,
                                      tool_scope=getattr(agent, "tool_scope", "all") or "all",
-                                     caps=caps)
-    # 语音是可选的平台能力：没配、或配了但没测通，这个工具就不出现在工具表里
-    # （模型不知道有它，自然不会去调一个用不了的工具）。门控判据只有一处：voice_config
-    from app.services.agent.voice_config import has_voice_capability
-    if not await has_voice_capability(db, agent.id):
-        current_tools = [t for t in current_tools
-                         if (t.get("function") or {}).get("name") != "send_voice"]
+                                     caps=caps, voice=voice)
     tools = current_tools
 
     # + 绑定世界的世界侧 skills（居民能力；群绑定或 agent 直接绑定；effective 版本快照，版本化懒加载）
@@ -1716,16 +1714,15 @@ async def _trigger_dm_ai_reply(
 
     # 获取工具：用当前值（与群聊 7.5 同一口径——tools 在请求最后，改了只重算工具段）
     from app.services.tool_registry import get_allowed_tools
+    from app.services.agent.voice_speed import voice_tooling
     delay_allowed = await _is_delay_reply_allowed(db, agent)
+    # 语音能力与 speed 规格一次查齐：不可用时 send_voice 从工具表移除，
+    # 可用时按当前平台生成 send_voice 的 speed 参数与范围。
+    voice = await voice_tooling(db, agent.id)
     current_tools = get_allowed_tools(agent_state, thinking_enabled=effective_cfg["thinking_enabled"],
                                      delay_reply_allowed=delay_allowed,
-                                     tool_scope=getattr(agent, "tool_scope", "all") or "all")
-    # 语音是可选的平台能力：没配、或配了但没测通，这个工具就不出现在工具表里
-    # （模型不知道有它，自然不会去调一个用不了的工具）。门控判据只有一处：voice_config
-    from app.services.agent.voice_config import has_voice_capability
-    if not await has_voice_capability(db, agent.id):
-        current_tools = [t for t in current_tools
-                         if (t.get("function") or {}).get("name") != "send_voice"]
+                                     tool_scope=getattr(agent, "tool_scope", "all") or "all",
+                                     voice=voice)
     tools = current_tools
 
     # 世界帧：私信里也按同一条帧走——进了世界就只给世界侧技能 + 基础集，不分群聊私信。

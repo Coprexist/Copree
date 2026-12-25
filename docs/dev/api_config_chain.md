@@ -206,6 +206,11 @@ OAuth/临时令牌、AWS 的静态 AK/SK 与环境变量、profile、IAM 角色�
 - 实时语音另存 `ws_url`：`base_url` 是 https 根地址，通话连的是 wss 端点，两者不混。
   模型放在首帧配置里的协议（Gemini Live、火山 Seeduplex、讯飞超拟人、ElevenLabs ConvAI）
   在分支上声明 `model_in_query=False`，连接地址不拼 `?model=`。
+- 语音条的可选语速（`speed`）按两层解析：协议分支用 `speed=ProtocolSpeed(...)` 声明请求字段位置、
+  数值类型与兜底范围；厂商预设的 `speed` 覆盖范围，写 `False` 表示该厂商不支持。
+  `services/agent/voice_speed.py` 按「厂商预设覆盖 → 协议分支默认」生成 `VoiceSpeed`；
+  `send_voice` 的动态参数 schema 与执行校验共用这一份规格，没有声明 `speed` 的协议不暴露该参数。
+  工具 schema 按当前 AI 的语音平台每轮现算，只改变请求的 `tools` 段。
 - 协议清单由 `GET /user/api-config/protocols?kind=` 给出，每项带 `family` / `branch`
   两级字段与 `auth_scheme` 字段表，前端按族分组再列分支，不写死协议名。
 

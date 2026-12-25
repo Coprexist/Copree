@@ -81,8 +81,17 @@ def _stub(mod, rounds, payloads):
                 return _Resp(payload)
         raise AssertionError(f"没打桩的稿子地址：{url}")
 
+    async def fake_signed_get(path, params=None, cookie=""):
+        if path == "/x/player/wbi/v2":
+            assert params["aid"] == AID and params["cid"] == CID
+            got = rounds[min(calls["n"], len(rounds) - 1)]
+            calls["n"] += 1
+            return {"subtitle": {"subtitles": got}}
+        raise AssertionError(f"没打桩的签名接口：{path}")
+
     mod._agent_cookie = fake_cookie
     mod._get = fake_get
+    mod._signed_get = fake_signed_get
     mod._raw_get = fake_raw_get
     return calls
 
@@ -167,3 +176,48 @@ async def test_page_out_of_range_is_an_error_not_a_silent_switch():
 
     assert out["ok"] is False, out
     assert "分 P" in out["error"], out
+
+
+async def test_empty_track_urls_are_reported_as_empty_addresses():
+    mod = _load_plugin()
+    empty = {**_track(""), "subtitle_url": ""}
+    _stub(mod, [[empty]], {})
+
+    out = await mod.BiliSubtitle().run(49, {"bvid": BVID})
+
+    assert out["ok"] is False, out
+    assert "地址都是空的" in out["error"], out
+
+
+async def test_wbi_player_failure_falls_back_to_legacy_player():
+    mod = _load_plugin()
+    good = _url(AID, CID)
+
+    async def failing_signed_get(path, params=None, cookie=""):
+        raise mod.BiliError("WBI 签名暂时不可用")
+
+    async def fake_cookie(agent_id):
+        return "SESSDATA=x"
+
+    async def fake_get(url, params=None, cookie=""):
+        if url.endswith("/x/web-interface/view"):
+            return {
+                "aid": AID, "bvid": BVID, "duration": DURATION,
+                "pages": [{"cid": CID, "duration": DURATION}],
+            }
+        if "/x/player/v2" in url:
+            return {"subtitle": {"subtitles": [_track(good)]}}
+        raise AssertionError(f"没打桩的接口：{url}")
+
+    async def fake_raw_get(url, params=None, cookie=""):
+        return _Resp(_body("回退后拿到的稿子"))
+
+    mod._agent_cookie = fake_cookie
+    mod._get = fake_get
+    mod._signed_get = failing_signed_get
+    mod._raw_get = fake_raw_get
+
+    out = await mod.BiliSubtitle().run(49, {"bvid": BVID})
+
+    assert out["ok"] is True, out
+    assert out["text"] == "回退后拿到的稿子", out

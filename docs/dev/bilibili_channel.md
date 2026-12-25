@@ -150,9 +150,14 @@ B 站刚收到评论时先标成隐藏/折叠、几秒到几分钟才放出来�
 
 ## 3.2 读视频里人说的话（`bili_subtitle`）
 
-稿件列表在播放器配置里（`x/player/v2` 的 `data.subtitle.subtitles`，每项带 `lan` / `subtitle_url`），
-正文在 `aisubtitle.hdslb.com`——**顶层直接是 `body`，没有 `code/data` 信封**，所以走 `_raw_get`，
-过 `_data_of` 会被当成反爬页面。一条稿子是一串 `{from, to, content}`。
+稿件列表在播放器配置里（`/x/player/wbi/v2` 的 `data.subtitle.subtitles`，每项带 `lan` / `subtitle_url`；
+该接口需要 WBI 签名，走 `_signed_get`），正文在 `aisubtitle.hdslb.com`——**顶层直接是 `body`，
+没有 `code/data` 信封**，所以走 `_raw_get`，过 `_data_of` 会被当成反爬页面。一条稿子是一串
+`{from, to, content}`。
+
+2026-12-25 实测：未签名的旧接口 `x/player/v2` 会间歇返回全部 `subtitle_url` 为空的清单，或把别的
+视频的稿子挂在当前视频下；同一视频连续六次只有一次正确。改用 WBI 接口后同一时段六次都返回本条
+视频的稿子；WBI 接口失败时回退到旧接口，仍由 `_ai_url_of()` 校验稿件归属。
 
 - 挑哪条：优先 `ai-zh`（整片人说了什么都在里面）；没有才比人工稿字数——人工稿常常只翻歌曲和几句标题，
   同一条视频里 `zh-Hans` 实测只有 `ai-zh` 的零头。少数视频有 8 条语种轨（`ai-zh/ai-en/ai-ja/…`）。
@@ -160,6 +165,7 @@ B 站刚收到评论时先标成隐藏/折叠、几秒到几分钟才放出来�
   火锅探店稿、换车轮的 Vlog；同一条视频连问几次，返回的稿子会在"对的"和"别人的"之间跳）。好消息是
   ai 稿地址里内嵌了身份：`bfs/ai_subtitle/prod/<aid><cid><hash>`，所以 `_ai_url_of()` 能当场认出串台，
   认出来就丢掉重问（`_SUB_TRIES=4`）；全都不对时**如实回"拿不到"**，绝不把别人的话当成这条视频的内容。
+  清单里所有稿件地址都为空时单独提示"稿件地址都是空的"，不把它误报成串台。
 - 一次只回一段：上限 `_SUB_CHARS=2000` 字，尾巴上带"后面还有 N 分钟、接着读给 from=…"；
   `from` / `to` 收秒数，也收 `mm:ss`（模型会把上一条的 `范围` 原样填回来）。
 - 稿子按分 P 缓存一小时（`_sub_cache`）：同一段视频要分几次读，不该每读一段都重新问一遍 B 站；

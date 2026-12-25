@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.inbound.event import InboundEvent
 from app.tools.base import ToolPlugin, ToolRegistry
+from app.tools.chat_social.targets import resolve_target
 from app.utils.text import COLOR_SYNTAX_HINT, sent_history_hint
 
 logger = logging.getLogger(__name__)
@@ -139,8 +140,6 @@ class SendFile(ToolPlugin):
         arguments = arguments or {}
         paths = _as_list(arguments.get("file_paths") or arguments.get("file_path"))
         file_ids = _as_list(arguments.get("file_ids"))
-        target_group = arguments.get("group_id", group_id)
-        target_user = arguments.get("target_user_id")
         caption = (arguments.get("content") or "").strip()
 
         if not paths and not file_ids:
@@ -149,13 +148,10 @@ class SendFile(ToolPlugin):
                 "发自己文件空间里的文件用 file_path 或 file_paths。"
             )}
 
-        # ── 校验：group_id 和 target_user_id 二选一 ──
-        if target_group is not None and target_user is not None:
-            return {"error": True, "message": "不能同时指定 group_id 和 target_user_id，请二选一"}
-        if target_group is None and target_user is None and group_id is None:
-            return {"error": True, "message": "请指定 group_id（群聊）或 target_user_id（私信）"}
-        if target_group is None:
-            target_group = group_id
+        # ── 目标：显式 group_id / target_user_id 二选一；只传用户 ID 时发私信 ──
+        target_group, target_user, target_error = resolve_target(arguments, group_id)
+        if target_error:
+            return {"error": True, "message": target_error}
 
         attachments, problems = await _collect_attachments(
             db, int(agent_id), paths=paths, file_ids=file_ids)

@@ -45,6 +45,8 @@
 
 - MCP 工具结果支持图片：`tool_call_result` 把结果中的图片 data URL 转为 MCP `image` 内容块，`structuredContent` 与文本块保留图片元数据；`attachment_render` 支持图片附件并返回原图；栖木解析 `image` 内容块并在 `copree_*` 工具输出中显示图片。
 
+- AI 调用 `send_voice` 时可传可选参数 `speed`，取当前语音平台的原生刻度，不填或传 null 时使用平台默认且请求体不写该字段。允许范围按「厂商预设覆盖 → 协议分支默认」解析：Breeze 0.5–2.0、ElevenLabs 0.7–1.2、MiniMax 0.5–2.0、OpenAI 与 Azure OpenAI 0.25–4.0、Google Cloud 0.25–4.0、百度 0–15 整数、讯飞 0–100 整数、腾讯云 0.6–2.5；不支持或未核实的平台不暴露该参数。`send_voice` 的 `speed` 参数 schema 按当前 AI 的语音平台生成，群聊、私信、闹钟与外驻 MCP 使用同一份；执行时校验类型、整数与范围，报错写明当前平台、允许范围与「不填使用平台默认」。省略 `speed` 时 MiniMax、Google Cloud、百度不再发送硬编码的默认语速字段。
+
 ### 🐛 修复
 
 - 会话未读状态只由前端本地推算，服务端已读位、实时消息与会话列表快照不一致时，角标可能残留或重复累计。私信与群聊的 `POST /read` 在事务内返回 `unread_count`、`first_unread_message_id`、`last_read_message_id` 与 `last_message_id`；前端 `useReadCursor` 用快照覆盖会话列表未读，本地最后消息 id 大于快照 `last_message_id` 时丢弃过期快照，响应缺少快照或请求失败时重拉列表。打开会话的自动标读请求不携带 `last_read_message_id`，由服务端推进到请求时的最大消息 id；实时消息按 id 与会话最后消息比较，同一条消息不重复累计未读。
@@ -86,6 +88,10 @@
 - AI 详情 API 页的「请求链路 →」只对管理员显示，普通用户即使有日志权限也看不到入口。`GET /agents/{id}/api-chain` 增加 `logs_available`；普通用户有权限时跳转 `/agents/{id}?tab=logs`，管理员跳转 `/admin?tab=convlog&agent={id}`；无权限时不显示入口。
 
 - DSH 桥接宿主没有 `commands` 服务时，注册阶段直接读取受保护属性抛错，命令路由与桥接无法启动。`createCommandsPort` 改由容错探测获取服务；缺失时命令接口返回 501，桥接其余路由正常注册。
+
+- `send_file` 与 `send_voice` 只传 `target_user_id` 时不再误报「不能同时指定 group_id 和 target_user_id」。显式传 `group_id` 与 `target_user_id` 均非空才判定冲突；`group_id` 传空字符串、0 或 null 视为未填，只传用户 ID 时发私信，不被当前会话的群聊 ID 顶掉。目标解析抽到 `tools/chat_social/targets.py`，两个工具共用。
+
+- `bili_subtitle` 的稿件清单改用 WBI 签名的 `/x/player/wbi/v2`。旧接口 `/x/player/v2` 会间歇返回全部 `subtitle_url` 为空的清单，或把其他视频的稿子挂在当前视频下，导致连续出现「稿件对不上」；WBI 接口失败时回退到旧接口，仍由 `_ai_url_of()` 校验稿件归属。所有稿件地址为空时单独提示「稿件地址都是空的」，不再误报为串台。
 
 ### 🔧 变更
 

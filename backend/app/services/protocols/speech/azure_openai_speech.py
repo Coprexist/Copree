@@ -8,6 +8,7 @@ from __future__ import annotations
 from app.services.protocols.auth.api_key import header_placement
 from app.services.protocols.base import SpeechAdapter
 from app.services.protocols.speech.openai_speech import build_synthesizer
+from app.utils.pure.voice_speed import ProtocolSpeed
 
 ADAPTER = SpeechAdapter(
     key="azure-openai-speech",
@@ -21,4 +22,5 @@ ADAPTER = SpeechAdapter(
         placement=header_placement("api-key", ""),
         error_what="Azure 语音合成失败", audio_what="Azure ",
     ),
+    speed=ProtocolSpeed(field="speed", minimum=0.25, maximum=4.0),
 )

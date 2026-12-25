@@ -15,6 +15,7 @@ from app.services.protocols.base import SpeechAdapter
 from app.services.protocols.speech.common import (
     VoiceSynthError, base_of, http_error, post_form_auth, redact, require_audio, secret_values,
 )
+from app.utils.pure.voice_speed import ProtocolSpeed
 
 PLACEMENT = header_placement()
 _KIND_BY_ERR_NO = {
@@ -39,7 +40,7 @@ def _error_from_payload(payload, secrets: tuple[str, ...]) -> VoiceSynthError:
 async def synthesize(
     client: httpx.AsyncClient, *,
     base_url: str, credentials: Mapping[str, str], voice_id: str, text: str,
-    style: str = "", model: str = "",
+    style: str = "", model: str = "", speed: float | None = None,
 ) -> bytes:
     form = {
         "tex": text,
@@ -48,10 +49,11 @@ async def synthesize(
         "lan": "zh",
         "per": str(voice_id).strip(),
         "aue": "3",
-        "spd": "5",
         "pit": "5",
         "vol": "5",
     }
+    if speed is not None:
+        form["spd"] = str(int(speed))
     resp = await post_form_auth(
         client, f"{base_of(base_url)}/text2audio",
         form=form, auth_scheme="api-key", credentials=credentials, params=PLACEMENT,
@@ -83,4 +85,5 @@ ADAPTER = SpeechAdapter(
     auth_scheme="api-key",
     auth_params=PLACEMENT,
     synthesize=synthesize,
+    speed=ProtocolSpeed(field="spd", minimum=0, maximum=15, integer=True),
 )

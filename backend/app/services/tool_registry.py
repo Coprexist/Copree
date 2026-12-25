@@ -5,6 +5,10 @@
 此文件保持向后兼容：外部 import 路径不变，内部委托给 ToolRegistry。
 """
 import logging
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from app.utils.pure.voice_speed import VoiceTooling
 
 logger = logging.getLogger(__name__)
 
@@ -64,12 +68,16 @@ def __getattr__(name: str):
 
 def get_allowed_tools(state: str, thinking_enabled: bool | None = None,
                       delay_reply_allowed: bool = True, tool_scope: str = "all",
-                      caps: frozenset[str] = frozenset()) -> list[dict]:
+                      caps: frozenset[str] = frozenset(),
+                      voice: "VoiceTooling | None" = None) -> list[dict]:
     """根据 AI 状态、工具集范围与当前通道能力返回允许使用的工具定义列表
 
     caps 缺省为空集 = 「不知道」：按没有通道能力处理（管理类工具不出现）。
+    voice 是由 voice_tooling 解析的语音能力与 speed 规格；None 表示不参与语音裁剪。
     """
-    return ToolRegistry.get_allowed_tools(state, thinking_enabled, delay_reply_allowed, tool_scope, caps)
+    return ToolRegistry.get_allowed_tools(
+        state, thinking_enabled, delay_reply_allowed, tool_scope, caps, voice,
+    )
 
 
 async def dispatch_tool_call(

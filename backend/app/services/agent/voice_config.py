@@ -4,7 +4,7 @@
 - 查：voice_of（**行 + 它此刻生效的配置**一次取齐，别处不要再各查一遍）
 - 存：save_voice_config（key 加密落库，任何字段一改就把旧的检测结论作废）
 - 测：probe_now（测解析后的那一套，把结论写回这张行）
-- 判：has_voice_capability（"这个 AI 现在能不能发语音"的唯一口径，工具门控吃到它）
+- 判：voice_usable 判定一对配置能否发语音；has_voice_capability 与 voice_tooling 共用它
 
 为什么"行"和"生效配置"要一起给：选了语音配置档时，行上的 base_url / voice_id
 本来就是空的（真正的值在档里），调用方几乎总是同时要这两样——分开取会退化成
@@ -73,14 +73,22 @@ async def _resolve_of(db: AsyncSession, cfg: AgentVoiceConfig) -> ResolvedVoice:
     return await resolve_voice_config(db, cfg, owner_user_id=owner_id, scenario="voice_default")
 
 
-async def has_voice_capability(db: AsyncSession, agent_id: int) -> bool:
-    """这个 AI 现在能不能发语音：**配了且检测通过**才算
+def voice_usable(cfg: AgentVoiceConfig | None, eff: ResolvedVoice | None) -> bool:
+    """这一对配置能否真正发语音：行存在、检测通过、解析出的地址与音色齐全。
 
-    工具门控只认这一处，免得"配置存在"和"能不能用"在两个地方各判一遍。
-    地址/音色取解析后的值——选了配置档时，行上的字段本来就可能是空的。
+    工具门控与 voice_tooling 共用这一判据；地址/音色取解析后的值，选了配置档时
+    行上的字段本来就可能是空的。
+    """
+    return bool(cfg is not None and cfg.probe_ok and eff and eff.base_url and eff.voice_id)
+
+
+async def has_voice_capability(db: AsyncSession, agent_id: int) -> bool:
+    """这个 AI 现在能不能发语音：配置存在且检测通过。
+
+    判据在 voice_usable；工具装配使用 voice_tooling，其他调用方使用本函数。
     """
     cfg, eff = await voice_of(db, agent_id)
-    return bool(cfg is not None and cfg.probe_ok and eff and eff.base_url and eff.voice_id)
+    return voice_usable(cfg, eff)
 
 
 async def save_voice_config(

@@ -39,6 +39,9 @@ class ProviderPreset(TypedDict):
     voices: NotRequired[list[dict]]  # 建议音色 {value, label}
     tts_model: NotRequired[str]      # 合成模型（openai-speech 的 model 参数）；落库到 default_secondary
     style_hint: NotRequired[bool]    # 是否吃自由语气描述（Breeze 的 instructions；MiniMax 只认枚举）
+    # 语速范围（平台原生刻度）：{"minimum": 下界, "maximum": 上界} 覆盖协议默认范围；
+    # False 表示该厂商不支持 speed；省略时沿用协议分支默认范围。
+    speed: NotRequired[dict | bool]
     # ── 协议（三类共用）──
     # 请求形状的 key，见 utils/pure/protocols.py。voice 与 realtime 的协议随厂商而变，
     # 预设必须显式写（tests/test_protocol_registry.py 有守卫）；LLM 只有一种协议，留空按类别兜底。
@@ -926,6 +929,7 @@ PRESETS: dict[str, ProviderPreset] = {
         "voices": [],
         # ElevenLabs 不收自由语气描述：音色与模型决定念法
         "style_hint": False,
+        "speed": {"minimum": 0.7, "maximum": 1.2},
     },
     "azure-openai-tts": {
         "key": "azure-openai-tts",
@@ -938,6 +942,7 @@ PRESETS: dict[str, ProviderPreset] = {
         "voice_id": "",
         "voices": [],
         "style_hint": False,
+        "speed": {"minimum": 0.25, "maximum": 4.0},
     },
 
     # OpenAI 兼容语音合成（/audio/speech）下的厂商：只换地址、Key 与合成模型，请求形状相同。
@@ -954,6 +959,7 @@ PRESETS: dict[str, ProviderPreset] = {
         "voice_id": "",
         "voices": [],
         "style_hint": False,
+        "speed": {"minimum": 0.25, "maximum": 4.0},
     },
     "groq-tts": {
         "key": "groq-tts",
@@ -966,6 +972,7 @@ PRESETS: dict[str, ProviderPreset] = {
         "voice_id": "",
         "voices": [],
         "style_hint": False,
+        "speed": False,
     },
     "siliconflow-tts": {
         "key": "siliconflow-tts",
@@ -978,6 +985,7 @@ PRESETS: dict[str, ProviderPreset] = {
         "voice_id": "",
         "voices": [],
         "style_hint": False,
+        "speed": False,
     },
 
     "breeze": {
@@ -995,6 +1003,7 @@ PRESETS: dict[str, ProviderPreset] = {
         "voices": [],
         # Breeze 吃自由语气描述（请求体的 instructions），AI 想怎么说就怎么写
         "style_hint": True,
+        "speed": {"minimum": 0.5, "maximum": 2.0},
     },
     # MiniMax 国内站与国际站互不相通（用错站的 key 一律 2049 invalid api key），
     # 所以拆成两条预设让用户自己选，不做"自动猜站在哪边"。
@@ -1010,6 +1019,7 @@ PRESETS: dict[str, ProviderPreset] = {
         "voices": [],
         # MiniMax 的语气只有枚举（emotion），不收自由文案
         "style_hint": False,
+        "speed": {"minimum": 0.5, "maximum": 2.0},
     },
     "minimax-intl": {
         "key": "minimax-intl",
@@ -1021,6 +1031,7 @@ PRESETS: dict[str, ProviderPreset] = {
         "voice_id": "",
         "voices": [],
         "style_hint": False,
+        "speed": {"minimum": 0.5, "maximum": 2.0},
     },
 
     # ── 实时语音（kind="realtime"）：一次通话、双向音频 ──
@@ -1149,6 +1160,7 @@ PRESETS: dict[str, ProviderPreset] = {
         "api_key_url": "https://console.cloud.tencent.com/cam/capi",
         "tts_model": "",
         "style_hint": False,
+        "speed": {"minimum": 0.6, "maximum": 2.5},
     },
     "iflytek-tts": {
         "key": "iflytek-tts",
@@ -1159,6 +1171,7 @@ PRESETS: dict[str, ProviderPreset] = {
         "api_key_url": "https://console.xfyun.cn/app/myapp",
         "tts_model": "",
         "style_hint": False,
+        "speed": {"minimum": 0, "maximum": 100},
     },
     "baidu-tts": {
         "key": "baidu-tts",
@@ -1169,6 +1182,7 @@ PRESETS: dict[str, ProviderPreset] = {
         "api_key_url": "https://console.bce.baidu.com/ai/#/ai/speech/overview/index",
         "tts_model": "",
         "style_hint": False,
+        "speed": {"minimum": 0, "maximum": 15},
     },
     "zhipu-tts": {
         "key": "zhipu-tts",
@@ -1232,6 +1246,7 @@ PRESETS: dict[str, ProviderPreset] = {
         "api_key_url": "https://console.cloud.google.com/apis/credentials",
         "tts_model": "",
         "style_hint": False,
+        "speed": {"minimum": 0.25, "maximum": 4.0},
     },
     "polly-tts": {
         "key": "polly-tts",
@@ -1408,6 +1423,7 @@ def _normalized(p: ProviderPreset) -> ProviderPreset:
         "tts_model": p.get("tts_model", ""),
         "voices": p.get("voices") or [],
         "style_hint": bool(p.get("style_hint")),
+        "speed": p.get("speed"),
     }
 
 

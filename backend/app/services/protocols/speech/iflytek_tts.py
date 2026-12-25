@@ -19,6 +19,7 @@ from app.services.protocols.base import SpeechAdapter
 from app.services.protocols.speech.common import (
     SYNTH_TIMEOUT, VoiceSynthError, base_of, redact, require_audio, secret_values,
 )
+from app.utils.pure.voice_speed import ProtocolSpeed
 
 AUTH_SCHEME = "iflytek-ws"
 
@@ -38,7 +39,7 @@ def _raise_code(code: int, message: str, secrets: tuple[str, ...]) -> None:
 async def synthesize(
     client: httpx.AsyncClient, *,
     base_url: str, credentials: Mapping[str, str], voice_id: str, text: str,
-    style: str = "", model: str = "",
+    style: str = "", model: str = "", speed: float | None = None,
 ) -> bytes:
     from websockets.asyncio.client import connect
     from websockets.exceptions import ConnectionClosed, InvalidHandshake, InvalidStatus
@@ -53,15 +54,18 @@ async def synthesize(
     url = f"{base}/v2/tts"
     req = apply_auth_sync(scheme, AuthRequest("GET", url), credentials or {}, {})
     secrets = secret_values(scheme, credentials)
+    business = {
+        "aue": "lame",
+        "sfl": 1,
+        "vcn": voice_id,
+        "tte": "UTF8",
+        "auf": "audio/L16;rate=16000",
+    }
+    if speed is not None:
+        business["speed"] = int(speed)
     payload = {
         "common": {"app_id": str(credentials.get("app_id") or "")},
-        "business": {
-            "aue": "lame",
-            "sfl": 1,
-            "vcn": voice_id,
-            "tte": "UTF8",
-            "auf": "audio/L16;rate=16000",
-        },
+        "business": business,
         "data": {
             "text": base64.b64encode(text.encode("utf-8")).decode("ascii"),
             "status": 2,
@@ -128,4 +132,5 @@ ADAPTER = SpeechAdapter(
     branch_summary="WebSocket /v2/tts；URL 签名鉴权；aue=lame 输出 mp3，音频为 Base64 分片。",
     auth_scheme=AUTH_SCHEME,
     synthesize=synthesize,
+    speed=ProtocolSpeed(field="business.speed", minimum=0, maximum=100, integer=True),
 )

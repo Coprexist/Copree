@@ -15,6 +15,7 @@ from app.services.protocols.base import SpeechAdapter
 from app.services.protocols.speech.common import (
     VoiceSynthError, base_of, post_json_auth, redact, require_audio, secret_values,
 )
+from app.utils.pure.voice_speed import ProtocolSpeed
 
 PLACEMENT = query_placement("key")
 
@@ -48,12 +49,15 @@ def _error(resp: httpx.Response, secrets: tuple[str, ...]) -> VoiceSynthError:
 async def synthesize(
     client: httpx.AsyncClient, *,
     base_url: str, credentials: Mapping[str, str], voice_id: str, text: str,
-    style: str = "", model: str = "",
+    style: str = "", model: str = "", speed: float | None = None,
 ) -> bytes:
+    audio_config = {"audioEncoding": "MP3"}
+    if speed is not None:
+        audio_config["speakingRate"] = speed
     body = {
         "input": {"text": text},
         "voice": {"languageCode": _language_of(voice_id), "name": voice_id},
-        "audioConfig": {"audioEncoding": "MP3", "speakingRate": 1.0},
+        "audioConfig": audio_config,
     }
     resp = await post_json_auth(
         client, f"{base_of(base_url)}/v1/text:synthesize",
@@ -87,4 +91,5 @@ ADAPTER = SpeechAdapter(
     auth_scheme="api-key",
     auth_params=PLACEMENT,
     synthesize=synthesize,
+    speed=ProtocolSpeed(field="audioConfig.speakingRate", minimum=0.25, maximum=4.0),
 )

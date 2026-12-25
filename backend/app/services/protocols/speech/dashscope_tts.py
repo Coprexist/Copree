@@ -69,7 +69,7 @@ def _audio_from_sse(text: str, secrets: tuple[str, ...]) -> bytes:
 async def synthesize(
     client: httpx.AsyncClient, *,
     base_url: str, credentials: Mapping[str, str], voice_id: str, text: str,
-    style: str = "", model: str = "",
+    style: str = "", model: str = "", speed: float | None = None,
 ) -> bytes:
     body: dict = {
         "model": (model or "").strip() or DEFAULT_MODEL,
